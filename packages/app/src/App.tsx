@@ -342,7 +342,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} />;
 
   const { character: c, sheet } = s;
 
@@ -4673,6 +4673,15 @@ export function App() {
 
   const openDeleted = () => open("Deleted characters", () => <DeletedPanel list={live.current.deleted} restore={async (id) => { await live.current.restore(id); close(); }} purge={live.current.purge} />);
 
+  const playerOwner = s.playerOf(s.selectedId);
+
+  /** The DM opens a player's character from the admin page: all sheets close on it. */
+  const openPlayers = async (id: string) => {
+    const err = await live.current.openPlayers(id);
+    if (!err) close();
+    return err;
+  };
+
   const openRoster = () =>
     open(
       "Characters",
@@ -4688,7 +4697,7 @@ export function App() {
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
         {s.account.kind === "cloud" && s.account.me.admin && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Players and characters", () => <AdminPanel sync={s.syncNow} />)}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Players and characters", () => <AdminPanel sync={s.syncNow} openCharacter={openPlayers} />)}>
             Admin: players and characters
           </button>
         )}
@@ -4718,9 +4727,15 @@ export function App() {
             Deleted characters ({live.current.deleted.length})
           </button>
         )}
-        <button className="link danger-text" style={{ marginTop: 16 }} onClick={confirmDelete}>
-          Delete {c.name}
-        </button>
+        {playerOwner ? (
+          <button className="link" style={{ marginTop: 16 }} onClick={() => { void s.closePlayers(c.id); close(); }}>
+            Close {c.name} ({playerOwner}'s)
+          </button>
+        ) : (
+          <button className="link danger-text" style={{ marginTop: 16 }} onClick={confirmDelete}>
+            Delete {c.name}
+          </button>
+        )}
       </>,
     );
 
@@ -4730,6 +4745,16 @@ export function App() {
       <RageVeins show={rageAt} />
       <FxLayer school={spellSchool} spell={spellLook} feature={featureUsed} character={c} effects={sheet.effects} />
       <DiceStrip />
+      {playerOwner && (
+        <div className="dm-banner">
+          <span>
+            DM: <b>{c.name}</b> is {playerOwner}'s. Your changes go to their account.
+          </span>
+          <button className="chip" onClick={() => void s.closePlayers(c.id)}>
+            Close
+          </button>
+        </div>
+      )}
       {s.account.kind === "cloud" && s.account.signedOut && (
         <button className="signin-banner" onClick={signInAgain}>
           Your sign-in has run out: changes stay on this phone. Tap to sign in again.
@@ -5192,8 +5217,10 @@ function Welcome({
   purge,
   account,
   sync,
+  openCharacter,
 }: {
   sync: () => Promise<void>;
+  openCharacter: (id: string) => Promise<string | undefined>;
   account: Account;
   create: (c: Character, label?: string) => Promise<boolean>;
   readImport: (text: string) => { character?: Character; error?: string };
@@ -5215,7 +5242,7 @@ function Welcome({
           {account.kind === "cloud" && account.me.admin && (
             <details style={{ marginTop: 8 }}>
               <summary className="big">Admin: players and characters</summary>
-              <AdminPanel sync={sync} />
+              <AdminPanel sync={sync} openCharacter={openCharacter} />
             </details>
           )}
           <div className="big-actions">

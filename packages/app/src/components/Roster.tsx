@@ -9,6 +9,8 @@ export interface RosterEntry {
   name: string;
   summary: string;
   character: Character;
+  /** A player's character the DM has open (their account). */
+  player?: string;
 }
 
 /** What the Characters page shows of one: its classes with levels and subclasses, its race. */
@@ -46,6 +48,7 @@ export function RosterList({ roster, selectedId, reg, onSelect }: { roster: Rost
                 <div className="row-title">{r.name}</div>
                 <div className="row-sub">{l.classes}</div>
                 <div className="row-sub roster-race">{l.race}</div>
+                {r.player && <div className="row-sub dm-own">DM: {r.player}'s character</div>}
               </div>
               {r.id === selectedId && <span className="tag adv">open</span>}
             </button>

@@ -195,3 +195,22 @@ describe("25o: copies and the admin's tags", () => {
     expect((await call("PUT", "/api/admin/characters/e1/tags", ADMIN, {})).data.tags).toEqual({});
   });
 });
+
+describe("27a: the DM opens a player's character", () => {
+  it("the admin reads and saves it in place; it stays the player's; the admin can't delete it this way", async () => {
+    // Players must be on the list to have characters.
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    expect((await save("eleni@gmail.com", "hers")).status).toBe(201);
+    const got = await call("GET", "/api/characters/hers", ADMIN);
+    expect(got.data).toMatchObject({ id: "hers", owner: "eleni@gmail.com", version: 1 });
+    expect((await save(ADMIN, "hers", 1)).status).toBe(200);
+    // A stale copy from the DM is refused with the newer one, like any device.
+    expect((await save(ADMIN, "hers", 1)).status).toBe(409);
+    const mine = await call("GET", "/api/characters", "eleni@gmail.com");
+    expect(mine.data.characters).toEqual([expect.objectContaining({ id: "hers", owner: "eleni@gmail.com", version: 2 })]);
+    expect((await call("GET", "/api/characters", ADMIN)).data.characters).toEqual([]);
+    expect((await call("DELETE", "/api/characters/hers", ADMIN)).status).toBe(403);
+    // Another player still can't.
+    expect((await call("GET", "/api/characters/hers", "kostas@gmail.com")).status).toBe(403);
+  });
+});

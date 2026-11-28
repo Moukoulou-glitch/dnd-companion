@@ -10,7 +10,7 @@ const TAG_LABEL: Record<TagKind, string> = { player: "Player", character: "Chara
  * The admin's page (only the admin's account can use it; the server checks): who may sign in, how many
  * characters each may keep, and everyone's characters (download a file of one, or delete it).
  */
-export function AdminPanel({ sync }: { sync?: () => Promise<void> } = {}) {
+export function AdminPanel({ sync, openCharacter }: { sync?: () => Promise<void>; openCharacter?: (id: string) => Promise<string | undefined> } = {}) {
   const [list, setList] = useState<AdminList | null>(null);
   const [chars, setChars] = useState<AdminCharacter[]>([]);
   const [msg, setMsg] = useState("");
@@ -248,6 +248,20 @@ export function AdminPanel({ sync }: { sync?: () => Promise<void> } = {}) {
                         </div>
                       )}
                       <div className="admin-row">
+                        {openCharacter && c.owner !== list.admin.email && (
+                          <button
+                            className="chip"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              const err = await openCharacter(c.id);
+                              setBusy(false);
+                              if (err) say(err, true);
+                            }}
+                          >
+                            Open
+                          </button>
+                        )}
                         <button className="chip" onClick={() => void fileOfOne(c)}>
                           Download file
                         </button>

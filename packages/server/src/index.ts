@@ -137,8 +137,9 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   if (one) {
     const id = one[1]!;
     const row = await env.DB.prepare("SELECT id, owner, name, version, updated_at FROM characters WHERE id = ?").bind(id).first<Omit<Row, "data">>();
-    // Someone else's character: not yours to read, change or delete (the admin reads through /api/admin).
-    if (row && row.owner !== u.email) return fail(403, "That character belongs to another account.");
+    // Someone else's character: not yours to read, change or delete. The DM (the admin) may open and change
+    // a player's character in place (it stays the player's); deleting stays with the owner or the admin page.
+    if (row && row.owner !== u.email && !(u.admin && (req.method === "GET" || req.method === "PUT"))) return fail(403, "That character belongs to another account.");
 
     if (req.method === "GET") {
       if (!row) return fail(404, "No such character.");

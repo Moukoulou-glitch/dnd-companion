@@ -149,6 +149,16 @@ export class Cloud {
     return ((await res.json()) as { characters: ServerCharacter[] }).characters;
   }
 
+  /** One character, with its owner: the DM opens a player's this way. */
+  async get(id: string): Promise<(ServerCharacter & { owner: string }) | "offline" | "signed-out" | { error: string }> {
+    const res = await this.call(`/api/characters/${encodeURIComponent(id)}`);
+    if (res === "offline" || res === "not-cloud") return "offline";
+    if (res === "signed-out") return res;
+    const body = (await res.json()) as ServerCharacter & { owner: string; error?: string };
+    if (!res.ok) return { error: body.error ?? `HTTP ${res.status}` };
+    return body;
+  }
+
   async put(data: CloudData, name: string, baseVersion?: number): Promise<PutResult> {
     const res = await this.call(`/api/characters/${encodeURIComponent(data.id)}`, { method: "PUT", body: JSON.stringify({ data, name, ...(baseVersion !== undefined ? { baseVersion } : {}) }) });
     if (res === "offline" || res === "not-cloud") return { kind: "offline" };

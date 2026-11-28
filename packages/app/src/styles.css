@@ -5760,3 +5760,7 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .admin-tag b { font-weight: 700; margin-right: 2px; }
 .admin-tag.auto { color: var(--muted); border-color: var(--line); background: none; font-style: italic; }
 .admin-tag-field { display: flex; flex-direction: column; gap: 2px; }
+/* 27a: the DM has a player's character open. */
+.dm-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; background: #3b2a6b; color: #fff; font-size: 0.9rem; }
+.dm-banner .chip { flex: none; }
+.roster .dm-own { color: #c9b6ff; }

@@ -63,7 +63,10 @@ export function useCharacters() {
   const acct = useRef<Account>(account);
   acct.current = account;
   /** Per character, on the account: the server's version, changed since, and a counter of local changes. */
-  const meta = useRef(new Map<string, { serverVersion?: number; dirty?: boolean; rev: number; blocked?: boolean }>());
+  /** `player`: a player's character the DM opened (it stays theirs; kept in memory only, saved straight to their account). */
+  const meta = useRef(new Map<string, { serverVersion?: number; dirty?: boolean; rev: number; blocked?: boolean; player?: string }>());
+  /** The DM's ids for players' characters opened here, so they're never mistaken for the DM's own. */
+  const isPlayers = (id: string) => !!meta.current.get(id)?.player;
   const pushing = useRef(new Set<string>());
   const again = useRef(new Set<string>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -156,6 +159,10 @@ export function useCharacters() {
         m.rev += 1;
         m.dirty = true;
         meta.current.set(id, m);
+        if (m.player) {
+          schedulePush(id);
+          return;
+        }
         rec.owner = a.me.email;
         if (m.serverVersion !== undefined) rec.serverVersion = m.serverVersion;
         rec.dirty = true;
@@ -204,7 +211,8 @@ export function useCharacters() {
     setAccount((a) => (a.kind === "cloud" ? { ...a, ...change(a) } : a));
   };
   const waitingCount = () => [...meta.current.entries()].filter(([id, m]) => m.dirty && logs.current.has(id)).length;
-  const refreshCount = () => setCloud((a) => ({ waiting: waitingCount(), me: { ...a.me, count: logs.current.size } }));
+  const ownCount = () => [...logs.current.keys()].filter((id) => !isPlayers(id)).length;
+  const refreshCount = () => setCloud((a) => ({ waiting: waitingCount(), me: { ...a.me, count: ownCount() } }));
 
   const schedulePush = (id: string) => {
     const t = timers.current.get(id);
@@ -243,7 +251,7 @@ export function useCharacters() {
         m.serverVersion = r.version;
         if (m.rev === rev) m.dirty = false;
         const now = recordOf(id);
-        if (now) await db.put({ ...now, owner: a.me.email, serverVersion: r.version, ...(m.dirty ? { dirty: true } : {}) });
+        if (now && !m.player) await db.put({ ...now, owner: a.me.email, serverVersion: r.version, ...(m.dirty ? { dirty: true } : {}) });
       } else if (r.kind === "limit") {
         // Made offline past the limit: it stays on this device only, not sent again.
         m.blocked = true;
@@ -267,8 +275,16 @@ export function useCharacters() {
     if (list === "offline") return setCloud(() => ({ online: false }));
     if (list === "signed-out") return setCloud(() => ({ signedOut: true }));
     setCloud(() => ({ online: true, signedOut: false }));
-    const local = [...logs.current.keys()].map((id) => ({ ...recordOf(id)!, ...meta.current.get(id) }));
+    const local = [...logs.current.keys()].filter((id) => !isPlayers(id)).map((id) => ({ ...recordOf(id)!, ...meta.current.get(id) }));
     const plan = reconcile(local, list);
+    // Changes the DM made to one of mine: said so.
+    for (const s2 of plan.take) {
+      const had = logs.current.get(s2.id);
+      if (!had) continue;
+      const known = new Set(had.operations.map((o) => o.id));
+      const byDm = s2.data.ops.filter((o) => !known.has(o.id) && o.author === "dm").length;
+      if (byDm) setToast({ id: Date.now(), text: `Your DM changed ${had.character.name} (${byDm} ${byDm === 1 ? "change" : "changes"}).`, canUndo: false });
+    }
     for (const s2 of plan.take) await loadFrom(s2.data, s2.version, false);
     for (const d of plan.drop) {
       logs.current.delete(d.id);
@@ -278,11 +294,28 @@ export function useCharacters() {
     }
     for (const { local: l, server: sv } of plan.merge) await loadFrom(mergeCopies(toCloud(l), sv.data), sv.version, true);
     for (const x of [...plan.send, ...plan.merge.map((p2) => p2.local)]) void push(x.id);
-    if (plan.take.length || plan.drop.length || plan.merge.length) {
+    // Players' characters the DM has open: their newer changes come in.
+    let pulled = 0;
+    for (const id of [...logs.current.keys()].filter(isPlayers)) pulled += await pullPlayers(id);
+    if (plan.take.length || plan.drop.length || plan.merge.length || pulled) {
       setSelectedId((cur) => (cur && logs.current.has(cur) ? cur : [...logs.current.keys()][0] ?? null));
       setVersion((v) => v + 1);
     }
     refreshCount();
+  };
+
+  /** A player's character the DM has open: the account's newer copy merged in. Returns how many changes came. */
+  const pullPlayers = async (id: string): Promise<number> => {
+    const m = meta.current.get(id);
+    const l = logs.current.get(id);
+    if (!m?.player || !l || pushing.current.has(id)) return 0;
+    const r = await cloud.current.get(id);
+    if (typeof r !== "object" || "error" in r || r.version === m.serverVersion) return 0;
+    const added = l.merge(r.data.ops.map((o) => OperationSchema.parse(o)));
+    if (r.data.rolls) rolls.current.set(id, r.data.rolls);
+    m.serverVersion = r.version;
+    if (added && m.dirty) schedulePush(id);
+    return added + 1;
   };
 
   // Back online, or back to the app: send what's waiting and fetch what changed elsewhere.
@@ -292,7 +325,7 @@ export function useCharacters() {
       if (a.kind !== "cloud") return;
       const who = await cloud.current.me();
       if (who.kind === "cloud") {
-        setCloud(() => ({ online: true, signedOut: false, me: { ...who.me, count: logs.current.size } }));
+        setCloud(() => ({ online: true, signedOut: false, me: { ...who.me, count: ownCount() } }));
         acct.current = { ...a, online: true, signedOut: false };
         await syncAll();
       } else if (who.kind === "signed-out") setCloud(() => ({ signedOut: true }));
@@ -303,10 +336,11 @@ export function useCharacters() {
     };
     window.addEventListener("online", wake);
     document.addEventListener("visibilitychange", visible);
+    // Also while the app is open: what the DM changed (or, for the DM, what the player did) comes in.
     const every = setInterval(() => {
       const a = acct.current;
-      if (a.kind === "cloud" && (!a.online || waitingCount() > 0)) void wake();
-    }, 30_000);
+      if (a.kind === "cloud" && (!a.online || waitingCount() > 0 || document.visibilityState === "visible")) void wake();
+    }, 20_000);
     return () => {
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", visible);
@@ -435,6 +469,55 @@ export function useCharacters() {
     return () => window.removeEventListener("dnd-roll-update", h);
   }, [log, selectedId, persist]);
 
+  /**
+   * The DM opens a player's character from the admin page: it stays on the player's account, changes go
+   * straight there (marked as the DM's), and it's kept in memory on this device only, never in its saves.
+   */
+  const openPlayers = useCallback(async (id: string): Promise<string | undefined> => {
+    const a = acct.current;
+    if (a.kind !== "cloud" || !a.me.admin) return "Only the DM can open a player's character.";
+    if (!a.online) return "Opening a player's character needs a connection.";
+    if (logs.current.has(id) && !isPlayers(id)) {
+      select(id);
+      return undefined;
+    }
+    const r = await cloud.current.get(id);
+    if (r === "offline") return "No connection.";
+    if (r === "signed-out") return "Sign in again first.";
+    if ("error" in r) return r.error;
+    stubMissing(referencesOf(r.data.snapshot, r.data.ops));
+    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", r.data.ops.map((o) => OperationSchema.parse(o)));
+    logs.current.set(id, l);
+    rolls.current.set(id, r.data.rolls ?? []);
+    if (r.data.fixtureHash) fixtureHashes.current.set(id, r.data.fixtureHash);
+    meta.current.set(id, { serverVersion: r.version, rev: 0, player: r.owner });
+    select(id);
+    setVersion((v) => v + 1);
+    setToast({ id: Date.now(), text: `${l.character.name} (${r.owner}) open: your changes go to their account.`, canUndo: false });
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Closes a player's character on the DM's device (what's still unsent goes first). */
+  const closePlayers = useCallback(async (id: string) => {
+    const m = meta.current.get(id);
+    if (!m?.player) return;
+    const t = timers.current.get(id);
+    if (t) clearTimeout(t);
+    if (m.dirty) await push(id);
+    if (meta.current.get(id)?.dirty) {
+      setToast({ id: Date.now(), text: "Not closed: some changes haven't reached the player's account yet. Try again when online.", canUndo: false });
+      return;
+    }
+    logs.current.delete(id);
+    rolls.current.delete(id);
+    meta.current.delete(id);
+    setSelectedId((cur) => (cur === id ? ([...logs.current.keys()].find((k) => !isPlayers(k)) ?? [...logs.current.keys()][0] ?? null) : cur));
+    setVersion((v) => v + 1);
+    refreshCount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const select = useCallback((id: string) => {
     setSelectedId(id);
     try {
@@ -445,7 +528,7 @@ export function useCharacters() {
   }, []);
 
   const roster = useMemo(
-    () => [...logs.current.entries()].map(([id, l]) => ({ id, name: l.character.name, summary: summarize(l.character), character: l.character })),
+    () => [...logs.current.entries()].map(([id, l]) => ({ id, name: l.character.name, summary: summarize(l.character), character: l.character, ...(meta.current.get(id)?.player ? { player: meta.current.get(id)!.player } : {}) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ready, version],
   );
@@ -459,7 +542,7 @@ export function useCharacters() {
 
   /** Every character on this device in one file: the backup to keep somewhere else. */
   const exportAll = useCallback(() => {
-    const characters = [...logs.current.entries()].map(([id, l]) => ({ format: "table-companion/character@1", character: l.character, operations: l.operations, rolls: rolls.current.get(id) ?? [] }));
+    const characters = [...logs.current.entries()].filter(([id]) => !isPlayers(id)).map(([id, l]) => ({ format: "table-companion/character@1", character: l.character, operations: l.operations, rolls: rolls.current.get(id) ?? [] }));
     if (!characters.length) return;
     download(`D&D Companion backup ${new Date().toLocaleDateString("sv-SE")}.json`, { format: "table-companion/backup@1", exportedAt: new Date().toISOString(), characters });
     markBackup();
@@ -551,6 +634,8 @@ export function useCharacters() {
     async (id: string) => {
       const l = logs.current.get(id);
       if (!l) return;
+      // A player's character the DM has open: only closed here, never deleted from their account.
+      if (isPlayers(id)) return void closePlayers(id);
       const name = l.character.name;
       const a = acct.current;
       if (a.kind === "cloud") {
@@ -650,7 +735,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 export function download(name: string, data: unknown) {
