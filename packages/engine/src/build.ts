@@ -187,6 +187,8 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
     seen.add(s.id);
     for (let ch of defChoices(c, reg, s.id)) {
       if (ch.newOnly && !c.builtInApp) continue;
+      // Every language choice (race, class, feat, background) can be left empty on purpose: "No language".
+      if (ch.kind === "language" && !ch.none) ch = { ...ch, none: true };
       let need = countOf(c, reg, ch);
       // A custom background: two tools or languages in any mix, and a feature written by hand counts as chosen.
       if (s.id === "background:custom") {

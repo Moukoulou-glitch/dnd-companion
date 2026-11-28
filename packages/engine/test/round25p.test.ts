@@ -75,3 +75,17 @@ describe("26a: background extras", () => {
     for (const id of c.extraFeatures) expect(featureGroups(c, reg, collectSources(c, reg)).get(id)?.key).toBe("background");
   });
 });
+
+describe("26b: \"No language\" on every language choice", () => {
+  it("a race's language: offered, done when picked, no warning", () => {
+    const c = newCharacter({ id: "v", name: "V", race: "race:variant-human", class: "class:fighter", abilities: { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 } }, reg);
+    const item = () => buildItems(c, reg).find((i) => i.key === "race:variant-human|language")!;
+    expect(item().done).toBe(false);
+    expect(choiceOptions(item().choice!, reg).at(-1)).toMatchObject({ value: NO_PICK, label: "No language" });
+    c.choices["race:variant-human"] = { ...c.choices["race:variant-human"], language: [NO_PICK] };
+    expect(item().done).toBe(true);
+    const sheet = derive(c, reg);
+    expect(sheet.proficiencies.languages).toEqual(["Common"]);
+    expect(sheet.warnings.filter((w) => /language/i.test(w))).toEqual([]);
+  });
+});
