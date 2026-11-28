@@ -238,3 +238,34 @@ describe("27b: campaign clocks", () => {
     expect((await call("GET", "/api/clocks", "eleni@gmail.com")).data.clocks).toEqual({});
   });
 });
+
+describe("27c: messages", () => {
+  it("the DM writes to a campaign, a character or a player; each player sees only their own thread and can answer", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    expect((await call("POST", "/api/admin/messages", ADMIN, { body: "   " })).status).toBe(400);
+    expect((await call("POST", "/api/admin/messages", ADMIN, { body: "Hi", campaign: "Nowhere" })).status).toBe(400);
+    const sent = await call("POST", "/api/admin/messages", ADMIN, { body: "Session on Friday", campaign: "Έρω" });
+    expect(sent.data.sent.sort()).toEqual(["eleni@gmail.com", "kostas@gmail.com"]);
+    await call("POST", "/api/admin/messages", ADMIN, { body: "Only you", characters: ["e1"] });
+    const el = (await call("GET", "/api/messages", "eleni@gmail.com")).data.messages;
+    expect(el.map((m: { body: string; fromDm: boolean; about?: string }) => [m.body, m.fromDm, m.about])).toEqual([["Session on Friday", true, "Hero"], ["Only you", true, "Hero"]]);
+    expect((await call("GET", "/api/messages", "kostas@gmail.com")).data.messages).toHaveLength(1);
+    // A player answers; the DM sees it unread, reads it.
+    expect((await call("POST", "/api/messages", "eleni@gmail.com", { body: "I'll be there" })).status).toBe(201);
+    const threads = (await call("GET", "/api/admin/messages", ADMIN)).data.threads;
+    expect(threads.find((t: { player: string }) => t.player === "eleni@gmail.com")).toMatchObject({ unread: 1, count: 3, latest: { body: "I'll be there", fromDm: false } });
+    await call("POST", "/api/admin/messages/eleni%40gmail.com", ADMIN, {});
+    expect((await call("GET", "/api/admin/messages", ADMIN)).data.threads.find((t: { player: string }) => t.player === "eleni@gmail.com").unread).toBe(0);
+    // The player marks the DM's read.
+    await call("POST", "/api/messages", "eleni@gmail.com", { read: true });
+    expect((await call("GET", "/api/messages", "eleni@gmail.com")).data.messages.filter((m: { fromDm: boolean; readAt?: number }) => m.fromDm && !m.readAt)).toEqual([]);
+    // Players can't use the DM's side.
+    expect((await call("GET", "/api/admin/messages", "eleni@gmail.com")).status).toBe(403);
+    expect((await call("POST", "/api/admin/messages", "eleni@gmail.com", { body: "x", players: ["kostas@gmail.com"] })).status).toBe(403);
+  });
+});

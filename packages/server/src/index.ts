@@ -121,6 +121,27 @@ function readClock(v: Record<string, unknown>): Clock | string {
   }
   return { kind, minutes };
 }
+/**
+ * Messages between the DM and each player: one thread per player's account. A message to several players
+ * (or a whole campaign) is one copy in each thread; `about` names that player's own characters it's for.
+ */
+async function messagesTable(env: Env): Promise<void> {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, player TEXT NOT NULL, from_dm INTEGER NOT NULL, about TEXT, body TEXT NOT NULL, created_at INTEGER NOT NULL, read_at INTEGER)",
+  ).run();
+}
+interface MessageRow {
+  id: string;
+  player: string;
+  from_dm: number;
+  about: string | null;
+  body: string;
+  created_at: number;
+  read_at: number | null;
+}
+const messageOut = (r: MessageRow) => ({ id: r.id, player: r.player, fromDm: !!r.from_dm, ...(r.about ? { about: r.about } : {}), body: r.body, at: r.created_at, ...(r.read_at ? { readAt: r.read_at } : {}) });
+const MAX_MESSAGE = 4000;
+const THREAD_LIMIT = 200;
 /** A character's level from its saved data: the starting classes plus levels gained, less levels taken back. */
 function levelOf(data: string): number | undefined {
   try {
@@ -173,6 +194,31 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (clock) out[r.id] = clock;
     }
     return json({ clocks: out });
+  }
+
+  // My messages with the DM (a player's thread): the latest ones, oldest first.
+  if (path === "/api/messages" && !u.admin) {
+    await messagesTable(env);
+    if (req.method === "GET") {
+      const rows = await env.DB.prepare("SELECT * FROM (SELECT *, rowid AS seq FROM messages WHERE player = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, seq").bind(u.email, THREAD_LIMIT).all<MessageRow>();
+      return json({ messages: (rows.results ?? []).map(messageOut) });
+    }
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      // Read up to here: the DM's messages are marked read.
+      if (body.value.read === true) {
+        await env.DB.prepare("UPDATE messages SET read_at = ? WHERE player = ? AND from_dm = 1 AND read_at IS NULL").bind(now, u.email).run();
+        return json({ read: true });
+      }
+      const text = typeof body.value.body === "string" ? body.value.body.trim() : "";
+      if (!text) return fail(400, "The message is empty.");
+      if (text.length > MAX_MESSAGE) return fail(400, `At most ${MAX_MESSAGE} characters.`);
+      const id = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at) VALUES (?, ?, 0, NULL, ?, ?)").bind(id, u.email, text, now).run();
+      return json({ id, at: now }, 201);
+    }
+    return fail(405, "Not allowed.");
   }
 
   // My characters (the admin's own too).
@@ -289,6 +335,70 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
           return { ...summary(r), ...(level ? { level } : {}), tags: r.tags ? (JSON.parse(r.tags) as Tags) : {} };
         }),
       });
+    }
+
+    // Messages: every player's thread (the latest of each, and how many of theirs are unread).
+    if (path === "/api/admin/messages" && req.method === "GET") {
+      await messagesTable(env);
+      const rows = await env.DB.prepare(
+        "SELECT player, MAX(created_at) AS last, SUM(CASE WHEN from_dm = 0 AND read_at IS NULL THEN 1 ELSE 0 END) AS unread, COUNT(*) AS n FROM messages GROUP BY player ORDER BY last DESC",
+      ).all<{ player: string; last: number; unread: number; n: number }>();
+      const threads = [];
+      for (const r of rows.results ?? []) {
+        const latest = await env.DB.prepare("SELECT * FROM messages WHERE player = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(r.player).first<MessageRow>();
+        threads.push({ player: r.player, unread: Number(r.unread) || 0, count: Number(r.n), ...(latest ? { latest: messageOut(latest) } : {}) });
+      }
+      return json({ threads });
+    }
+    // Sending: to players by email, to characters (their owners), or to a whole campaign (its tagged characters' owners).
+    if (path === "/api/admin/messages" && req.method === "POST") {
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      const text = typeof body.value.body === "string" ? body.value.body.trim() : "";
+      if (!text) return fail(400, "The message is empty.");
+      if (text.length > MAX_MESSAGE) return fail(400, `At most ${MAX_MESSAGE} characters.`);
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 200) : []);
+      await tagsTable(env);
+      const chars = (await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id").all<{ id: string; owner: string; name: string; tags: string | null }>()).results ?? [];
+      // Each player and the characters of theirs it's about.
+      const to = new Map<string, Set<string>>();
+      const add = (email: string, name?: string) => {
+        if (email === u.email) return;
+        const s = to.get(email) ?? new Set<string>();
+        if (name) s.add(name);
+        to.set(email, s);
+      };
+      for (const e of list(body.value.players)) {
+        const email = e.trim().toLowerCase();
+        if (EMAIL.test(email)) add(email);
+      }
+      for (const id of list(body.value.characters)) {
+        const c = chars.find((x) => x.id === id);
+        if (c) add(c.owner, c.name);
+      }
+      const campaign = typeof body.value.campaign === "string" ? body.value.campaign.trim() : "";
+      if (campaign) for (const c of chars) if (campaignOf(c.tags) === campaign) add(c.owner, c.name);
+      if (!to.size) return fail(400, "Nobody to send it to.");
+      await messagesTable(env);
+      for (const [email, names] of to) {
+        await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at) VALUES (?, ?, 1, ?, ?, ?)").bind(crypto.randomUUID(), email, names.size ? [...names].join(", ") : null, text, now).run();
+      }
+      return json({ sent: [...to.keys()] }, 201);
+    }
+    const mt = /^\/api\/admin\/messages\/([^/]+)$/.exec(path);
+    if (mt) {
+      const player = decodeURIComponent(mt[1]!).trim().toLowerCase();
+      await messagesTable(env);
+      if (req.method === "GET") {
+        const rows = await env.DB.prepare("SELECT * FROM (SELECT *, rowid AS seq FROM messages WHERE player = ? ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, seq").bind(player, THREAD_LIMIT).all<MessageRow>();
+        return json({ messages: (rows.results ?? []).map(messageOut) });
+      }
+      if (req.method === "POST") {
+        // The player's messages read.
+        await env.DB.prepare("UPDATE messages SET read_at = ? WHERE player = ? AND from_dm = 0 AND read_at IS NULL").bind(now, player).run();
+        return json({ read: true });
+      }
+      return fail(405, "Not allowed.");
     }
 
     // The campaigns (from the Campaign tags) and their clocks.

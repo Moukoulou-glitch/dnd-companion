@@ -211,6 +211,45 @@ export interface CampaignClock {
   minutes: number;
 }
 
+/** A message between the DM and a player (one thread per player's account). */
+export interface Message {
+  id: string;
+  player: string;
+  fromDm: boolean;
+  /** The player's characters it's for, when the DM sent it to characters or a campaign. */
+  about?: string;
+  body: string;
+  at: number;
+  readAt?: number;
+}
+export interface Thread {
+  player: string;
+  unread: number;
+  count: number;
+  latest?: Message;
+}
+
+/** A player's messages with the DM. */
+export class MessagesApi {
+  constructor(private readonly fetchFn: FetchFn = (i, init) => fetch(i, init)) {}
+  private async call<T>(path: string, init: RequestInit = {}): Promise<T | { error: string }> {
+    let res: Response;
+    try {
+      res = await this.fetchFn(path, { credentials: "same-origin", redirect: "manual", cache: "no-store", ...init, headers: { "content-type": "application/json", ...(init.headers ?? {}) } });
+    } catch {
+      return { error: "No connection." };
+    }
+    if (res.type === "opaqueredirect" || res.status === 401 || (res.status >= 300 && res.status < 400)) return { error: "Your sign-in ran out: reload the app to sign in again." };
+    if (!(res.headers.get("content-type") ?? "").includes("application/json")) return { error: "The account server isn't here." };
+    const body = (await res.json()) as T & { error?: string };
+    if (!res.ok) return { error: body.error ?? `HTTP ${res.status}` };
+    return body;
+  }
+  list = () => this.call<{ messages: Message[] }>("/api/messages");
+  send = (body: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body }) });
+  markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });
+}
+
 // ---- The admin page ----
 
 export interface AdminCampaign {
@@ -273,6 +312,10 @@ export class AdminApi {
   deleteCharacter = (id: string) => this.call<{ deleted: boolean }>(`/api/admin/characters/${encodeURIComponent(id)}`, { method: "DELETE" });
   /** To another account on the list (or the admin's); refused past their limit. */
   moveCharacter = (id: string, to: string, copy = false) => this.call<{ id: string; owner: string; from: string; copyOf?: string }>(`/api/admin/characters/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ to, ...(copy ? { copy: true } : {}) }) });
+  threads = () => this.call<{ threads: Thread[] }>("/api/admin/messages");
+  thread = (player: string) => this.call<{ messages: Message[] }>(`/api/admin/messages/${encodeURIComponent(player)}`);
+  readThread = (player: string) => this.call<{ read: boolean }>(`/api/admin/messages/${encodeURIComponent(player)}`, { method: "POST", body: "{}" });
+  sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body }) });
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
   removeClock = (name: string) => this.call<{ removed: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "DELETE" });

@@ -80,6 +80,8 @@ import { CLASS_DICE_COLOURS, classDiceColour, mainClass, setDiceClasses, setDice
 import { Choose, Confirm, PoolRollPanel, SlotSpendPanel, SpendDiePanel } from "./components/Prompts";
 import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
+import { DmMessages, PlayerMessages } from "./components/Messages";
+import { useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
 import { signInAgain, signOut } from "./cloud";
 import type { Account } from "./useCharacters";
@@ -168,6 +170,9 @@ const ENDS_ON_HIT = new Set(["spell:thunderous-smite"]);
 
 export function App() {
   const s = useCharacters();
+  // Messages between the DM and the players (on the account only).
+  const isDm = s.account.kind === "cloud" && s.account.me.admin;
+  const inbox = useInbox(s.account.kind === "cloud" && s.account.online && !s.account.signedOut, isDm);
   // Panels opened earlier read the latest state through this ref, never a stale copy.
   const live = useRef(s);
   /** Companions the spell being cast also goes on (picked on the spell's panel), used when it's cast. */
@@ -342,7 +347,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} />;
 
   const { character: c, sheet } = s;
 
@@ -4683,6 +4688,9 @@ export function App() {
     return err;
   };
 
+  const openMessages = () =>
+    open("Messages", () => (isDm ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />));
+
   const openRoster = () =>
     open(
       "Characters",
@@ -4697,6 +4705,11 @@ export function App() {
           }}
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
+        {s.account.kind === "cloud" && (
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={openMessages}>
+            Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}
+          </button>
+        )}
         {s.account.kind === "cloud" && s.account.me.admin && (
           <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Players and characters", () => <AdminPanel sync={s.syncNow} openCharacter={openPlayers} />)}>
             Admin: players and characters
@@ -4746,6 +4759,12 @@ export function App() {
       <RageVeins show={rageAt} />
       <FxLayer school={spellSchool} spell={spellLook} feature={featureUsed} character={c} effects={sheet.effects} />
       <DiceStrip />
+      {inbox.newest && (
+        <button className="message-banner" onClick={openMessages}>
+          ✉ {inbox.newest.fromDm ? "Your DM" : inbox.newest.player}: {inbox.newest.body.split("\n")[0]!.slice(0, 90)}
+          {inbox.unread > 1 ? ` (+${inbox.unread - 1} more)` : ""}
+        </button>
+      )}
       {playerOwner && (
         <div className="dm-banner">
           <span>
@@ -5219,7 +5238,9 @@ function Welcome({
   account,
   sync,
   openCharacter,
+  inbox,
 }: {
+  inbox: Inbox;
   sync: () => Promise<void>;
   openCharacter: (id: string) => Promise<string | undefined>;
   account: Account;
@@ -5240,6 +5261,12 @@ function Welcome({
         <>
           <p className="note">{account.kind === "cloud" ? "No characters on your account yet." : deleted.length ? "No characters here right now." : "No characters on this device yet."}</p>
           {account.kind === "cloud" && <AccountLine account={account} />}
+          {account.kind === "cloud" && (
+            <details style={{ marginTop: 8 }}>
+              <summary className="big">Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}</summary>
+              {account.me.admin ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />}
+            </details>
+          )}
           {account.kind === "cloud" && account.me.admin && (
             <details style={{ marginTop: 8 }}>
               <summary className="big">Admin: players and characters</summary>
