@@ -591,3 +591,4 @@ Remaining plan (each a sub-phase, stop after each): 2a crits (done) · 2b Relent
 - 26a (user, Nov 28): "Background extras": features with book "Background extras" (`content/packs/table-2014/background-extras.json`, user's homebrew text for Δέος Πρόσευχος: Haunted Memories, Unwavering Resolve, Background Specialty: Confessor) are ticked per character on the Sheet tab (own section above Campaign gifts, `setExtraFeature`, stored in `extraFeatures`) and listed in the Background feature group. Modifiers are suggested (vs undead). Δέος lives on another account: the admin moves it over, ticks, moves it back, or the player ticks them.
 - 26a merged to main with approval (Nov 28; run 46149821047 passed).
 - 26b (user, Nov 28): "No language" on every language choice (race, class, feat, background): `buildItems` sets `none` on language ChoiceDefs; the pick counts as done and gives nothing.
+- 26b merged to main with approval (Nov 28; run 46150616382 passed).
