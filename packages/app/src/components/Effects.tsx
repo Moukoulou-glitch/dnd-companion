@@ -527,7 +527,10 @@ export function AddEffectPanel({
   onPick,
   onSpecial,
   already = [],
+  transforms = false,
 }: {
+  /** With onPick: Polymorph, True Polymorph and the like are offered too (the DM picks the form next). */
+  transforms?: boolean;
   registry: ContentRegistry;
   act: Act;
   close: () => void;
@@ -552,7 +555,7 @@ export function AddEffectPanel({
     close();
   };
   // Effects someone or something else puts on you; caster-only ones (Hex, Hunter's Mark) come from casting.
-  const all = useMemo(() => registry.list("effect").filter((d) => !d.selfOnly && !(onPick && d.transform)), [registry, onPick]);
+  const all = useMemo(() => registry.list("effect").filter((d) => !d.selfOnly && !(onPick && d.transform && !transforms)), [registry, onPick, transforms]);
   // Every word must match: the name, and on Other also what it does ("paladin aura", "potion fire").
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const list = all.filter((d: EffectDef) => {

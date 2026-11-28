@@ -7163,6 +7163,915 @@
           "Restrained (saving)"
         ]
       }
+    },
+    {
+      "kind": "effect",
+      "id": "effect:bestow-cursed",
+      "name": "Cursed (Bestow Curse)",
+      "category": "spell",
+      "summary": "Cursed: what it does depends on the caster's pick (disadvantage with one ability's checks and saves, disadvantage attacking the caster, losing turns, or extra necrotic damage from the caster).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "roll.check.{choice}",
+          "op": "disadvantage",
+          "label": "Bestow Curse"
+        },
+        {
+          "selector": "roll.save.{choice}",
+          "op": "disadvantage",
+          "label": "Bestow Curse"
+        }
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Ability picked: disadvantage on its checks and saves.",
+        "Attacks: disadvantage on your attack rolls against the caster.",
+        "Turns: a Wisdom save at the start of each turn, or you do nothing that turn.",
+        "Necrotic: the caster's attacks and spells deal you an extra 1d8 necrotic."
+      ],
+      "choice": {
+        "label": "The curse",
+        "options": [
+          "str",
+          "dex",
+          "con",
+          "int",
+          "wis",
+          "cha",
+          "attacks",
+          "turns",
+          "necrotic"
+        ]
+      }
+    },
+    {
+      "kind": "effect",
+      "id": "effect:suggestion",
+      "name": "Suggestion",
+      "category": "spell",
+      "summary": "Charmed by words: you pursue the course of action the caster suggested, as best you can.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 480,
+      "concentration": true,
+      "reminders": [
+        "It ends when the suggestion is done, or if the caster or their allies harm you."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:mass-suggestion",
+      "name": "Mass Suggestion",
+      "category": "spell",
+      "summary": "You pursue the course of action the caster suggested, as best you can.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 1440,
+      "reminders": [
+        "It ends when the suggestion is done, or if the caster or their allies harm you."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:hypnotic-pattern",
+      "name": "Hypnotic Pattern",
+      "category": "spell",
+      "summary": "Spellbound by shifting colours: charmed, incapacitated, speed 0.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "stat.speed.*",
+          "op": "set",
+          "value": 0
+        }
+      ],
+      "includes": [
+        "condition:charmed",
+        "condition:incapacitated"
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "It ends if you take damage, or someone uses an action to shake you out of it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:banishment",
+      "name": "Banishment",
+      "category": "spell",
+      "summary": "Sent away to a harmless demiplane (or your home plane): incapacitated there.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:incapacitated"
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "If the spell lasts its full minute and you're not from this plane, you don't come back."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:dominate-person",
+      "name": "Dominate Person",
+      "category": "spell",
+      "summary": "Charmed and under the caster's control: they command you telepathically.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:charmed"
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Each time you take damage, a Wisdom save ends it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:dominate-monster",
+      "name": "Dominate Monster",
+      "category": "spell",
+      "summary": "Charmed and under the caster's control: they command you telepathically.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:charmed"
+      ],
+      "minutes": 60,
+      "concentration": true,
+      "reminders": [
+        "Each time you take damage, a Wisdom save ends it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:compulsion",
+      "name": "Compulsion",
+      "category": "spell",
+      "summary": "On your turns the caster can direct your movement: you use it to go where they choose.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "end",
+        "save": {
+          "ability": "wis",
+          "ends": true
+        }
+      },
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "You can still take your action before moving."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:irresistible-dance",
+      "name": "Otto's Irresistible Dance",
+      "category": "spell",
+      "summary": "Dancing helplessly: no movement, disadvantage on Dexterity saves and attack rolls; attacks against you have advantage.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "stat.speed.*",
+          "op": "set",
+          "value": 0
+        },
+        {
+          "selector": "roll.save.dex",
+          "op": "disadvantage",
+          "label": "Dancing"
+        },
+        {
+          "selector": "roll.attack.*",
+          "op": "disadvantage",
+          "label": "Dancing"
+        }
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Attacks against you have advantage.",
+        "Your action: a Wisdom save to stop dancing."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:calm-emotions",
+      "name": "Calm Emotions",
+      "category": "spell",
+      "summary": "Calmed: charmed and frightened are suppressed, or you're indifferent to those you were hostile to.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Indifference ends if you're attacked, harmed, or see a friend harmed."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:enthrall",
+      "name": "Enthrall",
+      "category": "spell",
+      "summary": "Spellbound by the caster's words: disadvantage on Wisdom (Perception) checks to notice anyone else.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "roll.check.skill.perception",
+          "op": "disadvantage",
+          "mode": "suggested",
+          "label": "Enthrall",
+          "when": {
+            "text": "to notice anyone but the caster"
+          }
+        }
+      ],
+      "rounds": 10
+    },
+    {
+      "kind": "effect",
+      "id": "effect:mind-whip",
+      "name": "Tasha's Mind Whip",
+      "category": "spell",
+      "summary": "Your mind is lashed: no reactions, and on your next turn only one of a move, an action or a bonus action.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCoE"
+      },
+      "modifiers": [],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:mind-sliver",
+      "name": "Mind Sliver",
+      "category": "spell",
+      "summary": "−1d4 to your next saving throw before the end of the caster's next turn.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCoE"
+      },
+      "modifiers": [
+        {
+          "selector": "roll.save.*",
+          "op": "add",
+          "value": "-1d4",
+          "label": "Mind Sliver"
+        }
+      ],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:chill-touch",
+      "name": "Chill Touch",
+      "category": "spell",
+      "summary": "A ghostly hand clings to you: you can't regain hit points until the caster's next turn starts (undead: disadvantage attacking the caster).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:guiding-bolt",
+      "name": "Guiding Bolt",
+      "category": "spell",
+      "summary": "Glittering light on you: the next attack roll against you before the caster's next turn ends has advantage.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:ray-of-sickness",
+      "name": "Ray of Sickness",
+      "category": "spell",
+      "summary": "Sickened: poisoned until the end of the caster's next turn.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:poisoned"
+      ],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:frostbite",
+      "name": "Frostbite",
+      "category": "spell",
+      "summary": "Numbing frost: disadvantage on your next weapon attack roll before the end of your next turn.",
+      "source": {
+        "pack": "table-2014",
+        "book": "XGtE"
+      },
+      "modifiers": [
+        {
+          "selector": "roll.attack.weapon.*",
+          "op": "disadvantage",
+          "label": "Frostbite (next weapon attack)"
+        }
+      ],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:earthbind",
+      "name": "Earthbind",
+      "category": "spell",
+      "summary": "Pulled down: your flying speed is 0; if you were in the air you sink 60 ft a round to the ground.",
+      "source": {
+        "pack": "table-2014",
+        "book": "XGtE"
+      },
+      "modifiers": [
+        {
+          "selector": "stat.speed.fly",
+          "op": "set",
+          "value": 0
+        }
+      ],
+      "rounds": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:levitate",
+      "name": "Levitate",
+      "category": "spell",
+      "summary": "Floating: you rise or sink only as the caster moves you (up to 20 ft a turn); you can push or pull on things to move.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:resilient-sphere",
+      "name": "Otiluke's Resilient Sphere",
+      "category": "spell",
+      "summary": "Shut in a sphere of force: nothing passes in or out; you can roll it at half speed.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "stat.speed.*",
+          "op": "multiply",
+          "value": 0.5
+        }
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Nothing can damage the sphere; a disintegrate spell destroys it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:maze",
+      "name": "Maze",
+      "category": "spell",
+      "summary": "Lost in an extradimensional labyrinth.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 10,
+      "concentration": true,
+      "reminders": [
+        "Your action: an Intelligence check, DC 20, to escape."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:geas",
+      "name": "Geas",
+      "category": "spell",
+      "summary": "Bound by a magical command: acting against it hurts.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 43200,
+      "reminders": [
+        "Each day you act against the command: 5d10 psychic damage (no more than once a day)."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:feeblemind",
+      "name": "Feeblemind",
+      "category": "spell",
+      "summary": "Your mind is shattered: Intelligence and Charisma 1. You can't cast spells, use magic items, understand language or speak sensibly.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "stat.ability.int",
+          "op": "set",
+          "value": 1,
+          "label": "Feeblemind"
+        },
+        {
+          "selector": "stat.ability.cha",
+          "op": "set",
+          "value": 1,
+          "label": "Feeblemind"
+        }
+      ],
+      "reminders": [
+        "Every 30 days: an Intelligence save ends it.",
+        "Greater restoration, heal or wish also end it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:black-tentacles",
+      "name": "Evard's Black Tentacles",
+      "category": "spell",
+      "summary": "Grabbed by black tentacles: restrained, and they crush you at the start of each of your turns.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:restrained"
+      ],
+      "turn": {
+        "when": "start",
+        "damage": {
+          "dice": "3d6",
+          "type": "bludgeoning",
+          "note": "While you're restrained by them."
+        }
+      },
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Your action: a Strength or Dexterity check against the caster's DC to get free."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:earthen-grasp",
+      "name": "Maximilian's Earthen Grasp",
+      "category": "spell",
+      "summary": "Held by a hand of earth: restrained.",
+      "source": {
+        "pack": "table-2014",
+        "book": "XGtE"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:restrained"
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Your action: a Strength check against the caster's DC to get free.",
+        "The caster can crush you: a Strength save or 2d6 bludgeoning."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:grease",
+      "name": "Grease",
+      "category": "spell",
+      "summary": "On slick grease: a Dexterity save when you enter it or end your turn there, or you fall prone.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "rounds": 10
+    },
+    {
+      "kind": "effect",
+      "id": "effect:silence",
+      "name": "Silence",
+      "category": "spell",
+      "summary": "In a sphere of silence: deafened, immune to thunder damage, and no spells with a verbal component.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "defense.immune.thunder",
+          "op": "immune",
+          "label": "Silence"
+        }
+      ],
+      "includes": [
+        "condition:deafened"
+      ],
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:darkness",
+      "name": "Darkness",
+      "category": "spell",
+      "summary": "In magical darkness: you can't see (darkvision doesn't help), as if blinded.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:blinded"
+      ],
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:fog-cloud",
+      "name": "Fog Cloud",
+      "category": "spell",
+      "summary": "Inside thick fog: heavily obscured, so you can't see anything in it, as if blinded.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:blinded"
+      ],
+      "minutes": 60,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:stinking-cloud",
+      "name": "Stinking Cloud",
+      "category": "spell",
+      "summary": "In a nauseating cloud: a Constitution save at the start of each of your turns, or you spend your action retching.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "start",
+        "save": {
+          "ability": "con",
+          "note": "On a failure your action goes to retching and reeling."
+        }
+      },
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Heavily obscured inside it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:cloudkill",
+      "name": "Cloudkill",
+      "category": "spell",
+      "summary": "In a poisonous fog: poison damage at the start of each of your turns there (Constitution save for half).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "start",
+        "save": {
+          "ability": "con"
+        },
+        "damage": {
+          "dice": "5d8",
+          "type": "poison",
+          "half": true,
+          "upcast": {
+            "base": 5,
+            "add": "1d8"
+          },
+          "note": "While you're inside it."
+        }
+      },
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:insect-plague",
+      "name": "Insect Plague",
+      "category": "spell",
+      "summary": "In a swarm of locusts: piercing damage at the start of each of your turns there (Constitution save for half).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "start",
+        "save": {
+          "ability": "con"
+        },
+        "damage": {
+          "dice": "4d10",
+          "type": "piercing",
+          "half": true,
+          "upcast": {
+            "base": 5,
+            "add": "1d10"
+          },
+          "note": "While you're inside it."
+        }
+      },
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:moonbeam",
+      "name": "Moonbeam",
+      "category": "spell",
+      "summary": "In a beam of pale light: radiant damage when your turn starts in it (Constitution save for half).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "start",
+        "save": {
+          "ability": "con"
+        },
+        "damage": {
+          "dice": "2d10",
+          "type": "radiant",
+          "half": true,
+          "upcast": {
+            "base": 2,
+            "add": "1d10"
+          },
+          "note": "While you're inside it."
+        }
+      },
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "A shapechanger has disadvantage on the save and reverts to its true form if it fails."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:spike-growth",
+      "name": "Spike Growth",
+      "category": "spell",
+      "summary": "In an area of hidden spikes: 2d4 piercing for every 5 ft you move in it.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:wall-of-fire",
+      "name": "Wall of Fire",
+      "category": "spell",
+      "summary": "Next to a wall of fire: fire damage when you end your turn within 10 ft of its burning side or inside it.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "end",
+        "damage": {
+          "dice": "5d8",
+          "type": "fire",
+          "upcast": {
+            "base": 4,
+            "add": "1d8"
+          },
+          "note": "Within 10 ft of the burning side, or inside the wall."
+        }
+      },
+      "rounds": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:blade-barrier",
+      "name": "Blade Barrier",
+      "category": "spell",
+      "summary": "Among whirling blades: slashing damage when you enter the wall or start your turn in it (Dexterity save for half).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "start",
+        "save": {
+          "ability": "dex"
+        },
+        "damage": {
+          "dice": "6d10",
+          "type": "slashing",
+          "half": true,
+          "note": "While you're inside the wall."
+        }
+      },
+      "minutes": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:incendiary-cloud",
+      "name": "Incendiary Cloud",
+      "category": "spell",
+      "summary": "In a cloud of embers: fire damage when you enter it or end your turn there (Dexterity save for half).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "turn": {
+        "when": "end",
+        "save": {
+          "ability": "dex"
+        },
+        "damage": {
+          "dice": "10d8",
+          "type": "fire",
+          "half": true,
+          "note": "While you're inside it."
+        }
+      },
+      "rounds": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:sleet-storm",
+      "name": "Sleet Storm",
+      "category": "spell",
+      "summary": "In freezing rain and sleet: heavily obscured, difficult ground; a Dexterity save when you enter or start your turn there, or you fall prone.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "If you're concentrating, a Constitution save when your turn starts there or you lose it."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:weird",
+      "name": "Weird",
+      "category": "spell",
+      "summary": "Facing your worst fears: frightened, and psychic damage at the end of each of your turns until a Wisdom save ends it.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:frightened"
+      ],
+      "turn": {
+        "when": "end",
+        "save": {
+          "ability": "wis",
+          "ends": true
+        },
+        "damage": {
+          "dice": "4d10",
+          "type": "psychic",
+          "onFail": true
+        }
+      },
+      "rounds": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:forcecage",
+      "name": "Forcecage",
+      "category": "spell",
+      "summary": "Trapped in a cage of force: nothing gets out, not even by teleporting (a Charisma save to try).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 60
+    },
+    {
+      "kind": "effect",
+      "id": "effect:modify-memory",
+      "name": "Modify Memory",
+      "category": "spell",
+      "summary": "Charmed while the caster reshapes your memory of an event.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:charmed",
+        "condition:incapacitated"
+      ],
+      "rounds": 10,
+      "concentration": true
+    },
+    {
+      "kind": "effect",
+      "id": "effect:nondetection",
+      "name": "Nondetection",
+      "category": "spell",
+      "summary": "Hidden from divination: no divination magic or magical scrying can target or see you.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "minutes": 480
+    },
+    {
+      "kind": "effect",
+      "id": "effect:imprisonment",
+      "name": "Imprisonment",
+      "category": "spell",
+      "summary": "Imprisoned by magic (burial, chaining, hedge prison, minimus containment or slumber, as the caster chose).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "reminders": [
+        "Only the condition the caster set, or dispel magic at 9th level, frees you."
+      ]
     }
   ]
 }

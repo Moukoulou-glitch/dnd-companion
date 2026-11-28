@@ -4,13 +4,17 @@ import type { OperationType } from "@dnd/schema";
 import { AdminApi, type AdminCampaign, type AdminCharacter } from "../cloud";
 import { registry } from "../content";
 import { AddEffectPanel } from "./Effects";
+import { TransformPanel } from "./Shapes";
+import { shapeKindOf } from "@dnd/engine";
+import type { Character, CreatureDef } from "@dnd/schema";
+import type { DerivedSheet } from "@dnd/engine";
 import { countWords, SENDING_WORDS } from "./Sending";
 import { playFx } from "../fx/FxLayer";
 
 const api = new AdminApi();
 const TYPES = ["slashing", "piercing", "bludgeoning", "fire", "cold", "lightning", "thunder", "acid", "poison", "necrotic", "radiant", "force", "psychic"];
 
-type Send = (ids: string[], type: OperationType, payload: Record<string, unknown>) => Promise<{ sent: string[]; failed: string[] }>;
+type Send = (ids: string[], type: OperationType | { type: OperationType; payload: Record<string, unknown> }[], payload?: Record<string, unknown>) => Promise<{ sent: string[]; failed: string[] }>;
 
 /**
  * The DM sends a spell or condition, damage, healing or temporary hit points to players' characters: a whole
@@ -27,7 +31,7 @@ export function DmSend({ send }: { send: Send }) {
   const [qName, setQName] = useState("");
   const [from, setFrom] = useState("");
   const [words, setWords] = useState("");
-  const [effect, setEffect] = useState<{ d: EffectDef; choice?: string; slotLevel?: number } | null>(null);
+  const [effect, setEffect] = useState<{ d: EffectDef; choice?: string; slotLevel?: number; creature?: CreatureDef; uses?: number } | null>(null);
   const [amount, setAmount] = useState("");
   const [dtype, setDtype] = useState("fire");
   const [magical, setMagical] = useState(false);
@@ -47,10 +51,19 @@ export function DmSend({ send }: { send: Send }) {
 
   const ids = mode === "campaign" ? (campaigns.find((c) => c.name === campaign)?.characters.map((c) => c.id) ?? []) : picked;
   const n = Number(amount);
-  const ready = ids.length > 0 && (what === "effect" ? !!effect : what === "sending" ? !!from.trim() && !!words.trim() : Number.isInteger(n) && n > 0);
+  const ready = ids.length > 0 && (what === "effect" ? !!effect && (!effect.d.transform || !!effect.creature) : what === "sending" ? !!from.trim() && !!words.trim() : Number.isInteger(n) && n > 0);
   // Characters: narrowed by their Campaign tag and by name (or player).
   const has = (hay: string | undefined, q: string) => !q.trim() || (hay ?? "").toLowerCase().includes(q.trim().toLowerCase());
   const shownChars = chars.filter((c) => has(c.tags?.campaign, qCampaign) && (has(c.name, qName) || has(c.owner, qName)));
+  /** Characters by their campaign (the first Campaign tag), campaigns in order, those without one last. */
+  const groups = (list: AdminCharacter[]): [string, AdminCharacter[]][] => {
+    const by = new Map<string, AdminCharacter[]>();
+    for (const c of list) {
+      const k = (c.tags?.campaign ?? "").split(",")[0]!.trim();
+      by.set(k, [...(by.get(k) ?? []), c]);
+    }
+    return [...by.entries()].sort(([a], [b]) => (!a ? 1 : !b ? -1 : a.localeCompare(b)));
+  };
   const go = async () => {
     if (!ready) return;
     setBusy(true);
@@ -66,13 +79,18 @@ export function DmSend({ send }: { send: Send }) {
       return;
     }
     const r =
-      what === "effect" && effect
+      what === "effect" && effect?.d.transform && effect.creature
+        ? await send(ids, [
+            { type: "addEffect", payload: { instanceId: "$instance", effect: effect.d.id, from: "your DM" } },
+            { type: "transform", payload: { kind: shapeKindOf(effect.d.transform), creature: effect.creature.id, uses: effect.uses ?? 0, effect: "$instance" } },
+          ])
+        : what === "effect" && effect
         ? await send(ids, "addEffect", { instanceId: "x", effect: effect.d.id, from: "your DM", ...(effect.choice ? { choice: effect.choice } : {}), ...(effect.slotLevel ? { castLevel: effect.slotLevel } : {}) })
         : what === "damage"
           ? await send(ids, "damage", { amount: n, damageType: dtype, ...(magical ? { magical: true } : {}) })
           : await send(ids, what === "heal" ? "heal" : "setTempHp", { amount: n });
     setBusy(false);
-    const label = what === "effect" ? effect?.d.name : what === "damage" ? `${n} ${dtype} damage` : what === "heal" ? `${n} healing` : `${n} temporary HP`;
+    const label = what === "effect" ? `${effect?.d.name}${effect?.creature ? ` (${effect.creature.name})` : ""}` : what === "damage" ? `${n} ${dtype} damage` : what === "heal" ? `${n} healing` : `${n} temporary HP`;
     setMsg({
       text: [r.sent.length ? `${label} sent to ${r.sent.join(", ")}.` : "", r.failed.length ? `Not sent: ${r.failed.join("; ")}.` : ""].filter(Boolean).join(" "),
       bad: r.failed.length > 0,
@@ -111,20 +129,30 @@ export function DmSend({ send }: { send: Send }) {
         <input className="search" type="search" placeholder="Campaign" aria-label="Search by campaign" value={qCampaign} onChange={(e) => setQCampaign(e.target.value)} style={{ marginTop: 8 }} />
         <input className="search" type="search" placeholder="Character or player" aria-label="Search by name" value={qName} onChange={(e) => setQName(e.target.value)} style={{ marginTop: 8 }} />
         {!shownChars.length && <p className="note">No character matches.</p>}
-        <div className="group" style={{ marginTop: 8 }}>
-          {shownChars.map((c) => (
+        {groups(shownChars).map(([camp, list]) => (
+          <div key={camp}>
+            <h3 className="level-head">
+              {camp || "No campaign"}
+              <button className="link section-tool" onClick={() => setPicked((p) => (list.every((c) => p.includes(c.id)) ? p.filter((x) => !list.some((c) => c.id === x)) : [...new Set([...p, ...list.map((c) => c.id)])]))}>
+                {list.every((c) => picked.includes(c.id)) ? "None" : "All"}
+              </button>
+            </h3>
+        <div className="group">
+          {list.map((c) => (
             <label key={c.id} className="row check">
               <input type="checkbox" checked={picked.includes(c.id)} onChange={() => setPicked((p) => (p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id]))} />
               <div className="row-main">
                 <div className="row-title">{c.name}</div>
                 <div className="row-sub">
                   {c.owner}
-                  {c.tags?.campaign ? ` · ${c.tags.campaign}` : ""}
+                  {c.level ? ` · level ${c.level}` : ""}
                 </div>
               </div>
             </label>
           ))}
         </div>
+          </div>
+        ))}
         {picked.length > 0 && (
           <p className="note">
             {picked.length} picked{picked.some((id) => !shownChars.some((c) => c.id === id)) ? " (some hidden by the search)" : ""}.{" "}
@@ -146,8 +174,26 @@ export function DmSend({ send }: { send: Send }) {
           </button>
         ))}
       </div>
+      {what === "effect" && effect?.d.transform && !effect.creature && (
+        <>
+          <p className="note">
+            {effect.d.name}: pick the form.{" "}
+            <button className="link" onClick={() => setEffect(null)}>
+              Another effect
+            </button>
+          </p>
+          <TransformPanel
+            kind={shapeKindOf(effect.d.transform)}
+            // The limit for Polymorph is the target's level: the lowest of those picked (it can be changed there).
+            sheet={{ level: Math.min(...ids.map((id) => chars.find((c) => c.id === id)?.level ?? 20), 20) } as unknown as DerivedSheet}
+            reg={registry}
+            character={{} as Character}
+            onPick={(_k, d, uses) => setEffect({ ...effect, creature: d, uses })}
+          />
+        </>
+      )}
       {what === "effect" &&
-        (effect ? (
+        (effect && (!effect.d.transform || effect.creature) ? (
           <div className="group" style={{ marginTop: 8 }}>
             <div className="row">
               <div className="row-main">
@@ -155,6 +201,7 @@ export function DmSend({ send }: { send: Send }) {
                   {effect.d.name}
                   {effect.slotLevel ? ` (level ${effect.slotLevel})` : ""}
                   {effect.choice ? ` · ${effect.choice}` : ""}
+                  {effect.creature ? ` · ${effect.creature.name}` : ""}
                 </div>
                 {effect.d.summary && <div className="row-sub">{effect.d.summary}</div>}
               </div>
@@ -163,8 +210,8 @@ export function DmSend({ send }: { send: Send }) {
               </button>
             </div>
           </div>
-        ) : (
-          <AddEffectPanel registry={registry} act={() => []} close={() => undefined} onPick={(d, choice, slotLevel) => setEffect({ d, ...(choice ? { choice } : {}), ...(slotLevel ? { slotLevel } : {}) })} />
+        ) : effect?.d.transform && !effect.creature ? null : (
+          <AddEffectPanel registry={registry} act={() => []} close={() => undefined} transforms onPick={(d, choice, slotLevel) => setEffect({ d, ...(choice ? { choice } : {}), ...(slotLevel ? { slotLevel } : {}) })} />
         ))}
       {what === "sending" && (
         <>

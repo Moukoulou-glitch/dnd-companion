@@ -556,17 +556,20 @@ export function useCharacters() {
    * change and saved to their account at once; their apps take it in on the next sync. A character the DM has
    * open here gets it in place. Each target gets its own effect instance.
    */
-  const dmSend = useCallback(async (ids: string[], type: OperationType, payload: Record<string, unknown>): Promise<{ sent: string[]; failed: string[] }> => {
+  const dmSend = useCallback(async (ids: string[], type: OperationType | { type: OperationType; payload: Record<string, unknown> }[], payload: Record<string, unknown> = {}): Promise<{ sent: string[]; failed: string[] }> => {
+    // Several changes at once (Polymorph: the effect, then the form tied to it); "$instance" is each target's own effect id.
+    const list = Array.isArray(type) ? type : [{ type, payload }];
     const sent: string[] = [];
     const failed: string[] = [];
     const a = acct.current;
     if (a.kind !== "cloud" || !a.me.admin) return { sent, failed: ["Only the DM can send."] };
     for (const id of ids) {
-      const own = "instanceId" in payload ? { ...payload, instanceId: crypto.randomUUID() } : { ...payload };
+      const inst = crypto.randomUUID();
+      const ops = list.map((o) => ({ type: o.type, payload: JSON.parse(JSON.stringify(o.payload).replaceAll('"$instance"', JSON.stringify(inst)).replaceAll('"instanceId":"x"', `"instanceId":${JSON.stringify(inst)}`)) as Record<string, unknown> }));
       const open = logs.current.get(id);
       try {
         if (open && isPlayers(id)) {
-          open.record(type, own);
+          for (const o of ops) open.record(o.type, o.payload);
           void persist(open, id);
           sent.push(open.character.name);
           continue;
@@ -578,7 +581,7 @@ export function useCharacters() {
         }
         stubMissing(referencesOf(r.data.snapshot, r.data.ops));
         const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", r.data.ops.map((o) => OperationSchema.parse(o)));
-        l.record(type, own);
+        for (const o of ops) l.record(o.type, o.payload);
         const saved = await cloud.current.save({ ...r.data, ops: [...l.operations] }, r.name, r.version);
         if (saved.kind === "saved") sent.push(l.character.name);
         else failed.push(`${l.character.name}: ${saved.kind === "error" ? saved.message : saved.kind}`);
