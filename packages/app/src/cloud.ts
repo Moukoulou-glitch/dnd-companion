@@ -222,6 +222,17 @@ export interface Message {
   at: number;
   readAt?: number;
 }
+/** The DM's Sending to a character: who it seems to come from (fixed), the words, and the answer once given. */
+export interface DmSending {
+  id: string;
+  character: string;
+  characterName: string;
+  from: string;
+  body: string;
+  at: number;
+  reply?: string;
+  repliedAt?: number;
+}
 export interface Thread {
   player: string;
   unread: number;
@@ -248,6 +259,8 @@ export class MessagesApi {
   list = () => this.call<{ messages: Message[] }>("/api/messages");
   send = (body: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body }) });
   markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });
+  sendings = () => this.call<{ sendings: DmSending[] }>("/api/sendings");
+  answerSending = (id: string, reply: string) => this.call<{ replied: boolean }>(`/api/sendings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ reply }) });
 }
 
 // ---- The admin page ----
@@ -313,6 +326,9 @@ export class AdminApi {
   /** To another account on the list (or the admin's); refused past their limit. */
   moveCharacter = (id: string, to: string, copy = false) => this.call<{ id: string; owner: string; from: string; copyOf?: string }>(`/api/admin/characters/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ to, ...(copy ? { copy: true } : {}) }) });
   threads = () => this.call<{ threads: Thread[] }>("/api/admin/messages");
+  sendSending = (characters: string[], from: string, body: string) => this.call<{ sent: string[] }>("/api/admin/sendings", { method: "POST", body: JSON.stringify({ characters, from, body }) });
+  sendingAnswers = () => this.call<{ answers: DmSending[] }>("/api/admin/sendings");
+  seenAnswer = (id: string) => this.call<{ seen: boolean }>(`/api/admin/sendings/${encodeURIComponent(id)}`, { method: "POST", body: "{}" });
   thread = (player: string) => this.call<{ messages: Message[] }>(`/api/admin/messages/${encodeURIComponent(player)}`);
   readThread = (player: string) => this.call<{ read: boolean }>(`/api/admin/messages/${encodeURIComponent(player)}`, { method: "POST", body: "{}" });
   sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body }) });

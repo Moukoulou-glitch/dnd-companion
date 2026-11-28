@@ -4,6 +4,8 @@ import type { OperationType } from "@dnd/schema";
 import { AdminApi, type AdminCampaign, type AdminCharacter } from "../cloud";
 import { registry } from "../content";
 import { AddEffectPanel } from "./Effects";
+import { countWords, SENDING_WORDS } from "./Sending";
+import { playFx } from "../fx/FxLayer";
 
 const api = new AdminApi();
 const TYPES = ["slashing", "piercing", "bludgeoning", "fire", "cold", "lightning", "thunder", "acid", "poison", "necrotic", "radiant", "force", "psychic"];
@@ -20,7 +22,11 @@ export function DmSend({ send }: { send: Send }) {
   const [mode, setMode] = useState<"campaign" | "characters">("campaign");
   const [campaign, setCampaign] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
-  const [what, setWhat] = useState<"effect" | "damage" | "heal" | "temp">("effect");
+  const [what, setWhat] = useState<"effect" | "sending" | "damage" | "heal" | "temp">("effect");
+  const [qCampaign, setQCampaign] = useState("");
+  const [qName, setQName] = useState("");
+  const [from, setFrom] = useState("");
+  const [words, setWords] = useState("");
   const [effect, setEffect] = useState<{ d: EffectDef; choice?: string; slotLevel?: number } | null>(null);
   const [amount, setAmount] = useState("");
   const [dtype, setDtype] = useState("fire");
@@ -41,11 +47,24 @@ export function DmSend({ send }: { send: Send }) {
 
   const ids = mode === "campaign" ? (campaigns.find((c) => c.name === campaign)?.characters.map((c) => c.id) ?? []) : picked;
   const n = Number(amount);
-  const ready = ids.length > 0 && (what === "effect" ? !!effect : Number.isInteger(n) && n > 0);
+  const ready = ids.length > 0 && (what === "effect" ? !!effect : what === "sending" ? !!from.trim() && !!words.trim() : Number.isInteger(n) && n > 0);
+  // Characters: narrowed by their Campaign tag and by name (or player).
+  const has = (hay: string | undefined, q: string) => !q.trim() || (hay ?? "").toLowerCase().includes(q.trim().toLowerCase());
+  const shownChars = chars.filter((c) => has(c.tags?.campaign, qCampaign) && (has(c.name, qName) || has(c.owner, qName)));
   const go = async () => {
     if (!ready) return;
     setBusy(true);
     setMsg(null);
+    if (what === "sending") {
+      const r = await api.sendSending(ids, from.trim(), words.trim());
+      setBusy(false);
+      if ("error" in r) return setMsg({ text: r.error, bad: true });
+      // The words go off, as when a player casts it.
+      playFx({ kind: "sending", words: words.trim().split(/\s+/).filter(Boolean).slice(0, 40) });
+      setMsg({ text: `Sending from ${from.trim()} sent to ${r.sent.join(", ")}. Their answers come to your messages.` });
+      setWords("");
+      return;
+    }
     const r =
       what === "effect" && effect
         ? await send(ids, "addEffect", { instanceId: "x", effect: effect.d.id, from: "your DM", ...(effect.choice ? { choice: effect.choice } : {}), ...(effect.slotLevel ? { castLevel: effect.slotLevel } : {}) })
@@ -88,26 +107,42 @@ export function DmSend({ send }: { send: Send }) {
           <p className="note">No Campaign tags yet: give characters one on the Admin page.</p>
         )
       ) : (
+        <>
+        <input className="search" type="search" placeholder="Campaign" aria-label="Search by campaign" value={qCampaign} onChange={(e) => setQCampaign(e.target.value)} style={{ marginTop: 8 }} />
+        <input className="search" type="search" placeholder="Character or player" aria-label="Search by name" value={qName} onChange={(e) => setQName(e.target.value)} style={{ marginTop: 8 }} />
+        {!shownChars.length && <p className="note">No character matches.</p>}
         <div className="group" style={{ marginTop: 8 }}>
-          {chars.map((c) => (
+          {shownChars.map((c) => (
             <label key={c.id} className="row check">
               <input type="checkbox" checked={picked.includes(c.id)} onChange={() => setPicked((p) => (p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id]))} />
               <div className="row-main">
                 <div className="row-title">{c.name}</div>
-                <div className="row-sub">{c.owner}</div>
+                <div className="row-sub">
+                  {c.owner}
+                  {c.tags?.campaign ? ` · ${c.tags.campaign}` : ""}
+                </div>
               </div>
             </label>
           ))}
         </div>
+        {picked.length > 0 && (
+          <p className="note">
+            {picked.length} picked{picked.some((id) => !shownChars.some((c) => c.id === id)) ? " (some hidden by the search)" : ""}.{" "}
+            <button className="link" onClick={() => setPicked([])}>
+              Clear
+            </button>
+          </p>
+        )}
+        </>
       )}
 
       <p className="sub-head" style={{ marginTop: 16 }}>
         What
       </p>
       <div className="segmented" role="radiogroup" aria-label="What to send">
-        {(["effect", "damage", "heal", "temp"] as const).map((w) => (
+        {(["effect", "sending", "damage", "heal", "temp"] as const).map((w) => (
           <button key={w} role="radio" aria-checked={what === w} onClick={() => setWhat(w)}>
-            {w === "effect" ? "Spell or effect" : w === "damage" ? "Damage" : w === "heal" ? "Healing" : "Temp HP"}
+            {w === "effect" ? "Effect" : w === "sending" ? "Sending" : w === "damage" ? "Damage" : w === "heal" ? "Healing" : "Temp HP"}
           </button>
         ))}
       </div>
@@ -131,7 +166,17 @@ export function DmSend({ send }: { send: Send }) {
         ) : (
           <AddEffectPanel registry={registry} act={() => []} close={() => undefined} onPick={(d, choice, slotLevel) => setEffect({ d, ...(choice ? { choice } : {}), ...(slotLevel ? { slotLevel } : {}) })} />
         ))}
-      {what !== "effect" && (
+      {what === "sending" && (
+        <>
+          <p className="note">The player hears it in their mind, sees who it's from (they can't change it) and can answer in 25 words. Both go in their notes; the answer comes to your messages.</p>
+          <input className="search" placeholder="From (who they hear)" maxLength={120} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+          <textarea className="story-text sending-text" rows={4} placeholder="The words…" value={words} onChange={(e) => setWords(e.target.value)} aria-label="The words" />
+          <p className={`word-count${countWords(words) > SENDING_WORDS ? " danger-text" : countWords(words) === SENDING_WORDS ? " full" : ""}`} aria-live="polite">
+            {countWords(words)} / {SENDING_WORDS} words{countWords(words) > SENDING_WORDS ? `: ${countWords(words) - SENDING_WORDS} more than the spell carries.` : ""}
+          </p>
+        </>
+      )}
+      {what !== "effect" && what !== "sending" && (
         <div className="group" style={{ marginTop: 8 }}>
           <div className="row">
             <div className="row-main row-title">{what === "damage" ? "Damage" : what === "heal" ? "Hit points healed" : "Temporary hit points"}</div>

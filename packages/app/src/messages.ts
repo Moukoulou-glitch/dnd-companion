@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AdminApi, MessagesApi, type Message, type Thread } from "./cloud";
+import { AdminApi, MessagesApi, type DmSending, type Message, type Thread } from "./cloud";
 
 const playerApi = new MessagesApi();
 const adminApi = new AdminApi();
@@ -13,6 +13,8 @@ export interface Inbox {
   unread: number;
   /** The newest unread one, for the banner. */
   newest?: Message;
+  /** A player: the DM's Sendings to their characters not answered yet. The DM: answers not shown yet. */
+  sendings: DmSending[];
   refresh: () => Promise<void>;
 }
 
@@ -23,17 +25,20 @@ export interface Inbox {
 export function useInbox(on: boolean, dm: boolean): Inbox {
   const [messages, setMessages] = useState<Message[]>([]);
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [sendings, setSendings] = useState<DmSending[]>([]);
   const busy = useRef(false);
   const refresh = useCallback(async () => {
     if (!on || busy.current) return;
     busy.current = true;
     try {
       if (dm) {
-        const r = await adminApi.threads();
+        const [r, a] = await Promise.all([adminApi.threads(), adminApi.sendingAnswers()]);
         if (!("error" in r)) setThreads(r.threads);
+        if (!("error" in a)) setSendings(a.answers);
       } else {
-        const r = await playerApi.list();
+        const [r, sd] = await Promise.all([playerApi.list(), playerApi.sendings()]);
         if (!("error" in r)) setMessages(r.messages);
+        if (!("error" in sd)) setSendings(sd.sendings);
       }
     } finally {
       busy.current = false;
@@ -53,7 +58,7 @@ export function useInbox(on: boolean, dm: boolean): Inbox {
   const unreadMine = messages.filter((m) => m.fromDm && !m.readAt);
   const unread = dm ? threads.reduce((t, x) => t + x.unread, 0) : unreadMine.length;
   const newest = dm ? threads.filter((t) => t.unread && t.latest && !t.latest.fromDm).map((t) => t.latest!)[0] : unreadMine.at(-1);
-  return { messages, threads, unread, ...(newest ? { newest } : {}), refresh };
+  return { messages, threads, unread, ...(newest ? { newest } : {}), sendings, refresh };
 }
 
 export { adminApi as messagesAdminApi, playerApi as messagesPlayerApi };

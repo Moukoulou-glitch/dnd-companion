@@ -269,3 +269,26 @@ describe("27c: messages", () => {
     expect((await call("POST", "/api/admin/messages", "eleni@gmail.com", { body: "x", players: ["kostas@gmail.com"] })).status).toBe(403);
   });
 });
+
+describe("27f: the DM's Sending", () => {
+  it("reaches the character's player with its sender fixed; their answer goes back to the DM once", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    expect((await call("POST", "/api/admin/sendings", ADMIN, { characters: ["e1"], body: "Come", from: "" })).status).toBe(400);
+    expect((await call("POST", "/api/admin/sendings", ADMIN, { characters: ["e1"], body: "Come to the tower at dusk.", from: "Archmage Teliol" })).data.sent).toEqual(["Hero"]);
+    const pending = (await call("GET", "/api/sendings", "eleni@gmail.com")).data.sendings;
+    expect(pending).toEqual([expect.objectContaining({ character: "e1", from: "Archmage Teliol", body: "Come to the tower at dusk." })]);
+    // Another player can't answer it.
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    expect((await call("POST", `/api/sendings/${pending[0].id}`, "kostas@gmail.com", { reply: "x" })).status).toBe(404);
+    expect((await call("POST", `/api/sendings/${pending[0].id}`, "eleni@gmail.com", { reply: "On my way." })).status).toBe(200);
+    expect((await call("GET", "/api/sendings", "eleni@gmail.com")).data.sendings).toEqual([]);
+    const answers = (await call("GET", "/api/admin/sendings", ADMIN)).data.answers;
+    expect(answers).toEqual([expect.objectContaining({ reply: "On my way.", characterName: "Hero" })]);
+    await call("POST", `/api/admin/sendings/${answers[0].id}`, ADMIN, {});
+    expect((await call("GET", "/api/admin/sendings", ADMIN)).data.answers).toEqual([]);
+    // Both are in the message thread.
+    const thread = (await call("GET", "/api/admin/messages/eleni%40gmail.com", ADMIN)).data.messages.map((m: { body: string }) => m.body);
+    expect(thread).toEqual(["✦ Sending from Archmage Teliol: Come to the tower at dusk.", "✦ Answer to the Sending from Archmage Teliol: On my way."]);
+  });
+});

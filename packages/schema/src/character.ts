@@ -191,6 +191,8 @@ export const Note = z
     gameDate: z.string().optional(),
     /** The same in-world moment as calendar minutes, for putting notes in order by in-world date (notes from before have only `gameDate`). */
     gameMinutes: z.number().int().min(0).optional(),
+    /** Written by the app from the DM's Sending: its title (who it's from) and words can't be changed. */
+    fromDm: z.boolean().optional(),
   })
   .strict();
 

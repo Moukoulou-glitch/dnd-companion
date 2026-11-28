@@ -16,6 +16,8 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [setting, setSetting] = useState<string | null>(null);
   const [starting, setStarting] = useState<{ name: string; from: string } | null>(null);
+  /** Starting at a date picked by hand: on which calendar. */
+  const [manualKind, setManualKind] = useState<"normal" | "mithiologio">("mithiologio");
 
   const load = async () => {
     const r = await api.campaigns();
@@ -122,6 +124,7 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
                       style={{ maxWidth: 260 }}
                     >
                       <option value="">Start the clock from…</option>
+                      <option value="manual">A date I set</option>
                       {cp.characters.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}'s date and calendar
@@ -130,10 +133,33 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
                       <option value="mithiologio">Mithiologio, at its start</option>
                       <option value="normal">Normal calendar, today</option>
                     </select>
-                    <button className="chip" disabled={busy || starting?.name !== cp.name || !starting.from} onClick={() => starting && void start(cp.name, starting.from)}>
-                      Start
-                    </button>
+                    {starting?.from !== "manual" || starting.name !== cp.name ? (
+                      <button className="chip" disabled={busy || starting?.name !== cp.name || !starting.from} onClick={() => starting && void start(cp.name, starting.from)}>
+                        Start
+                      </button>
+                    ) : null}
                   </div>
+                )}
+                {!ck && starting?.name === cp.name && starting.from === "manual" && (
+                  <>
+                    <div className="segmented" role="radiogroup" aria-label="Calendar" style={{ marginTop: 8 }}>
+                      {(["mithiologio", "normal"] as const).map((k) => (
+                        <button key={k} role="radio" aria-checked={manualKind === k} onClick={() => setManualKind(k)}>
+                          {calendarName(k)}
+                        </button>
+                      ))}
+                    </div>
+                    <DatePicker
+                      key={manualKind}
+                      cal={{ kind: manualKind, minutes: 0, followRests: false }}
+                      initial={manualKind === "mithiologio" ? fromDate(MITHIOLOGIO.start, "mithiologio") : fromDate({ year: new Date().getFullYear(), month: new Date().getMonth(), day: new Date().getDate(), hour: 12, minute: 0 }, "normal")}
+                      action="Start the clock"
+                      onSet={(m) => {
+                        setStarting(null);
+                        void save(cp.name, { kind: manualKind, minutes: m }, `the clock starts: ${formatWorld(m, manualKind)}.`);
+                      }}
+                    />
+                  </>
                 )}
               </div>
             </div>

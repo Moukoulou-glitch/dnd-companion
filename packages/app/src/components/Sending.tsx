@@ -97,3 +97,46 @@ export function SendingPanel({ onSend, onSkip }: { onSend: (to: string, text: st
     </>
   );
 }
+
+/**
+ * The DM's Sending reached one of your characters: who it's from (as the DM wrote it, not to be changed), the
+ * words, and your answer (25 words or fewer, warned about). Both go into that character's notes, and the
+ * answer goes back to the DM.
+ */
+export function DmSendingPanel({ characterName, from, text, onAnswer }: { characterName: string; from: string; text: string; onAnswer: (reply: string) => void }) {
+  const [reply, setReply] = useState("");
+  const r = countWords(reply);
+  return (
+    <>
+      <p className="note">A Sending reaches {characterName}: a voice in your mind. You can answer at once, the same way.</p>
+      <div className="group">
+        <div className="row">
+          <div className="row-main">
+            <div className="row-sub">From</div>
+            <div className="row-title">{from}</div>
+          </div>
+        </div>
+        <div className="row">
+          <div className="row-main">
+            <div className="row-sub">The words you hear</div>
+            <div className="sending-heard">{text}</div>
+          </div>
+        </div>
+      </div>
+      <textarea className="story-text sending-text" rows={4} placeholder="Your answer (optional)…" value={reply} onChange={(e) => setReply(e.target.value)} aria-label="Your answer" />
+      <p className={`word-count${r > SENDING_WORDS ? " danger-text" : r === SENDING_WORDS ? " full" : ""}`} aria-live="polite">
+        {r} / {SENDING_WORDS} words{r > SENDING_WORDS ? `: ${r - SENDING_WORDS} more than the spell carries.` : ""}
+      </p>
+      <div className="big-actions">
+        <button className="big primary" disabled={!reply.trim()} onClick={() => onAnswer(reply)}>
+          Send the answer
+          <span className="sub">to {from}; saved in your notes</span>
+        </button>
+        <button className="big" onClick={() => onAnswer("")}>
+          No answer
+          <span className="sub">the message is saved in your notes</span>
+        </button>
+      </div>
+    </>
+  );
+}

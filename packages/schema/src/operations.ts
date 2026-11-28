@@ -484,7 +484,7 @@ export const OPERATION_PAYLOADS = {
     })
     .strict(),
   /** A note; it is dated with the real time it was written. */
-  addNote: z.object({ title: z.string().max(200), body: z.string().max(20000), category: z.string().default("none"), pinned: z.boolean().optional(), session: z.number().int().min(0).optional(), gameDate: z.string().max(120).optional(), gameMinutes: z.number().int().min(0).optional() }).strict(),
+  addNote: z.object({ title: z.string().max(200), body: z.string().max(20000), category: z.string().default("none"), pinned: z.boolean().optional(), session: z.number().int().min(0).optional(), gameDate: z.string().max(120).optional(), gameMinutes: z.number().int().min(0).optional(), fromDm: z.boolean().optional() }).strict(),
   updateNote: z.object({ id: z.string(), title: z.string().max(200).optional(), body: z.string().max(20000).optional(), category: z.string().optional(), pinned: z.boolean().optional(), session: z.number().int().min(0).nullable().optional(),
     /** The in-world date it's about: shown text and calendar minutes together; null clears both. */
     gameDate: z.string().max(120).nullable().optional(),

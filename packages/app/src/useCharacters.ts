@@ -469,6 +469,20 @@ export function useCharacters() {
     [log, selectedId, persist],
   );
 
+  /** Records a change on any character on this device (not only the one open): a Sending's note. False if it isn't here. */
+  const actOn = useCallback((id: string, type: OperationType, payload: unknown): boolean => {
+    const l = logs.current.get(id);
+    if (!l) return false;
+    try {
+      l.record(type, payload);
+    } catch {
+      return false;
+    }
+    setVersion((v) => v + 1);
+    void persist(l, id);
+    return true;
+  }, [persist]);
+
   const undo = useCallback(() => {
     if (!log || !selectedId) return;
     const op = log.undo();
@@ -814,7 +828,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, actOn, has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 export function download(name: string, data: unknown) {

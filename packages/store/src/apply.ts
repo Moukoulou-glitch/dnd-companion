@@ -3477,8 +3477,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
 
     case "addNote": {
       const at = new Date(Number(op.at.slice(0, 13)) || Date.now()).toISOString();
-      const { title, body, category, pinned, session, gameDate, gameMinutes } = op.payload;
-      c.notes.unshift({ id: op.id, title, body, category, pinned: !!pinned, createdAt: at, updatedAt: at, ...(session !== undefined ? { session } : {}), ...(gameDate ? { gameDate } : {}), ...(gameMinutes !== undefined ? { gameMinutes } : {}) });
+      const { title, body, category, pinned, session, gameDate, gameMinutes, fromDm } = op.payload;
+      c.notes.unshift({ id: op.id, title, body, category, pinned: !!pinned, createdAt: at, updatedAt: at, ...(session !== undefined ? { session } : {}), ...(gameDate ? { gameDate } : {}), ...(gameMinutes !== undefined ? { gameMinutes } : {}), ...(fromDm ? { fromDm: true } : {}) });
       break;
     }
 
@@ -3490,8 +3490,9 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       else if (gameDate !== undefined) n.gameDate = gameDate;
       if (gameMinutes === null) delete n.gameMinutes;
       else if (gameMinutes !== undefined) n.gameMinutes = gameMinutes;
-      if (title !== undefined) n.title = title;
-      if (body !== undefined) n.body = body;
+      // The DM's Sending: who it's from and its words stay as they came.
+      if (title !== undefined && !n.fromDm) n.title = title;
+      if (body !== undefined && !n.fromDm) n.body = body;
       if (category !== undefined) n.category = category;
       if (pinned !== undefined) n.pinned = pinned;
       if (session === null) delete n.session;

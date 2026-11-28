@@ -328,7 +328,7 @@ function NoteEditor({ c, act, note, done }: { c: Character; act: Act; note?: Not
     if (note) {
       const moved = when !== startMinutes || dateText !== note.gameDate;
       const date = moved ? (when !== undefined ? { gameDate: formatWorld(when, cal.kind, cal.custom), gameMinutes: when } : dateText ? {} : { gameDate: null, gameMinutes: null }) : {};
-      act("updateNote", { id: note.id, title: title.trim(), body, category, pinned, ...date }, "Note saved.");
+      act("updateNote", { id: note.id, ...(note.fromDm ? {} : { title: title.trim(), body }), category, pinned, ...date }, "Note saved.");
     } else
       act(
         "addNote",
@@ -339,9 +339,18 @@ function NoteEditor({ c, act, note, done }: { c: Character; act: Act; note?: Not
   };
   return (
     <div className={`note-card editing ${category}`}>
-      <input className="search" placeholder="Title" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} aria-label="Note title" autoFocus={!note} />
-      <textarea className="story-text" rows={6} placeholder="What happened, who you met, what to remember…" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Note" />
-      <MarkdownHelp />
+      {note?.fromDm ? (
+        <>
+          <div className="row-title">{note.title}</div>
+          <p className="note">From your DM's Sending: its words can't be changed. Colour, pin and date are yours.</p>
+        </>
+      ) : (
+        <>
+          <input className="search" placeholder="Title" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} aria-label="Note title" autoFocus={!note} />
+          <textarea className="story-text" rows={6} placeholder="What happened, who you met, what to remember…" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Note" />
+          <MarkdownHelp />
+        </>
+      )}
       <div className="row note-date">
         <div className="row-main">
           <div className="row-title">In-world date</div>

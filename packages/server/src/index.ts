@@ -141,6 +141,28 @@ interface MessageRow {
 }
 const messageOut = (r: MessageRow) => ({ id: r.id, player: r.player, fromDm: !!r.from_dm, ...(r.about ? { about: r.about } : {}), body: r.body, at: r.created_at, ...(r.read_at ? { readAt: r.read_at } : {}) });
 const MAX_MESSAGE = 4000;
+/**
+ * The DM's Sending spells to characters: who it seems to come from (the player can't change it), the words,
+ * and the player's answer. Each also goes into the player's message thread, so the DM sees the answer there.
+ */
+async function sendingsTable(env: Env): Promise<void> {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS sendings (id TEXT PRIMARY KEY, player TEXT NOT NULL, character_id TEXT NOT NULL, character_name TEXT NOT NULL, from_name TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, reply TEXT, replied_at INTEGER, dm_seen_at INTEGER)",
+  ).run();
+}
+interface SendingRow {
+  id: string;
+  player: string;
+  character_id: string;
+  character_name: string;
+  from_name: string;
+  body: string;
+  created_at: number;
+  reply: string | null;
+  replied_at: number | null;
+}
+const sendingOut = (r: SendingRow) => ({ id: r.id, character: r.character_id, characterName: r.character_name, from: r.from_name, body: r.body, at: r.created_at, ...(r.replied_at ? { reply: r.reply ?? "", repliedAt: r.replied_at } : {}) });
+const MAX_SENDING = 1000;
 const THREAD_LIMIT = 200;
 /** A character's level from its saved data: the starting classes plus levels gained, less levels taken back. */
 function levelOf(data: string): number | undefined {
@@ -219,6 +241,29 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       return json({ id, at: now }, 201);
     }
     return fail(405, "Not allowed.");
+  }
+
+  // Sendings from the DM to my characters, not answered yet.
+  if (path === "/api/sendings" && req.method === "GET") {
+    await sendingsTable(env);
+    const rows = await env.DB.prepare("SELECT * FROM sendings WHERE player = ? AND replied_at IS NULL ORDER BY created_at, rowid").bind(u.email).all<SendingRow>();
+    return json({ sendings: (rows.results ?? []).map(sendingOut) });
+  }
+  const sd = /^\/api\/sendings\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+  if (sd && req.method === "POST") {
+    await sendingsTable(env);
+    const row = await env.DB.prepare("SELECT * FROM sendings WHERE id = ?").bind(sd[1]!).first<SendingRow>();
+    if (!row || row.player !== u.email) return fail(404, "No such Sending.");
+    if (row.replied_at) return json({ id: row.id, already: true });
+    const body = await readBody(req);
+    if (!body.ok) return body.res;
+    const reply = typeof body.value.reply === "string" ? body.value.reply.trim().slice(0, MAX_SENDING) : "";
+    await env.DB.prepare("UPDATE sendings SET reply = ?, replied_at = ? WHERE id = ?").bind(reply, now, row.id).run();
+    if (reply) {
+      await messagesTable(env);
+      await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at) VALUES (?, ?, 0, ?, ?, ?)").bind(crypto.randomUUID(), u.email, row.character_name, `✦ Answer to the Sending from ${row.from_name}: ${reply}`, now).run();
+    }
+    return json({ id: row.id, replied: true });
   }
 
   // My characters (the admin's own too).
@@ -399,6 +444,42 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         return json({ read: true });
       }
       return fail(405, "Not allowed.");
+    }
+
+    // A Sending to characters: one for each, to its player, and a line in their message thread.
+    if (path === "/api/admin/sendings" && req.method === "POST") {
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      const text = typeof body.value.body === "string" ? body.value.body.trim() : "";
+      const from = typeof body.value.from === "string" ? body.value.from.trim().slice(0, 120) : "";
+      if (!text) return fail(400, "The message is empty.");
+      if (!from) return fail(400, "Who is it from?");
+      if (text.length > MAX_SENDING) return fail(400, `At most ${MAX_SENDING} characters.`);
+      const ids = Array.isArray(body.value.characters) ? body.value.characters.filter((x): x is string => typeof x === "string").slice(0, 100) : [];
+      await sendingsTable(env);
+      await messagesTable(env);
+      const sent: string[] = [];
+      for (const id of ids) {
+        const c = await env.DB.prepare("SELECT id, owner, name FROM characters WHERE id = ?").bind(id).first<{ id: string; owner: string; name: string }>();
+        if (!c || c.owner === u.email) continue;
+        await env.DB.prepare("INSERT INTO sendings (id, player, character_id, character_name, from_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.owner, c.id, c.name, from, text, now).run();
+        await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at, read_at) VALUES (?, ?, 1, ?, ?, ?, ?)").bind(crypto.randomUUID(), c.owner, c.name, `✦ Sending from ${from}: ${text}`, now, now).run();
+        sent.push(c.name);
+      }
+      if (!sent.length) return fail(400, "Nobody to send it to.");
+      return json({ sent }, 201);
+    }
+    // Answers to the DM's Sendings not shown to the DM yet (their arrival plays on the DM's screen once).
+    if (path === "/api/admin/sendings" && req.method === "GET") {
+      await sendingsTable(env);
+      const rows = await env.DB.prepare("SELECT * FROM sendings WHERE replied_at IS NOT NULL AND reply != '' AND dm_seen_at IS NULL ORDER BY replied_at, rowid").all<SendingRow>();
+      return json({ answers: (rows.results ?? []).map(sendingOut) });
+    }
+    const sa = /^\/api\/admin\/sendings\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+    if (sa && req.method === "POST") {
+      await sendingsTable(env);
+      await env.DB.prepare("UPDATE sendings SET dm_seen_at = ? WHERE id = ?").bind(now, sa[1]!).run();
+      return json({ id: sa[1], seen: true });
     }
 
     // The campaigns (from the Campaign tags) and their clocks.

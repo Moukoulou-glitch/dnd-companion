@@ -59,7 +59,7 @@ import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./component
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
-import { SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
+import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
 import { formatWorld } from "./calendar";
 import { actionDays, everyDaysNote, interventionNote, lastsDaysNote, spellDays } from "./everyDays";
 import { UsedWhenPanel } from "./components/UsedWhen";
@@ -82,7 +82,7 @@ import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
 import { DmSend } from "./components/DmSend";
-import { useInbox, type Inbox } from "./messages";
+import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
 import { signInAgain, signOut } from "./cloud";
 import type { Account } from "./useCharacters";
@@ -343,6 +343,54 @@ export function App() {
   /** Each cast counts up (Empowered Evocation: once per casting); the spell and how often it was added this casting. */
   const castSeq = useRef(0);
   const empowered = useRef<{ seq: number; spell: string; used: number }>({ seq: -1, spell: "", used: 0 });
+  // The DM's Sending to one of my characters: it arrives (its words float in), I answer or not; both go in that
+  // character's notes and the answer goes back. Once per Sending on this device until answered.
+  const sendingShown = useRef(new Set<string>());
+  useEffect(() => {
+    if (isDm) return;
+    const next = inbox.sendings.find((x) => !sendingShown.current.has(x.id) && live.current.has(x.character));
+    if (!next) return;
+    sendingShown.current.add(next.id);
+    const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).slice(0, 40);
+    playFx({ kind: "sending", words: words(next.body), incoming: true });
+    open("A Sending to you", () => (
+      <DmSendingPanel
+        characterName={next.characterName}
+        from={next.from}
+        text={next.body}
+        onAnswer={(reply) => {
+          const ch = live.current.roster.find((r) => r.id === next.character)?.character;
+          const cal = ch?.story.calendar;
+          live.current.actOn(next.character, "addNote", {
+            ...receivedNote(next.from, next.body, reply),
+            category: "blue",
+            pinned: false,
+            ...(ch?.story.session !== undefined ? { session: ch.story.session } : {}),
+            ...(cal ? { gameDate: formatWorld(cal.minutes, cal.kind, cal.custom), gameMinutes: cal.minutes } : {}),
+            fromDm: true,
+          });
+          void messagesPlayerApi.answerSending(next.id, reply.trim()).then(() => inbox.refresh());
+          if (reply.trim()) playFx({ kind: "sending", words: words(reply) });
+          s.setToast({ id: Date.now(), text: reply.trim() ? `Your answer went to ${next.from}: saved in ${next.characterName}'s notes.` : `The Sending is saved in ${next.characterName}'s notes.`, canUndo: false });
+          close();
+        }}
+      />
+    ));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inbox.sendings, isDm]);
+  // The DM: an answer to a Sending arrives (its words float in, once).
+  useEffect(() => {
+    if (!isDm) return;
+    for (const a of inbox.sendings) {
+      if (sendingShown.current.has(a.id)) continue;
+      sendingShown.current.add(a.id);
+      playFx({ kind: "sending", words: (a.reply ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 40), incoming: true });
+      s.setToast({ id: Date.now(), text: `${a.characterName} answers the Sending from ${a.from}: “${a.reply}”`, canUndo: false });
+      void messagesAdminApi.seenAnswer(a.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inbox.sendings, isDm]);
+
   if (!s.ready) return null;
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
@@ -5259,9 +5307,13 @@ function Welcome({
   purge: (id: string) => Promise<void>;
 }) {
   const [making, setMaking] = useState(false);
+  /** The send panel reads the characters and campaigns afresh each time it's opened. */
+  const [sendKey, setSendKey] = useState(0);
   const [msg, setMsg] = useState("");
   return (
     <main style={{ padding: 16 }}>
+      {/* A Sending's words float in here too (the DM with no characters of their own). */}
+      <FxLayer school={() => undefined} />
       <h2>Your characters</h2>
       {making ? (
         <NewCharacterPanel reg={registry} onCreate={(input) => void create(newCharacter({ ...input, id: crypto.randomUUID() }, registry))} />
@@ -5272,13 +5324,14 @@ function Welcome({
           {account.kind === "cloud" && (
             <details style={{ marginTop: 8 }}>
               <summary className="big">Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}</summary>
-              {account.me.admin ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />}
+              {/* Read again when something new arrives. */}
+              {account.me.admin ? <DmMessages key={inbox.threads.map((t) => `${t.player}:${t.count}`).join("|")} onChange={() => void inbox.refresh()} /> : <PlayerMessages key={inbox.messages.length} onChange={() => void inbox.refresh()} />}
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (
-            <details style={{ marginTop: 8 }}>
+            <details style={{ marginTop: 8 }} onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && setSendKey((k) => k + 1)}>
               <summary className="big">DM: send spells, effects, damage</summary>
-              <DmSend send={dmSend} />
+              <DmSend key={sendKey} send={dmSend} />
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (
