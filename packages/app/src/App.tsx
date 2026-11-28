@@ -82,6 +82,7 @@ import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
 import { DmSend } from "./components/DmSend";
+import { PartyPanel } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
 import { signInAgain, signOut } from "./cloud";
@@ -4740,6 +4741,25 @@ export function App() {
   const openMessages = () =>
     open("Messages", () => (isDm ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />));
 
+  /** Targeting someone else in this character's campaign. */
+  const openParty = () => {
+    live.current.refreshParty();
+    open("Party", () =>
+      live.current.character && live.current.sheet ? (
+        <PartyPanel
+          me={live.current.character}
+          sheet={live.current.sheet}
+          party={live.current.party.filter((p) => p.with.includes(live.current.character!.id))}
+          reg={effReg()}
+          act={live.current.act}
+          send={(target, ops) => live.current.partySend(live.current.character!.id, target, ops)}
+          roll={(f, label) => rollOrThrow(f, true, label).then((r) => r.total)}
+          done={close}
+        />
+      ) : null,
+    );
+  };
+
   const openRoster = () =>
     open(
       "Characters",
@@ -4905,7 +4925,8 @@ export function App() {
           // Rage and Form of Dread show as switches instead; Dodge has no switch, so it shows here.
           const inst = c.effects.find((x) => x.id === e.instanceId);
           return !inst?.toggles?.length || inst.untilTurnStart;
-        })} onOpen={openEffect} onAdd={openAddEffect} concentration={sheet.concentration} onConcentration={openConcentration} />
+        })} onOpen={openEffect} onAdd={openAddEffect} concentration={sheet.concentration} onConcentration={openConcentration}
+          {...(s.party.some((p) => p.with.includes(c.id)) ? { onParty: openParty } : {})} />
 
 
         {sheet.featureTags.length > 0 && (

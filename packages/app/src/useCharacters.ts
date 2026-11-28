@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { derive, type DerivedSheet } from "@dnd/engine";
-import { Character as CharacterSchema, Operation as OperationSchema, type Character, type OperationType } from "@dnd/schema";
+import { Character as CharacterSchema, Operation as OperationSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
 import { CharacterLog, HybridClock, type Prompt } from "@dnd/store";
 import { addBooks, referencesOf, registry, starterCharacters, stubMissing } from "./content";
 import { db, deviceId, requestPersistentStorage, type StoredCharacter } from "./db";
@@ -73,6 +73,8 @@ export function useCharacters() {
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const unowned = useRef<StoredCharacter[]>([]);
   const [moveOver, setMoveOver] = useState<MoveOver | null>(null);
+  /** The other characters of my campaigns (fetched with each sync): their sheets, for targeting them. */
+  const [party, setParty] = useState<{ id: string; name: string; with: string[]; character: Character }[]>([]);
 
   useEffect(() => {
     (async () => {
@@ -126,7 +128,7 @@ export function useCharacters() {
           if (s.fixtureHash) fixtureHashes.current.set(s.id, s.fixtureHash);
           // Re-parsing upgrades characters saved by an older version (new fields get their defaults).
           const snapshot = CharacterSchema.parse(s.snapshot);
-          const ops = s.ops.map((o) => OperationSchema.parse(o));
+          const ops = parseOps(s.ops);
           logs.current.set(s.id, new CharacterLog(snapshot, registry, clock, "player", ops));
           rolls.current.set(s.id, s.rolls ?? []);
         }
@@ -195,7 +197,7 @@ export function useCharacters() {
     const a = acct.current;
     if (a.kind !== "cloud") return;
     stubMissing(referencesOf(data.snapshot, data.ops));
-    const l = new CharacterLog(CharacterSchema.parse(data.snapshot), registry, clock, "player", data.ops.map((o) => OperationSchema.parse(o)));
+    const l = new CharacterLog(CharacterSchema.parse(data.snapshot), registry, clock, "player", parseOps(data.ops));
     logs.current.set(data.id, l);
     rolls.current.set(data.id, data.rolls ?? []);
     if (data.fixtureHash) fixtureHashes.current.set(data.id, data.fixtureHash);
@@ -242,7 +244,7 @@ export function useCharacters() {
       if (r.kind === "saved") {
         // Changes from another device came along: this device's copy takes them in.
         if (r.data && r.data !== data) {
-          const added = logs.current.get(id)?.merge(r.data.ops) ?? 0;
+          const added = logs.current.get(id)?.merge(parseOps(r.data.ops)) ?? 0;
           if (r.data.rolls) rolls.current.set(id, r.data.rolls);
           if (added) {
             setVersion((v) => v + 1);
@@ -279,22 +281,29 @@ export function useCharacters() {
     const local = [...logs.current.keys()].filter((id) => !isPlayers(id)).map((id) => ({ ...recordOf(id)!, ...meta.current.get(id) }));
     const plan = reconcile(local, list);
     // Changes the DM made to one of mine: said so, with what the sheet says about them (a concentration check).
+    // So are a party member's (author "party:<their character>").
     const fromDm = new Map<string, string[]>();
-    for (const s2 of plan.take) {
+    for (const s2 of [...plan.take, ...plan.merge.map((m) => m.server)]) {
       const had = logs.current.get(s2.id);
       if (!had) continue;
       const known = new Set(had.operations.map((o) => o.id));
-      const ids = s2.data.ops.filter((o) => !known.has(o.id) && o.author === "dm").map((o) => o.id);
+      const ids = s2.data.ops.filter((o) => !known.has(o.id) && (o.author === "dm" || o.author.startsWith("party:"))).map((o) => o.id);
       if (ids.length) fromDm.set(s2.id, ids);
     }
     for (const s2 of plan.take) await loadFrom(s2.data, s2.version, false);
-    for (const [id, ids] of fromDm) {
-      const l = logs.current.get(id);
-      if (!l) continue;
-      const entries = l.history.filter((h) => ids.includes(h.op.id));
-      const text = dmToast(l.character.name, entries.map((h) => h.op), entries.flatMap((h) => h.notes), (e) => registry.find(registry.effectId(e), "effect")?.name);
-      setToast({ id: Date.now(), text, canUndo: false });
-    }
+    const told = () => {
+      for (const [id, ids] of fromDm) {
+        const l = logs.current.get(id);
+        if (!l) continue;
+        const entries = l.history.filter((h) => ids.includes(h.op.id));
+        const byWho = new Map<string, typeof entries>();
+        for (const h of entries) byWho.set(h.op.author, [...(byWho.get(h.op.author) ?? []), h]);
+        const text = [...byWho.entries()]
+          .map(([who, es]) => dmToast(l.character.name, es.map((h) => h.op), es.flatMap((h) => h.notes), (e) => registry.find(registry.effectId(e), "effect")?.name, who === "dm" ? "Your DM" : who.slice("party:".length)))
+          .join(" ");
+        setToast({ id: Date.now(), text, canUndo: false });
+      }
+    };
     for (const d of plan.drop) {
       logs.current.delete(d.id);
       rolls.current.delete(d.id);
@@ -302,11 +311,13 @@ export function useCharacters() {
       await db.remove(d.id);
     }
     for (const { local: l, server: sv } of plan.merge) await loadFrom(mergeCopies(toCloud(l), sv.data), sv.version, true);
+    told();
     for (const x of [...plan.send, ...plan.merge.map((p2) => p2.local)]) void push(x.id);
     // Players' characters the DM has open: their newer changes come in.
     let pulled = 0;
     for (const id of [...logs.current.keys()].filter(isPlayers)) pulled += await pullPlayers(id);
     pulled += await applyClocks();
+    await refreshParty();
     if (plan.take.length || plan.drop.length || plan.merge.length || pulled) {
       setSelectedId((cur) => (cur && logs.current.has(cur) ? cur : [...logs.current.keys()][0] ?? null));
       setVersion((v) => v + 1);
@@ -343,6 +354,42 @@ export function useCharacters() {
     return n;
   };
 
+  const refreshParty = async () => {
+    const r = await cloud.current.party();
+    if (typeof r !== "object") return;
+    const out: { id: string; name: string; with: string[]; character: Character }[] = [];
+    for (const m of r) {
+      try {
+        stubMissing(referencesOf(m.data.snapshot, m.data.ops));
+        out.push({ id: m.id, name: m.name, with: m.with, character: new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character });
+      } catch {
+        /* a character that can't be read here is left out */
+      }
+    }
+    setParty(out);
+  };
+
+  /**
+   * One of my characters does something to a party member's (a spell's effect, damage, healing, an item):
+   * recorded as changes on a copy of theirs (so they're checked), and sent; their app takes it in on its next sync.
+   */
+  const partySend = useCallback(async (fromId: string, targetId: string, list: { type: OperationType; payload: unknown }[]): Promise<string | undefined> => {
+    const m = party.find((p) => p.id === targetId);
+    if (!m) return "That character isn't in your party.";
+    const l = new CharacterLog(m.character, registry, clock, "party", []);
+    try {
+      for (const o of list) l.record(o.type, o.payload);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    const r = await cloud.current.partySend(targetId, fromId, [...l.operations]);
+    if ("error" in r) return r.error;
+    // Our copy shows it at once; the next sync brings theirs.
+    setParty((ps) => ps.map((p) => (p.id === targetId ? { ...p, character: l.character } : p)));
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [party]);
+
   /** A player's character the DM has open: the account's newer copy merged in. Returns how many changes came. */
   const pullPlayers = async (id: string): Promise<number> => {
     const m = meta.current.get(id);
@@ -350,7 +397,7 @@ export function useCharacters() {
     if (!m?.player || !l || pushing.current.has(id)) return 0;
     const r = await cloud.current.get(id);
     if (typeof r !== "object" || "error" in r || r.version === m.serverVersion) return 0;
-    const added = l.merge(r.data.ops.map((o) => OperationSchema.parse(o)));
+    const added = l.merge(parseOps(r.data.ops));
     if (r.data.rolls) rolls.current.set(id, r.data.rolls);
     m.serverVersion = r.version;
     if (added && m.dirty) schedulePush(id);
@@ -405,7 +452,7 @@ export function useCharacters() {
       let data: CloudData = toCloud(r);
       const nameOf = (d: CloudData) => {
         try {
-          return new CharacterLog(CharacterSchema.parse(d.snapshot), registry, clock, "player", d.ops.map((o) => OperationSchema.parse(o))).character.name;
+          return new CharacterLog(CharacterSchema.parse(d.snapshot), registry, clock, "player", parseOps(d.ops)).character.name;
         } catch {
           return d.snapshot.name;
         }
@@ -539,7 +586,7 @@ export function useCharacters() {
     if (r === "signed-out") return "Sign in again first.";
     if ("error" in r) return r.error;
     stubMissing(referencesOf(r.data.snapshot, r.data.ops));
-    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", r.data.ops.map((o) => OperationSchema.parse(o)));
+    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
     logs.current.set(id, l);
     rolls.current.set(id, r.data.rolls ?? []);
     if (r.data.fixtureHash) fixtureHashes.current.set(id, r.data.fixtureHash);
@@ -580,7 +627,7 @@ export function useCharacters() {
           continue;
         }
         stubMissing(referencesOf(r.data.snapshot, r.data.ops));
-        const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", r.data.ops.map((o) => OperationSchema.parse(o)));
+        const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
         for (const o of ops) l.record(o.type, o.payload);
         const saved = await cloud.current.save({ ...r.data, ops: [...l.operations] }, r.name, r.version);
         if (saved.kind === "saved") sent.push(l.character.name);
@@ -786,7 +833,7 @@ export function useCharacters() {
       if (!rec) return;
       stubMissing(referencesOf(rec.snapshot, rec.ops));
       const snapshot = CharacterSchema.parse(rec.snapshot);
-      const ops = rec.ops.map((o) => OperationSchema.parse(o));
+      const ops = parseOps(rec.ops);
       const l = new CharacterLog(snapshot, registry, clock, "player", ops);
       const back: StoredCharacter = { id, snapshot: rec.snapshot, ops: rec.ops, rolls: rec.rolls ?? [] };
       if (rec.fixtureHash) back.fixtureHash = rec.fixtureHash;
@@ -819,7 +866,7 @@ export function useCharacters() {
           let summary = "";
           let name = r.snapshot.name;
           try {
-            const c = new CharacterLog(CharacterSchema.parse(r.snapshot), registry, clock, "player", r.ops.map((o) => OperationSchema.parse(o))).character;
+            const c = new CharacterLog(CharacterSchema.parse(r.snapshot), registry, clock, "player", parseOps(r.ops)).character;
             name = c.name;
             summary = summarize(c);
           } catch {
@@ -831,7 +878,18 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, actOn, has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+}
+
+/**
+ * Recorded changes as saved: one that can't be read (from a newer version of the app, or sent by someone
+ * else and damaged) is left out rather than stopping the character from opening.
+ */
+export function parseOps(ops: readonly unknown[]): Operation[] {
+  return ops.flatMap((o) => {
+    const r = OperationSchema.safeParse(o);
+    return r.success ? [r.data] : [];
+  });
 }
 
 export function download(name: string, data: unknown) {
@@ -871,7 +929,7 @@ function hashOf(c: Character): string {
 export function fileOf(r: StoredCharacter) {
   let character: Character = r.snapshot;
   try {
-    character = new CharacterLog(CharacterSchema.parse(r.snapshot), registry, clock, "player", r.ops.map((o) => OperationSchema.parse(o))).character;
+    character = new CharacterLog(CharacterSchema.parse(r.snapshot), registry, clock, "player", parseOps(r.ops)).character;
   } catch {
     /* a class this device no longer has: the starting snapshot */
   }

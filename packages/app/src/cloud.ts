@@ -157,6 +157,23 @@ export class Cloud {
     return ((await res.json()) as { clocks: Record<string, CampaignClock> }).clocks;
   }
 
+  /** My campaigns' other characters (no notes or story), each with which of mine shares its campaign. */
+  async party(): Promise<PartyMember[] | "offline" | "signed-out"> {
+    const res = await this.call("/api/party");
+    if (res === "offline" || res === "signed-out") return res;
+    if (res === "not-cloud" || !res.ok) return "offline";
+    return ((await res.json()) as { party: PartyMember[] }).party;
+  }
+
+  /** Changes to a party member's character, from one of mine in the same campaign. */
+  async partySend(target: string, from: string, ops: Operation[]): Promise<{ version: number } | { error: string }> {
+    const res = await this.call(`/api/party/${encodeURIComponent(target)}`, { method: "POST", body: JSON.stringify({ from, ops }) });
+    if (res === "offline" || res === "not-cloud") return { error: "No connection." };
+    if (res === "signed-out") return { error: "Sign in again." };
+    const body = (await res.json()) as { version?: number; error?: string };
+    return res.ok ? { version: body.version! } : { error: body.error ?? `HTTP ${res.status}` };
+  }
+
   /** One character, with its owner: the DM opens a player's this way. */
   async get(id: string): Promise<(ServerCharacter & { owner: string }) | "offline" | "signed-out" | { error: string }> {
     const res = await this.call(`/api/characters/${encodeURIComponent(id)}`);
@@ -202,6 +219,16 @@ export class Cloud {
     }
     return { kind: "error", message: "It kept changing on another device; try again." };
   }
+}
+
+/** Another character in one of my campaigns, as the party sees it. */
+export interface PartyMember {
+  id: string;
+  name: string;
+  version: number;
+  /** My characters in the same campaign. */
+  with: string[];
+  data: CloudData;
 }
 
 /** A campaign's in-world date and calendar, set by the DM for every character tagged with it. */

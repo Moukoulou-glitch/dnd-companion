@@ -12,6 +12,8 @@ export function describeDmOp(op: Pick<Operation, "type" | "payload">, effectName
       return `${p.amount}${p.damageType ? ` ${p.damageType}` : ""} damage`;
     case "heal":
       return `healed ${p.amount}`;
+    case "addItem":
+      return `gave ${Number(p.quantity ?? 1) > 1 ? `${p.quantity} × ` : ""}${p.name ?? "an item"}`;
     case "setTempHp":
       return `${p.amount} temporary HP`;
     case "setCalendar":
@@ -25,8 +27,8 @@ export function describeDmOp(op: Pick<Operation, "type" | "payload">, effectName
 }
 
 /** "Your DM: Bless, 7 fire damage on Δέος." with what the sheet said about it (a concentration check). */
-export function dmToast(name: string, ops: Pick<Operation, "type" | "payload">[], notes: string[], effectName: (id: string) => string | undefined): string {
+export function dmToast(name: string, ops: Pick<Operation, "type" | "payload">[], notes: string[], effectName: (id: string) => string | undefined, who = "Your DM"): string {
   const what = ops.filter((o) => o.type !== "setCalendar").map((o) => describeDmOp(o, effectName)).filter(Boolean);
-  const head = what.length ? `Your DM: ${what.join(", ")} on ${name}.` : `Your DM changed ${name}.`;
+  const head = what.length ? `${who} → ${name}: ${what.join(", ")}.` : `${who} changed ${name}.`;
   return [head, ...notes.filter(Boolean)].join(" ");
 }

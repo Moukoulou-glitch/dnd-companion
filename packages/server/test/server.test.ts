@@ -292,3 +292,34 @@ describe("27f: the DM's Sending", () => {
     expect(thread).toEqual(["✦ Sending from Archmage Teliol: Come to the tower at dusk.", "✦ Answer to the Sending from Archmage Teliol: On my way."]);
   });
 });
+
+describe("28b: the party", () => {
+  it("characters of one campaign see each other (without notes or story) and can send each other allowed changes", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    const withNotes = (id: string) => ({ id, snapshot: { id, name: id, notes: [{ id: "n", title: "secret" }], story: { backstory: "secret", calendar: { minutes: 5 } } }, ops: [{ id: "o1", at: "1", author: "player", type: "addNote", payload: { title: "secret", body: "x" } }, { id: "o2", at: "2", author: "player", type: "damage", payload: { amount: 1 } }] });
+    await call("PUT", "/api/characters/e1", "eleni@gmail.com", { data: withNotes("e1"), name: "Eleni's" });
+    await call("PUT", "/api/characters/k1", "kostas@gmail.com", { data: withNotes("k1"), name: "Kostas's" });
+    await call("PUT", "/api/characters/k2", "kostas@gmail.com", { data: withNotes("k2"), name: "Other campaign" });
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k2/tags", ADMIN, { campaign: "Πάτο2" });
+    const party = (await call("GET", "/api/party", "eleni@gmail.com")).data.party;
+    expect(party.map((p: { id: string; with: string[] }) => [p.id, p.with])).toEqual([["k1", ["e1"]]]);
+    expect(party[0].data.snapshot.notes).toEqual([]);
+    expect(party[0].data.snapshot.story).toEqual({ calendar: { minutes: 5 } });
+    expect(party[0].data.ops.map((o: { type: string }) => o.type)).toEqual(["damage"]);
+    const op = { id: "p1", at: "3", author: "whoever", type: "addEffect", payload: { instanceId: "i", effect: "effect:bless" } };
+    // Only from my own character, only to my campaign, only allowed kinds of change.
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "k1", ops: [op] })).status).toBe(403);
+    expect((await call("POST", "/api/party/k2", "eleni@gmail.com", { from: "e1", ops: [op] })).status).toBe(403);
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [{ ...op, type: "setDetails" }] })).status).toBe(400);
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [op] })).status).toBe(200);
+    const k1 = (await call("GET", "/api/characters/k1", "kostas@gmail.com")).data;
+    expect(k1.version).toBe(2);
+    expect(k1.data.ops.at(-1)).toMatchObject({ id: "p1", characterId: "k1", author: "party:Eleni's", type: "addEffect" });
+    // The same change twice is added once.
+    await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [op] });
+    expect((await call("GET", "/api/characters/k1", "kostas@gmail.com")).data.data.ops.filter((o: { id: string }) => o.id === "p1")).toHaveLength(1);
+  });
+});

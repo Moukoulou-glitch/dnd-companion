@@ -163,6 +163,20 @@ interface SendingRow {
 }
 const sendingOut = (r: SendingRow) => ({ id: r.id, character: r.character_id, characterName: r.character_name, from: r.from_name, body: r.body, at: r.created_at, ...(r.replied_at ? { reply: r.reply ?? "", repliedAt: r.replied_at } : {}) });
 const MAX_SENDING = 1000;
+
+/** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
+const PARTY_OPS = new Set(["addEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
+/** Operations that carry a player's private writing: left out of what the rest of the party gets. */
+const PRIVATE_OPS = new Set(["addNote", "updateNote", "removeNote", "setStory"]);
+/** A party member's character as the others get it: no notes, no story, no roll history. */
+function forParty(text: string): unknown {
+  const d = JSON.parse(text) as { snapshot?: Record<string, unknown>; ops?: { type?: string }[]; rolls?: unknown };
+  const snapshot = { ...(d.snapshot ?? {}) };
+  snapshot.notes = [];
+  const story = (snapshot.story ?? {}) as Record<string, unknown>;
+  snapshot.story = story.calendar ? { calendar: story.calendar } : {};
+  return { ...d, snapshot, ops: (d.ops ?? []).filter((o) => !PRIVATE_OPS.has(String(o.type))), rolls: [] };
+}
 const THREAD_LIMIT = 200;
 /** A character's level from its saved data: the starting classes plus levels gained, less levels taken back. */
 function levelOf(data: string): number | undefined {
@@ -264,6 +278,56 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at) VALUES (?, ?, 0, ?, ?, ?)").bind(crypto.randomUUID(), u.email, row.character_name, `✦ Answer to the Sending from ${row.from_name}: ${reply}`, now).run();
     }
     return json({ id: row.id, replied: true });
+  }
+
+  // My campaigns' other characters (each with which of mine shares its campaign), for targeting them.
+  if (path === "/api/party" && req.method === "GET") {
+    await tagsTable(env);
+    const rows = (await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, c.updated_at, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<Row & { tags: string }>()).results ?? [];
+    const mine = rows.filter((r) => r.owner === u.email);
+    const party = [];
+    for (const r of rows) {
+      if (r.owner === u.email) continue;
+      const camp = campaignOf(r.tags);
+      const with_ = mine.filter((m) => camp && campaignOf(m.tags) === camp).map((m) => m.id);
+      if (!with_.length) continue;
+      party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data) });
+    }
+    return json({ party });
+  }
+  // A change to a party member's character from one of mine in the same campaign: added to its log.
+  const pt = /^\/api\/party\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+  if (pt && req.method === "POST") {
+    const body = await readBody(req);
+    if (!body.ok) return body.res;
+    await tagsTable(env);
+    const fromId = String(body.value.from ?? "");
+    const from = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(fromId).first<{ id: string; owner: string; name: string; tags: string | null }>();
+    if (!from || from.owner !== u.email) return fail(403, "That isn't your character.");
+    const target = await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(pt[1]!).first<Row & { tags: string | null }>();
+    const camp = campaignOf(from.tags);
+    if (!target || !camp || campaignOf(target.tags) !== camp) return fail(403, "That character isn't in your campaign.");
+    const raw = Array.isArray(body.value.ops) ? (body.value.ops as unknown[]) : [];
+    if (!raw.length || raw.length > 10) return fail(400, "Nothing to send.");
+    const ops = [];
+    for (const o of raw) {
+      const op = o as { id?: unknown; at?: unknown; type?: unknown; payload?: unknown };
+      if (typeof op.id !== "string" || op.id.length > 100 || typeof op.at !== "string" || op.at.length > 60 || !PARTY_OPS.has(String(op.type)) || !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload))
+        return fail(400, "That change can't be sent to another character.");
+      // Who it came from is the server's to say.
+      ops.push({ id: op.id, characterId: target.id, at: op.at, author: `party:${from.name}`, type: op.type, payload: op.payload });
+    }
+    // Added to the newest copy; another save in between: read again and add again.
+    let row: (Row & { tags: string | null }) | null = target;
+    for (let tries = 0; tries < 3 && row; tries++) {
+      const data = JSON.parse(row.data) as { ops?: { id: string }[] };
+      const known = new Set((data.ops ?? []).map((o) => o.id));
+      const next = { ...data, ops: [...(data.ops ?? []), ...ops.filter((o) => !known.has(o.id))] };
+      const res = await env.DB.prepare("UPDATE characters SET data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?").bind(JSON.stringify(next), now, row.id, row.version).run();
+      if (res.meta.changes) return json({ id: row.id, version: row.version + 1 });
+      row = await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(row.id).first<Row & { tags: string | null }>();
+    }
+    return fail(409, "It kept changing; try again.");
   }
 
   // My characters (the admin's own too).

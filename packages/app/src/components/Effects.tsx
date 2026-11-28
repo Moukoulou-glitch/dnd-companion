@@ -118,7 +118,10 @@ export function EffectChips({
   concentration,
   onConcentration,
   onCondition,
+  onParty,
 }: {
+  /** Others of your campaign to target (a spell, an attack, an item): opens the party panel. */
+  onParty?: () => void;
   effects: EffectResult[];
   onOpen: (e: EffectResult) => void;
   onCondition: (id: string) => void;
@@ -137,6 +140,11 @@ export function EffectChips({
       <button className="chip add" onClick={onAdd} aria-label="Add a condition or effect">
         + Effect
       </button>
+      {onParty && (
+        <button className="chip add party" onClick={onParty} aria-label="Target someone in your party">
+          ⚔ Party
+        </button>
+      )}
       {effects.map((e) => (
         <button
           key={e.instanceId}
