@@ -1,4 +1,5 @@
 import type { Character, ChoiceDef, ChoiceValues, EffectDef, Grant, Scaling } from "@dnd/schema";
+import { backgroundForBuild, backgroundPicks } from "./backgroundChoices.js";
 import { customFeatureId, withCustom } from "./custom.js";
 import type { ContentRegistry } from "./registry.js";
 
@@ -94,8 +95,9 @@ export function collectSources(c: Character, baseReg: ContentRegistry, duplicate
 
   mark("race");
   if (c.background) {
-    const bg = reg.get(c.background, "background");
-    out.push({ id: bg.id, label: bg.name, grant: bg.grant ?? {}, choices: choicesFor(bg.id) });
+    // Its set skills are a choice (the book's until the player picks others, or none).
+    const bg = backgroundForBuild(reg.get(c.background, "background"));
+    out.push({ id: bg.id, label: bg.name, grant: bg.grant ?? {}, choices: backgroundPicks(bg, choicesFor(bg.id)) });
     bg.features.forEach(pushFeature);
     pushChosenFeatures(bg.id, bg.choices);
   }

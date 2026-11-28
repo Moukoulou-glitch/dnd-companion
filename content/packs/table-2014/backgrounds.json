@@ -3,8 +3,8 @@
     {
       "kind": "background",
       "id": "background:folk-hero",
-      "name": "Ντόπιος Ήρωας (Folk Hero)",
-      "summary": "A commoner who stood up for their village.",
+      "name": "Folk Hero",
+      "summary": "A commoner who stood up for their village and became a hero of the people.",
       "source": {
         "pack": "table-2014",
         "book": "PHB",
@@ -32,7 +32,9 @@
           }
         ]
       },
-      "features": [],
+      "features": [
+        "feature:rustic-hospitality"
+      ],
       "choices": [
         {
           "id": "artisan-tools",
@@ -58,6 +60,70 @@
             "Weaver's tools",
             "Woodcarver's tools"
           ]
+        }
+      ]
+    },
+    {
+      "kind": "background",
+      "id": "background:outlander",
+      "name": "Outlander",
+      "summary": "Raised in the wilds, far from towns and roads.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB",
+        "page": 136
+      },
+      "grant": {
+        "proficiencies": [
+          {
+            "kind": "skill",
+            "target": "athletics"
+          },
+          {
+            "kind": "skill",
+            "target": "survival"
+          },
+          {
+            "kind": "tool",
+            "target": {
+              "choice": "instrument"
+            }
+          },
+          {
+            "kind": "language",
+            "target": {
+              "choice": "languages"
+            }
+          }
+        ]
+      },
+      "features": [
+        "feature:wanderer"
+      ],
+      "choices": [
+        {
+          "id": "instrument",
+          "label": "Musical instrument",
+          "kind": "tool",
+          "count": 1,
+          "from": [
+            "Bagpipes",
+            "Drum",
+            "Dulcimer",
+            "Flute",
+            "Lute",
+            "Lyre",
+            "Horn",
+            "Pan flute",
+            "Shawm",
+            "Viol"
+          ]
+        },
+        {
+          "id": "languages",
+          "label": "Language",
+          "kind": "language",
+          "count": 1
         }
       ]
     },
@@ -120,6 +186,34 @@
           "count": 1,
           "featuresOf": "background"
         }
+      ]
+    },
+    {
+      "kind": "feature",
+      "id": "feature:rustic-hospitality",
+      "name": "Rustic Hospitality",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB",
+        "page": 131
+      },
+      "summary": "Common folk take you for one of their own: they'll hide you, give you a bed and keep pursuers off your trail, short of risking their lives, unless you've proved a danger to them.",
+      "text": [
+        "Common folk take you for one of their own. Among them you can find somewhere to hide, rest or heal, and they will keep the law or anyone else off your trail. They won't die for you, and none of this holds once you've shown you're a danger to them."
+      ]
+    },
+    {
+      "kind": "feature",
+      "id": "feature:wanderer",
+      "name": "Wanderer",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB",
+        "page": 136
+      },
+      "summary": "You never lose your bearings and remember maps and land well; in the wild you can find food and fresh water each day for yourself and up to five others.",
+      "text": [
+        "You remember maps and the lie of the land well, and always know which way is which. Where the land offers it, you can find food and fresh water each day for yourself and up to five others."
       ]
     }
   ]

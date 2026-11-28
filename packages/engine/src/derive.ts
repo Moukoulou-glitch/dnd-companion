@@ -24,6 +24,7 @@ type ExprTerm = ReturnType<typeof evalExpr>[number];
 import { ACTION_DCS, FEATURE_DCS, type DcSpec } from "./dcs.js";
 import { FEATURE_TAGS, TOGGLE_LABELS, TOGGLE_REMINDERS } from "./tags.js";
 import { customActionDc, customFeatureId, withCustom } from "./custom.js";
+import { NO_PICK } from "./backgroundChoices.js";
 import { maneuverGrant } from "./maneuvers.js";
 import type { ContentRegistry } from "./registry.js";
 import { activeFeatures, collectSources, type Source } from "./sources.js";
@@ -841,7 +842,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       warnings.push(`${s.label}: choice "${p.target.choice}" has not been made.`);
       return [];
     }
-    return chosen;
+    // "No skill" / "No language": picked on purpose, gives nothing.
+    return chosen.filter((v) => v !== NO_PICK);
   };
   const upgrades: string[] = [];
   // Who gave each skill, tool, language or expertise first, to catch a pick of something you already have.

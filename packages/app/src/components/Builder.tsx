@@ -7,6 +7,7 @@ import {
   POINT_BUY_COST,
   STANDARD_ARRAY,
   buildItems,
+  NO_PICK,
   alreadyOwned,
   choiceOptions,
   featTaken,
@@ -600,6 +601,7 @@ function pickedText(item: BuildItem, reg: ContentRegistry): string {
   if (item.kind === "spells") return `${item.picked.length} of ${item.need}`;
   return item.picked
     .map((v) => {
+      if (v === NO_PICK) return `No ${item.choice?.kind ?? "pick"}`;
       if (item.kind === "subclass") return reg.find(v, "subclass")?.name ?? v;
       if (item.kind === "asi") return reg.find(v, "feat")?.name ?? v.replace(/(\w+)\+(\d)/g, (_, a: string, n: string) => `${ABILITY_NAMES[a as Ability] ?? a} +${n}`);
       if (item.choice?.kind === "feature") return reg.find(v, "feature")?.name ?? v;
@@ -732,11 +734,14 @@ function ChoiceEditor({ item, c, reg, act, back, note }: { item: BuildItem; c: C
   const open = !!item.choice?.open;
   const toggle = (v: string) =>
     setPicked((p) => (p.includes(v) ? p.filter((x) => x !== v) : item.strict && item.need === 1 ? [v] : item.strict && p.length >= item.need ? p : [...p, v]));
+  // "No skill" / "No language" isn't a pick of its own: it says the rest stays empty.
+  const real = picked.filter((v) => v !== NO_PICK).length;
+  const over = !open && real > item.need;
   return (
     <>
       <p className="note">
         {open ? `At least ${item.need}; add the ones you copy in later. ` : `Pick ${item.need}. `}
-        {picked.length} picked.{item.strict && item.source?.startsWith("feat") ? " A feat gives exactly this many." : ""}
+        {real} picked{picked.includes(NO_PICK) ? `, the rest left out on purpose` : ""}.{item.strict && item.source?.startsWith("feat") ? " A feat gives exactly this many." : ""}
       </p>
       {lim && (
         <p className={`note${outside > (item.freeSchool ?? 0) ? " danger-text" : ""}`}>
@@ -744,8 +749,8 @@ function ChoiceEditor({ item, c, reg, act, back, note }: { item: BuildItem; c: C
           {item.slotMax ? ` Spells up to level ${item.slotMax}, your highest slot.` : ""}
         </p>
       )}
-      {!open && picked.length > item.need && <OverBanner item={item} count={picked.length} />}
-      {!open && picked.length > item.need && note && <ExtraBox note={note} />}
+      {over && <OverBanner item={item} count={real} />}
+      {over && note && <ExtraBox note={note} />}
       {options.length > 12 && <input className="search" type="search" placeholder={item.choice?.kind === "spell" ? "Search by name, level or school" : "Search"} value={q} onChange={(e) => setQ(e.target.value)} />}
       <ByLevel
         options={shown}
@@ -793,12 +798,12 @@ function ChoiceEditor({ item, c, reg, act, back, note }: { item: BuildItem; c: C
           <div className="row row-sub">Nothing to pick from here: load your book files for more options.</div>
         </div>
       )}
-      {!open && picked.length > item.need ? (
+      {over ? (
         <div className="over-save">
           <ExtraNoteForm
             question={overQuestion(item)}
             {...(note ? { initial: note } : {})}
-            saveLabel={`Save ${picked.length} of ${item.need}`}
+            saveLabel={`Save ${real} of ${item.need}`}
             onSave={(n) => {
               act("setChoice", { source: item.source, choice: item.choice!.id, values: picked }, `${item.sourceName}: ${item.label} saved.`);
               act("setExtraNote", { key: noteKey(item), ...n }, `Why: ${n.tag}.`);
@@ -815,7 +820,7 @@ function ChoiceEditor({ item, c, reg, act, back, note }: { item: BuildItem; c: C
             back();
           }}
         >
-          Save {picked.length} of {item.need}
+          Save {real} of {item.need}
         </button>
       )}
     </>

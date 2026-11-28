@@ -4,10 +4,10 @@
       "kind": "feat",
       "id": "feat:haunted-by-the-shadows",
       "name": "Haunted by the Shadows",
-      "summary": "Table homebrew. +1 to Intelligence, Wisdom or Charisma. Invisibility and Cause Fear once each per long rest without a slot, using the chosen ability. Vengeance: advantage on attacks against non-lawful evil creatures that haven't acted yet this combat. Curse: after killing a non-evil creature that isn't undead or a construct, -5 to attacks, checks and saves for 1d6 rounds; only a celestial of CR 10+ can lift it.",
+      "summary": "Table homebrew. +1 to Intelligence, Wisdom or Charisma. Invisibility and Cause Fear once each per long rest without a slot, using the chosen ability. Vengeance: advantage on attacks against non-lawful evil creatures that haven't taken a turn in the combat yet. Curse: after you deal the killing blow to a non-evil Humanoid, -5 to attack rolls, ability checks and saving throws for 1d6 rounds (the \"Haunting whispers\" switch); only a celestial of CR 10 or higher can lift it.",
       "source": {
         "pack": "table-2014",
-        "book": "Homebrew"
+        "book": "Homebrew (Giorgos)"
       },
       "features": [],
       "grant": {
@@ -122,6 +122,12 @@
             "cha"
           ]
         }
+      ],
+      "text": [
+        "Increase your Intelligence, Wisdom, or Charisma score by 1, to a maximum of 20.",
+        "You gain the ability to cast the invisibility and fear spells once per long rest without expending a spell slot. The spells' spellcasting ability is the ability increased by this feat.",
+        "Vengeance: You have an advantage on attack rolls against non-lawful creatures of evil alignment, that haven't taken a turn in the combat yet.",
+        "Curse: When you deal the killing blow to a non-evil Humanoid, you are plagued by haunting whispers from the shadows that only you can hear. These whispers echo the darkest depths of your psyche, unsettling your mind and soul. For 1d6 rounds, you suffer a -5 on attack rolls, ability checks and saving throws. This curse can only be lifted by a celestial creature of CR 10 or higher."
       ]
     },
     {

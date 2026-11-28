@@ -859,6 +859,10 @@ export const ChoiceDef = z
     atWill: z.boolean().optional(),
     /** Spell choices: the spells should be in your spellbook (Spell Mastery, Signature Spells); a picked one that isn't is warned about. */
     spellbook: z.boolean().optional(),
+    /** What counts as picked until the player picks (a background's own skills, now a choice). */
+    defaults: z.array(z.string()).optional(),
+    /** "No skill" / "No language" is offered: picking it leaves the rest of the choice empty, and nothing is left to choose. */
+    none: z.boolean().optional(),
     /** No upper limit: `count` is where it starts and more can be added (a ritual book grows as you copy spells). */
     open: z.boolean().optional(),
     /** Spell choices: the picks count toward this spell list's Spells Known (Magical Secrets: "bard"), so that many fewer are asked for there. */

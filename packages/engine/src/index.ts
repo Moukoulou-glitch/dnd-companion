@@ -18,3 +18,4 @@ export { SPIRIT_PREFIX, parseSpiritId, spiritCreature, spiritId } from "./spirit
 export { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, type FriendlyTarget, type TargetRule } from "./targets.js";
 export { TOOL_NAMES, toolGuide, type ToolGuide } from "./toolGuide.js";
 export * from "./artifacts.js";
+export { BG_SKILLS, NO_PICK, backgroundForBuild, backgroundPicks } from "./backgroundChoices.js";

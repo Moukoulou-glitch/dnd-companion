@@ -4,6 +4,7 @@ import { ABILITIES, ABILITY_NAMES, Character, SKILL_NAMES, SKILLS, type Ability,
 import type { ContentRegistry } from "./registry.js";
 import { collectSources } from "./sources.js";
 import { derive, featureOrigins, schoolFreePicks } from "./derive.js";
+import { NO_PICK, backgroundForBuild } from "./backgroundChoices.js";
 
 /**
  * Building and levelling a character: what's still to choose, what each
@@ -141,7 +142,10 @@ const defChoices = (c: Character, reg: ContentRegistry, id: string): ChoiceDef[]
     return (first ? def?.choices : def?.multiclassChoices) ?? [];
   }
   if (kind === "race") return reg.find(id, "race")?.choices ?? [];
-  if (kind === "background") return reg.find(id, "background")?.choices ?? [];
+  if (kind === "background") {
+    const bg = reg.find(id, "background");
+    return bg ? (backgroundForBuild(bg).choices ?? []) : [];
+  }
   if (kind === "feat") return reg.find(id, "feat")?.choices ?? [];
   if (kind === "feature") return reg.find(id, "feature")?.choices ?? [];
   return [];
@@ -192,7 +196,10 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
         if (ch.id === "feature" && c.customBackground?.featureName) continue;
         if (!need) continue;
       }
-      const picked = c.choices[s.id]?.[ch.id] ?? [];
+      // A background's own skills count as picked until the player picks others.
+      const picked = c.choices[s.id]?.[ch.id] ?? ch.defaults ?? [];
+      // "No skill" / "No language" leaves the rest empty on purpose: nothing left to choose.
+      const real = picked.filter((v) => v !== NO_PICK).length;
       const strict = !ch.open && (fromFeats.has(s.id) || !OVER_OK.has(ch.kind));
       // Spell lists named by another pick (Ritual Caster's class), and a level cap of half the character's level.
       if (ch.spells?.classesFrom || ch.spells?.upToHalfLevel) {
@@ -200,7 +207,7 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
         const lvl = c.classes.reduce((t, x) => t + x.level, 0);
         ch = { ...ch, spells: { ...ch.spells, ...(from?.length ? { classes: from } : {}), ...(ch.spells.upToHalfLevel ? { maxLevel: Math.ceil(lvl / 2) } : {}) } };
       }
-      const item: BuildItem = { key: `${s.id}|${ch.id}`, kind: "choice", sourceName: s.id.startsWith("feature:") && origins.get(s.id) ? `${s.label} (${origins.get(s.id)})` : s.label, label: ch.label, done: picked.length >= need, need, picked, source: s.id, choice: ch, ...(strict ? { strict } : {}), ...(picked.length > need && !ch.open ? { over: true } : {}) };
+      const item: BuildItem = { key: `${s.id}|${ch.id}`, kind: "choice", sourceName: s.id.startsWith("feature:") && origins.get(s.id) ? `${s.label} (${origins.get(s.id)})` : s.label, label: ch.label, done: picked.length >= need || (!!ch.none && picked.includes(NO_PICK)), need, picked, source: s.id, choice: ch, ...(strict ? { strict } : {}), ...(real > need && !ch.open ? { over: true } : {}) };
       if (ch.spells?.upToSlots || ch.orSpells?.upToSlots) {
         const slots = (sheet ??= derive(c, reg)).spellSlots.filter((x) => x.total > 0).map((x) => x.level);
         item.slotMax = slots.length ? Math.max(...slots) : 1;
@@ -273,6 +280,15 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
 
 /** What a choice can be: skills, abilities, languages, tools, options, features or spells. */
 export function choiceOptions(ch: ChoiceDef, reg: ContentRegistry, slotMax?: number): ChoiceOption[] {
+  const opts = optionsOf(ch, reg, slotMax);
+  if (!ch.none) return opts;
+  // The book's own picks say so; "No skill" / "No language" comes last.
+  const marked = ch.defaults ? opts.map((o) => (ch.defaults!.includes(o.value) ? { ...o, detail: "The background's own skill." } : o)) : opts;
+  const what = ch.kind === "skill" || ch.kind === "language" || ch.kind === "tool" ? ch.kind : "pick";
+  return [...marked, { value: NO_PICK, label: `No ${what}`, detail: `Leave it out: nothing more to choose here.` }];
+}
+
+function optionsOf(ch: ChoiceDef, reg: ContentRegistry, slotMax?: number): ChoiceOption[] {
   const from = ch.from && ch.from.length ? ch.from : undefined;
   switch (ch.kind) {
     case "skill":

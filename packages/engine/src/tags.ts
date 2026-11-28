@@ -128,4 +128,5 @@ export const TOGGLE_REMINDERS: Record<string, string[]> = {
 export const TOGGLE_LABELS: Record<string, string> = {
   "eyes-of-night-shared": "Eyes of Night (shared)",
   "ever-living-near": "Familiar within 100 ft (Gift of the Ever-Living Ones)",
+  "haunting-whispers": "Haunting whispers (Haunted by the Shadows curse, 1d6 rounds)",
 };
