@@ -3170,6 +3170,11 @@ export function featureGroups(c: Character, reg: ContentRegistry, sources: Sourc
     for (const f of bg.features) if (!out.has(f)) out.set(f, g);
   }
   if (c.background === "background:custom") out.set("background:custom-feature", { key: "background", label: "Background", order: 50 });
+  // The table's extra background features (Haunted Memories): with the background's own.
+  for (const id of c.extraFeatures) {
+    if (out.has(id) || reg.find(id, "feature")?.source.book !== "Background extras") continue;
+    out.set(id, { key: "background", label: bg && c.background !== "background:custom" ? `Background: ${bg.name}` : "Background", order: 50 });
+  }
   const feats = { key: "feats", label: "Feats", order: 60 };
   for (const ft of c.feats) {
     const def = reg.find(ft.feat, "feat");

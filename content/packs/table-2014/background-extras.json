@@ -1,0 +1,80 @@
+{
+  "definitions": [
+    {
+      "kind": "feature",
+      "id": "feature:bgx-haunted-memories",
+      "name": "Haunted Memories",
+      "source": {
+        "pack": "table-2014",
+        "book": "Background extras"
+      },
+      "summary": "Marks of your loss. Against undead: +1 to attack rolls, but disadvantage on Wisdom (Insight) checks about them.",
+      "text": [
+        "As a reminder of your loss, you bear physical marks. Whenever you encounter undead creatures, you gain a +1 bonus to attack rolls, but also suffer disadvantage on Wisdom (Insight) checks related to them."
+      ],
+      "grant": {
+        "modifiers": [
+          {
+            "selector": "roll.attack.*",
+            "op": "add",
+            "value": 1,
+            "mode": "suggested",
+            "label": "Haunted Memories",
+            "when": {
+              "text": "against an undead creature"
+            }
+          },
+          {
+            "selector": "roll.check.skill.insight",
+            "op": "disadvantage",
+            "mode": "suggested",
+            "label": "Haunted Memories",
+            "when": {
+              "text": "an Insight check related to undead creatures"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "feature",
+      "id": "feature:bgx-unwavering-resolve",
+      "name": "Unwavering Resolve",
+      "source": {
+        "pack": "table-2014",
+        "book": "Background extras"
+      },
+      "summary": "Advantage on saving throws against fear and intimidation effects from undead creatures.",
+      "text": [
+        "You have advantage on saving throws against fear and intimidation effects produced from undead creatures."
+      ],
+      "grant": {
+        "modifiers": [
+          {
+            "selector": "roll.save.*",
+            "op": "advantage",
+            "mode": "suggested",
+            "label": "Unwavering Resolve",
+            "when": {
+              "text": "against a fear or intimidation effect from an undead creature"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "feature",
+      "id": "feature:bgx-confessor",
+      "name": "Background Specialty: Confessor",
+      "source": {
+        "pack": "table-2014",
+        "book": "Background extras"
+      },
+      "summary": "You hear confessions and offer guidance and absolution; people troubled by guilt, fear or doubt seek you out.",
+      "text": [
+        "Confessors are religious figures who listen to the confessions of others, offering guidance and absolution. They are often sought out by those who are troubled by guilt, fear, or doubt.",
+        "As a confessor, you have a deep understanding of the mortal heart and the power of redemption. You can use your skills to help others come to terms with their past mistakes and find peace."
+      ]
+    }
+  ]
+}

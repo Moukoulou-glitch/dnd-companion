@@ -4939,8 +4939,8 @@ export function App() {
           character={c}
           gifts={registry
             .list("feature")
-            .filter((f) => f.source.book === "Campaign")
-            .map((f) => ({ id: f.id, name: f.name, summary: (f as { summary?: string }).summary ?? "", have: c.extraFeatures.includes(f.id) }))}
+            .filter((f) => f.source.book === "Campaign" || f.source.book === "Background extras")
+            .map((f) => ({ id: f.id, name: f.name, summary: (f as { summary?: string }).summary ?? "", have: c.extraFeatures.includes(f.id), ...(f.source.book === "Background extras" ? { background: true } : {}) }))}
           onGift={(id, on) => s.act("setExtraFeature", { feature: id, on }, `${registry.find(id, "feature")?.name ?? id} ${on ? "given to" : "taken from"} ${c.name}.`)}
           openAbility={(ab) =>
             open(`${ABILITY_NAMES[ab]} score`, () =>

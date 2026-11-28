@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BG_SKILLS, NO_PICK, buildItems, choiceOptions, derive, newCharacter } from "../src/index.js";
+import { BG_SKILLS, NO_PICK, buildItems, choiceOptions, collectSources, derive, featureGroups, newCharacter } from "../src/index.js";
 import { tableRegistry } from "./helpers.js";
 
 const reg = tableRegistry();
@@ -60,5 +60,18 @@ describe("25p: a background's skills are a choice", () => {
     const c = make("background:folk-hero");
     const fighter = buildItems(c, reg).find((i) => i.key === "class:fighter|skills")!;
     expect(choiceOptions(fighter.choice!, reg).some((o) => o.value === NO_PICK)).toBe(false);
+  });
+});
+
+describe("26a: background extras", () => {
+  it("ticked, they apply and sit with the background's features", () => {
+    const c = make("background:custom");
+    c.inventory = [{ id: "w", item: "item:longsword", quantity: 1, equipped: true, attuned: false }];
+    c.extraFeatures = ["feature:bgx-haunted-memories", "feature:bgx-unwavering-resolve", "feature:bgx-confessor"];
+    const sheet = derive(c, reg);
+    const labels = (xs: { label: string }[]) => xs.map((x) => x.label);
+    expect(labels(sheet.attacks[0]!.attack.suggestions)).toContain("Haunted Memories");
+    expect(labels(sheet.saves.wis.suggestions)).toContain("Unwavering Resolve");
+    for (const id of c.extraFeatures) expect(featureGroups(c, reg, collectSources(c, reg)).get(id)?.key).toBe("background");
   });
 });

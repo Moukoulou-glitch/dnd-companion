@@ -58,7 +58,7 @@ export function SheetTab({
   onGift,
 }: {
   /** Campaign gifts the table has (Charm of Sunlight): tick to give one to this character. */
-  gifts?: { id: string; name: string; summary: string; have: boolean }[];
+  gifts?: { id: string; name: string; summary: string; have: boolean; background?: boolean }[];
   onGift?: (id: string, on: boolean) => void;
   sheet: DerivedSheet;
   character: Character;
@@ -313,11 +313,29 @@ export function SheetTab({
         <p className="note">For what your DM or table gives you beyond the rules. The app asks how you got it and keeps the reason with it.</p>
       </section>
 
-      {gifts.length > 0 && onGift && (
+      {gifts.some((g) => g.background) && onGift && (
+        <section>
+          <h2>Background extras</h2>
+          <div className="group">
+            {gifts.filter((g) => g.background).map((g) => (
+              <label key={g.id} className="row check">
+                <input type="checkbox" checked={g.have} onChange={() => onGift(g.id, !g.have)} />
+                <div className="row-main">
+                  <div className="row-title">{g.name}</div>
+                  <div className="row-sub">{g.summary}</div>
+                </div>
+              </label>
+            ))}
+          </div>
+          <p className="note">Extra features and specialties your table adds to a background. Ticked: this character has it, shown with its background's features.</p>
+        </section>
+      )}
+
+      {gifts.some((g) => !g.background) && onGift && (
         <section>
           <h2>Campaign gifts</h2>
           <div className="group">
-            {gifts.map((g) => (
+            {gifts.filter((g) => !g.background).map((g) => (
               <label key={g.id} className="row check">
                 <input type="checkbox" checked={g.have} onChange={() => onGift(g.id, !g.have)} />
                 <div className="row-main">
