@@ -3630,6 +3630,32 @@
       "text": [
         "By 11th level, you have refined your chosen skills until they approach perfection. Whenever you make an ability check that lets you add your proficiency bonus, you can treat a d20 roll of 9 or lower as a 10."
       ]
+    },
+    {
+      "kind": "feature",
+      "id": "feature:life-spells-7",
+      "name": "Life spells (7)",
+      "summary": "Always prepared, and they don't count against the spells you prepare: Death Ward, Guardian of Faith.",
+      "source": {
+        "pack": "srd-5.1",
+        "book": "SRD 5.1"
+      },
+      "grant": {
+        "spells": [
+          {
+            "spell": "spell:death-ward",
+            "name": "Death Ward",
+            "casting": "always prepared",
+            "list": "cleric"
+          },
+          {
+            "spell": "spell:guardian-of-faith",
+            "name": "Guardian of Faith",
+            "casting": "always prepared",
+            "list": "cleric"
+          }
+        ]
+      }
     }
   ]
 }

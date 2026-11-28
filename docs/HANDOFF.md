@@ -592,3 +592,4 @@ Remaining plan (each a sub-phase, stop after each): 2a crits (done) · 2b Relent
 - 26a merged to main with approval (Nov 28; run 46149821047 passed).
 - 26b (user, Nov 28): "No language" on every language choice (race, class, feat, background): `buildItems` sets `none` on language ChoiceDefs; the pick counts as done and gives nothing.
 - 26b merged to main with approval (Nov 28; run 46150616382 passed).
+- 26c (user, Nov 28): Life domain 7th-level spells missed Guardian of Faith (SRD extraction): `feature:life-spells-7` overridden in srd-fixes. Audit: every always-prepared subclass list (domains, oaths, circles), always-known lists (ranger, sorcerer) and warlock expanded lists checked; no other gap. A test now checks every always-prepared list has two spells per level.
