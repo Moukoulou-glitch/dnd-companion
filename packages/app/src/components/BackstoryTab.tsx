@@ -439,6 +439,10 @@ function WorldTime({ c, act }: { c: Character; act: Act }) {
         {d.season && <div className="row-sub">{d.season}</div>}
         <div className="row-sub">{calendarName(cal.kind, cal.custom)}</div>
       </div>
+      {cal.campaign ? (
+        <p className="note">Your DM keeps this campaign's date and calendar. Rests don't move it; “time passes” still runs your effects' timers.</p>
+      ) : (
+      <>
       <div className="time-buttons">
         <button className="chip" onClick={() => add(-perDay, "A day back")}>
           −1 day
@@ -486,12 +490,14 @@ function WorldTime({ c, act }: { c: Character; act: Act }) {
         />
       )}
       {choosing && <ChooseCalendar c={c} act={act} done={() => setChoosing(false)} />}
+      </>
+      )}
     </section>
   );
 }
 
 /** A date and time on the character's calendar. */
-function DatePicker({ cal, initial, action, onSet }: { cal: Character["story"]["calendar"]; initial: number; action: string; onSet: (minutes: number) => void }) {
+export function DatePicker({ cal, initial, action, onSet }: { cal: Character["story"]["calendar"]; initial: number; action: string; onSet: (minutes: number) => void }) {
   const now = toDate(initial, cal.kind, cal.custom);
   const [v, setV] = useState({ year: now.year, month: now.month, day: now.day, hour: now.hour, minute: now.minute });
   const months = monthsOf(cal.kind, cal.custom);

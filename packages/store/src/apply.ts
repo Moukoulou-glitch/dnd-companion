@@ -328,7 +328,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
 
   const passMinutes = (minutes: number) => {
     // The in-world clock moves too, unless the player keeps it by hand.
-    if (c.story.calendar.followRests) c.story.calendar.minutes += minutes;
+    if (c.story.calendar.followRests && !c.story.calendar.campaign) c.story.calendar.minutes += minutes;
     releaseHolds();
     const ended: Character["effects"] = [];
     for (const e of c.effects) {
@@ -1333,7 +1333,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
     case "rest": {
       const kind = op.payload.kind;
       // Only one long rest in 24 hours benefits you (PHB p. 186): a second is warned, never refused.
-      if (kind === "long" && c.lastLongRestAt !== undefined && c.story.calendar.minutes - c.lastLongRestAt < 1440)
+      // (Not on a campaign clock: the DM moves the date, so a rest the same in-world day says nothing.)
+      if (kind === "long" && !c.story.calendar.campaign && c.lastLongRestAt !== undefined && c.story.calendar.minutes - c.lastLongRestAt < 1440)
         notes.push("⚠ Another long rest within 24 hours of the last one: a character can benefit from only one long rest in 24 hours. Done anyway.");
       if (op.payload.by) notes.push(`${op.payload.by}: the benefits of a ${kind} rest.`);
       // The table's limit: 3 short rests between long rests. A fourth is warned, never refused.
@@ -1347,7 +1348,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         c.lastLongRestAt = c.story.calendar.minutes;
         // A new day too, when the player says so (the calendar only; nothing else counts down). The day that passed counts
         // toward the next long rest's 24 hours.
-        if (op.payload.addDay) c.story.calendar.minutes += 1440;
+        if (op.payload.addDay && !c.story.calendar.campaign) c.story.calendar.minutes += 1440;
       }
       // Penalties that last until a rest (a shadow's Strength drain) end.
       for (const [ab, adj] of Object.entries(c.abilityAdjust)) {
@@ -3452,7 +3453,20 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
 
     case "setCalendar": {
       const cal = c.story.calendar;
-      const { kind, custom, minutes, add, followRests } = op.payload;
+      const { kind, custom, minutes, add, followRests, campaign } = op.payload;
+      // The DM's campaign clock: taken as it is, and the calendar stays locked until it's gone.
+      if (campaign) {
+        cal.kind = campaign.kind;
+        if (campaign.custom) cal.custom = campaign.custom;
+        cal.minutes = campaign.minutes;
+        cal.campaign = true;
+        break;
+      }
+      if (campaign === null) delete cal.campaign;
+      if (cal.campaign) {
+        if (kind || custom || minutes !== undefined || add || followRests !== undefined) notes.push("The DM sets the date and calendar for this campaign: not changed.");
+        break;
+      }
       if (kind) cal.kind = kind;
       if (custom) cal.custom = custom;
       if (minutes !== undefined) cal.minutes = minutes;

@@ -225,6 +225,8 @@ export const Story = z
         minutes: z.number().int().min(0).default(0),
         /** Moves with rests and "time passes". */
         followRests: z.boolean().default(true),
+        /** Set by the DM's campaign clock: the player can't move or change it, and rests don't move it. */
+        campaign: z.boolean().optional(),
       })
       .strict()
       .default({}),

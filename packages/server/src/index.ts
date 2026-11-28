@@ -89,6 +89,38 @@ type Tags = Partial<Record<(typeof TAG_KINDS)[number], string>>;
 async function tagsTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS character_tags (id TEXT PRIMARY KEY, tags TEXT NOT NULL)").run();
 }
+/** The DM's campaign clocks, one per Campaign tag, made the first time they're needed. */
+async function clocksTable(env: Env): Promise<void> {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_clocks (name TEXT PRIMARY KEY, clock TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
+}
+/** A character's campaign: its Campaign tag (the first, when several are typed). */
+const campaignOf = (tags: string | null | undefined): string | undefined => {
+  if (!tags) return undefined;
+  try {
+    const c = ((JSON.parse(tags) as Tags).campaign ?? "").split(",")[0]!.trim();
+    return c || undefined;
+  } catch {
+    return undefined;
+  }
+};
+interface Clock {
+  kind: "normal" | "mithiologio" | "custom";
+  custom?: unknown;
+  minutes: number;
+}
+/** A clock as sent by the admin page: a known calendar, whole minutes, a custom calendar of sane size. */
+function readClock(v: Record<string, unknown>): Clock | string {
+  const kind = v.kind;
+  if (kind !== "normal" && kind !== "mithiologio" && kind !== "custom") return "Unknown calendar.";
+  const minutes = Number(v.minutes);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1e12) return "The date isn't valid.";
+  if (kind === "custom") {
+    const c = v.custom as { months?: unknown; weekdays?: unknown } | undefined;
+    if (!c || typeof c !== "object" || !Array.isArray(c.months) || !Array.isArray(c.weekdays) || JSON.stringify(c).length > 20000) return "A custom calendar needs its months and weekdays.";
+    return { kind, custom: c, minutes };
+  }
+  return { kind, minutes };
+}
 /** A character's level from its saved data: the starting classes plus levels gained, less levels taken back. */
 function levelOf(data: string): number | undefined {
   try {
@@ -125,6 +157,22 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   // Who am I, and how many characters can I keep?
   if (path === "/api/me" && req.method === "GET") {
     return json({ email: u.email, admin: u.admin, limit: await limitOf(env, u), count: await countOf(env, u.email) });
+  }
+
+  // The DM's campaign clocks for my characters (for the admin: every tagged character's), by character id.
+  if (path === "/api/clocks" && req.method === "GET") {
+    await tagsTable(env);
+    await clocksTable(env);
+    const rows = u.admin
+      ? await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; tags: string }>()
+      : await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; tags: string }>();
+    const clocks = new Map(((await env.DB.prepare("SELECT name, clock FROM campaign_clocks").all<{ name: string; clock: string }>()).results ?? []).map((r) => [r.name, JSON.parse(r.clock) as Clock]));
+    const out: Record<string, Clock> = {};
+    for (const r of rows.results ?? []) {
+      const clock = clocks.get(campaignOf(r.tags) ?? "");
+      if (clock) out[r.id] = clock;
+    }
+    return json({ clocks: out });
   }
 
   // My characters (the admin's own too).
@@ -241,6 +289,49 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
           return { ...summary(r), ...(level ? { level } : {}), tags: r.tags ? (JSON.parse(r.tags) as Tags) : {} };
         }),
       });
+    }
+
+    // The campaigns (from the Campaign tags) and their clocks.
+    if (path === "/api/admin/campaigns" && req.method === "GET") {
+      await tagsTable(env);
+      await clocksTable(env);
+      const tagged = await env.DB.prepare("SELECT c.id, c.name, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; name: string; tags: string }>();
+      const clocks = await env.DB.prepare("SELECT name, clock, updated_at FROM campaign_clocks").all<{ name: string; clock: string; updated_at: number }>();
+      const byName = new Map<string, { name: string; characters: { id: string; name: string }[]; clock?: Clock; updatedAt?: number }>();
+      for (const r of tagged.results ?? []) {
+        const n = campaignOf(r.tags);
+        if (!n) continue;
+        const e = byName.get(n) ?? { name: n, characters: [] };
+        e.characters.push({ id: r.id, name: r.name });
+        byName.set(n, e);
+      }
+      for (const r of clocks.results ?? []) {
+        const e = byName.get(r.name) ?? { name: r.name, characters: [] };
+        e.clock = JSON.parse(r.clock) as Clock;
+        e.updatedAt = r.updated_at;
+        byName.set(r.name, e);
+      }
+      return json({ campaigns: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    const cc = /^\/api\/admin\/campaigns\/([^/]+)$/.exec(path);
+    if (cc) {
+      const name = decodeURIComponent(cc[1]!).trim().slice(0, 200);
+      if (!name) return fail(400, "Which campaign?");
+      await clocksTable(env);
+      if (req.method === "PUT") {
+        const body = await readBody(req);
+        if (!body.ok) return body.res;
+        const clock = readClock(body.value);
+        if (typeof clock === "string") return fail(400, clock);
+        await env.DB.prepare("INSERT INTO campaign_clocks (name, clock, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET clock = excluded.clock, updated_at = excluded.updated_at").bind(name, JSON.stringify(clock), now).run();
+        return json({ name, clock });
+      }
+      if (req.method === "DELETE") {
+        // No campaign clock: its characters' calendars are theirs again.
+        await env.DB.prepare("DELETE FROM campaign_clocks WHERE name = ?").bind(name).run();
+        return json({ name, removed: true });
+      }
+      return fail(405, "Not allowed.");
     }
 
     // The admin's tags on a character: each a typed text (several values comma-separated); empty: back to the default.

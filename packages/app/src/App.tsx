@@ -2984,7 +2984,8 @@ export function App() {
             <LongRestPanel
               hours={live.current.sheet?.longRest.hours ?? 8}
               {...(live.current.sheet?.longRest.why ? { why: live.current.sheet.longRest.why } : {})}
-              tooSoon={live.current.character?.lastLongRestAt !== undefined && (live.current.character?.story.calendar.minutes ?? 0) - live.current.character!.lastLongRestAt! < 1440}
+              tooSoon={!live.current.character?.story.calendar.campaign && live.current.character?.lastLongRestAt !== undefined && (live.current.character?.story.calendar.minutes ?? 0) - live.current.character!.lastLongRestAt! < 1440}
+              campaignClock={!!live.current.character?.story.calendar.campaign}
               onCancel={close}
               onRest={(minutes, addDay) => {
                 live.current.act("rest", { kind: "long", minutes, ...(addDay ? { addDay: true } : {}) }, `Long rest (${minutes / 60} hours${addDay ? ", and a new day" : ""}).`);
@@ -5387,10 +5388,10 @@ function FlaskTrap({ reg, holding, onPick }: { reg: typeof registry; holding?: s
  * A long rest: how long it took (4 hours for a trance or a Reborn's rest, 8 otherwise, or what you type), and whether the
  * calendar also moves on a day. A second long rest within 24 hours is warned, never refused.
  */
-function LongRestPanel({ hours, why, tooSoon, onCancel, onRest }: { hours: number; why?: string; tooSoon: boolean; onCancel: () => void; onRest: (minutes: number, addDay: boolean) => void }) {
+function LongRestPanel({ hours, why, tooSoon, campaignClock, onCancel, onRest }: { hours: number; why?: string; tooSoon: boolean; campaignClock?: boolean; onCancel: () => void; onRest: (minutes: number, addDay: boolean) => void }) {
   const [h, setH] = useState<number | "other">(hours);
   const [other, setOther] = useState("");
-  const [addDay, setAddDay] = useState(true);
+  const [addDay, setAddDay] = useState(!campaignClock);
   const chosen = h === "other" ? Number(other) : h;
   return (
     <>
@@ -5408,13 +5409,17 @@ function LongRestPanel({ hours, why, tooSoon, onCancel, onRest }: { hours: numbe
         </button>
       </div>
       {h === "other" && <input className="search" inputMode="numeric" placeholder="Hours" value={other} onChange={(e) => setOther(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))} aria-label="Hours the rest took" />}
-      <label className="row check" style={{ marginTop: 8 }}>
-        <input type="checkbox" checked={addDay} onChange={() => setAddDay(!addDay)} />
-        <div className="row-main">
-          <div className="row-title">A new day: add a day to the calendar</div>
-          <div className="row-sub">On top of the hours of the rest (the date moves on by one)</div>
-        </div>
-      </label>
+      {campaignClock ? (
+        <p className="note">Your DM keeps this campaign's date: the rest doesn't move it.</p>
+      ) : (
+        <label className="row check" style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={addDay} onChange={() => setAddDay(!addDay)} />
+          <div className="row-main">
+            <div className="row-title">A new day: add a day to the calendar</div>
+            <div className="row-sub">On top of the hours of the rest (the date moves on by one)</div>
+          </div>
+        </label>
+      )}
       <div className="confirm">
         <button className="big" onClick={onCancel}>
           Not yet, cancel

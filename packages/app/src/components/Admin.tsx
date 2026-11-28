@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AdminApi, TAG_KINDS, type AdminCharacter, type AdminList, type TagKind } from "../cloud";
 import { download, fileOf } from "../useCharacters";
+import { CampaignClocks } from "./CampaignClocks";
 
 const api = new AdminApi();
 const when = (ms: number) => new Date(ms).toLocaleDateString();
@@ -307,6 +308,8 @@ export function AdminPanel({ sync, openCharacter }: { sync?: () => Promise<void>
       })}
       {q && !chars.some(matches) && <p className="note">No character matches "{q}".</p>}
       <p className="note">You ({list.admin.email}) can always sign in and have no limit. The default for new players is {list.defaultLimit}.</p>
+      {/* After the tags change, the clocks see the new campaigns. */}
+      <CampaignClocks key={chars.map((c) => `${c.id}:${c.tags?.campaign ?? ""}`).join("|")} {...(sync ? { onChanged: () => void sync() } : {})} />
     </div>
   );
 }

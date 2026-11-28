@@ -479,6 +479,8 @@ export const OPERATION_PAYLOADS = {
       minutes: z.number().int().min(0).optional(),
       add: z.number().int().optional(),
       followRests: z.boolean().optional(),
+      /** The DM's campaign clock, as the app last fetched it (locks the calendar); null: no campaign clock any more. */
+      campaign: z.object({ kind: z.enum(["normal", "mithiologio", "custom"]), custom: CalendarDef.optional(), minutes: z.number().int().min(0) }).strict().nullable().optional(),
     })
     .strict(),
   /** A note; it is dated with the real time it was written. */

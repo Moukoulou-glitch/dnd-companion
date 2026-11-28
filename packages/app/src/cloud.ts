@@ -6,7 +6,7 @@
  * The device keeps its own copy of every character (offline at the table); changes go up when there's
  * a connection. Who is signed in is only ever decided by the server, from Cloudflare Access's sign-in.
  */
-import type { Operation } from "@dnd/schema";
+import type { CalendarDef, Operation } from "@dnd/schema";
 import type { StoredCharacter } from "./db";
 import { MAX_ROLLS } from "./rolls";
 
@@ -149,6 +149,14 @@ export class Cloud {
     return ((await res.json()) as { characters: ServerCharacter[] }).characters;
   }
 
+  /** The DM's campaign clocks for the characters this account sees, by character id. */
+  async clocks(): Promise<Record<string, CampaignClock> | "offline" | "signed-out"> {
+    const res = await this.call("/api/clocks");
+    if (res === "offline" || res === "signed-out") return res;
+    if (res === "not-cloud" || !res.ok) return "offline";
+    return ((await res.json()) as { clocks: Record<string, CampaignClock> }).clocks;
+  }
+
   /** One character, with its owner: the DM opens a player's this way. */
   async get(id: string): Promise<(ServerCharacter & { owner: string }) | "offline" | "signed-out" | { error: string }> {
     const res = await this.call(`/api/characters/${encodeURIComponent(id)}`);
@@ -196,7 +204,21 @@ export class Cloud {
   }
 }
 
+/** A campaign's in-world date and calendar, set by the DM for every character tagged with it. */
+export interface CampaignClock {
+  kind: "normal" | "mithiologio" | "custom";
+  custom?: CalendarDef;
+  minutes: number;
+}
+
 // ---- The admin page ----
+
+export interface AdminCampaign {
+  name: string;
+  characters: { id: string; name: string }[];
+  clock?: CampaignClock;
+  updatedAt?: number;
+}
 
 export interface AdminPlayer {
   email: string;
@@ -251,6 +273,9 @@ export class AdminApi {
   deleteCharacter = (id: string) => this.call<{ deleted: boolean }>(`/api/admin/characters/${encodeURIComponent(id)}`, { method: "DELETE" });
   /** To another account on the list (or the admin's); refused past their limit. */
   moveCharacter = (id: string, to: string, copy = false) => this.call<{ id: string; owner: string; from: string; copyOf?: string }>(`/api/admin/characters/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ to, ...(copy ? { copy: true } : {}) }) });
+  campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
+  setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
+  removeClock = (name: string) => this.call<{ removed: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "DELETE" });
   setTags = (id: string, tags: Partial<Record<TagKind, string>>) => this.call<{ id: string; tags: Partial<Record<TagKind, string>> }>(`/api/admin/characters/${encodeURIComponent(id)}/tags`, { method: "PUT", body: JSON.stringify(tags) });
 }
 

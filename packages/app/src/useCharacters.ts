@@ -7,7 +7,7 @@ import { db, deviceId, requestPersistentStorage, type StoredCharacter } from "./
 import { MAX_ROLLS, type RollRecord } from "./rolls";
 import { CommitGuard } from "./commitGuard";
 import { lastBackup, markBackup } from "./backup";
-import { cachedMe, Cloud, mergeCopies, reconcile, toCloud, type CloudData, type Me, type ServerCharacter } from "./cloud";
+import { cachedMe, Cloud, mergeCopies, reconcile, toCloud, type CampaignClock, type CloudData, type Me, type ServerCharacter } from "./cloud";
 
 export { lastBackup };
 
@@ -297,11 +297,41 @@ export function useCharacters() {
     // Players' characters the DM has open: their newer changes come in.
     let pulled = 0;
     for (const id of [...logs.current.keys()].filter(isPlayers)) pulled += await pullPlayers(id);
+    pulled += await applyClocks();
     if (plan.take.length || plan.drop.length || plan.merge.length || pulled) {
       setSelectedId((cur) => (cur && logs.current.has(cur) ? cur : [...logs.current.keys()][0] ?? null));
       setVersion((v) => v + 1);
     }
     refreshCount();
+  };
+
+  /**
+   * The DM's campaign clocks: a character tagged with a campaign that has one takes its date and calendar
+   * (recorded as a change, so everything that counts days uses it) and is locked; one whose clock is gone is free again.
+   */
+  const applyClocks = async (): Promise<number> => {
+    const r = await cloud.current.clocks();
+    if (typeof r !== "object") return 0;
+    let n = 0;
+    for (const [id, l] of logs.current) {
+      const cal = l.character.story.calendar;
+      const clock = r[id];
+      let payload: { campaign: CampaignClock | null } | undefined;
+      if (clock) {
+        const same = cal.campaign && cal.kind === clock.kind && cal.minutes === clock.minutes && (clock.kind !== "custom" || JSON.stringify(cal.custom) === JSON.stringify(clock.custom));
+        if (!same) payload = { campaign: clock };
+      } else if (cal.campaign) payload = { campaign: null };
+      if (!payload) continue;
+      try {
+        l.record("setCalendar", payload);
+        void persist(l, id);
+        n++;
+      } catch {
+        /* a clock the schema won't take: left as it was */
+      }
+    }
+    if (n) setVersion((v) => v + 1);
+    return n;
   };
 
   /** A player's character the DM has open: the account's newer copy merged in. Returns how many changes came. */

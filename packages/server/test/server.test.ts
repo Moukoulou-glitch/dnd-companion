@@ -214,3 +214,27 @@ describe("27a: the DM opens a player's character", () => {
     expect((await call("GET", "/api/characters/hers", "kostas@gmail.com")).status).toBe(403);
   });
 });
+
+describe("27b: campaign clocks", () => {
+  it("one clock per Campaign tag: the admin sets it, players get it for their tagged characters only", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("eleni@gmail.com", "e2");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω, Πάτο2" });
+    // A player can't set one.
+    expect((await call("PUT", "/api/admin/campaigns/Έρω", "eleni@gmail.com", { kind: "normal", minutes: 10 })).status).toBe(403);
+    expect((await call("PUT", "/api/admin/campaigns/Έρω", ADMIN, { kind: "weird", minutes: 10 })).status).toBe(400);
+    expect((await call("PUT", "/api/admin/campaigns/Έρω", ADMIN, { kind: "custom", minutes: 10 })).status).toBe(400);
+    expect((await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}`, ADMIN, { kind: "mithiologio", minutes: 5000 })).status).toBe(200);
+    const list = (await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns;
+    expect(list).toEqual([expect.objectContaining({ name: "Έρω", clock: { kind: "mithiologio", minutes: 5000 }, characters: expect.arrayContaining([expect.objectContaining({ id: "e1" }), expect.objectContaining({ id: "k1" })]) })]);
+    expect((await call("GET", "/api/clocks", "eleni@gmail.com")).data.clocks).toEqual({ e1: { kind: "mithiologio", minutes: 5000 } });
+    expect((await call("GET", "/api/clocks", "kostas@gmail.com")).data.clocks).toEqual({ k1: { kind: "mithiologio", minutes: 5000 } });
+    expect(Object.keys((await call("GET", "/api/clocks", ADMIN)).data.clocks).sort()).toEqual(["e1", "k1"]);
+    expect((await call("DELETE", `/api/admin/campaigns/${encodeURIComponent("Έρω")}`, ADMIN)).status).toBe(200);
+    expect((await call("GET", "/api/clocks", "eleni@gmail.com")).data.clocks).toEqual({});
+  });
+});

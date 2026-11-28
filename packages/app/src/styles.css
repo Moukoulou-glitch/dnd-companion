@@ -5764,3 +5764,7 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .dm-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; background: #3b2a6b; color: #fff; font-size: 0.9rem; }
 .dm-banner .chip { flex: none; }
 .roster .dm-own { color: #c9b6ff; }
+/* 27b: the DM's campaign clocks. */
+.campaign-clocks { margin-top: 20px; }
+.campaign-clock .world-day { margin-top: 6px; font-weight: 600; }
+.campaign-clock .time-buttons { margin-top: 6px; }
