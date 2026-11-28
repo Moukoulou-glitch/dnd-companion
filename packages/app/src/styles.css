@@ -5762,8 +5762,11 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .admin-tag-field { display: flex; flex-direction: column; gap: 2px; }
 /* 27a: the DM has a player's character open. */
 .dm-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; background: #3b2a6b; color: #fff; font-size: 0.9rem; }
-.dm-banner .chip { flex: none; }
+.dm-banner .chip { flex: none; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 .roster .dm-own { color: #c9b6ff; }
+@media (prefers-color-scheme: light) {
+  .roster .dm-own { color: #5a3fa8; }
+}
 /* 27b: the DM's campaign clocks. */
 .campaign-clocks { margin-top: 20px; }
 .campaign-clock .world-day { margin-top: 6px; font-weight: 600; }
@@ -5771,8 +5774,8 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 /* 27c: messages between the DM and the players. */
 .message-banner { display: block; width: 100%; padding: 10px 16px; border: 0; background: #1f5a4a; color: #fff; font: inherit; text-align: left; cursor: pointer; }
 .bubbles { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
-.bubble { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: var(--card, #232a3a); align-self: flex-start; }
-.bubble.own { align-self: flex-end; background: #2c4f6e; }
-.bubble-head { font-size: 0.75rem; opacity: 0.75; margin-bottom: 2px; }
+.bubble { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: var(--panel-raised); border: 1px solid var(--line); color: var(--text); align-self: flex-start; }
+.bubble.own { align-self: flex-end; background: var(--teal-soft); border-color: var(--teal); }
+.bubble-head { font-size: 0.75rem; color: var(--muted); margin-bottom: 2px; }
 .bubble-body { white-space: pre-wrap; overflow-wrap: anywhere; }
-.reply textarea { width: 100%; resize: vertical; margin-bottom: 8px; }
+.reply textarea { width: 100%; resize: vertical; margin-bottom: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
