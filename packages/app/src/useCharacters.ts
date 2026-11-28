@@ -7,6 +7,7 @@ import { db, deviceId, requestPersistentStorage, type StoredCharacter } from "./
 import { MAX_ROLLS, type RollRecord } from "./rolls";
 import { CommitGuard } from "./commitGuard";
 import { lastBackup, markBackup } from "./backup";
+import { dmToast } from "./dmOps";
 import { cachedMe, Cloud, mergeCopies, reconcile, toCloud, type CampaignClock, type CloudData, type Me, type ServerCharacter } from "./cloud";
 
 export { lastBackup };
@@ -277,15 +278,23 @@ export function useCharacters() {
     setCloud(() => ({ online: true, signedOut: false }));
     const local = [...logs.current.keys()].filter((id) => !isPlayers(id)).map((id) => ({ ...recordOf(id)!, ...meta.current.get(id) }));
     const plan = reconcile(local, list);
-    // Changes the DM made to one of mine: said so.
+    // Changes the DM made to one of mine: said so, with what the sheet says about them (a concentration check).
+    const fromDm = new Map<string, string[]>();
     for (const s2 of plan.take) {
       const had = logs.current.get(s2.id);
       if (!had) continue;
       const known = new Set(had.operations.map((o) => o.id));
-      const byDm = s2.data.ops.filter((o) => !known.has(o.id) && o.author === "dm").length;
-      if (byDm) setToast({ id: Date.now(), text: `Your DM changed ${had.character.name} (${byDm} ${byDm === 1 ? "change" : "changes"}).`, canUndo: false });
+      const ids = s2.data.ops.filter((o) => !known.has(o.id) && o.author === "dm").map((o) => o.id);
+      if (ids.length) fromDm.set(s2.id, ids);
     }
     for (const s2 of plan.take) await loadFrom(s2.data, s2.version, false);
+    for (const [id, ids] of fromDm) {
+      const l = logs.current.get(id);
+      if (!l) continue;
+      const entries = l.history.filter((h) => ids.includes(h.op.id));
+      const text = dmToast(l.character.name, entries.map((h) => h.op), entries.flatMap((h) => h.notes), (e) => registry.find(registry.effectId(e), "effect")?.name);
+      setToast({ id: Date.now(), text, canUndo: false });
+    }
     for (const d of plan.drop) {
       logs.current.delete(d.id);
       rolls.current.delete(d.id);
@@ -528,6 +537,46 @@ export function useCharacters() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * The DM sends something to players' characters (an effect, damage, healing): recorded on each as the DM's
+   * change and saved to their account at once; their apps take it in on the next sync. A character the DM has
+   * open here gets it in place. Each target gets its own effect instance.
+   */
+  const dmSend = useCallback(async (ids: string[], type: OperationType, payload: Record<string, unknown>): Promise<{ sent: string[]; failed: string[] }> => {
+    const sent: string[] = [];
+    const failed: string[] = [];
+    const a = acct.current;
+    if (a.kind !== "cloud" || !a.me.admin) return { sent, failed: ["Only the DM can send."] };
+    for (const id of ids) {
+      const own = "instanceId" in payload ? { ...payload, instanceId: crypto.randomUUID() } : { ...payload };
+      const open = logs.current.get(id);
+      try {
+        if (open && isPlayers(id)) {
+          open.record(type, own);
+          void persist(open, id);
+          sent.push(open.character.name);
+          continue;
+        }
+        const r = await cloud.current.get(id);
+        if (typeof r !== "object" || "error" in r) {
+          failed.push(`${id}: ${typeof r === "object" ? r.error : r}`);
+          continue;
+        }
+        stubMissing(referencesOf(r.data.snapshot, r.data.ops));
+        const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", r.data.ops.map((o) => OperationSchema.parse(o)));
+        l.record(type, own);
+        const saved = await cloud.current.save({ ...r.data, ops: [...l.operations] }, r.name, r.version);
+        if (saved.kind === "saved") sent.push(l.character.name);
+        else failed.push(`${l.character.name}: ${saved.kind === "error" ? saved.message : saved.kind}`);
+      } catch (e) {
+        failed.push(`${id}: ${(e as Error).message}`);
+      }
+    }
+    setVersion((v) => v + 1);
+    return { sent, failed };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /** Closes a player's character on the DM's device (what's still unsent goes first). */
   const closePlayers = useCallback(async (id: string) => {
     const m = meta.current.get(id);
@@ -765,7 +814,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 export function download(name: string, data: unknown) {

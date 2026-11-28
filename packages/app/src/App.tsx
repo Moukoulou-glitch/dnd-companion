@@ -81,6 +81,7 @@ import { Choose, Confirm, PoolRollPanel, SlotSpendPanel, SpendDiePanel } from ".
 import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
+import { DmSend } from "./components/DmSend";
 import { useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
 import { signInAgain, signOut } from "./cloud";
@@ -347,7 +348,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} />;
 
   const { character: c, sheet } = s;
 
@@ -4705,6 +4706,11 @@ export function App() {
           }}
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
+        {isDm && (
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Send to players", () => <DmSend send={live.current.dmSend} />)}>
+            DM: send spells, effects, damage
+          </button>
+        )}
         {s.account.kind === "cloud" && (
           <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={openMessages}>
             Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}
@@ -5239,8 +5245,10 @@ function Welcome({
   sync,
   openCharacter,
   inbox,
+  dmSend,
 }: {
   inbox: Inbox;
+  dmSend: Parameters<typeof DmSend>[0]["send"];
   sync: () => Promise<void>;
   openCharacter: (id: string) => Promise<string | undefined>;
   account: Account;
@@ -5265,6 +5273,12 @@ function Welcome({
             <details style={{ marginTop: 8 }}>
               <summary className="big">Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}</summary>
               {account.me.admin ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />}
+            </details>
+          )}
+          {account.kind === "cloud" && account.me.admin && (
+            <details style={{ marginTop: 8 }}>
+              <summary className="big">DM: send spells, effects, damage</summary>
+              <DmSend send={dmSend} />
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (
