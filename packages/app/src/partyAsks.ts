@@ -41,9 +41,29 @@ export interface AskAttack {
   natural?: number;
   ac: number;
   spell?: AskSpell;
+  /** A melee or a ranged weapon attack (Defensive Duelist, Deflect Missiles need one). */
+  melee?: boolean;
+  ranged?: boolean;
+  /** Magic Missile: no roll, its darts hit unless Shield stops them (or it's countered); the damage is in the ask. */
+  missile?: boolean;
+  darts?: number;
+  damage?: { amount: number; type?: string }[];
 }
 
-export type AskBody = AskSave | AskAttack;
+/** Damage about to land on a party member (an attack that hit): their reactions to taking it (Stone's Endurance, Hellish Rebuke). */
+export interface AskDamage {
+  kind: "damage";
+  what: string;
+  parts: { amount: number; type?: string }[];
+  magical?: boolean;
+  fromSpell?: boolean;
+  melee?: boolean;
+  ranged?: boolean;
+  crit?: boolean;
+  spell?: AskSpell;
+}
+
+export type AskBody = AskSave | AskAttack | AskDamage;
 
 /** A reaction or feature used on an ask. */
 export interface AskUsed {
@@ -61,6 +81,8 @@ export interface AskAnswer {
   success?: boolean;
   /** The target has Evasion (a Dexterity save for half damage: none on a success, half on a failure). */
   evasion?: boolean;
+  /** Damage: what the target took after its reactions. */
+  taken?: { amount: number; type?: string }[];
   /** Your DM let the target skip it: nothing happens. */
   skipped?: boolean;
   /** Counterspell worked: nothing happens. */
@@ -111,6 +133,11 @@ export interface Move {
   lucky?: { d20: number; chosen: number };
   cutting?: { die: string; value: number };
   halve?: boolean;
+  /** After the roll: more AC against it (Arcane Deflection +2, Defensive Duelist), less on the roll (Cosmic Omen), a sure miss (Illusory Self, Armor of Hexes), a critical made a normal hit (Sentinel at Death's Door). */
+  acBonus?: { name: string; value: number }[];
+  minus?: { name: string; value: number }[];
+  miss?: string;
+  noCrit?: boolean;
 }
 
 /** Spells stopped by a Counterspell that stood (-1: the asked spell). Read from the last move back, so a Counterspell countered doesn't count. */
@@ -166,13 +193,31 @@ export function attackState(a: Ask): AttackState {
       total -= m.cutting.value;
       notes.push(`Cutting Words: −${m.cutting.value}`);
     }
+  for (const m of moves) for (const x of m.minus ?? []) {
+    total -= x.value;
+    notes.push(`${x.name}: −${x.value}`);
+  }
   const shieldIdx = moves.findIndex((m) => m.shield);
   const shield = shieldIdx >= 0 && !neg.has(shieldIdx);
   if (shieldIdx >= 0) notes.push(shield ? "Shield: +5 AC" : "Shield was countered");
-  const ac = b.ac + (shield ? 5 : 0);
+  let ac = b.ac + (shield ? 5 : 0);
+  moves.forEach((m, i) => {
+    if (neg.has(i)) return;
+    for (const x of m.acBonus ?? []) {
+      ac += x.value;
+      notes.push(`${x.name}: +${x.value} AC`);
+    }
+  });
+  if (crit && moves.some((m) => m.noCrit)) {
+    crit = false;
+    notes.push("A normal hit, not a critical one");
+  }
+  const miss = moves.find((m) => m.miss)?.miss;
   const halve = moves.some((m) => m.halve);
-  const rolled = !!roll || b.total !== undefined;
-  return { rolled, ...(disadvantage ? { disadvantage } : {}), ...(portent !== undefined ? { portent } : {}), total, ...(natural !== undefined ? { natural } : {}), crit, ac, hit: rolled && !skipped && !countered && attackHits({ total, crit, ...(natural !== undefined ? { natural } : {}) }, ac), halve, skipped, countered, shield, notes };
+  const rolled = !!roll || b.total !== undefined || !!b.missile;
+  // Magic Missile hits unless Shield stopped it.
+  const lands = b.missile ? !shield : !miss && attackHits({ total, crit, ...(natural !== undefined ? { natural } : {}) }, ac);
+  return { rolled, ...(disadvantage ? { disadvantage } : {}), ...(portent !== undefined ? { portent } : {}), total, ...(natural !== undefined ? { natural } : {}), crit, ac, hit: rolled && !skipped && !countered && lands, halve, skipped, countered, shield, notes: miss ? [...notes, miss] : notes };
 }
 
 /** The answer an attack's exchange ends with. */
@@ -208,12 +253,92 @@ export function counterable(a: Ask, side: "target" | "from"): { on: number; spel
   const neg = negated(moves);
   const other = side === "target" ? "from" : "target";
   // The asked spell itself, while it's being cast (before any roll or save).
-  if (side === "target" && a.body.spell && a.body.spell.level >= 0 && !neg.has(-1) && !moves.some((m) => m.kind === "roll" || m.kind === "save" || m.kind === "pass" || m.kind === "after") && !moves.some((m) => m.side === "target" && m.counter?.on === -1))
+  const missile = a.body.kind === "attack" && !!a.body.missile;
+  if (side === "target" && a.body.kind !== "damage" && a.body.spell && a.body.spell.level >= 0 && !neg.has(-1) && !moves.some((m) => (m.kind === "roll" && !missile) || m.kind === "save" || m.kind === "pass" || m.kind === "after") && !moves.some((m) => m.side === "target" && m.counter?.on === -1))
     return { on: -1, spell: a.body.spell };
   const i = moves.length - 1;
   const last = moves[i];
   if (last && last.side === other && last.spell && !neg.has(i)) return { on: i, spell: last.spell };
   return undefined;
+}
+
+/** Before an attack roll against you: disadvantage on it. */
+export const BEFORE_DISADVANTAGE = ["warding-flare", "entropic-ward", "feathertide-grace", "shadowy-dodge"];
+/** After it hits: more AC against it ("pb" proficiency bonus, "cha" Charisma modifier, "roll" the feature's dice). */
+export const AFTER_AC: Record<string, number | "pb" | "cha" | "roll"> = { "arcane-deflection": 2, "defensive-duelist": "pb", "gift-protective-wings": "pb", "glorious-defense": "cha", "warding-maneuver": "roll" };
+/** After it hits: it misses (Illusory Self always; Armor of Hexes on 4 or more on its die). */
+export const AFTER_MISS: Record<string, number> = { "illusory-self": 0, "armor-of-hexes": 4 };
+/** After the roll: its die off the attack roll (Cosmic Omen's Woe). */
+export const AFTER_MINUS = ["cosmic-omen"];
+/** After a failed save: +4 (Arcane Deflection), or a success (Ring of Evasion, Dexterity saves). */
+export const SAVE_RESCUE: Record<string, { plus?: number; succeed?: boolean; ability?: string }> = { "arcane-deflection": { plus: 4 }, "ring-of-evasion": { succeed: true, ability: "dex" } };
+/**
+ * Taking damage: less of it. "roll": its dice off the total; "halve": resistance to it (only these types, when listed);
+ * "none": none of it; "slot": five times a spell slot's level; "ranged": only a ranged weapon attack.
+ */
+export const DAMAGE_REDUCE: Record<string, { how: "roll" | "halve" | "none" | "slot"; types?: string[]; ranged?: boolean }> = {
+  "stones-endurance": { how: "roll" },
+  "guardian-coil": { how: "roll" },
+  "protective-field": { how: "roll" },
+  "deflect-missiles": { how: "roll", ranged: true },
+  "deflect-energy": { how: "roll", types: ["acid", "cold", "fire", "force", "lightning", "thunder"] },
+  "spectral-defense": { how: "halve" },
+  "swarming-dispersal": { how: "halve" },
+  "reflexive-resistance": { how: "halve" },
+  "dampen-elements": { how: "halve", types: ["acid", "cold", "fire", "lightning", "thunder"] },
+  "gift-reactive-resistance": { how: "halve", types: ["acid", "cold", "fire", "lightning", "poison"] },
+  "one-with-the-word": { how: "none" },
+  "song-of-defense": { how: "slot" },
+};
+/** Taking damage from someone: hitting back (a save for them). */
+export const HIT_BACK = ["hellish-rebuke", "wrath-of-the-storm"];
+/** Taking damage: something else to do with it, named to the attacker (Misty Escape, Fade Away, Retaliation). */
+export const ON_DAMAGE_OTHER = ["misty-escape", "fade-away", "fey-step-reaction", "retaliation", "gift-telekinetic-reprisal", "storms-fury", "absorbing-tattoo"];
+
+/** What a sheet could do on taking this damage (an empty list: it lands at once). */
+export function damageOptions(sheet: SheetLike, d: { parts: { amount: number; type?: string }[]; ranged?: boolean; fromCreature?: boolean }): string[] {
+  const types = new Set(d.parts.map((p) => p.type ?? ""));
+  const out: string[] = [];
+  for (const [id, r] of Object.entries(DAMAGE_REDUCE)) {
+    if (!hasAction(sheet, id)) continue;
+    if (r.ranged && !d.ranged) continue;
+    if (r.types && !r.types.some((t) => types.has(t))) continue;
+    out.push(id);
+  }
+  if (d.fromCreature !== false) {
+    if (castLevels(sheet, "spell:hellish-rebuke").length || hasAction(sheet, "hellish-rebuke")) out.push("hellish-rebuke");
+    if (hasAction(sheet, "wrath-of-the-storm")) out.push("wrath-of-the-storm");
+  }
+  for (const id of ON_DAMAGE_OTHER) if (hasAction(sheet, id)) out.push(id);
+  return out;
+}
+
+/** Damage after reactions: resistance-like halvings (on their types, or all), then amounts off the total, none below 0. */
+export function damageAfter(parts: { amount: number; type?: string }[], cut: { halve?: string[] | "all"; off?: number; none?: boolean }): { amount: number; type?: string }[] {
+  if (cut.none) return [];
+  let out = parts.map((p) => ({ ...p, amount: cut.halve === "all" || (cut.halve && p.type && cut.halve.includes(p.type)) ? Math.floor(p.amount / 2) : p.amount }));
+  let off = cut.off ?? 0;
+  out = out.map((p) => {
+    const n = Math.min(off, p.amount);
+    off -= n;
+    return { ...p, amount: p.amount - n };
+  });
+  return out.filter((p) => p.amount > 0);
+}
+
+/** Rolls a feature's amount (its dice and a flat number): the total and how it came. */
+export function rollAmount(a: { dice: string[]; flat: number }, rng: () => number = Math.random): { total: number; text: string } {
+  let total = a.flat;
+  const bits: string[] = [];
+  for (const d of a.dice) {
+    const m = /^(\d*)d(\d+)$/.exec(d.trim());
+    if (!m) continue;
+    const faces = Array.from({ length: Number(m[1] || 1) }, () => 1 + Math.floor(rng() * Number(m[2])));
+    total += faces.reduce((x, y) => x + y, 0);
+    bits.push(`${d} [${faces.join(", ")}]`);
+  }
+  if (a.flat) bits.push(String(a.flat));
+  return { total: Math.max(0, total), text: bits.join(" + ") };
 }
 
 /** What one side could use now. Empty: its window doesn't open (the app passes for it at once). */
@@ -226,14 +351,17 @@ export function exchangeOptions(sheet: SheetLike, a: Ask, side: "target" | "from
   const moves = a.moves ?? [];
   const usedIds = new Set(moves.filter((m) => m.side === "target").flatMap((m) => (m.used ?? []).map((u) => u.id)));
   if (!st.rolled) {
-    if (!moves.some((m) => m.kind === "before") ) {
-      if (hasAction(sheet, "warding-flare")) out.push("warding-flare");
+    if (!moves.some((m) => m.kind === "before")) {
+      for (const id of BEFORE_DISADVANTAGE) if (hasAction(sheet, id)) out.push(id);
       if (sheet.resources.some((r) => r.pool && r.pool.values.length > 0)) out.push("portent");
     }
     return out;
   }
   if (!st.hit) return out;
   if (!usedIds.has("spell:shield") && castLevels(sheet, "spell:shield").length) out.push("shield");
+  // Magic Missile: only Shield (and Counterspell, above) does anything against it.
+  if ((a.body as AskAttack).missile) return out;
+  for (const id of [...Object.keys(AFTER_AC), ...Object.keys(AFTER_MISS), ...AFTER_MINUS, "sentinel-at-deaths-door"]) if (!usedIds.has(id) && hasAction(sheet, id)) out.push(id);
   if (!usedIds.has("lucky") && hasAction(sheet, "lucky")) out.push("lucky");
   if (!usedIds.has("cutting-words") && hasAction(sheet, "cutting-words")) out.push("cutting-words");
   if (!usedIds.has("uncanny-dodge") && sheet.actions.some((x) => x.id === "uncanny-dodge")) out.push("uncanny-dodge");
@@ -329,8 +457,18 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
     : ans.used.length
       ? ` ${a.targetName} used ${fmt(ans.used)}.`
       : "";
+  if (a.body.kind === "damage") {
+    const t = ans.taken ?? a.body.parts;
+    const n = t.reduce((x, p) => x + p.amount, 0);
+    const full = a.body.parts.reduce((x, p) => x + p.amount, 0);
+    return `${a.body.what}: ${a.targetName} takes ${n} damage${n !== full ? ` (of ${full})` : ""}.${used}`;
+  }
   if (ans.skipped) return `${a.body.what} on ${a.targetName}: skipped, as your DM allows. Nothing happens.`;
   if (ans.countered) return `${a.body.what}: countered by ${a.targetName}. Nothing happens.`;
+  if (a.body.kind === "attack" && a.body.missile) {
+    const n = (a.body.damage ?? []).reduce((x, d) => x + d.amount, 0);
+    return `${a.body.what}: ${a.body.darts ?? 1} dart${(a.body.darts ?? 1) === 1 ? "" : "s"} at ${a.targetName}, ${ans.hit ? `${n} force damage` : "stopped"}.${used}`;
+  }
   if (a.body.kind === "attack") {
     const hit = ans.hit ?? attackHits(a.body, ans.ac ?? a.body.ac);
     return `${a.body.what} against ${a.targetName}: ${hit ? (a.body.crit ? "a critical hit" : "hits") : "misses"} (AC ${ans.ac ?? a.body.ac}).${used}${hit && ans.halve ? " The damage is halved." : ""}`;
@@ -431,7 +569,7 @@ export function decideNext(a: Ask, sheets: { target?: SheetLike; from?: SheetLik
   const moves = a.moves ?? [];
   const m = moves.at(-1);
   if (!m) return "target";
-  if (m.kind === "skip" || m.kind === "save") return "done";
+  if (m.kind === "skip" || m.kind === "save" || a.body.kind === "damage") return "done";
   const can = (side: "target" | "from") => {
     const sh = sheets[side];
     return !!sh && exchangeOptions(sh, a, side).length > 0;

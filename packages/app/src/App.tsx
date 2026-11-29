@@ -13,8 +13,8 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
-import { AskPrompt, AskWait, Countdown, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { AskPrompt, AskWait, Countdown, DamagePrompt, type AskRollProps } from "./components/AskPrompt";
+import { ASK_GRACE_MS, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -446,6 +446,8 @@ export function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.asks]);
+  /** Damage from a failed save, waiting a moment for this character's reactions (Stone's Endurance, Hellish Rebuke). */
+  const [localDamage, setLocalDamage] = useState<{ targetId: string; fromId: string; fromName: string; what: string; parts: { amount: number; type?: string }[]; magical: boolean; fromSpell: boolean; deadline: number } | null>(null);
   /** A sheet in an exchange: the open character's own, or a party member's as the party sees it. */
   function sheetOf(id: string): DerivedSheet | undefined {
     if (id === live.current.selectedId && live.current.sheet) return live.current.sheet;
@@ -463,6 +465,7 @@ export function App() {
     let answer: AskAnswer | undefined;
     if (next === "done") {
       if (a.body.kind === "attack") answer = attackAnswer(after, extra);
+      else if (a.body.kind === "damage") answer = { used: (after.moves ?? []).flatMap((m) => m.used ?? []), taken: a.body.parts, ...extra };
       else {
         const neg = negated(after.moves ?? []);
         answer = {
@@ -491,11 +494,26 @@ export function App() {
     const b = a.body;
     if (!ans) return;
     if (ans.roll && live.current.has(a.targetId) && !live.current.playerOf(a.targetId)) live.current.addRollTo(a.targetId, ans.roll);
+    // Damage that landed after the target's reactions; Magic Missile's darts when Shield didn't stop them.
+    const dmgOps = (parts: { amount: number; type?: string }[], magical: boolean, fromSpell: boolean) => parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(magical ? { magical: true } : {}), ...(fromSpell ? { fromSpell: true } : {}) } }));
+    const landing = b.kind === "damage" ? (ans.skipped ? [] : (ans.taken ?? b.parts)) : b.kind === "attack" && b.missile && ans.hit ? (b.damage ?? []) : [];
+    if (landing.length) {
+      const ops = dmgOps(landing, b.kind === "damage" ? !!b.magical : true, b.kind === "damage" ? !!b.fromSpell : true);
+      if (by === "target") for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
+      else void live.current.partySend(a.fromId, a.targetId, ops);
+    }
     if (b.kind === "save" && !ans.countered && !ans.skipped && ans.success !== undefined) {
       const dmg = saveDamage(b, ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } }));
       const ops = [...dmg, ...(!ans.success && b.effect ? [{ type: "addEffect" as const, payload: effectPayload(b.effect) }] : [])];
-      if (by === "target") for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
-      else {
+      if (by === "target") {
+        // Something to use on taking it (Stone's Endurance, Hellish Rebuke): a moment first, then it lands.
+        const mine = live.current.selectedId === a.targetId ? live.current.sheet : undefined;
+        const raw = dmg.map((o) => ({ amount: o.payload.amount, ...(o.payload.damageType ? { type: o.payload.damageType } : {}) }));
+        if (mine && raw.length && damageOptions(mine, { parts: raw }).length) {
+          if (!ans.success && b.effect) live.current.actOn(a.targetId, "addEffect", effectPayload(b.effect));
+          setLocalDamage({ targetId: a.targetId, fromId: a.fromId, fromName: a.fromName, what: b.what, parts: raw, magical: !!b.magical, fromSpell: !!b.spell, deadline: Date.now() + asksLive.current.skew + 20_000 });
+        } else for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
+      } else {
         if (ops.length) void live.current.partySend(a.fromId, a.targetId, ops);
         if (!ans.success && b.effect?.concentration && b.spell) live.current.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
       }
@@ -4414,7 +4432,20 @@ export function App() {
         {...(sp.heal && !sp.damage ? { healTargets: healTargetsFor(sp, level) } : {})}
         {...(() => {
           // A party member as the target: a spell attack is read against their AC (they can react); a save is asked of them.
-          if (!sp.damage || sp.darts) return {};
+          // Magic Missile: darts at party members; each one's Shield can stop theirs.
+          if (sp.darts) {
+            const ch = live.current.character;
+            const mates = ch ? inSession() : [];
+            if (!ch || !mates.length) return {};
+            const castAt = sp.level === 0 ? 0 : level;
+            return {
+              askMissile: {
+                targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+                onFire: (darts: Record<string, number>, each: number) => void fireMissiles(sp, castAt, darts, each),
+              },
+            };
+          }
+          if (!sp.damage) return {};
           const castAt = sp.level === 0 ? 0 : level;
           if (sp.attack) {
             const v = vsFor(spellAsAttack(sp, level, alt), { id: sp.id, name: sp.name, level: castAt, range: sp.range });
@@ -4981,6 +5012,68 @@ export function App() {
   }
 
   /** This phone answers an ask to one of its characters: the roll recorded, and a failed save's damage and effect taken. */
+  /** Magic Missile's darts at party members: those with Shield (or Counterspell) get their moment; the rest take them now. */
+  async function fireMissiles(sp: SpellResult, level: number, darts: Record<string, number>, each: number) {
+    const ch = live.current.character;
+    if (!ch) return;
+    const made: string[] = [];
+    for (const [id, n] of Object.entries(darts)) {
+      if (!n) continue;
+      const m = live.current.party.find((p) => p.id === id);
+      if (!m) continue;
+      const body: AskBody = { kind: "attack", what: sp.name, ac: 0, missile: true, darts: n, damage: [{ amount: n * each, type: "force" }], spell: { id: sp.id, name: sp.name, level } };
+      const moves = [{ kind: "roll" as const, roll: { total: 0, natural: 0, d20s: [], crit: false, critAt: 20 } }];
+      if (!exchangeOptions(m.sheet, probeAsk(body, moves.map((x) => ({ ...x, side: "from" as const }))), "target").length && !castLevels(m.sheet, "spell:counterspell").length) {
+        toParty(`party:${id}`, [{ type: "damage", payload: { amount: n * each, damageType: "force", magical: true, fromSpell: true } }], `${sp.name}: ${n} dart${n === 1 ? "" : "s"}, ${n * each} force damage to ${m.character.name}.`);
+        continue;
+      }
+      const r = await asksLive.current.create(ch.id, id, body, moves);
+      if (typeof r === "string") live.current.setToast({ id: Date.now(), text: `Not fired at ${m.character.name}: ${r}`, canUndo: false });
+      else made.push(r.id);
+    }
+    if (made.length) push(`${sp.name}: the darts`, () => <AskWait asks={made.map(findAsk)} skew={asksLive.current.skew} />);
+  }
+  /**
+   * Hitting back on taking damage: Hellish Rebuke (the spell, or a tiefling's) or Wrath of the Storm, cast or used
+   * now; the attacker or caster is asked for its Dexterity save, half on a success.
+   */
+  async function hitBack(toId: string, id: "hellish-rebuke" | "wrath-of-the-storm", choice?: string) {
+    const ch = live.current.character;
+    const sh = live.current.sheet;
+    if (!ch || !sh) return;
+    let what = "";
+    let dice = "";
+    let dc = 0;
+    let type = "fire";
+    let spell: { id: string; name: string; level: number } | undefined;
+    if (id === "hellish-rebuke") {
+      const sp = sh.spells.find((x) => x.id === "spell:hellish-rebuke");
+      const way = castLevels(sh, "spell:hellish-rebuke")[0];
+      if (sp && way) {
+        live.current.act("castSpell", { spell: sp.id, list: sp.list.id, level: way.level, using: way.using, selfEffect: false, castingTime: "1 reaction" }, "Hellish Rebuke cast.");
+        dice = sp.damage?.byLevel[way.level] ?? "2d10";
+        dc = sp.save?.dc ?? 8 + sh.proficiencyBonus + sh.abilities.cha.modifier;
+        spell = { id: sp.id, name: sp.name, level: way.level };
+      } else {
+        live.current.act("useAction", { action: "hellish-rebuke" }, "Hellish Rebuke used.");
+        dice = "3d10";
+        dc = 8 + sh.proficiencyBonus + sh.abilities.cha.modifier;
+        spell = { id: "spell:hellish-rebuke", name: "Hellish Rebuke", level: 2 };
+      }
+      what = "Hellish Rebuke";
+    } else {
+      const ax = sh.actions.find((x) => x.id === id);
+      live.current.act("useAction", { action: id }, `${ax?.name ?? "Wrath of the Storm"} used.`);
+      dice = ax?.roll?.dice.join(" + ") || "2d8";
+      dc = sh.spellcasting[0]?.saveDc.total ?? 8 + sh.proficiencyBonus + sh.abilities.wis.modifier;
+      type = choice ?? "lightning";
+      what = ax?.name ?? "Wrath of the Storm";
+    }
+    const amount = rollAmount({ dice: dice.split(/\s*\+\s*/).filter((d) => /d/.test(d)), flat: 0 }).total;
+    const r = await asksLive.current.create(ch.id, toId, { kind: "save", what, ability: "dex", dc, damage: [{ amount, type }], onSuccess: "half", magical: true, ...(spell ? { spell } : {}) });
+    const to = live.current.party.find((p) => p.id === toId)?.character.name ?? "them";
+    live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${what}: ${to} wasn't asked (${r}).` : `${what}: ${amount} ${type} damage, ${to} makes a DC ${dc} Dexterity save (half on a success).`, canUndo: false });
+  }
   /** Asks a party member to save (Sacred Flame) and shows the answers as they come. */
   async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string) {
     const ch = live.current.character;
@@ -5012,6 +5105,16 @@ export function App() {
         const def = inst ? registry.find(inst.item, "item") : undefined;
         const isSpell = !!spell || attack.attackId.startsWith("spell:");
         const magical = isSpell || !!(def as { magic?: unknown } | undefined)?.magic;
+        const m = mates.find((x) => x.id === id);
+        const ranged = !isSpell && attack.mode === "ranged";
+        const clean = parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
+        // Something they can use on taking it (Stone's Endurance, Hellish Rebuke): they get their moment first.
+        if (m && damageOptions(m.sheet, { parts: clean, ranged }).length) {
+          void asksLive.current
+            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : { melee: !isSpell }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
+            .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.`, canUndo: false }));
+          return;
+        }
         toParty(
           `party:${id}`,
           parts.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })),
@@ -5106,7 +5209,7 @@ export function App() {
       },
     };
     function attackBody(ac: number): AskBody {
-      return { kind: "attack", what: attack.name, ac, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) };
+      return { kind: "attack", what: attack.name, ac, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : attack.mode === "ranged" ? { ranged: true } : { melee: true }) };
     }
   }
   /** An ask as it would stand (for working out whether the other side has anything to use). */
@@ -5206,8 +5309,9 @@ export function App() {
         const now = Date.now() + pa.skew;
         const open = (a: Ask) => !a.answer && a.turn !== "done" && !askAnswered.includes(`${a.id}:${a.seq ?? 0}`) && now < a.deadline + 10 * 60_000;
         const incoming = pa.asks.filter((a) => open(a) && (a.turn ?? "target") === "target" && s.has(a.targetId) && !s.playerOf(a.targetId));
-        const mineTurn = pa.asks.find((a) => open(a) && a.turn === "from" && a.body.kind === "save" && a.fromId === s.selectedId);
-        const here = incoming.find((a) => a.targetId === s.selectedId) ?? mineTurn;
+        const mineTurn = pa.asks.find((a) => open(a) && a.turn === "from" && (a.body.kind === "save" || (a.body.kind === "attack" && !!a.body.missile)) && a.fromId === s.selectedId);
+        const dmgHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "damage");
+        const here = incoming.find((a) => a.targetId === s.selectedId && a.body.kind !== "damage") ?? mineTurn;
         const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId);
         const side = here && here === mineTurn ? "from" : "target";
         return (
@@ -5217,7 +5321,48 @@ export function App() {
                 ⚔ {a.fromName} → {a.targetName}: {a.body.kind === "save" ? `${ABILITY_NAMES[a.body.ability]} save against ${a.body.what}` : `${a.body.what} attack`}. Open {a.targetName}
               </button>
             ))}
-            {here && (
+            {localDamage && localDamage.targetId === s.selectedId && (
+              <DamagePrompt
+                title={`${localDamage.fromName}'s ${localDamage.what}: you failed the save.`}
+                forName={c.name}
+                hp={`HP ${hpNow}/${sheet.hpMax.total}`}
+                parts={localDamage.parts}
+                fromName={localDamage.fromName}
+                deadline={localDamage.deadline}
+                skew={pa.skew}
+                sheet={sheet}
+                act={(type, payload, said) => s.act(type, payload, said ?? "Done.")}
+                onHitBack={(id, choice) => void hitBack(localDamage.fromId, id, choice)}
+                onDone={(taken, used) => {
+                  const ld = localDamage;
+                  setLocalDamage(null);
+                  for (const d of taken) s.actOn(ld.targetId, "damage", { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(ld.magical ? { magical: true } : {}), ...(ld.fromSpell ? { fromSpell: true } : {}) });
+                  if (used.length) s.setToast({ id: Date.now(), text: `${ld.what}: you take ${taken.reduce((n, d) => n + d.amount, 0)} (${used.map((u) => (u.said ? `${u.name}: ${u.said}` : u.name)).join(", ")}).`, canUndo: false });
+                }}
+              />
+            )}
+            {!localDamage && dmgHere && dmgHere.body.kind === "damage" && (
+              <DamagePrompt
+                key={dmgHere.id}
+                title={`${dmgHere.fromName}'s ${dmgHere.body.what} hits you${dmgHere.body.crit ? " (a critical hit)" : ""}.`}
+                forName={c.name}
+                hp={`HP ${hpNow}/${sheet.hpMax.total}`}
+                parts={dmgHere.body.parts}
+                {...(dmgHere.body.ranged ? { ranged: true } : {})}
+                fromName={dmgHere.fromName}
+                deadline={dmgHere.deadline}
+                skew={pa.skew}
+                sheet={sheet}
+                act={(type, payload, said) => s.act(type, payload, said ?? "Done.")}
+                onHitBack={(id, choice) => void hitBack(dmgHere.fromId, id, choice)}
+                onDone={(taken, used) => {
+                  const key = `${dmgHere.id}:${dmgHere.seq ?? 0}`;
+                  setAskAnswered((x) => [...x, key]);
+                  void makeMove(dmgHere, "target", { kind: "after", used }, { taken });
+                }}
+              />
+            )}
+            {here && !localDamage && (
               <AskPrompt
                 key={`${here.id}:${here.seq ?? 0}`}
                 ask={here}

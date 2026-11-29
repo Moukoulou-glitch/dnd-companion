@@ -416,7 +416,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
-    if ((kind !== "save" && kind !== "attack") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
+    if ((kind !== "save" && kind !== "attack" && kind !== "damage") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     const deadline = now + ASK_SECONDS * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.

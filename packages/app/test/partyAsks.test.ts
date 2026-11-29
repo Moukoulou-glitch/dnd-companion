@@ -111,3 +111,39 @@ describe("29e: the exchange", () => {
     expect(decideNext(withMove(a, "target", { kind: "save" }), {})).toBe("done");
   });
 });
+
+import { damageAfter, damageOptions } from "../src/partyAsks";
+
+describe("29f: reactions that change numbers", () => {
+  const mace = { kind: "attack" as const, what: "Mace", ac: 13, melee: true };
+  const hit = { side: "from" as const, kind: "roll" as const, roll: roll(15, 10) };
+  it("more AC, a sure miss, a critical made normal, a die off the roll", () => {
+    expect(attackState(ask(mace, [hit, { side: "target", kind: "after", acBonus: [{ name: "Arcane Deflection", value: 2 }] }]))).toMatchObject({ ac: 15, hit: true });
+    expect(attackState(ask(mace, [hit, { side: "target", kind: "after", acBonus: [{ name: "Defensive Duelist", value: 3 }] }]))).toMatchObject({ ac: 16, hit: false });
+    expect(attackState(ask(mace, [hit, { side: "target", kind: "after", miss: "Illusory Self: it misses" }]))).toMatchObject({ hit: false });
+    expect(attackState(ask(mace, [{ side: "from", kind: "roll", roll: roll(25, 20) }, { side: "target", kind: "after", noCrit: true }]))).toMatchObject({ crit: false, hit: true });
+    expect(attackState(ask(mace, [hit, { side: "target", kind: "after", minus: [{ name: "Cosmic Omen", value: 3 }] }]))).toMatchObject({ total: 12, hit: false });
+    const sheet: SheetLike = { ...fighter, actions: [{ id: "arcane-deflection", name: "Arcane Deflection", economy: "reaction" }, { id: "entropic-ward", name: "Entropic Ward", economy: "reaction", cost: { remaining: 1, amount: 1 } }] };
+    expect(exchangeOptions(sheet, ask(mace), "target")).toEqual(["entropic-ward"]);
+    expect(exchangeOptions(sheet, ask(mace, [hit]), "target")).toEqual(["arcane-deflection"]);
+  });
+  it("Magic Missile: it lands unless Shield stops it; Shield and Counterspell are all that's offered", () => {
+    const mm = { kind: "attack" as const, what: "Arc Darts", ac: 0, missile: true, darts: 3, damage: [{ amount: 9, type: "force" }], spell: { id: "spell:arc-darts", name: "Arc Darts", level: 1 } };
+    const start = ask(mm, [{ side: "from", kind: "roll", roll: roll(0, 0) }]);
+    expect(attackState(start)).toMatchObject({ hit: true });
+    expect(exchangeOptions({ ...wizard, actions: [{ id: "arcane-deflection", name: "Arcane Deflection", economy: "reaction" }] }, start, "target")).toEqual(["counterspell", "shield"]);
+    expect(attackState(withMove(start, "target", { kind: "after", shield: true, spell: { id: "spell:shield", name: "Shield", level: 1 } }))).toMatchObject({ hit: false });
+  });
+  it("damage taken after reactions: halved types, amounts off, none", () => {
+    const parts = [{ amount: 11, type: "fire" }, { amount: 6, type: "slashing" }];
+    expect(damageAfter(parts, { halve: ["fire"] })).toEqual([{ amount: 5, type: "fire" }, { amount: 6, type: "slashing" }]);
+    expect(damageAfter(parts, { off: 13 })).toEqual([{ amount: 4, type: "slashing" }]);
+    expect(damageAfter(parts, { halve: "all", off: 2 })).toEqual([{ amount: 3, type: "fire" }, { amount: 3, type: "slashing" }]);
+    expect(damageAfter(parts, { none: true })).toEqual([]);
+    const goliath: SheetLike = { ...fighter, actions: [{ id: "stones-endurance", name: "Stone's Endurance", economy: "reaction", cost: { remaining: 1, amount: 1 } }, { id: "deflect-missiles", name: "Deflect Missiles", economy: "reaction" }, { id: "dampen-elements", name: "Dampen Elements", economy: "reaction" }] };
+    expect(damageOptions(goliath, { parts: [{ amount: 7, type: "slashing" }] })).toEqual(["stones-endurance"]);
+    expect(damageOptions(goliath, { parts: [{ amount: 7, type: "fire" }], ranged: true })).toEqual(["stones-endurance", "deflect-missiles", "dampen-elements"]);
+    expect(damageOptions(fighter, { parts: [{ amount: 7 }] })).toEqual([]);
+    expect(damageOptions({ ...wizard, spells: [...wizard.spells, { id: "spell:hellish-rebuke", name: "Hellish Rebuke", level: 1, castingTime: "1 reaction", ready: "prepared", cast: { slotLevels: [1] }, list: { id: "warlock" } }] }, { parts: [{ amount: 7 }] })).toEqual(["hellish-rebuke"]);
+  });
+});

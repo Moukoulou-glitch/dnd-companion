@@ -125,6 +125,8 @@ interface Props {
     /** How the exchange stands and what to show for it; `record`: the roll as it is now (the attacker's answer). */
     view?: (askId: string, record?: RollRecord) => ExchangeView | undefined;
   };
+  /** Magic Missile on party members: how many darts each takes; Shield on theirs stops them. */
+  askMissile?: { targets: { id: string; name: string }[]; onFire: (darts: Record<string, number>, each: number, total: number) => void };
   /** A save-based spell's damage on party members: they're asked to save, and what lands follows their roll. */
   askSave?: { targets: { id: string; name: string }[]; label: string; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
 }
@@ -544,7 +546,7 @@ export interface AfterRollResult {
   pick?: { question: string; faces: { label: string; value: number }[]; kept: number; detail: (chosen: number) => string };
 }
 
-export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets, askSave }: Props) {
+export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets, askSave, askMissile }: Props) {
   /** The party member the attack is against (none: someone the app doesn't track), and whether reach and sight were confirmed. */
   const [vs, setVs] = useState<string | null>(null);
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
@@ -556,6 +558,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(null);
   const [askPick, setAskPick] = useState<string[]>([]);
   const [askSent, setAskSent] = useState<string | null>(null);
+  const [dartsTo, setDartsTo] = useState<Record<string, number>>({});
   /** A failed save against a DC, waiting: something could still change it (Favored by the Gods), or the player accepts it. */
   const [checkHeld, setCheckHeld] = useState(false);
   const saveAfter = saveRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "save" || o.on === "any") : checkRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "check") : [];
@@ -647,6 +650,17 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageRec?.id]);
   const lockView = lock?.askId && vsTargets?.view && vsTarget && lock.target === vsTarget.id ? vsTargets.view(lock.askId) : undefined;
+  // A new roll (Roll again, the next attack): a new exchange; a lock whose exchange is over is made again.
+  const relockFor = stage.step === "setup" && vsTarget && lock?.target === vsTarget.id && !!lockView?.final ? vsTarget.id : undefined;
+  useEffect(() => {
+    if (stage.step !== "setup") return;
+    setVsAsk(null);
+    if (!relockFor || !vsTargets?.lock) return;
+    const id = relockFor;
+    setLock({ target: id, pending: true });
+    void vsTargets.lock(id).then((askId) => setLock((l) => (l?.target === id ? { target: id, ...(askId ? { askId } : {}), pending: false } : l)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage.step, relockFor]);
   const lockDis = lockView?.imposed.disadvantage;
   useEffect(() => setImposedDis(lockDis), [lockDis]);
   const holdRoll = !!vsTarget && !!lock && lock.target === vsTarget.id && (lock.pending || (!!lockView && (!lockView.canRoll || !!lockView.stop)));
@@ -1454,6 +1468,41 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             >
               {vsSent === stage.record.id ? `Sent to ${vsTarget.name}` : `Deal ${total} damage to ${vsTarget.name}${halve ? ` (halved from ${stage.record.total})` : ""}`}
             </button>
+          );
+        })()}
+        {!healing && askMissile && askMissile.targets.length > 0 && stage.record.darts && (() => {
+          const dt = stage.record.darts;
+          const given = Object.values(dartsTo).reduce((n, x) => n + x, 0);
+          return (
+            <div className="vs-targets">
+              <p className="sub-head small">Darts at party members ({dt.count} in all, {dt.each} each)</p>
+              {askMissile.targets.map((t) => (
+                <div key={t.id} className="row darts-row">
+                  <div className="row-main">
+                    <div className="row-title">{t.name}</div>
+                  </div>
+                  <button className="chip" disabled={!dartsTo[t.id]} onClick={() => setDartsTo((d) => ({ ...d, [t.id]: Math.max(0, (d[t.id] ?? 0) - 1) }))}>
+                    −
+                  </button>
+                  <span className="tag">{dartsTo[t.id] ?? 0}</span>
+                  <button className="chip" disabled={given >= dt.count} onClick={() => setDartsTo((d) => ({ ...d, [t.id]: (d[t.id] ?? 0) + 1 }))}>
+                    +
+                  </button>
+                </div>
+              ))}
+              {given > 0 && (
+                <button
+                  className="big damage wide"
+                  disabled={askSent === stage.record.id}
+                  onClick={() => {
+                    askMissile.onFire(dartsTo, dt.each, stage.record.total);
+                    setAskSent(stage.record.id);
+                  }}
+                >
+                  {askSent === stage.record.id ? "Fired" : `Fire ${given} dart${given === 1 ? "" : "s"} (${given * dt.each} force damage)`}
+                </button>
+              )}
+            </div>
           );
         })()}
         {!healing && askSave && askSave.targets.length > 0 && (

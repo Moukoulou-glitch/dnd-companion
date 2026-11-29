@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type OperationType } from "@dnd/schema";
-import { ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskUsed, type Move } from "../partyAsks";
+import { AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -77,7 +77,7 @@ export function AskPrompt({
   embedded?: boolean;
   extraNote?: ReactNode;
 }) {
-  const b = ask.body;
+  const b = ask.body as AskSave | AskAttack;
   const moves = ask.moves ?? [];
   const evades = b.kind === "save" && b.ability === "dex" && b.onSuccess === "half" && hasEvasion(sheet);
   const left = useSecondsLeft(ask.deadline, skew);
@@ -103,7 +103,8 @@ export function AskPrompt({
   // Out of time: the app rolls the save, or sends what was chosen, or passes.
   useEffect(() => {
     if (left > 0 || sent.current) return;
-    if (phase === "save" && b.kind === "save") {
+    if (phase === "save" && b.kind === "save" && failed) send({ kind: "save", auto: true }, { ...(failed.r ? { roll: failed.r } : {}), success: false });
+    else if (phase === "save" && b.kind === "save") {
       const r = autoSave(sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
       send({ kind: "save", auto: true }, { auto: true, roll: r.record, success: r.success });
     } else if (phase === "after" && somethingPending()) send(pendingRef.current);
@@ -114,7 +115,7 @@ export function AskPrompt({
   const target = counterable(ask, side);
   const counterspell = sheet.spells.find((sp) => sp.id === "spell:counterspell");
   const reactionSpells = sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && sp.ready !== "not prepared" && castOptions(sp, sheet).length > 0 && !["spell:counterspell", "spell:shield"].includes(sp.id));
-  const reactionActions = sheet.actions.filter((a) => a.economy === "reaction" && !a.id.startsWith("common-") && !a.spells?.length && !["warding-flare", "uncanny-dodge", "cutting-words"].includes(a.id) && (!a.cost || a.cost.remaining >= a.cost.amount));
+  const reactionActions = sheet.actions.filter((a) => a.economy === "reaction" && !a.id.startsWith("common-") && !a.spells?.length && ![...Object.keys(DAMAGE_REDUCE), ...HIT_BACK, ...ON_DAMAGE_OTHER, ...BEFORE_DISADVANTAGE, ...Object.keys(AFTER_AC), ...Object.keys(AFTER_MISS), ...AFTER_MINUS, "sentinel-at-deaths-door", "uncanny-dodge", "cutting-words", "lucky"].includes(a.id) && (!a.cost || a.cost.remaining >= a.cost.amount));
   const preview = st && phase === "after" ? attackState(withMove(ask, "target", pending)) : st;
   const usedNow = pending.used ?? [];
   const addUsed = (u: AskUsed, more: Partial<Move> = {}) => setPending((p) => ({ ...p, ...more, used: [...(p.used ?? []), u] }));
@@ -129,6 +130,13 @@ export function AskPrompt({
     send({ kind: "counter", spell: { id: "spell:counterspell", name: "Counterspell", level }, counter: { on: target.on, level, ok, ...(check !== undefined ? { check, dc } : {}) }, used: [{ id: "spell:counterspell", name: "Counterspell", said: ok ? `stops ${target.spell.name}` : `the check failed against ${target.spell.name}` }] });
   };
 
+  // A failed save: Arcane Deflection (+4) or the Ring of Evasion (a Dexterity save succeeds) can still turn it.
+  const [failed, setFailed] = useState<{ r?: RollRecord } | null>(null);
+  const rescues = b.kind === "save" ? Object.entries(SAVE_RESCUE).filter(([id, x]) => (!x.ability || x.ability === b.ability) && sheet.actions.some((a) => a.id === id && (!a.cost || a.cost.remaining >= a.cost.amount))) : [];
+  const saved = (r: RollRecord | undefined, passed: boolean) => {
+    if (!passed && rescues.length) return setFailed({ ...(r ? { r } : {}) });
+    send({ kind: "save" }, { ...(r ? { roll: r } : {}), success: passed });
+  };
   const who = side === "target" ? ask.fromName : ask.targetName;
   const lastOther = [...moves].reverse().find((m) => m.side !== side);
   const head =
@@ -138,6 +146,8 @@ export function AskPrompt({
         : `${ask.targetName} answered your ${b.what}.`
       : b.kind === "save"
         ? `${ask.fromName} casts ${b.what} at ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
+        : b.kind === "attack" && b.missile
+          ? `${ask.fromName} fires ${b.darts ?? 1} dart${(b.darts ?? 1) === 1 ? "" : "s"} of ${b.what} at ${ask.targetName}: ${(b.damage ?? []).reduce((n, d) => n + d.amount, 0)} force damage. Shield stops them all.`
         : phase === "before"
           ? `${ask.fromName} is about to attack ${ask.targetName} with ${b.what}.`
           : `${ask.fromName} attacks ${ask.targetName} with ${b.what}: ${preview!.crit ? "a critical hit" : `${preview!.total} to hit`} against AC ${preview!.ac}.`;
@@ -151,7 +161,11 @@ export function AskPrompt({
       : phase === "before"
         ? `Before the roll: anything you use now applies to it.${st?.disadvantage ? ` Disadvantage: ${st.disadvantage}.` : ""}`
         : phase === "after" && preview
-          ? preview.hit
+          ? b.kind === "attack" && b.missile
+            ? preview.hit
+              ? "The darts hit unless Shield stops them."
+              : "Shield stops the darts."
+            : preview.hit
             ? `It hits${preview.ac !== b.ac ? ` even against AC ${preview.ac}` : ""}.${preview.halve ? " Its damage will be halved." : ""}`
             : `It misses now (${preview.total} against AC ${preview.ac}).`
           : "";
@@ -213,13 +227,43 @@ export function AskPrompt({
       {extraNote}
       <Countdown deadline={ask.deadline} skew={skew} label={phase === "save" ? "Roll before the app does" : "Time to answer"} />
 
-      {phase === "save" && b.kind === "save" && rolling ? (
+      {failed && b.kind === "save" ? (
+        <>
+          <p className="warn">
+            Failed: {failed.r?.total ?? "?"} against DC {b.dc}.
+          </p>
+          <div className="choice-grid">
+            {rescues.map(([id, x]) => {
+              const name = sheet.actions.find((a) => a.id === id)!.name;
+              const total = (failed.r?.total ?? 0) + (x.plus ?? 0);
+              const ok = !!x.succeed || total >= b.dc;
+              return (
+                <button
+                  key={id}
+                  className="tag use"
+                  onClick={() => {
+                    act("useAction", { action: id }, `${name} used.`);
+                    const r = failed.r ? { ...failed.r, total: x.plus ? total : failed.r.total, lines: [...failed.r.lines, { source: name, detail: x.succeed ? "the save succeeds" : "", total: x.plus ?? 0 }] } : undefined;
+                    send({ kind: "save", used: [{ id, name, said: x.succeed ? "the save succeeds" : `+${x.plus}: ${total}` }] }, { ...(r ? { roll: r } : {}), success: ok });
+                  }}
+                >
+                  {name}
+                  <small>{x.succeed ? "the save succeeds" : `+${x.plus}: ${total}, ${ok ? "a success" : "still a failure"}`}</small>
+                </button>
+              );
+            })}
+          </div>
+          <button className="big primary wide" onClick={() => send({ kind: "save" }, { ...(failed.r ? { roll: failed.r } : {}), success: false })}>
+            Accept the failure
+          </button>
+        </>
+      ) : phase === "save" && b.kind === "save" && rolling ? (
         renderRoll({
           title: `${b.what}: ${ABILITY_NAMES[b.ability]} save`,
           base: sheet.saves[b.ability],
           dc: b.dc,
           dcLabel: `${ABILITY_NAMES[b.ability]} save against ${ask.fromName}'s ${b.what}`,
-          onDone: (r, passed) => send({ kind: "save" }, { ...(r ? { roll: r } : {}), success: passed }),
+          onDone: (r, passed) => saved(r, passed),
         })
       ) : counter?.step === "check" ? (
         counterBlock
@@ -228,18 +272,22 @@ export function AskPrompt({
           {/* Before the roll. */}
           {phase === "before" && (
             <div className="choice-grid">
-              {opts.includes("warding-flare") && (
-                <button
-                  className="tag use"
-                  onClick={() => {
-                    act("useAction", { action: "warding-flare" }, "Warding Flare used.");
-                    send({ kind: "before", disadvantage: `${ask.targetName}'s Warding Flare`, used: [{ id: "warding-flare", name: "Warding Flare", said: "disadvantage on the attack" }] });
-                  }}
-                >
-                  Warding Flare
-                  <small>disadvantage on the attack</small>
-                </button>
-              )}
+              {BEFORE_DISADVANTAGE.filter((id) => opts.includes(id)).map((id) => {
+                const name = sheet.actions.find((x) => x.id === id)?.name ?? id;
+                return (
+                  <button
+                    key={id}
+                    className="tag use"
+                    onClick={() => {
+                      act("useAction", { action: id }, `${name} used.`);
+                      send({ kind: "before", disadvantage: `${ask.targetName}'s ${name}`, used: [{ id, name, said: "disadvantage on the attack" }] });
+                    }}
+                  >
+                    {name}
+                    <small>disadvantage on the attack</small>
+                  </button>
+                );
+              })}
               {opts.includes("portent") && !portentPick && (
                 <button className="tag use" onClick={() => setPortentPick(true)}>
                   Portent
@@ -280,11 +328,11 @@ export function AskPrompt({
                       onClick={() => {
                         const o = castLevels(sheet, "spell:shield")[0]!;
                         castNow("spell:shield", o.level, o.using);
-                        addUsed({ id: "spell:shield", name: "Shield", said: `AC ${(preview?.ac ?? 0) + 5}` }, { shield: true, spell: { id: "spell:shield", name: "Shield", level: o.level } });
+                        addUsed({ id: "spell:shield", name: "Shield", said: b.kind === "attack" && b.missile ? "stops the darts" : `AC ${(preview?.ac ?? 0) + 5}` }, { shield: true, spell: { id: "spell:shield", name: "Shield", level: o.level } });
                       }}
                     >
                       Shield
-                      <small>{isUsed("spell:shield") ? "used" : `+5 AC: ${(preview?.ac ?? 0) + 5}`}</small>
+                      <small>{isUsed("spell:shield") ? "used" : b.kind === "attack" && b.missile ? "stops all the darts" : `+5 AC: ${(preview?.ac ?? 0) + 5}`}</small>
                     </button>
                   )}
                   {opts.includes("lucky") && lucky === null && (
@@ -332,6 +380,39 @@ export function AskPrompt({
                       <small>{isUsed("cutting-words") ? "used" : "minus your Bardic Inspiration die"}</small>
                     </button>
                   )}
+                  {[...Object.keys(AFTER_AC), ...Object.keys(AFTER_MISS), ...AFTER_MINUS, "sentinel-at-deaths-door"].filter((id) => opts.includes(id)).map((id) => {
+                    const ax = sheet.actions.find((x) => x.id === id)!;
+                    const acHow = AFTER_AC[id];
+                    const acValue = acHow === undefined ? 0 : acHow === "pb" ? sheet.proficiencyBonus : acHow === "cha" ? sheet.abilities.cha.modifier : typeof acHow === "number" ? acHow : 0;
+                    const sub =
+                      acHow !== undefined ? (acHow === "roll" ? `+${ax.roll?.text ?? "a die"} AC` : `+${acValue} AC: ${(preview?.ac ?? 0) + acValue}`) : id in AFTER_MISS ? (AFTER_MISS[id] ? `roll ${ax.roll?.text ?? "a die"}: ${AFTER_MISS[id]} or more, it misses` : "it misses") : id === "sentinel-at-deaths-door" ? "a critical hit becomes a normal hit" : `−${ax.roll?.text ?? "a die"} on the roll`;
+                    return (
+                      <button
+                        key={id}
+                        className="tag use"
+                        disabled={isUsed(id)}
+                        onClick={() => {
+                          act("useAction", { action: id }, `${ax.name} used.`);
+                          if (acHow !== undefined) {
+                            const v = acHow === "roll" ? rollAmount(ax.roll ?? { dice: ["1d8"], flat: 0 }).total : acValue;
+                            addUsed({ id, name: ax.name, said: `+${v} AC` }, { acBonus: [...(pending.acBonus ?? []), { name: ax.name, value: v }] });
+                          } else if (id in AFTER_MISS) {
+                            const need = AFTER_MISS[id]!;
+                            const r = need ? rollAmount(ax.roll ?? { dice: ["1d6"], flat: 0 }).total : 0;
+                            const ok = !need || r >= need;
+                            addUsed({ id, name: ax.name, said: need ? `rolled ${r}: ${ok ? "it misses" : "no effect"}` : "it misses" }, ok ? { miss: `${ax.name}: it misses` } : {});
+                          } else if (id === "sentinel-at-deaths-door") addUsed({ id, name: ax.name, said: "not a critical hit" }, { noCrit: true });
+                          else {
+                            const v = rollAmount(ax.roll ?? { dice: ["1d6"], flat: 0 }).total;
+                            addUsed({ id, name: ax.name, said: `−${v}` }, { minus: [...(pending.minus ?? []), { name: ax.name, value: v }] });
+                          }
+                        }}
+                      >
+                        {ax.name}
+                        <small>{isUsed(id) ? "used" : sub}{id === "defensive-duelist" && b.kind === "attack" && !b.melee ? " (melee attacks only)" : ""}</small>
+                      </button>
+                    );
+                  })}
                   {opts.includes("uncanny-dodge") && (
                     <button
                       className="tag use"
@@ -390,7 +471,9 @@ export function AskPrompt({
                 </>
               )}
               {usedNow.length > 1 && <p className="warn">That's more than one reaction: a creature gets one reaction a round. Your DM decides.</p>}
-              {usedNow.some((u) => !["spell:shield", "uncanny-dodge", "lucky", "cutting-words"].includes(u.id)) && <p className="note">{who} sees what you used; your DM rules what it changes.</p>}
+              {usedNow.some((u) => ![
+                "spell:shield", "uncanny-dodge", "lucky", "cutting-words", "sentinel-at-deaths-door", ...Object.keys(AFTER_AC), ...Object.keys(AFTER_MISS), ...AFTER_MINUS,
+              ].includes(u.id)) && <p className="note">{who} sees what you used; your DM rules what it changes.</p>}
               <button className="big primary wide" onClick={() => send(somethingPending() ? pending : { kind: "pass" })}>
                 {somethingPending() ? "Done" : "No reaction"}
               </button>
@@ -415,7 +498,7 @@ export function AskPrompt({
                   className="big"
                   onClick={() => {
                     const r = autoSave(sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
-                    send({ kind: "save" }, { roll: { ...r.record, title: r.record.title.replace(", rolled by the app", "") }, success: r.success });
+                    saved({ ...r.record, title: r.record.title.replace(", rolled by the app", "") }, r.success);
                   }}
                 >
                   Let the app roll it
@@ -459,7 +542,7 @@ export function AskWait({ asks, skew }: { asks: (Ask | undefined)[]; skew: numbe
                 <div className={`row-sub ${a.answer.countered || (a.body.kind === "save" && a.answer.success) ? "" : "danger-text"}`}>{describeAnswer(a, (ab) => ABILITY_NAMES[ab])}</div>
               ) : (
                 <>
-                  <div className="row-sub">Waiting for {a.targetName}'s player: the app rolls for them when the time is up.</div>
+                  <div className="row-sub">{a.turn === "from" ? `Your turn: ${a.targetName} answered (see the prompt).` : `Waiting for ${a.targetName}'s player: the app answers for them when the time is up.`}</div>
                   <Countdown deadline={a.deadline} skew={skew} />
                 </>
               )}
@@ -467,6 +550,169 @@ export function AskWait({ asks, skew }: { asks: (Ask | undefined)[]; skew: numbe
           </div>
         ),
       )}
+    </div>
+  );
+}
+
+/**
+ * Damage about to land on this phone's character (an attack that hit, a failed save): 20 seconds to use what
+ * lessens it (Stone's Endurance, Song of Defense, resistance for this one), to hit back (Hellish Rebuke, Wrath of
+ * the Storm, a save for the attacker), or anything else on taking damage (Misty Escape). Then it lands.
+ */
+export function DamagePrompt({
+  title,
+  forName,
+  hp,
+  parts,
+  ranged,
+  fromName,
+  deadline,
+  skew,
+  sheet,
+  act,
+  onHitBack,
+  onDone,
+}: {
+  title: string;
+  forName: string;
+  hp?: string;
+  parts: { amount: number; type?: string }[];
+  ranged?: boolean;
+  fromName: string;
+  deadline: number;
+  skew: number;
+  sheet: DerivedSheet;
+  act: (type: OperationType, payload: unknown, said?: string) => void;
+  onHitBack: (id: "hellish-rebuke" | "wrath-of-the-storm", choice?: string) => void;
+  onDone: (taken: { amount: number; type?: string }[], used: AskUsed[]) => void;
+}) {
+  const left = useSecondsLeft(deadline, skew);
+  const [used, setUsed] = useState<AskUsed[]>([]);
+  const [cut, setCut] = useState<{ halve?: string[] | "all"; off: number; none?: boolean }>({ off: 0 });
+  const [picking, setPicking] = useState<string | null>(null);
+  const sent = useRef(false);
+  const taken = damageAfter(parts, cut);
+  const full = parts.reduce((n, p) => n + p.amount, 0);
+  const now = taken.reduce((n, p) => n + p.amount, 0);
+  const finish = () => {
+    if (sent.current) return;
+    sent.current = true;
+    onDone(damageAfter(parts, cutRef.current), usedRef.current);
+  };
+  const cutRef = useRef(cut);
+  cutRef.current = cut;
+  const usedRef = useRef(used);
+  usedRef.current = used;
+  useEffect(() => {
+    if (left <= 0) finish();
+  }, [left]);
+  const opts = damageOptions(sheet, { parts, ...(ranged ? { ranged } : {}) });
+  const isUsed = (id: string) => used.some((u) => u.id === id);
+  const typesHere = [...new Set(parts.map((p) => p.type).filter(Boolean))] as string[];
+  return (
+    <div className="ask-prompt" role="dialog" aria-label="Damage">
+      <div className="ask-card">
+        <p className="sub-head small">
+          For {forName}
+          {hp ? ` · ${hp}` : ""}
+        </p>
+        <h3 className="ask-head">{title}</h3>
+        <p className={now < full ? "pass" : "note"}>
+          You take {now}
+          {now !== full ? ` (of ${full})` : ""}
+          {typesHere.length ? ` ${typesHere.join(" and ")}` : ""} damage. Your own resistances still count when it lands.
+        </p>
+        <Countdown deadline={deadline} skew={skew} label="Time to react" />
+        <div className="choice-grid">
+          {opts.map((id) => {
+            const ax = sheet.actions.find((a) => a.id === id);
+            const name = ax?.name ?? (id === "hellish-rebuke" ? "Hellish Rebuke" : id);
+            const r = DAMAGE_REDUCE[id];
+            if (picking === id && id === "song-of-defense" && ax?.choose)
+              return ax.choose.options
+                .filter((o) => {
+                  const lv = Number(/^(\d)/.exec(o)?.[1] ?? 0);
+                  return sheet.spellSlots.some((sl) => sl.level === lv && sl.total - sl.used > 0);
+                })
+                .map((o) => (
+                  <button
+                    key={o}
+                    className="tag use"
+                    onClick={() => {
+                      const v = Number(/\((\d+)\)/.exec(o)?.[1] ?? 0);
+                      act("useAction", { action: id, choice: o }, `${name}: ${o}.`);
+                      setUsed((u) => [...u, { id, name, said: `−${v}` }]);
+                      setCut((c) => ({ ...c, off: c.off + v }));
+                      setPicking(null);
+                    }}
+                  >
+                    {o}
+                  </button>
+                ));
+            if (picking === id && id === "wrath-of-the-storm")
+              return ["lightning", "thunder"].map((t) => (
+                <button
+                  key={t}
+                  className="tag use"
+                  onClick={() => {
+                    onHitBack("wrath-of-the-storm", t);
+                    setUsed((u) => [...u, { id, name, said: `${t}, a Dexterity save for ${fromName}` }]);
+                    setPicking(null);
+                  }}
+                >
+                  {t}
+                </button>
+              ));
+            const sub = r
+              ? r.how === "roll"
+                ? `−${ax?.roll?.text ?? "its dice"}`
+                : r.how === "halve"
+                  ? r.types
+                    ? `half the ${r.types.filter((t) => typesHere.includes(t)).join(", ")} damage`
+                    : "half the damage"
+                  : r.how === "none"
+                    ? "none of it"
+                    : "−5 × a slot's level"
+              : HIT_BACK.includes(id)
+                ? `${fromName} makes a Dexterity save`
+                : ax?.source ?? "";
+            return (
+              <button
+                key={id}
+                className="tag use"
+                disabled={isUsed(id)}
+                onClick={() => {
+                  if (id === "song-of-defense" || id === "wrath-of-the-storm") return setPicking(id);
+                  if (id === "hellish-rebuke") {
+                    onHitBack("hellish-rebuke");
+                    return setUsed((u) => [...u, { id, name, said: `a Dexterity save for ${fromName}` }]);
+                  }
+                  act("useAction", { action: id }, `${name} used.`);
+                  if (!r) return setUsed((u) => [...u, { id, name }]);
+                  if (r.how === "roll") {
+                    const v = rollAmount(ax?.roll ?? { dice: [], flat: 0 });
+                    setUsed((u) => [...u, { id, name, said: `−${v.total} (${v.text})` }]);
+                    setCut((c) => ({ ...c, off: c.off + v.total }));
+                  } else if (r.how === "halve") {
+                    setUsed((u) => [...u, { id, name, said: "half" }]);
+                    setCut((c) => ({ ...c, halve: r.types ? [...(c.halve === "all" ? [] : (c.halve ?? [])), ...r.types] : "all" }));
+                  } else if (r.how === "none") {
+                    setUsed((u) => [...u, { id, name, said: "none of it" }]);
+                    setCut((c) => ({ ...c, none: true }));
+                  }
+                }}
+              >
+                {name}
+                <small>{isUsed(id) ? "used" : sub}</small>
+              </button>
+            );
+          })}
+        </div>
+        {used.length > 1 && <p className="warn">That's more than one reaction: a creature gets one reaction a round. Your DM decides.</p>}
+        <button className="big primary wide" onClick={finish}>
+          {used.length ? `Take ${now} damage` : "No reaction"}
+        </button>
+      </div>
     </div>
   );
 }
