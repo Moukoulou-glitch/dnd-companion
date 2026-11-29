@@ -14,7 +14,7 @@ import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { AskPrompt, AskWait, Countdown, DamagePrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -552,6 +552,27 @@ export function App() {
     return () => clearInterval(t);
   }, []);
 
+  // Taking damage (entered here, or sent by a party member): an effect that can end on it (Turn Undead, Sleep,
+  // Hypnotic Pattern) is named, and the player says whether it ends.
+  const damageSeen = useRef<{ id: string | null; n: number }>({ id: null, n: 0 });
+  useEffect(() => {
+    const id = s.selectedId;
+    const n = s.history.length;
+    const seen = damageSeen.current;
+    if (seen.id !== id || n < seen.n) {
+      damageSeen.current = { id, n };
+      return;
+    }
+    if (n === seen.n) return;
+    const fresh = s.history.slice(seen.n);
+    damageSeen.current = { id, n };
+    const hurt = fresh.some((h) => h.op.type === "damage" && !(h.op.payload as { companion?: string }).companion && ((h.op.payload as { amount?: number }).amount ?? 0) > 0);
+    if (!hurt) return;
+    const ending = (s.sheet?.effects ?? []).filter(endsOnDamage);
+    if (ending.length) askEndsOnDamage(ending.map((e) => e.instanceId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.history.length, s.selectedId]);
+
   if (!s.ready) return null;
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
@@ -1019,6 +1040,24 @@ export function App() {
       ));
     void rollOrThrow(dice, true, `${name}: ${type}`).then((r) => take(r.total));
   };
+
+  /** You took damage: for each effect that can end on it, its text, and whether it ends. */
+  function askEndsOnDamage(ids: string[]): void {
+    const [first, ...rest] = ids;
+    const e = live.current.sheet?.effects.find((x) => x.instanceId === first);
+    if (!e) return rest.length ? askEndsOnDamage(rest) : undefined;
+    const next = () => (rest.length ? askEndsOnDamage(rest) : close());
+    push(e.name, () => (
+      <Choose
+        question={`You took damage: does ${e.name} end?`}
+        detail={[e.summary, ...e.reminders].filter(Boolean).join(" ")}
+        options={[
+          { label: `Yes, ${e.name} ends`, onPick: () => (live.current.act("removeEffect", { instanceId: e.instanceId }, `${e.name} ends: you took damage.`), next()) },
+          { label: "No, it goes on", onPick: next },
+        ]}
+      />
+    ));
+  }
 
   /** A repeat save against a party member's spell (Hold Person): a notice to that caster, while the campaign is in session. */
   function tellCaster(from: string | undefined, name: string, ability: Ability | undefined, saved: boolean, ends: boolean | undefined, n?: number) {
@@ -2465,6 +2504,7 @@ export function App() {
               }
             : {})}
           {...(current.others || current.gives || current.spendAmount?.heals ? { targets: featureTargets(current) } : {})}
+          {...(MULTI_TARGET[current.id] ? { multi: MULTI_TARGET[current.id] === "con" ? Math.max(1, live.current.sheet?.abilities.con.modifier ?? 1) : (MULTI_TARGET[current.id] as number) } : {})}
           {...(current.spendAmount?.cures
             ? {
                 curable: (who: string) => curableOn(who),
@@ -2553,13 +2593,14 @@ export function App() {
                     live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: current.gives.effect, ...(die ? { choice: die } : {}) }, `${current.name} on you${die ? ` (${die})` : ""}.`);
                   }
                   // On a companion or a summoned creature: its effect, or its healing.
-                  if (target && target !== "me" && target !== "other") {
+                  // One creature, or several at once (Celestial Resilience: their ids joined by commas).
+                  for (const one of (target ?? "").split(",").filter((x) => x && x !== "me" && x !== "other")) {
                     const healed = spend?.amount ?? (current.heal && rolled !== undefined ? rolled : undefined);
-                    if (current.gives) giveEffectTo(target, current.gives.effect, die, current.name);
-                    if (healed !== undefined && (current.heal || current.spendAmount?.heals)) healTarget(target, healed + (spend ? current.healBonus?.value ?? 0 : 0), current.name);
+                    if (current.gives) giveEffectTo(one, current.gives.effect, die, current.name);
+                    if (healed !== undefined && (current.heal || current.spendAmount?.heals)) healTarget(one, healed + (spend ? current.healBonus?.value ?? 0 : 0), current.name);
                     // A party member: what the feature does to them (temporary hit points, stabilized, a spell ended, or the feature itself on them).
-                    if (target.startsWith("party:")) {
-                      const pending = featureOnParty(current, target, rolled);
+                    if (one.startsWith("party:")) {
+                      const pending = featureOnParty(current, one, rolled);
                       if (pending) return pending();
                     }
                   }
@@ -6415,6 +6456,9 @@ function AmmoAsk({ attack, enabled, act }: { attack: WeaponAttack; enabled: stri
     </div>
   );
 }
+
+/** Features for several creatures at once, and how many: a number, or "con" (your Constitution modifier, at least 1). */
+const MULTI_TARGET: Record<string, number | "con"> = { "celestial-resilience": 5, "call-the-hunt": "con" };
 
 /** Features whose text has a save that's yours, not someone else's (a shard's burden, the Dodge action). */
 const NOT_ON_OTHERS = new Set(["shard-burden", "common-dodge", "patient-defense", "potion-poison-turn"]);

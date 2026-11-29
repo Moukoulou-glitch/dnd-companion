@@ -42,3 +42,18 @@ describe("29i: features that reach others", () => {
     for (const id of ["common-help", "blessing-of-the-trickster", "call-the-hunt", "cleansing-touch", "aura-of-vitality-heal", "celestial-resilience", "common-stabilize-a-creature"]) expect(found.get(id)?.others, id).toBe(true);
   });
 });
+
+import { endsOnDamage } from "../src/partyAsks.js";
+
+describe("29j: effects that end on damage", () => {
+  it("is read from what the effect says", () => {
+    const of = (id: string) => {
+      const d = reg.find(id, "effect") as { summary?: string; reminders?: string[] };
+      return { summary: d.summary ?? "", reminders: d.reminders ?? [] };
+    };
+    for (const id of ["effect:sleep", "effect:catnap", "effect:hypnotic-pattern", "effect:dominate-person"]) expect(endsOnDamage(of(id)), id).toBe(true);
+    for (const id of ["effect:warding-bond", "effect:hold-person", "effect:bless"]) expect(endsOnDamage(of(id)), id).toBe(false);
+    expect(endsOnDamage({ summary: "Undead within 30 ft … are turned for 1 minute (or until damaged).", reminders: [] })).toBe(true);
+    expect(endsOnDamage({ summary: "Wisdom save or frightened with speed 0 for 1 minute (ends if damaged).", reminders: [] })).toBe(true);
+  });
+});

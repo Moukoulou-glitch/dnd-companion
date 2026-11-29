@@ -619,3 +619,10 @@ export function decideNext(a: Ask, sheets: { target?: SheetLike; from?: SheetLik
   if (st.countered || st.skipped) return m.kind === "counter" && can("target") ? "target" : "done";
   return can("target") ? "target" : "done";
 }
+
+/** An effect that ends (or may end) when you take damage, as its text says: Sleep, Hypnotic Pattern, Turn Undead, Abjure Enemy. */
+export function endsOnDamage(e: { summary?: string; reminders: string[] }): boolean {
+  const t = [e.summary ?? "", ...e.reminders].join(" ");
+  return /\b(ends?|end) (early )?if (it|you) takes? (any )?damage|\bends if damaged|\buntil damaged|\buntil (it|you) takes? damage|\beach time you take damage, a \w+ save ends|\bends early if it takes damage|\bor until damaged/i.test(t);
+}
+

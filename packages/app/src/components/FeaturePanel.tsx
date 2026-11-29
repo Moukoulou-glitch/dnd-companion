@@ -29,6 +29,7 @@ export function FeaturePanel({
   onUse,
   checks,
   targets,
+  multi,
   slots,
   onSlots,
   beaconIds,
@@ -62,6 +63,8 @@ export function FeaturePanel({
    * you, your companions, your summoned creatures, or someone the app doesn't track ("other"). Warnings never block.
    */
   targets?: { id: string; name: string; sub?: string; warnings: string[] }[];
+  /** Several creatures at once, up to this many (Celestial Resilience: five); `target` comes back as their ids joined by commas. */
+  multi?: number;
   a: ActionResult;
   text?: string[] | undefined;
   physical: boolean;
@@ -84,9 +87,12 @@ export function FeaturePanel({
   // Who it goes to, when the app knows the candidates: you, a companion, a summoned creature, or someone else.
   const pickable = !!targets?.length && (!!a.others || !!a.gives || !!a.spendAmount?.heals);
   const [target, setTarget] = useState(defaultTarget && targets?.some((t) => t.id === defaultTarget) ? defaultTarget : a.spendAmount?.heals ? "me" : "other");
-  const me = pickable ? target === "me" : a.others || a.gives ? onMe : undefined;
+  // Several at once (Celestial Resilience, Call the Hunt): who's ticked.
+  const [picked, setPicked] = useState<string[]>([]);
+  const many = pickable && !!multi;
+  const me = many ? picked.includes("me") : pickable ? target === "me" : a.others || a.gives ? onMe : undefined;
   const useWith = (rolled?: number, free?: boolean, check?: string, choice?: string, spend?: { amount: number; healSelf: boolean }, onMeArg?: boolean) =>
-    onUse(rolled, free, check, choice ?? (types.length > 1 ? dtype : undefined), spend, onMeArg, pickable ? target : undefined);
+    onUse(rolled, free, check, choice ?? (types.length > 1 ? dtype : undefined), spend, many ? picked.includes("me") : onMeArg, many ? picked.join(",") : pickable ? target : undefined);
   const targetName = targets?.find((t) => t.id === target)?.name ?? "them";
   const none = a.cost && a.cost.remaining < a.cost.amount;
 
@@ -221,11 +227,16 @@ export function FeaturePanel({
       {a.healBonus && <p className="note">{a.healBonus.label}: the creature you heal regains {a.healBonus.value} more.</p>}
       {pickable && (
         <>
-          <p className="sub-head">{a.gives ? "Give it to" : "On whom?"}</p>
+          <p className="sub-head">{a.gives ? "Give it to" : "On whom?"}{many ? ` (up to ${multi})` : ""}</p>
+          {many && picked.length > multi! && <p className="warn">That's {picked.length}: more than {multi}. Your DM decides.</p>}
           <div className="group">
-            {targets!.map((t) => (
+            {targets!.filter((t) => !many || t.id !== "other").map((t) => (
               <label className="row check" key={t.id}>
-                <input type="radio" name="feature-target" checked={target === t.id} onChange={() => setTarget(t.id)} />
+                {many ? (
+                  <input type="checkbox" checked={picked.includes(t.id)} onChange={() => setPicked((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))} />
+                ) : (
+                  <input type="radio" name="feature-target" checked={target === t.id} onChange={() => setTarget(t.id)} />
+                )}
                 <div className="row-main">
                   <div className="row-title">{t.id === "me" ? `Me (${t.name})` : t.name}</div>
                   {t.sub && <div className="row-sub">{t.sub}</div>}
