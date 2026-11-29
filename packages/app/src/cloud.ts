@@ -174,6 +174,37 @@ export class Cloud {
     return res.ok ? { version: body.version! } : { error: body.error ?? `HTTP ${res.status}` };
   }
 
+  /** Asks to my characters and from them not dealt with yet on that side (a save to make, an attack to answer). */
+  async asks(): Promise<{ asks: PartyAsk[]; now: number } | "offline" | "signed-out"> {
+    const res = await this.call("/api/asks");
+    if (res === "offline" || res === "signed-out") return res;
+    if (res === "not-cloud" || !res.ok) return "offline";
+    return (await res.json()) as { asks: PartyAsk[]; now: number };
+  }
+
+  /** Asks a party member to roll (a save) or to answer an attack (a reaction): 20 seconds. */
+  async ask(from: string, target: string, kind: PartyAsk["kind"], body: unknown): Promise<{ ask: PartyAsk } | { error: string }> {
+    const res = await this.call("/api/asks", { method: "POST", body: JSON.stringify({ from, target, kind, body }) });
+    if (res === "offline" || res === "not-cloud") return { error: "No connection." };
+    if (res === "signed-out") return { error: "Sign in again." };
+    const out = (await res.json()) as { ask?: PartyAsk; error?: string };
+    return res.ok && out.ask ? { ask: out.ask } : { error: out.error ?? `HTTP ${res.status}` };
+  }
+
+  /** The answer to an ask: the target's player, or the caster's app once the time is up. The first one counts. */
+  async answerAsk(id: string, side: "target" | "from", answer: unknown): Promise<{ ask: PartyAsk; accepted: boolean } | { error: string }> {
+    const res = await this.call(`/api/asks/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify({ side, answer }) });
+    if (res === "offline" || res === "not-cloud") return { error: "No connection." };
+    if (res === "signed-out") return { error: "Sign in again." };
+    const out = (await res.json()) as { ask?: PartyAsk; accepted?: boolean; error?: string };
+    return res.ok && out.ask ? { ask: out.ask, accepted: !!out.accepted } : { error: out.error ?? `HTTP ${res.status}` };
+  }
+
+  /** This side has dealt with the answer (applied it, recorded the roll). */
+  async askSeen(id: string, side: "target" | "from"): Promise<void> {
+    await this.call(`/api/asks/${encodeURIComponent(id)}/seen`, { method: "POST", body: JSON.stringify({ side }) });
+  }
+
   /** One character, with its owner: the DM opens a player's this way. */
   async get(id: string): Promise<(ServerCharacter & { owner: string }) | "offline" | "signed-out" | { error: string }> {
     const res = await this.call(`/api/characters/${encodeURIComponent(id)}`);
@@ -229,6 +260,24 @@ export interface PartyMember {
   /** My characters in the same campaign. */
   with: string[];
   data: CloudData;
+}
+
+/** A save or an attack one party member's character puts to another's, with its answer once there is one. */
+export interface PartyAsk {
+  id: string;
+  fromId: string;
+  fromName: string;
+  targetId: string;
+  targetName: string;
+  kind: "save" | "attack";
+  body: unknown;
+  at: number;
+  deadline: number;
+  answer?: unknown;
+  answeredAt?: number;
+  answeredBy?: "target" | "from";
+  targetSeen: boolean;
+  fromSeen: boolean;
 }
 
 /** A campaign's in-world date and calendar, set by the DM for every character tagged with it. */

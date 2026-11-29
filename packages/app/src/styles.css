@@ -5783,3 +5783,16 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .party-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 /* 29b: who an attack is against. */
 .vs-targets .choice-grid .tag { white-space: normal; text-align: left; max-width: 100%; }
+/* 29c: a party member's save or attack, on the target's phone, and the countdown. */
+.ask-banner { background: #6a2a2a; }
+.ask-prompt { position: fixed; inset: 0; z-index: 900; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; justify-content: center; padding: 16px; overflow-y: auto; }
+.ask-card { width: 100%; max-width: 560px; max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--panel); color: var(--text); border: 1px solid var(--hp); border-radius: var(--radius-l); padding: 16px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45); animation: ask-in 0.25s ease-out; }
+.ask-head { margin: 4px 0 8px; font-size: 1.15rem; line-height: 1.3; }
+.ask-card .choice-grid .tag { white-space: normal; text-align: left; max-width: 100%; }
+.ask-card .big-actions { margin-top: 12px; }
+.ask-timer { position: relative; height: 26px; border-radius: var(--radius-s); background: var(--panel-raised); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 12px; }
+.ask-timer-bar { position: absolute; inset: 0 auto 0 0; background: var(--hp-soft); border-right: 2px solid var(--hp); transition: width 0.25s linear; }
+.ask-timer span { position: relative; display: block; text-align: center; line-height: 24px; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+@keyframes ask-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ask-card { animation: none; } .ask-timer-bar { transition: none; } }
+.ask-card .choice-grid .tag small { display: block; opacity: 0.8; }

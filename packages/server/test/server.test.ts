@@ -338,3 +338,64 @@ describe("29a: the DM's party view", () => {
     expect((await call("POST", "/api/party/k1", ADMIN, { from: "e1", ops: [op] })).status).toBe(200);
   });
 });
+
+describe("29c: asks between party members", () => {
+  const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
+    const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);
+    return { status: res.status, data: (await res.json()) as any };
+  };
+  it("a save asked of a party member: answered by its player, or by the caster's app once the time is up", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await save("kostas@gmail.com", "k2");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    const body = { kind: "save", what: "Sacred Flame", ability: "dex", dc: 13 };
+    // Only from my character, only to my campaign.
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "k1", target: "e1", kind: "save", body })).status).toBe(403);
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k2", kind: "save", body })).status).toBe(403);
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "dance", body })).status).toBe(400);
+    const t0 = Date.now();
+    const made = await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body });
+    expect(made.status).toBe(201);
+    const id = made.data.ask.id;
+    expect(made.data.ask).toMatchObject({ fromName: "Hero", targetId: "k1", deadline: t0 + 20000, body });
+    // Both players see it; a stranger doesn't.
+    expect((await call("GET", "/api/asks", "kostas@gmail.com")).data.asks.map((a: { id: string }) => a.id)).toEqual([id]);
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.asks.map((a: { id: string }) => a.id)).toEqual([id]);
+    await call("PUT", "/api/admin/players/maria@gmail.com", ADMIN, {});
+    expect((await call("GET", "/api/asks", "maria@gmail.com")).data.asks).toEqual([]);
+    expect((await call("POST", `/api/asks/${id}/answer`, "maria@gmail.com", { side: "target", answer: { success: true } })).status).toBe(403);
+    // The caster's app can't answer while there's time.
+    expect((await callAt(t0 + 5000, "POST", `/api/asks/${id}/answer`, "eleni@gmail.com", { side: "from", answer: { success: false, auto: true } })).status).toBe(409);
+    // The player answers; a later answer from the caster's app doesn't replace it.
+    const a1 = await callAt(t0 + 8000, "POST", `/api/asks/${id}/answer`, "kostas@gmail.com", { side: "target", answer: { success: true } });
+    expect(a1.data).toMatchObject({ accepted: true, ask: { answer: { success: true }, answeredBy: "target", targetSeen: true, fromSeen: false } });
+    const a2 = await callAt(t0 + 25000, "POST", `/api/asks/${id}/answer`, "eleni@gmail.com", { side: "from", answer: { success: false, auto: true } });
+    expect(a2.data).toMatchObject({ accepted: false, ask: { answer: { success: true } } });
+    // Kostas's side is done: he no longer gets it; Eleni does until her app has dealt with it.
+    expect((await call("GET", "/api/asks", "kostas@gmail.com")).data.asks).toEqual([]);
+    expect((await call("POST", `/api/asks/${id}/seen`, "eleni@gmail.com", { side: "from" })).status).toBe(200);
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.asks).toEqual([]);
+  });
+  it("no answer in time: the caster's app rolls; the target's player still sees it until their app records the roll", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    const t0 = Date.now();
+    const id = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body: { ability: "dex", dc: 13 } })).data.ask.id;
+    const a = await callAt(t0 + 21000, "POST", `/api/asks/${id}/answer`, "eleni@gmail.com", { side: "from", answer: { success: false, auto: true } });
+    expect(a.data).toMatchObject({ accepted: true, ask: { answeredBy: "from", fromSeen: true, targetSeen: false } });
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.asks).toEqual([]);
+    expect((await call("GET", "/api/asks", "kostas@gmail.com")).data.asks[0]).toMatchObject({ id, answer: { auto: true } });
+    // The DM sees every campaign's.
+    expect((await call("GET", "/api/asks", ADMIN)).data.asks.map((x: { id: string }) => x.id)).toEqual([id]);
+    await call("POST", `/api/asks/${id}/seen`, "kostas@gmail.com", { side: "target" });
+    expect((await call("GET", "/api/asks", "kostas@gmail.com")).data.asks).toEqual([]);
+  });
+});

@@ -93,6 +93,46 @@ async function tagsTable(env: Env): Promise<void> {
 async function clocksTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_clocks (name TEXT PRIMARY KEY, clock TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
 }
+/** Asks between party members (a save to make, an attack to answer), made the first time they're needed. */
+async function asksTable(env: Env): Promise<void> {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS party_asks (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, from_name TEXT NOT NULL, from_owner TEXT NOT NULL, target_id TEXT NOT NULL, target_name TEXT NOT NULL, target_owner TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, deadline INTEGER NOT NULL, answer TEXT, answered_at INTEGER, answered_by TEXT, target_seen INTEGER NOT NULL, from_seen INTEGER NOT NULL)",
+  ).run();
+}
+const ASK_SECONDS = 20;
+const MAX_ASK = 8000;
+interface AskRow {
+  id: string;
+  from_id: string;
+  from_name: string;
+  from_owner: string;
+  target_id: string;
+  target_name: string;
+  target_owner: string;
+  kind: string;
+  body: string;
+  created_at: number;
+  deadline: number;
+  answer: string | null;
+  answered_at: number | null;
+  answered_by: string | null;
+  target_seen: number;
+  from_seen: number;
+}
+const askOut = (r: AskRow) => ({
+  id: r.id,
+  fromId: r.from_id,
+  fromName: r.from_name,
+  targetId: r.target_id,
+  targetName: r.target_name,
+  kind: r.kind,
+  body: JSON.parse(r.body) as unknown,
+  at: r.created_at,
+  deadline: r.deadline,
+  ...(r.answer ? { answer: JSON.parse(r.answer) as unknown, answeredAt: r.answered_at, answeredBy: r.answered_by } : {}),
+  targetSeen: !!r.target_seen,
+  fromSeen: !!r.from_seen,
+});
 /** A character's campaign: its Campaign tag (the first, when several are typed). */
 const campaignOf = (tags: string | null | undefined): string | undefined => {
   if (!tags) return undefined;
@@ -329,6 +369,68 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       row = await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(row.id).first<Row & { tags: string | null }>();
     }
     return fail(409, "It kept changing; try again.");
+  }
+
+  // Asks between party members: a save to make (Sacred Flame) or an attack to answer with a reaction (Shield),
+  // with 20 seconds to answer. The target's player answers; past the time, the caster's app rolls for them.
+  if (path === "/api/asks" && req.method === "POST") {
+    const body = await readBody(req);
+    if (!body.ok) return body.res;
+    await tagsTable(env);
+    await asksTable(env);
+    const fromId = String(body.value.from ?? "");
+    const targetId = String(body.value.target ?? "");
+    const from = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(fromId).first<{ id: string; owner: string; name: string; tags: string | null }>();
+    if (!from || (from.owner !== u.email && !u.admin)) return fail(403, "That isn't your character.");
+    const target = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(targetId).first<{ id: string; owner: string; name: string; tags: string | null }>();
+    const camp = campaignOf(from.tags);
+    if (!target || target.id === from.id || !camp || campaignOf(target.tags) !== camp) return fail(403, "That character isn't in your campaign.");
+    const kind = body.value.kind;
+    const ask = body.value.body;
+    if ((kind !== "save" && kind !== "attack") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
+    const id = crypto.randomUUID();
+    const deadline = now + ASK_SECONDS * 1000;
+    await env.DB.prepare(
+      "INSERT INTO party_asks (id, from_id, from_name, from_owner, target_id, target_name, target_owner, kind, body, created_at, deadline, target_seen, from_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
+    )
+      .bind(id, from.id, from.name, from.owner, target.id, target.name, target.owner, kind, JSON.stringify(ask), now, deadline)
+      .run();
+    return json({ ask: askOut({ id, from_id: from.id, from_name: from.name, from_owner: from.owner, target_id: target.id, target_name: target.name, target_owner: target.owner, kind, body: JSON.stringify(ask), created_at: now, deadline, answer: null, answered_at: null, answered_by: null, target_seen: 0, from_seen: 0 }) }, 201);
+  }
+  // Asks to my characters and from them that their side hasn't dealt with yet (the DM: every campaign's).
+  if (path === "/api/asks" && req.method === "GET") {
+    await asksTable(env);
+    const since = now - 2 * 86400_000;
+    const rows = u.admin
+      ? await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) ORDER BY created_at").bind(since).all<AskRow>()
+      : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
+    return json({ asks: (rows.results ?? []).map(askOut), now });
+  }
+  const ak = /^\/api\/asks\/([A-Za-z0-9_-]{1,100})\/(answer|seen)$/.exec(path);
+  if (ak && req.method === "POST") {
+    const body = await readBody(req);
+    if (!body.ok) return body.res;
+    await asksTable(env);
+    const row = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(ak[1]!).first<AskRow>();
+    if (!row) return fail(404, "No such ask.");
+    const isTarget = row.target_owner === u.email || u.admin;
+    const isFrom = row.from_owner === u.email || u.admin;
+    const side = body.value.side === "from" ? "from" : "target";
+    if (side === "target" ? !isTarget : !isFrom) return fail(403, "That isn't yours to answer.");
+    if (ak[2] === "seen") {
+      await env.DB.prepare(`UPDATE party_asks SET ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ?`).bind(row.id).run();
+      return json({ id: row.id, seen: side });
+    }
+    // The caster's app answers only once the time is up (it rolls for a player who didn't).
+    if (side === "from" && now < row.deadline) return fail(409, "There's still time for them to answer.");
+    const answer = body.value.answer;
+    if (!answer || typeof answer !== "object" || Array.isArray(answer) || JSON.stringify(answer).length > MAX_ASK) return fail(400, "That isn't an answer.");
+    // The first answer counts: the player's or the caster's app, whichever comes first.
+    const res = await env.DB.prepare(`UPDATE party_asks SET answer = ?, answered_at = ?, answered_by = ?, ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ? AND answer IS NULL`)
+      .bind(JSON.stringify(answer), now, side, row.id)
+      .run();
+    const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();
+    return json({ ask: askOut(after!), accepted: !!res.meta.changes });
   }
 
   // My characters (the admin's own too).

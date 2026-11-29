@@ -28,6 +28,8 @@ import {
 } from "@dnd/dice";
 import { signed, type WeaponAttack } from "@dnd/engine";
 import { recordOf, withDarts, type RollRecord } from "../rolls";
+import { Countdown } from "./AskPrompt";
+import { attackDamage } from "../partyAsks";
 import { usedUpBy, withoutUsedUp, type UsedUp } from "../oneTime";
 import { damageFor, twentyLabel, twentyMotif } from "../crit";
 import { playFx } from "../fx/FxLayer";
@@ -112,7 +114,17 @@ interface Props {
    * Who an attack can be against among the characters the app knows (your party): the roll is read
    * against their AC, and the damage can be sent to their sheet. `range`: what to confirm (reach, range).
    */
-  vsTargets?: { targets: { id: string; name: string; ac: number; sub?: string }[]; range?: string; onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void };
+  vsTargets?: {
+    targets: { id: string; name: string; ac: number; sub?: string }[];
+    range?: string;
+    onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
+    /** A party member's player gets to react (Shield, Uncanny Dodge): the ask's id, once it's sent. */
+    ask?: (id: string, roll: { total: number; crit: boolean; natural?: number }) => Promise<string | undefined>;
+    /** How that ask stands: its time, and once answered, whether it hits, the AC, a halving, and what was used. */
+    answerOf?: (askId: string) => { deadline: number; skew: number; answer?: { hit: boolean; ac: number; halve?: boolean; countered?: boolean; note: string } } | undefined;
+  };
+  /** A save-based spell's damage on party members: they're asked to save, and what lands follows their roll. */
+  askSave?: { targets: { id: string; name: string }[]; label: string; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
 }
 
 /**
@@ -519,12 +531,16 @@ export interface AfterRollResult {
   pick?: { question: string; faces: { label: string; value: number }[]; kept: number; detail: (chosen: number) => string };
 }
 
-export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets }: Props) {
+export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets, askSave }: Props) {
   /** The party member the attack is against (none: someone the app doesn't track), and whether reach and sight were confirmed. */
   const [vs, setVs] = useState<string | null>(null);
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
   const [vsSent, setVsSent] = useState<string | null>(null);
   const vsTarget = vsTargets?.targets.find((t) => t.id === vs);
+  /** The ask sent for this attack roll (by the roll's id), so the target's player can react. */
+  const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(null);
+  const [askPick, setAskPick] = useState<string[]>([]);
+  const [askSent, setAskSent] = useState<string | null>(null);
   /** A failed save against a DC, waiting: something could still change it (Favored by the Gods), or the player accepts it. */
   const [checkHeld, setCheckHeld] = useState(false);
   const saveAfter = saveRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "save" || o.on === "any") : checkRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "check") : [];
@@ -598,6 +614,17 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   /** The target's hit point maximum, typed in on a critical hit with Wave (half of it as necrotic damage). */
   const [targetMax, setTargetMax] = useState("");
   const [stage, setStage] = useState<Stage>(damageOnly ? { step: "damage-setup", crit: false } : { step: "setup" });
+  // An attack on a party member that would hit: their player has a moment to react (Shield, Uncanny Dodge).
+  const stageRec = stage.step === "d20-result" ? stage.record : undefined;
+  useEffect(() => {
+    if (!stageRec || !attack || !vsTarget || !vsTargets?.ask || vsAsk?.rec === stageRec.id) return;
+    const rec = stageRec.id;
+    if (stageRec.fumble || (!stageRec.crit && stageRec.total < vsTarget.ac)) return setVsAsk({ rec });
+    setVsAsk({ rec });
+    void vsTargets.ask(vsTarget.id, { total: stageRec.total, crit: stageRec.crit, ...(stageRec.natural !== undefined ? { natural: stageRec.natural } : {}) }).then((id) => setVsAsk((v) => (v?.rec === rec ? { rec, ...(id ? { id } : {}) } : v)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageRec?.id]);
+  const vsInfo = vsAsk?.id && vsTargets?.answerOf ? vsTargets.answerOf(vsAsk.id) : undefined;
   const [entering, setEntering] = useState(false);
   /** Your own d20s are in; the roll's other dice (Bless's d4, a die added by hand) wait for their total. */
   const [otherFor, setOtherFor] = useState<{ values: number[]; composed: Composed } | null>(null);
@@ -1040,9 +1067,16 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             {r.total >= dc ? `Success against DC ${dc}.` : `Failed against DC ${dc}.`}
           </p>
         )}
-        {attack && vsTarget && (
-          <p className={r.crit || r.total >= vsTarget.ac ? "pass" : "warn"}>
-            {r.crit ? `A critical hit on ${vsTarget.name}!` : r.total >= vsTarget.ac ? `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
+        {attack && vsTarget && vsInfo && !vsInfo.answer && (
+          <>
+            <p className="note">Waiting for {vsTarget.name}'s player to react (Shield, Uncanny Dodge…).</p>
+            <Countdown deadline={vsInfo.deadline} skew={vsInfo.skew} />
+          </>
+        )}
+        {attack && vsTarget && vsInfo?.answer && <p className={vsInfo.answer.hit ? "pass" : "warn"}>{vsInfo.answer.note}</p>}
+        {attack && vsTarget && !vsInfo && (
+          <p className={r.crit || (r.natural !== 1 && r.total >= vsTarget.ac) ? "pass" : "warn"}>
+            {r.crit ? `A critical hit on ${vsTarget.name}!` : r.natural !== 1 && r.total >= vsTarget.ac ? `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
           </p>
         )}
         {saveAfter.length > 0 && (
@@ -1341,19 +1375,50 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             Heal myself {stage.record.total}
           </button>
         )}
-        {!healing && vsTarget && vsTargets && (
-          <button
-            className="big damage wide"
-            disabled={vsSent === stage.record.id}
-            onClick={() => {
-              const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
-              const parts = byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }];
-              vsTargets.onDamage(vsTarget.id, parts, stage.crit);
-              setVsSent(stage.record.id);
-            }}
-          >
-            {vsSent === stage.record.id ? `Sent to ${vsTarget.name}` : `Deal ${stage.record.total} damage to ${vsTarget.name}`}
-          </button>
+        {!healing && vsTarget && vsTargets && (vsInfo?.answer ? vsInfo.answer.hit : !vsInfo) && (() => {
+          const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
+          const whole = byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }];
+          const halve = !!vsInfo?.answer?.halve;
+          const parts = halve ? attackDamage(whole, true) : whole;
+          const total = parts.reduce((n, p) => n + p.amount, 0);
+          return (
+            <button
+              className="big damage wide"
+              disabled={vsSent === stage.record.id}
+              onClick={() => {
+                vsTargets.onDamage(vsTarget.id, parts, stage.crit);
+                setVsSent(stage.record.id);
+              }}
+            >
+              {vsSent === stage.record.id ? `Sent to ${vsTarget.name}` : `Deal ${total} damage to ${vsTarget.name}${halve ? ` (halved from ${stage.record.total})` : ""}`}
+            </button>
+          );
+        })()}
+        {!healing && askSave && askSave.targets.length > 0 && (
+          <div className="vs-targets">
+            <p className="sub-head small">Ask for the save ({askSave.label})</p>
+            <div className="choice-grid">
+              {askSave.targets.map((t) => (
+                <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} onClick={() => setAskPick((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))}>
+                  {t.name}
+                </button>
+              ))}
+            </div>
+            {askPick.length > 0 && (
+              <button
+                className="big damage wide"
+                disabled={askSent === stage.record.id}
+                onClick={() => {
+                  const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
+                  const parts = byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }];
+                  askSave.onAsk(askPick, parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) })));
+                  setAskSent(stage.record.id);
+                }}
+              >
+                {askSent === stage.record.id ? "Asked" : `Ask ${askSave.targets.filter((t) => askPick.includes(t.id)).map((t) => t.name).join(", ")} to save`}
+              </button>
+            )}
+          </div>
         )}
         {nextButton}
         <button className="link" onClick={() => setStage(damageOnly ? { step: "damage-setup", crit: false } : { step: "setup" })}>

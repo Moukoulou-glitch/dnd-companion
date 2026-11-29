@@ -13,6 +13,8 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
+import { AskPrompt, AskWait, type AskRollProps } from "./components/AskPrompt";
+import { ASK_GRACE_MS, attackHits, autoSave, describeAnswer, saveDamage, usePartyAsks, type Ask, type AskAnswer, type AskBody, type AskSave } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -407,6 +409,81 @@ export function App() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.character?.partyLinks, s.character?.concentration?.spell]);
+
+  // Saves and attacks between party members: asked here, answered on the target's phone (or rolled by the app).
+  const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && s.party.length > 0);
+  const asksLive = useRef(pa);
+  asksLive.current = pa;
+  /** Answered asks, kept after the server stops sending them (the roll that waits on one still shows it). */
+  const askCache = useRef(new Map<string, Ask>());
+  const askDealt = useRef(new Set<string>());
+  const askAuto = useRef(new Set<string>());
+  /** Asks this phone has answered as the target, hidden at once. */
+  const [askAnswered, setAskAnswered] = useState<string[]>([]);
+  useEffect(() => {
+    for (const a of pa.asks) if (a.answer) askCache.current.set(a.id, a);
+    const name = (ab: Ability) => ABILITY_NAMES[ab];
+    for (const a of pa.asks) {
+      if (!a.answer || askDealt.current.has(a.id)) continue;
+      // Mine asked it, its player answered: the outcome, and an effect that lasts with my concentration.
+      if (s.has(a.fromId) && !a.fromSeen && a.answeredBy === "target") {
+        askDealt.current.add(a.id);
+        const b = a.body;
+        if (b.kind === "save" && b.effect?.concentration && b.spell && a.answer.success === false && !a.answer.countered)
+          s.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
+        s.setToast({ id: Date.now(), text: describeAnswer(a, name), canUndo: false });
+        void pa.seen(a.id, "from");
+        s.refreshParty();
+        continue;
+      }
+      // Asked of mine while this phone wasn't answering: the app rolled; the roll goes into the recent rolls.
+      if (s.has(a.targetId) && !s.playerOf(a.targetId) && !a.targetSeen && a.answeredBy === "from") {
+        askDealt.current.add(a.id);
+        if (a.answer.roll) s.addRollTo(a.targetId, a.answer.roll);
+        s.setToast({ id: Date.now(), text: `While you were away: ${describeAnswer(a, name)}`, canUndo: false });
+        void pa.seen(a.id, "target");
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pa.asks]);
+  // Asked by mine, not answered once the time is up (and a little more): this app rolls for them.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = Date.now() + asksLive.current.skew;
+      for (const a of asksLive.current.asks) {
+        if (a.answer || !live.current.has(a.fromId) || now < a.deadline + ASK_GRACE_MS || askAuto.current.has(a.id)) continue;
+        askAuto.current.add(a.id);
+        void (async () => {
+          const b = a.body;
+          let ans: AskAnswer;
+          if (b.kind === "save") {
+            const mate = live.current.party.find((p) => p.id === a.targetId);
+            if (!mate) return;
+            const r = autoSave(mate.sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
+            ans = { auto: true, roll: r.record, success: r.success, used: [] };
+          } else ans = { auto: true, ac: b.ac, hit: attackHits(b, b.ac), used: [] };
+          const res = await asksLive.current.answer(a.id, "from", ans);
+          if (typeof res === "string") {
+            askAuto.current.delete(a.id);
+            return;
+          }
+          if (!res.accepted) return;
+          askCache.current.set(a.id, res.ask);
+          askDealt.current.add(a.id);
+          if (b.kind === "save") {
+            const ops = [
+              ...saveDamage(b, !!ans.success).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } })),
+              ...(!ans.success && b.effect ? [{ type: "addEffect" as const, payload: effectPayload(b.effect) }] : []),
+            ];
+            if (ops.length) await live.current.partySend(a.fromId, a.targetId, ops);
+            if (!ans.success && b.effect?.concentration && b.spell) live.current.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
+          }
+          live.current.setToast({ id: Date.now(), text: describeAnswer(res.ask, (ab) => ABILITY_NAMES[ab]), canUndo: false });
+        })();
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
 
   if (!s.ready) return null;
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
@@ -1346,34 +1423,9 @@ export function App() {
           : {})}
         {...(attack && !opts.damageOnly ? { ...(opts.notMine ? {} : { afterRoll: afterRollFor() }), onDone: opts.back ? opts.back.to : close } : {})}
         {...(() => {
-          // Against a party member: the roll is read against their AC and the damage goes to their sheet.
-          const ch = live.current.character;
-          const mates = ch && attack && !healing && !opts.notMine ? live.current.party.filter((p) => p.with.includes(ch.id)) : [];
-          if (!mates.length || !attack) return {};
-          return {
-            vsTargets: {
-              targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total })),
-              range: attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
-              onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
-                const name = mates.find((m) => m.id === id)?.character.name ?? "them";
-                toParty(
-                  `party:${id}`,
-                  parts.map((p) => {
-                    // A magic weapon or a spell: resistance to nonmagical attacks doesn't apply.
-                    const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
-                    const def = inst ? registry.find(inst.item, "item") : undefined;
-                    const spell = attack.attackId.startsWith("spell:");
-                    const magical = spell || !!(def as { magic?: unknown } | undefined)?.magic;
-                    return {
-                      type: "damage" as const,
-                      payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(spell ? { fromSpell: true } : {}) },
-                    };
-                  }),
-                  `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.`,
-                );
-              },
-            },
-          };
+          // Against a party member: the roll is read against their AC (their player can react) and the damage goes to their sheet.
+          const v = attack && !healing && !opts.notMine ? vsFor(attack) : undefined;
+          return v ? { vsTargets: v } : {};
         })()}
         {...(isMySave ? { afterRoll: afterRollFor(), saveRoll: true } : {})}
         {...(isMyCheck ? { afterRoll: afterRollFor(), checkRoll: true } : {})}
@@ -4311,6 +4363,27 @@ export function App() {
         {...(portent && !damageOnly ? { portent } : {})}
         healing={!!sp.heal && !sp.damage}
         {...(sp.heal && !sp.damage ? { healTargets: healTargetsFor(sp, level) } : {})}
+        {...(() => {
+          // A party member as the target: a spell attack is read against their AC (they can react); a save is asked of them.
+          if (!sp.damage || sp.darts) return {};
+          const castAt = sp.level === 0 ? 0 : level;
+          if (sp.attack) {
+            const v = vsFor(spellAsAttack(sp, level, alt), { id: sp.id, name: sp.name, level: castAt, range: sp.range });
+            return v ? { vsTargets: v } : {};
+          }
+          const ch = live.current.character;
+          const mates = ch ? live.current.party.filter((p) => p.with.includes(ch.id)) : [];
+          if (!sp.save || !mates.length) return {};
+          const save = sp.save;
+          return {
+            askSave: {
+              targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+              label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
+              onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
+                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true }, `${sp.name}: the saves`),
+            },
+          };
+        })()}
         physical={live.current.character?.settings.physicalDice ?? true}
         onPhysicalChange={setPhysicalDice}
         onRolled={(r) => live.current.addRoll({ ...r, spell: sp.id, ...(again ? { again: true } : {}) })}
@@ -4517,6 +4590,22 @@ export function App() {
                   if (cid.startsWith("party:")) {
                     const instance = crypto.randomUUID();
                     const to = allTargets().find((t) => t.id === cid)?.name ?? "them";
+                    // A spell with a save (Hold Person, Bane): their player rolls it first; the effect lands on a failure.
+                    if (sp.save) {
+                      const ch = live.current.character!;
+                      void asksLive.current
+                        .create(ch.id, cid.replace(/^party:/, ""), {
+                          kind: "save",
+                          what: sp.name,
+                          ability: sp.save.ability,
+                          dc: sp.save.dc,
+                          spell: { id: sp.id, name: sp.name, level: sp.level === 0 ? 0 : level },
+                          magical: true,
+                          effect: { instanceId: instance, effect: compEff.id, name: compEff.name, from: `${ch.name}'s ${sp.name}`, ...(compEff.upcast && level >= compEff.upcast.baseLevel ? { castLevel: level } : {}), ...(choice ? { choice } : {}), ...(sp.concentration ? { concentration: true } : {}) },
+                        })
+                        .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${to} wasn't asked: ${r}` : `${to} is asked for a ${ABILITY_NAMES[sp.save!.ability]} save against ${sp.name} (20 seconds).`, canUndo: false }));
+                      continue;
+                    }
                     toParty(
                       cid,
                       [{ type: "addEffect", payload: { instanceId: instance, effect: compEff.id, from: `${live.current.character?.name}'s ${sp.name}`, ...(compEff.upcast && level >= compEff.upcast.baseLevel ? { castLevel: level } : {}), ...(choice ? { choice } : {}) } }],
@@ -4837,6 +4926,90 @@ export function App() {
     return (m?.character.effects ?? []).filter((e) => registry.effectId(e.effect) === effect);
   }
 
+  /** This phone answers an ask to one of its characters: the roll recorded, and a failed save's damage and effect taken. */
+  async function answerAsk(a: Ask, ans: AskAnswer) {
+    setAskAnswered((x) => [...x, a.id]);
+    const res = await asksLive.current.answer(a.id, "target", ans);
+    if (typeof res === "string") {
+      setAskAnswered((x) => x.filter((id) => id !== a.id));
+      live.current.setToast({ id: Date.now(), text: `Not answered: ${res}`, canUndo: false });
+      return;
+    }
+    askCache.current.set(a.id, res.ask);
+    // Too late: the caster's app had already rolled (that roll is recorded when it comes in).
+    if (!res.accepted) return live.current.setToast({ id: Date.now(), text: "Too late: the app had already rolled for you.", canUndo: false });
+    askDealt.current.add(a.id);
+    if (ans.roll) live.current.addRollTo(a.targetId, ans.roll);
+    const b = a.body;
+    if (b.kind === "save" && !ans.countered && ans.success !== undefined) {
+      for (const d of saveDamage(b, ans.success))
+        live.current.actOn(a.targetId, "damage", { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) });
+      if (!ans.success && b.effect) live.current.actOn(a.targetId, "addEffect", effectPayload(b.effect));
+    }
+    live.current.setToast({ id: Date.now(), text: describeAnswer(res.ask, (ab) => ABILITY_NAMES[ab]), canUndo: false });
+  }
+  /** Asks a party member to save (Sacred Flame) and shows the answers as they come. */
+  async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string) {
+    const ch = live.current.character;
+    if (!ch) return;
+    const made: string[] = [];
+    for (const t of targets) {
+      const r = await asksLive.current.create(ch.id, t, { kind: "save", ...body });
+      if (typeof r === "string") live.current.setToast({ id: Date.now(), text: `Not asked: ${r}`, canUndo: false });
+      else made.push(r.id);
+    }
+    if (made.length) push(title, () => <AskWait asks={made.map(findAsk)} skew={asksLive.current.skew} />);
+  }
+  function findAsk(id: string): Ask | undefined {
+    return asksLive.current.asks.find((x) => x.id === id) ?? askCache.current.get(id);
+  }
+
+  /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
+  function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }) {
+    const ch = live.current.character;
+    const mates = ch ? live.current.party.filter((p) => p.with.includes(ch.id)) : [];
+    if (!ch || !mates.length) return undefined;
+    return {
+      targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total })),
+      range: spell ? (spell.range ? `range (${spell.range})` : "range") : attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
+      onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
+        const name = mates.find((m) => m.id === id)?.character.name ?? "them";
+        // A magic weapon or a spell: resistance to nonmagical attacks doesn't apply.
+        const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
+        const def = inst ? registry.find(inst.item, "item") : undefined;
+        const isSpell = !!spell || attack.attackId.startsWith("spell:");
+        const magical = isSpell || !!(def as { magic?: unknown } | undefined)?.magic;
+        toParty(
+          `party:${id}`,
+          parts.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })),
+          `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.`,
+        );
+      },
+      ask: async (id: string, roll: { total: number; crit: boolean; natural?: number }) => {
+        const m = mates.find((x) => x.id === id);
+        if (!m) return undefined;
+        const body: AskBody = { kind: "attack", what: attack.name, total: roll.total, crit: roll.crit, ...(roll.natural !== undefined ? { natural: roll.natural } : {}), ac: m.sheet.ac.total, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) };
+        const r = await asksLive.current.create(ch.id, id, body);
+        if (typeof r === "string") {
+          live.current.setToast({ id: Date.now(), text: `${m.character.name} wasn't asked (${r}): read it against AC ${m.sheet.ac.total}.`, canUndo: false });
+          return undefined;
+        }
+        return r.id;
+      },
+      answerOf: (askId: string) => {
+        const a = findAsk(askId);
+        if (!a || a.body.kind !== "attack") return undefined;
+        const ans = a.answer;
+        const ac = ans?.ac ?? a.body.ac;
+        return {
+          deadline: a.deadline,
+          skew: asksLive.current.skew,
+          ...(ans ? { answer: { hit: !ans.countered && (ans.hit ?? attackHits(a.body, ac)), ac, ...(ans.halve ? { halve: true } : {}), ...(ans.countered ? { countered: true } : {}), note: describeAnswer(a, (ab) => ABILITY_NAMES[ab]) } } : {}),
+        };
+      },
+    };
+  }
+
   /** Who else is in this character's campaign, and how they are (only to see). */
   const openParty = () => {
     live.current.refreshParty();
@@ -4922,6 +5095,44 @@ export function App() {
           {inbox.unread > 1 ? ` (+${inbox.unread - 1} more)` : ""}
         </button>
       )}
+      {(() => {
+        // Asked of one of this phone's own characters (not one the DM opened): the open one answers here; another gets a banner.
+        const now = Date.now() + pa.skew;
+        const incoming = pa.asks.filter((a) => !a.answer && !a.targetSeen && s.has(a.targetId) && !s.playerOf(a.targetId) && !askAnswered.includes(a.id) && now < a.deadline + 10 * 60_000);
+        const here = incoming.find((a) => a.targetId === s.selectedId);
+        const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId);
+        return (
+          <>
+            {elsewhere.map((a) => (
+              <button key={a.id} className="message-banner ask-banner" onClick={() => s.select(a.targetId)}>
+                ⚔ {a.fromName} → {a.targetName}: {a.body.kind === "save" ? `${ABILITY_NAMES[a.body.ability]} save against ${a.body.what}` : `${a.body.what} attack`}. Open {a.targetName}
+              </button>
+            ))}
+            {here && (
+              <AskPrompt
+                key={here.id}
+                ask={here}
+                skew={pa.skew}
+                sheet={sheet}
+                hp={`HP ${hpNow}/${sheet.hpMax.total}`}
+                act={(type, payload, said) => s.act(type, payload, said ?? "Done.")}
+                renderRoll={(p) => (
+                  <AskRoll
+                    key={p.title}
+                    p={p}
+                    check={p.title.startsWith("Counterspell")}
+                    afterRoll={afterRollFor()}
+                    physical={c.settings.physicalDice ?? true}
+                    onPhysicalChange={setPhysicalDice}
+                    addRoll={s.addRoll}
+                  />
+                )}
+                onAnswer={(ans) => void answerAsk(here, ans)}
+              />
+            )}
+          </>
+        );
+      })()}
       {playerOwner && (
         <div className="dm-banner">
           <span>
@@ -5750,5 +5961,40 @@ function AmmoAsk({ attack, enabled, act }: { attack: WeaponAttack; enabled: stri
         </button>
       </div>
     </div>
+  );
+}
+
+/** An ask's effect (Hold Person on a failed save) as the addEffect it becomes. */
+function effectPayload(e: NonNullable<AskSave["effect"]>) {
+  return { instanceId: e.instanceId, effect: e.effect, from: e.from, ...(e.castLevel !== undefined ? { castLevel: e.castLevel } : {}), ...(e.choice ? { choice: e.choice } : {}) };
+}
+
+/** The roll on an ask (a save, Counterspell's check): the usual roll, and what finally counts once Bless or Lucky changed it. */
+function AskRoll({ p, check, afterRoll, physical, onPhysicalChange, addRoll }: { p: AskRollProps; check?: boolean; afterRoll: AfterRollOption[]; physical: boolean; onPhysicalChange: (v: boolean) => void; addRoll: (r: RollRecord) => void }) {
+  const last = useRef<RollRecord | undefined>(undefined);
+  useEffect(() => {
+    const h = (e: Event) => {
+      const r = (e as CustomEvent<RollRecord>).detail;
+      if (last.current?.id === r.id) last.current = r;
+    };
+    window.addEventListener("dnd-roll-update", h);
+    return () => window.removeEventListener("dnd-roll-update", h);
+  }, []);
+  return (
+    <Composer
+      title={p.title}
+      base={p.base as ComposerBase}
+      dc={p.dc}
+      dcLabel={p.dcLabel}
+      {...(check ? { checkRoll: true } : { saveRoll: true })}
+      afterRoll={afterRoll}
+      physical={physical}
+      onPhysicalChange={onPhysicalChange}
+      onRolled={(r) => {
+        last.current = r;
+        addRoll(r);
+      }}
+      onCheck={(passed) => p.onDone(last.current, passed)}
+    />
   );
 }

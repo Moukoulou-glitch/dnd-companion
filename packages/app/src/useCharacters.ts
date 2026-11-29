@@ -556,6 +556,21 @@ export function useCharacters() {
     [log, selectedId, persist],
   );
 
+  /** Saves a roll to any character on this device (a save the app rolled for it while it was away). */
+  const addRollTo = useCallback(
+    (id: string, r: RollRecord) => {
+      const l = logs.current.get(id);
+      if (!l) return false;
+      const list = rolls.current.get(id) ?? [];
+      if (list.some((x) => x.id === r.id)) return true;
+      rolls.current.set(id, [r, ...list].sort((a, b) => b.at - a.at).slice(0, MAX_ROLLS));
+      setVersion((v) => v + 1);
+      void persist(l, id);
+      return true;
+    },
+    [persist],
+  );
+
   // A roll changed after it was saved (Lucky, Inspiration, Favored by the Gods: Composer's "dnd-roll-update"): the
   // saved one is replaced, so the history shows what counted.
   useEffect(() => {
@@ -881,7 +896,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 /**
