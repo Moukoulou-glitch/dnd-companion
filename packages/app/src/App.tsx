@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, type TurnIntent, type RollBreakdown } from "@dnd/engine";
+import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
 import type { RollRecord } from "./rolls";
@@ -5381,8 +5381,9 @@ export function App() {
         if (won?.answer?.use) return { use: won.answer.use, helperId: won.targetId, helperName: won.targetName };
         if (asks.every((a) => a?.answer)) return undefined;
         const last = Math.max(...asks.map((a) => a?.deadline ?? 0));
-        // A helper's 6 seconds, and one more for the answer to come in.
-        if (Date.now() + asksLive.current.skew > last + 1000) return undefined;
+        // Until a helper's prompt appears, the time for their app to show it; then their 6 seconds from that moment
+        // (fetched again here), and a little more for the answer to come in.
+        if (Date.now() + asksLive.current.skew > last + 1500) return undefined;
       }
     } finally {
       setHelpWait(null);
@@ -5497,8 +5498,16 @@ export function App() {
     const ch = live.current.character;
     const mates = ch ? inSession() : [];
     if (!ch || !mates.length) return undefined;
+    /** Shocking Grasp: advantage against a party member in metal armor, from what they wear. */
+    const metalFor = (t: DerivedSheet): { options?: Record<string, boolean>; note?: string } => {
+      if (spell?.id !== "spell:shocking-grasp") return {};
+      const w = t.wornArmor;
+      if (!w) return { options: { [SHOCKING_METAL]: false }, note: "No armor on their sheet: no advantage." };
+      if (w.metal === undefined) return { note: `${w.name}: the app can't tell if it's metal. Tick "${SHOCKING_METAL}" if your DM says it is.` };
+      return w.metal ? { options: { [SHOCKING_METAL]: true }, note: `${w.name} is metal: advantage on the attack roll.` } : { options: { [SHOCKING_METAL]: false }, note: `${w.name} isn't metal: no advantage.` };
+    };
     return {
-      targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}) })),
+      targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
         const name = mates.find((m) => m.id === id)?.character.name ?? "them";
@@ -5508,9 +5517,10 @@ export function App() {
         const isSpell = !!spell || attack.attackId.startsWith("spell:");
         const magical = isSpell || !!(def as { magic?: unknown } | undefined)?.magic;
         const m = mates.find((x) => x.id === id);
-        const ranged = !isSpell && attack.mode === "ranged";
+        // A ranged weapon attack (thrown too: Deflect Missiles); a melee attack, a weapon's or a spell's (Shocking Grasp, Inflict Wounds).
+        const ranged = !isSpell && attack.mode !== "melee";
         const clean = parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
-        const melee = !isSpell && attack.mode !== "ranged";
+        const melee = attack.mode === "melee";
         // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): you take it, by itself.
         const back = m && melee ? takeReturns(m) : "";
         void (async () => {
@@ -5535,7 +5545,7 @@ export function App() {
         // Something they can use on taking it (Stone's Endurance, Hellish Rebuke): they get their moment first.
         if (m && damageOptions(m.sheet, { parts: clean2, ranged, melee }).length) {
           void asksLive.current
-            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean2, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : { melee: !isSpell }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
+            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean2, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : {}), ...(melee ? { melee: true } : {}), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
             .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean2.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.${helped}${back}`, canUndo: false }));
           return;
         }
@@ -5659,7 +5669,7 @@ export function App() {
       },
     };
     function attackBody(ac: number): AskBody {
-      return { kind: "attack", what: attack.name, ac, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : attack.mode === "ranged" ? { ranged: true } : { melee: true }) };
+      return { kind: "attack", what: attack.name, ac, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level }, ...(attack.mode === "melee" ? { melee: true } : {}) } : attack.mode === "melee" ? { melee: true } : { ranged: true }) };
     }
   }
   /** An ask as it would stand (for working out whether the other side has anything to use). */
@@ -5821,6 +5831,7 @@ export function App() {
                 skew={pa.skew}
                 sheet={sheet}
                 hp={`HP ${hpNow}/${sheet.hpMax.total}`}
+                onStart={() => pa.start(helpHere.id)}
                 onPass={() => {
                   setAskAnswered((x) => [...x, `${helpHere.id}:${helpHere.seq ?? 0}`]);
                   void pa.answer(helpHere.id, "target", { used: [] });

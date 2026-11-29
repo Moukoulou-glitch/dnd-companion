@@ -209,6 +209,15 @@ export class Cloud {
     return res.ok && out.ask ? { ask: out.ask, accepted: !!out.accepted } : { error: out.error ?? `HTTP ${res.status}` };
   }
 
+  /** A helper's prompt has appeared: their seconds start now. */
+  async startAsk(id: string): Promise<{ ask: PartyAsk } | { error: string }> {
+    const res = await this.call(`/api/asks/${encodeURIComponent(id)}/start`, { method: "POST", body: JSON.stringify({ side: "target" }) });
+    if (res === "offline" || res === "not-cloud") return { error: "No connection." };
+    if (res === "signed-out") return { error: "Sign in again." };
+    const out = (await res.json()) as { ask?: PartyAsk; error?: string };
+    return res.ok && out.ask ? { ask: out.ask } : { error: out.error ?? `HTTP ${res.status}` };
+  }
+
   /** This side has dealt with the answer (applied it, recorded the roll). */
   async askSeen(id: string, side: "target" | "from"): Promise<void> {
     await this.call(`/api/asks/${encodeURIComponent(id)}/seen`, { method: "POST", body: JSON.stringify({ side }) });

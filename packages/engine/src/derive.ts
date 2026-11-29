@@ -192,6 +192,8 @@ export interface SpellResult {
   /** "always": cantrips, known casters and granted spells; otherwise whether it is prepared today. */
   ready: "always" | "prepared" | "not prepared";
   attack?: RollBreakdown;
+  /** A melee spell attack (Shocking Grasp, Inflict Wounds) or a ranged one (Fire Bolt). */
+  attackKind?: "melee" | "ranged";
   save?: { ability: Ability; dc: number; onSuccess: "half" | "none" | "other" };
   /** Damage or healing dice by the slot level it's cast at (cantrips: key 0). */
   /** `also`: more damage of other types in the same hit (Ice Storm's cold), each rolled as its own dice. */
@@ -474,6 +476,22 @@ export interface ResourceResult {
 /** Pools two classes share (the first id is the one kept). */
 const SHARED_POOLS: string[][] = [["channel-divinity", "channel-divinity-paladin"]];
 
+/**
+ * Whether armor is made of metal: all heavy armor is; light armor (padded, leather, studded leather) isn't; of medium
+ * armor, hide (and dragon scales) isn't, the chain, scale and plate kinds are. Anything else: unknown.
+ */
+export function armorMetal(id: string, name: string, category: string): boolean | undefined {
+  const t = `${id} ${name}`.toLowerCase();
+  if (/dragon.?scale|\bhide\b|hide-armor/.test(t)) return false;
+  if (category === "heavy") return true;
+  if (category === "light") return /chain|mail|plate|mithral|adamantine/.test(t) ? true : /padded|leather/.test(t) ? false : undefined;
+  if (/chain|scale|breastplate|plate|mail|mithral|adamantine/.test(t)) return true;
+  return undefined;
+}
+
+/** Shocking Grasp's option for a target in metal armor (the app ticks it for a party member who wears some). */
+export const SHOCKING_METAL = "Target in metal armor";
+
 export interface DerivedSheet {
   level: number;
   proficiencyBonus: number;
@@ -608,6 +626,8 @@ export interface DerivedSheet {
   selfMaxHealing?: string;
   /** Rule permissions: two-weapon fighting with non-light weapons (Dual Wielder), ability modifier on off-hand damage (the style). */
   rules: { twoWeaponNonLight: boolean; twoWeaponAbility: boolean; durable: boolean; heavyArmorMaster: boolean; warCaster: boolean };
+  /** The armor worn, and whether it's made of metal (Shocking Grasp, Heat Metal): unknown for armor the app can't tell. */
+  wornArmor?: { name: string; metal?: boolean };
   /** When you'd drop to 0 hit points, you drop to `hp` instead, once (its resource); `allies`: temporary HP for your allies then (Tattoo of Last Hope). */
   zeroInstead?: { label: string; hp: number; resource?: string; allies?: number };
   /** Data problems found while deriving (missing choices, too many attuned items). */
@@ -2111,6 +2131,9 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     if (timer) r.timer = timer;
     if (sc && def.attack) {
       r.attack = roll([`roll.attack.spell.${def.attack}`, `roll.attack.spell.${def.id.replace(/^spell:/, "")}`], [pbPart(), castingPart(sc), ...statAdds(["stat.spell.attack", `stat.spell.attack.${sc.id}`]), ...(granted?.dcBonus ? [{ label: granted.dcBonus.label, value: granted.dcBonus.value }] : [])]);
+      r.attackKind = def.attack;
+      // Shocking Grasp: advantage against a target in metal armor (ticked by the app for a party member who wears it).
+      if (def.id === "spell:shocking-grasp") r.attack.suggestions.push({ label: SHOCKING_METAL, effect: "advantage", reason: "the target is wearing armor made of metal", apply: { flat: 0, dice: [], mode: "advantage" } });
       if (elvenAccuracy && sc.ability !== "str") r.attack.tripleAdvantage = "Elven Accuracy";
       const ownCrit = SPELL_CRITS[def.id];
       if (ownCrit) r.attack.critAt = Math.min(r.attack.critAt ?? 20, ownCrit.at);
@@ -2305,7 +2328,10 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
         : stored
         ? `Thinking Stone object${granted.scroll.by ? ` (${granted.scroll.by})` : ""}`
         : `Spell scroll (${granted.scroll.level === 0 ? "cantrip" : `level ${granted.scroll.level}`}${granted.scroll.by ? `, by ${granted.scroll.by}` : ""})`;
-      if (def.attack) r.attack = roll([`roll.attack.spell.${def.attack}`], [{ label: writer ? `Spell attack (${writer.label})` : given ? `Spell attack (${granted.scroll.by ?? "its maker"})` : "Spell scroll", value: attack }]);
+      if (def.attack) {
+        r.attack = roll([`roll.attack.spell.${def.attack}`], [{ label: writer ? `Spell attack (${writer.label})` : given ? `Spell attack (${granted.scroll.by ?? "its maker"})` : "Spell scroll", value: attack }]);
+        r.attackKind = def.attack;
+      }
       if (def.save) r.save = { ability: def.save.ability, dc, onSuccess: def.save.onSuccess };
     }
     spells.push(r);
@@ -2974,6 +3000,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       ),
     ],
     rules,
+    ...(armorWorn?.def.armor ? { wornArmor: { name: armorWorn.inst.name ?? armorWorn.def.name, ...(armorMetal(armorWorn.def.id, armorWorn.inst.name ?? armorWorn.def.name, armorWorn.def.armor.category) !== undefined ? { metal: armorMetal(armorWorn.def.id, armorWorn.inst.name ?? armorWorn.def.name, armorWorn.def.armor.category) } : {}) } } : {}),
     ...(() => {
       const z = active.find((x) => x.mod.selector === "hp.zero" && x.mod.op === "zeroInstead" && x.mod.value !== undefined);
       if (!z) return {};

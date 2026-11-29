@@ -786,7 +786,7 @@ export function DamagePrompt({
 }
 
 /**
- * Another party member is attacked (or about to take damage) near you: 20 seconds to step in with a reaction
+ * Another party member is attacked (or about to take damage) near you: 6 seconds from when this appears to step in with a reaction
  * (Protection, Interception, Glorious Defense, Cutting Words…). Everyone with one is asked at once; the first
  * one used counts, and what it spends is spent only then.
  */
@@ -797,11 +797,14 @@ export function HelpPrompt({
   hp,
   onUse,
   onPass,
+  onStart,
 }: {
   ask: Ask;
   skew: number;
   sheet: DerivedSheet;
   hp?: string;
+  /** The prompt has appeared: its seconds start now (the ask as it stands after, or an error). */
+  onStart: () => Promise<Ask | string>;
   /** The reaction used, and what to record (spend) once it counts. */
   onUse: (use: HelpUse, ops: { type: OperationType; payload: unknown; said: string }[]) => void;
   onPass: () => void;
@@ -809,12 +812,26 @@ export function HelpPrompt({
   const b = ask.body as AskHelp;
   const left = useSecondsLeft(ask.deadline, skew);
   const sent = useRef(false);
+  // The helper's 6 seconds run from the moment this prompt appears (the server starts them once).
+  const started = (ask.seq ?? 0) >= 1;
+  const asked = useRef(false);
   useEffect(() => {
-    if (left <= 0 && !sent.current) {
+    if (started || asked.current) return;
+    asked.current = true;
+    void onStart().then((r) => {
+      // Shown too late to step in (the attack has moved on): passed without a word.
+      if ((typeof r === "string" || (r.seq ?? 0) < 1) && !sent.current) {
+        sent.current = true;
+        onPass();
+      }
+    });
+  }, [started]);
+  useEffect(() => {
+    if (started && left <= 0 && !sent.current) {
       sent.current = true;
       onPass();
     }
-  }, [left]);
+  }, [left, started]);
   const total = (b.parts ?? []).reduce((n, p) => n + p.amount, 0);
   const head =
     b.stage === "before"
@@ -852,6 +869,7 @@ export function HelpPrompt({
     sent.current = true;
     onUse(u, ops);
   };
+  if (!started) return null;
   return (
     <div className="ask-prompt" role="dialog" aria-label="Step in">
       <div className="ask-card">

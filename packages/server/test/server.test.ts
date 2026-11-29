@@ -516,8 +516,8 @@ describe("29n: helpers", () => {
     await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     const body = { kind: "help", group: "g1", stage: "damage", what: "Mace", forName: "Kostas's" };
     const made = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask;
-    // Six seconds to step in.
-    expect(made.deadline - made.at).toBe(6000);
+    // Until the prompt appears, only the time for the helper's app to fetch it.
+    expect(made.deadline - made.at).toBe(5000);
     const m = made.id;
     const n = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "n1", kind: "help", body })).data.ask.id;
     expect((await call("POST", `/api/asks/${n}/answer`, "nikos@gmail.com", { side: "target", answer: { use: { id: "interception" }, used: [] } })).data).toMatchObject({ accepted: true });
@@ -525,5 +525,40 @@ describe("29n: helpers", () => {
     // An exchange can start on the asker's own turn.
     const own = await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "attack", body: { what: "Mace", ac: 12 }, turn: "from" });
     expect(own.data.ask.turn).toBe("from");
+  });
+});
+
+describe("29q: a helper's 6 seconds start when their prompt appears", () => {
+  const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
+    const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);
+    return { status: res.status, data: (await res.json()) as any };
+  };
+  it("starts once, on the helper's side only, and not after the time to show it", async () => {
+    for (const p of ["eleni", "kostas", "maria"]) await call("PUT", `/api/admin/players/${p}@gmail.com`, ADMIN, {});
+    for (const [p, c] of [["eleni", "e1"], ["kostas", "k1"], ["maria", "m1"]]) {
+      await save(`${p}@gmail.com`, c!);
+      await call("PUT", `/api/admin/characters/${c}/tags`, ADMIN, { campaign: "Έρω" });
+    }
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const body = { kind: "help", group: "g9", stage: "after", what: "Mace", forName: "Kostas" };
+    const t0 = Date.now();
+    const made = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask;
+    expect(made.deadline).toBe(t0 + 5000);
+    // Not the attacker's to start, nor anyone else's.
+    expect((await callAt(t0 + 1000, "POST", `/api/asks/${made.id}/start`, "eleni@gmail.com", { side: "from" })).status).toBe(400);
+    expect((await callAt(t0 + 1000, "POST", `/api/asks/${made.id}/start`, "kostas@gmail.com", { side: "target" })).status).toBe(403);
+    // The prompt appears 3 seconds in: 6 seconds from then.
+    const s1 = await callAt(t0 + 3000, "POST", `/api/asks/${made.id}/start`, "maria@gmail.com", { side: "target" });
+    expect(s1.data.ask).toMatchObject({ deadline: t0 + 9000, seq: 1 });
+    // Only once.
+    const s2 = await callAt(t0 + 5000, "POST", `/api/asks/${made.id}/start`, "maria@gmail.com", { side: "target" });
+    expect(s2.data.ask.deadline).toBe(t0 + 9000);
+    // Shown after the time to show it was up: nothing starts.
+    const late = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body: { ...body, group: "g10" } })).data.ask;
+    const s3 = await callAt(t0 + 6000, "POST", `/api/asks/${late.id}/start`, "maria@gmail.com", { side: "target" });
+    expect(s3.data.ask).toMatchObject({ deadline: t0 + 5000, seq: 0 });
+    // Other asks don't start this way.
+    const save1 = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body: { ability: "dex", dc: 13 } })).data.ask;
+    expect((await callAt(t0 + 1000, "POST", `/api/asks/${save1.id}/start`, "kostas@gmail.com", { side: "target" })).status).toBe(400);
   });
 });

@@ -119,6 +119,8 @@ async function asksTable(env: Env): Promise<void> {
 const MAX_MOVES = 30;
 const ASK_SECONDS = 20;
 const HELP_SECONDS = 6;
+// How long a helper's app has to show the prompt (it fetches every 3 seconds); their 6 seconds start once it's shown.
+const HELP_REACH_SECONDS = 5;
 const MAX_ASK = 8000;
 interface AskRow {
   id: string;
@@ -433,8 +435,9 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const ask = body.value.body;
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
-    // A helper's moment to step in is short (6 seconds), so the attack isn't held up.
-    const deadline = now + (kind === "help" ? HELP_SECONDS : ASK_SECONDS) * 1000;
+    // A helper's moment to step in is short (6 seconds from when their prompt appears), so the attack isn't held up;
+    // until it appears, only long enough for their app to fetch it.
+    const deadline = now + (kind === "help" ? HELP_REACH_SECONDS : ASK_SECONDS) * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
     const first = Array.isArray(body.value.moves) ? (body.value.moves as unknown[]).slice(0, 3).map((m) => ({ ...(m as object), side: "from", at: now })) : [];
     const moves = JSON.stringify(first);
@@ -463,7 +466,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
     return json({ asks: (rows.results ?? []).map(askOut), now });
   }
-  const ak = /^\/api\/asks\/([A-Za-z0-9_-]{1,100})\/(answer|seen|move)$/.exec(path);
+  const ak = /^\/api\/asks\/([A-Za-z0-9_-]{1,100})\/(answer|seen|move|start)$/.exec(path);
   if (ak && req.method === "POST") {
     const body = await readBody(req);
     if (!body.ok) return body.res;
@@ -474,6 +477,15 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const isFrom = row.from_owner === u.email || u.admin;
     const side = body.value.side === "from" ? "from" : "target";
     if (side === "target" ? !isTarget : !isFrom) return fail(403, "That isn't yours to answer.");
+    // A helper's prompt has appeared: their 6 seconds start now (once; not after the time to show it is up).
+    if (ak[2] === "start") {
+      if (row.kind !== "help" || side !== "target") return fail(400, "Only a helper's prompt starts its time.");
+      if (!row.answer && (row.seq ?? 0) === 0 && now < row.deadline) {
+        await env.DB.prepare("UPDATE party_asks SET deadline = ?, seq = 1 WHERE id = ? AND seq = 0 AND answer IS NULL").bind(now + HELP_SECONDS * 1000, row.id).run();
+      }
+      const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();
+      return json({ ask: askOut(after!) });
+    }
     if (ak[2] === "seen") {
       await env.DB.prepare(`UPDATE party_asks SET ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ?`).bind(row.id).run();
       return json({ id: row.id, seen: side });

@@ -44,7 +44,8 @@ export function spellAsAttack(sp: SpellResult, level: number, alt = false): Weap
   const a: WeaponAttack & { saveNote?: string } = {
     attackId: sp.id,
     name: sp.name,
-    mode: "ranged",
+    // A melee spell attack (Shocking Grasp, Inflict Wounds): a melee attack, for what answers one (Armor of Agathys, Fire Shield).
+    mode: sp.attackKind === "melee" ? "melee" : "ranged",
     action: "attack",
     ability: "int",
     proficient: true,

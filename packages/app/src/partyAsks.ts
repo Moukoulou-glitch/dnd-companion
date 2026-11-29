@@ -55,7 +55,7 @@ export interface AskAttack {
   natural?: number;
   ac: number;
   spell?: AskSpell;
-  /** A melee or a ranged weapon attack (Defensive Duelist, Deflect Missiles need one). */
+  /** A melee attack (a weapon's, or a melee spell attack: Defensive Duelist), or a ranged weapon attack (Deflect Missiles). */
   melee?: boolean;
   ranged?: boolean;
   /** Magic Missile: no roll, its darts hit unless Shield stops them (or it's countered); the damage is in the ask. */
@@ -570,6 +570,8 @@ export interface PartyAsks {
   seen: (id: string, side: "target" | "from") => Promise<void>;
   /** A move in the exchange, made from the ask as this phone has it. */
   move: (a: Ask, side: "target" | "from", move: Omit<Move, "side" | "at">, next: "target" | "from" | "done", answer?: AskAnswer) => Promise<{ ask: Ask; accepted: boolean } | string>;
+  /** A helper's prompt has appeared: their seconds start now. */
+  start: (id: string) => Promise<Ask | string>;
   refresh: () => Promise<void>;
 }
 
@@ -631,7 +633,13 @@ export function usePartyAsks(on: boolean): PartyAsks {
     merge(r.ask as Ask);
     return { ask: r.ask as Ask, accepted: r.accepted };
   }, []);
-  return { asks, skew, create, answer, seen, move, refresh };
+  const start = useCallback(async (id: string) => {
+    const r = await api.startAsk(id);
+    if ("error" in r) return r.error;
+    merge(r.ask as Ask);
+    return r.ask as Ask;
+  }, []);
+  return { asks, skew, create, answer, seen, move, start, refresh };
 }
 
 /** The ask with one more move, as it will stand once the move is made. */

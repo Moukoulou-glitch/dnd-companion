@@ -115,8 +115,11 @@ interface Props {
    * against their AC, and the damage can be sent to their sheet. `range`: what to confirm (reach, range).
    */
   vsTargets?: {
-    /** `cover`: the cover already on their own sheet (in `ac`), 2 or 5. */
-    targets: { id: string; name: string; ac: number; sub?: string; cover?: number }[];
+    /**
+     * `cover`: the cover already on their own sheet (in `ac`), 2 or 5. `options`: roll options ticked on or off
+     * when they're picked (Shocking Grasp's metal armor), with `note` saying why.
+     */
+    targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string }[];
     range?: string;
     onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
     /** The target is locked: an exchange opens before the roll when they have something for it (Warding Flare, Portent, Counterspell). */
@@ -959,6 +962,9 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   disabled={!!lock?.askId && lock.target !== t.id && !lockView?.stop && !lockView?.canRoll}
                   onClick={() => {
                     setVs(t.id);
+                    // What this target settles on the roll (their armor is metal, or isn't).
+                    const set = t.options;
+                    if (set) setChoices((c) => ({ ...c, enabled: [...c.enabled.filter((l) => !(l in set)), ...Object.keys(set).filter((l) => set[l] && base.suggestions.some((x) => x.label === l))] }));
                     if (!vsTargets.lock || lock?.target === t.id) return;
                     // Locked on them: they get their moment before the roll, when they have something for it.
                     setLock({ target: t.id, pending: true });
@@ -984,6 +990,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                     <div className="row-sub">Unseen: the attack roll has disadvantage.</div>
                   </div>
                 </label>
+                {vsTargetRaw?.note && <p className="note">{vsTargetRaw.note}</p>}
                 {(!vsOk.reach || !vsOk.see) && <p className="warn">Not confirmed: the attack may not reach or may have disadvantage. Your DM decides.</p>}
                 <p className="sub-head small">Cover{vsTargetRaw?.cover ? ` (their sheet: ${vsTargetRaw.cover === 5 ? "three-quarters" : "half"}, in AC ${vsTargetRaw.ac})` : ""}</p>
                 <div className="segmented" role="radiogroup" aria-label="Cover">
