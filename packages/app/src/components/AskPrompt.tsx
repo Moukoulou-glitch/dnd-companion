@@ -697,7 +697,9 @@ export function DamagePrompt({
                     : "half the damage"
                   : r.how === "none"
                     ? "none of it"
-                    : "−5 × a slot's level"
+                    : r.how === "die"
+                      ? `−your Bardic Inspiration die (${sheet.resources.find((x) => x.id === "bardic-inspiration")?.die ?? "d6"})`
+                      : "−5 × a slot's level"
               : HIT_BACK.includes(id)
                 ? `${fromName} makes a Dexterity save`
                 : ax?.source ?? "";
@@ -714,7 +716,12 @@ export function DamagePrompt({
                   }
                   act("useAction", { action: id }, `${name} used.`);
                   if (!r) return setUsed((u) => [...u, { id, name }]);
-                  if (r.how === "roll") {
+                  if (r.how === "die") {
+                    const die = sheet.resources.find((x) => x.id === "bardic-inspiration")?.die ?? "d6";
+                    const v = rollAmount({ dice: [die.startsWith("d") ? `1${die}` : die], flat: 0 });
+                    setUsed((u) => [...u, { id, name, said: `−${v.total} (${die})` }]);
+                    setCut((c) => ({ ...c, off: c.off + v.total }));
+                  } else if (r.how === "roll") {
                     const v = rollAmount(ax?.roll ?? { dice: [], flat: 0 });
                     setUsed((u) => [...u, { id, name, said: `−${v.total} (${v.text})` }]);
                     setCut((c) => ({ ...c, off: c.off + v.total }));

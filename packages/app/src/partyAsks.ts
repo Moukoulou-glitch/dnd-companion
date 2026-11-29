@@ -298,9 +298,12 @@ export const AFTER_MINUS = ["cosmic-omen"];
 export const SAVE_RESCUE: Record<string, { plus?: number; succeed?: boolean; ability?: string }> = { "arcane-deflection": { plus: 4 }, "ring-of-evasion": { succeed: true, ability: "dex" } };
 /**
  * Taking damage: less of it. "roll": its dice off the total; "halve": resistance to it (only these types, when listed);
- * "none": none of it; "slot": five times a spell slot's level; "ranged": only a ranged weapon attack.
+ * "none": none of it; "slot": five times a spell slot's level; "die": a resource's die (Cutting Words: Bardic Inspiration);
+ * "ranged": only a ranged weapon attack.
  */
-export const DAMAGE_REDUCE: Record<string, { how: "roll" | "halve" | "none" | "slot"; types?: string[]; ranged?: boolean }> = {
+export const DAMAGE_REDUCE: Record<string, { how: "roll" | "halve" | "none" | "slot" | "die"; types?: string[]; ranged?: boolean }> = {
+  // Cutting Words: your Bardic Inspiration die off the damage roll.
+  "cutting-words": { how: "die" },
   "stones-endurance": { how: "roll" },
   "guardian-coil": { how: "roll" },
   "protective-field": { how: "roll" },

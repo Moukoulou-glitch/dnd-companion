@@ -147,3 +147,13 @@ describe("29f: reactions that change numbers", () => {
     expect(damageOptions({ ...wizard, spells: [...wizard.spells, { id: "spell:hellish-rebuke", name: "Hellish Rebuke", level: 1, castingTime: "1 reaction", ready: "prepared", cast: { slotLevels: [1] }, list: { id: "warlock" } }] }, { parts: [{ amount: 7 }] })).toEqual(["hellish-rebuke"]);
   });
 });
+
+describe("29l: Cutting Words on damage", () => {
+  it("a bard with Bardic Inspiration left can cut the damage it takes", () => {
+    const bard: SheetLike = { ...fighter, actions: [{ id: "cutting-words", name: "Cutting Words", economy: "reaction", cost: { remaining: 2, amount: 1 } }], resources: [{ id: "bardic-inspiration", name: "Bardic Inspiration", remaining: 2, die: "d8" }] };
+    expect(damageOptions(bard, { parts: [{ amount: 9, type: "slashing" }] })).toContain("cutting-words");
+    const spent: SheetLike = { ...bard, actions: [{ id: "cutting-words", name: "Cutting Words", economy: "reaction", cost: { remaining: 0, amount: 1 } }] };
+    expect(damageOptions(spent, { parts: [{ amount: 9, type: "slashing" }] })).not.toContain("cutting-words");
+    expect(damageAfter([{ amount: 9, type: "slashing" }], { off: 6 })).toEqual([{ amount: 3, type: "slashing" }]);
+  });
+});
