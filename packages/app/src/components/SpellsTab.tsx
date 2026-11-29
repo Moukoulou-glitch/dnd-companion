@@ -327,7 +327,7 @@ export function SpellPanel({
   selfDefault,
   casterSide,
   casterDamage,
-  maxTargets,
+  targetCount,
   onCast,
   companions,
   initialCast,
@@ -356,8 +356,8 @@ export function SpellPanel({
   onCast: (level: number, using: "slot" | "pact" | "free" | "ritual" | "fast-ritual" | "none" | "extra" | "scroll" | "points" | "charges", selfEffect: boolean, castingTime?: string, onCompanions?: string[], chargeOption?: number) => void;
   /** Your companions here now: its effect can go on them too (Bless on your wolf). */
   companions?: { id: string; name: string; warnings?: string[]; already?: boolean; party?: boolean }[];
-  /** How many creatures it takes (Bless: 3, one more a slot level above 1st): over it is warned, never stopped. */
-  maxTargets?: { max: number; perLevel: boolean };
+  /** How many creatures it takes when cast at a level (Bless: 3, one more a slot level above 1st); undefined: no set number. */
+  targetCount?: (level: number) => number | undefined;
   /** Opens already cast at this level (after a turn warning was confirmed). */
   initialCast?: number | undefined;
   onPrepare: (prepared: boolean) => void;
@@ -401,6 +401,28 @@ export function SpellPanel({
     ...(sp.crit ? [["Critical hit", `${sp.crit.at}–20 on the d20; ${sp.crit.extraDice} more dice besides the doubled ones`] as [string, string]] : []),
   ];
 
+  // How many it can take: at the highest level it can be cast here (picks), and at each level (the slot buttons).
+  const topLevel = Math.max(sp.level, ...sp.cast.slotLevels, sp.cast.pact?.level ?? 0, ...(sp.cast.charges?.options.map((o) => o.level) ?? []), sp.cast.scroll?.level ?? 0);
+  const maxAll = hasSelfEffect && !casterSide ? targetCount?.(topLevel) : undefined;
+  const picks = (onMe ? 1 : 0) + onComps.length;
+  const tooFew = (level: number) => {
+    const n = targetCount?.(level);
+    return n !== undefined && picks > n ? n : undefined;
+  };
+  // One creature only (Shield of Faith, Lesser Restoration): picking another replaces the one picked.
+  const pickMe = (on: boolean) => {
+    if (on && maxAll === 1) setOnComps([]);
+    setOnMe(on);
+  };
+  const pickComp = (id: string) => {
+    if (onComps.includes(id)) return setOnComps(onComps.filter((x) => x !== id));
+    if (maxAll === 1) {
+      setOnMe(false);
+      return setOnComps([id]);
+    }
+    if (maxAll !== undefined && picks >= maxAll) return;
+    setOnComps([...onComps, id]);
+  };
   const doCast = (level: number, using: "slot" | "pact" | "free" | "ritual" | "fast-ritual" | "none" | "extra" | "scroll" | "points" | "charges", chargeOption?: number) => {
     // Stored in an object (Thinking Stone): no effect on anyone now.
     onCast(level, using, sp.stores ? false : casterSide ? true : onMe, times.length > 1 ? time : undefined, casterSide || sp.stores ? [] : onComps, chargeOption);
@@ -456,7 +478,7 @@ export function SpellPanel({
           {casterSide && !readying && !sp.stores && <p className="note">Its tag goes on you to track it{casterDamage ? ": the extra damage is offered on your attacks" : ""}.</p>}
           {hasSelfEffect && !casterSide && !readying && !sp.stores && (
             <label className="row check" style={{ padding: "8px 0" }}>
-              <input type="checkbox" checked={onMe} onChange={() => setOnMe(!onMe)} />
+              <input type="checkbox" checked={onMe} onChange={() => pickMe(!onMe)} />
               <div className="row-main">
                 <div className="row-title">Put its effect on me</div>
                 <div className="row-sub">For spells you cast on yourself</div>
@@ -464,10 +486,8 @@ export function SpellPanel({
             </label>
           )}
           {hasSelfEffect && !casterSide && !readying && !sp.stores && (companions?.length ?? 0) > 0 && (
-            <div className="switches" aria-label="Put its effect on a companion" style={{ padding: "4px 0 8px" }}>
-              <span className="row-sub" style={{ marginRight: 6 }}>
-                On someone else too:
-              </span>
+            <div className="switches target-picks" aria-label="Put its effect on a companion">
+              <span className="row-sub target-picks-label">{maxAll === 1 ? "Or on someone else (one creature):" : "On someone else too:"}</span>
               {companions!.map((cp) => {
                 const on = onComps.includes(cp.id);
                 // Already under this spell: a second casting adds nothing on it.
@@ -478,25 +498,17 @@ export function SpellPanel({
                     </button>
                   );
                 return (
-                  <button key={cp.id} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setOnComps(on ? onComps.filter((x) => x !== cp.id) : [...onComps, cp.id])}>
+                  <button key={cp.id} className={`chip${on ? " on" : ""}`} aria-pressed={on} disabled={!on && maxAll !== undefined && maxAll > 1 && picks >= maxAll} onClick={() => pickComp(cp.id)}>
                     {cp.name}
                   </button>
                 );
               })}
-              {maxTargets && (() => {
-                const lvl = cast ?? sp.level;
-                const max = maxTargets.max + (maxTargets.perLevel ? Math.max(0, lvl - sp.level) : 0);
-                const n = (onMe ? 1 : 0) + onComps.length;
-                return n > max ? (
-                  <p className="warn" role="alert" style={{ margin: "6px 0 0", width: "100%" }}>
-                    {n} creatures: {sp.name} takes {max} at level {lvl}{maxTargets.perLevel ? ` (one more for each slot level above ${sp.level})` : ""}.
-                  </p>
-                ) : (
-                  <p className="row-sub" style={{ margin: "6px 0 0", width: "100%" }}>
-                    {n} of {max}
-                  </p>
-                );
-              })()}
+              {maxAll !== undefined && maxAll > 1 && (
+                <p className="row-sub" style={{ margin: "6px 0 0", width: "100%" }}>
+                  {picks} of {maxAll}
+                  {targetCount && targetCount(sp.level) !== maxAll ? ` (${targetCount(sp.level)} at level ${sp.level}, one more for each slot level above)` : ""}
+                </p>
+              )}
               {companions!.some((cp) => cp.party && onComps.includes(cp.id)) && (
                 <p className="row-sub" style={{ margin: "6px 0 0", width: "100%" }}>
                   Party members: within its range ({sp.range}) and seen by you, as the spell needs. It goes on their sheet{sp.concentration ? " and ends with your concentration" : ""}.
@@ -525,9 +537,9 @@ export function SpellPanel({
               </button>
             )}
             {sp.cast.slotLevels.map((l) => (
-              <button key={l} className={`big${l === sp.level ? " primary" : ""}`} onClick={() => doCast(l, "slot")}>
+              <button key={l} className={`big${l === sp.level ? " primary" : ""}`} disabled={tooFew(l) !== undefined} onClick={() => doCast(l, "slot")}>
                 {ordinal(l)} slot
-                <span className="sub">{slotsLeft(l)} left</span>
+                <span className="sub">{tooFew(l) !== undefined ? `takes ${tooFew(l)} creatures` : `${slotsLeft(l)} left`}</span>
               </button>
             ))}
             {sp.cast.pact && (

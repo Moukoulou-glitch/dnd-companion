@@ -134,8 +134,7 @@ export function composeD20(base: ComposerBase, choices: ComposerChoices = noChoi
   }
   out.terms.push(d20);
   out.sources.push(sumOn ? `2d20 added (${sumOn.label})` : mode === "normal" ? "d20" : triple ? `d20, advantage (${tripleFrom}: three dice)` : `d20, ${mode}`);
-  // Adama: the two dice and nothing else (no modifiers, bonuses or penalties).
-  if (sumOn) return out;
+  // Adama: the two dice, then everything the roll normally gets (when they count as a 20, that's a hit anyway).
 
   for (const p of base.parts) pushFlat(out, p.value, p.label);
   for (const d of base.dice) pushDice(out, d.dice, d.label);

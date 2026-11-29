@@ -2,6 +2,7 @@ import type { Character } from "@dnd/schema";
 import type { ContentRegistry } from "./registry.js";
 import type { DerivedSheet } from "./derive.js";
 import { summonHpBonus } from "./shapes.js";
+import { targetCountFromText } from "./books/spells.js";
 
 /**
  * Who a spell or feature can be used on, as its rules say. The app warns when
@@ -171,4 +172,15 @@ export function targetWarnings(t: FriendlyTarget, rule: TargetRule | undefined, 
     out.push(`${t.name} must be willing, and is ${has("condition:unconscious") ? "unconscious" : "charmed"}: your DM's call.`);
   if (t.hp === 0 && t.kind !== "me") out.push(`${t.name} is at 0 hit points: healing a summoned creature or a companion doesn't bring it back.`);
   return out;
+}
+
+/**
+ * How many creatures a spell can be cast on at a slot level (cantrips: their own level): the table's rule when it
+ * has one, else read from the spell's words. Undefined when the app can't tell (an area, any number).
+ */
+export function spellTargetCount(sp: { id: string; level: number; range: string; text: string[]; higherLevels?: string[]; singleTarget?: boolean }, castLevel = sp.level): number | undefined {
+  const rule = SPELL_TARGETS[sp.id];
+  const r = rule?.max || rule?.perLevel ? { max: rule.max ?? 1, perLevel: !!rule.perLevel } : targetCountFromText(sp.range, sp.text, sp.higherLevels ?? [], !!sp.singleTarget);
+  if (!r) return undefined;
+  return r.max + (r.perLevel && sp.level > 0 ? Math.max(0, castLevel - sp.level) : 0);
 }

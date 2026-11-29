@@ -1175,9 +1175,9 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
         suggestions.push(s);
         continue;
       }
-      // Adama: with advantage or disadvantage, both d20s added together (a total of exactly 20 is a natural 20).
+      // Adama: with advantage or disadvantage, both d20s added together (a total of exactly 20 is a natural 20), then the roll's modifiers.
       if (mod.op === "sumD20" && conditionState(mod.when) !== "fail") {
-        const s: Suggestion = { label: labelOf(a), effect: "2d20 instead, no modifiers", apply: { flat: 0, dice: [], sumD20: flatOf(a) || 20 } };
+        const s: Suggestion = { label: labelOf(a), effect: "2d20 added, + modifiers", apply: { flat: 0, dice: [], sumD20: flatOf(a) || 20 } };
         if (mod.when?.text) s.reason = mod.when.text;
         if (mod.spends) s.spends = mod.spends;
         suggestions.push(s);
@@ -1323,6 +1323,14 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     const proficient = profs.save.has(ab);
     const base = [abilityPart(ab), ...(proficient ? [pbPart()] : []), ...handParts("save.all", "all saves"), ...handParts(`save.${ab}`, "this save")];
     saves[ab] = { ...roll([`roll.save.${ab}`], base), proficient };
+  }
+  // Cover on a Dexterity save (half +2, three-quarters +5): offered on every one, your call; only the best counts,
+  // so with cover already on the sheet only the better one is left, for the difference.
+  {
+    const dex = saves.dex;
+    const has = dex.parts.some((p) => p.label === "Three-quarters cover") ? 5 : dex.parts.some((p) => p.label === "Half cover") ? 2 : 0;
+    if (has < 2) dex.suggestions.push({ label: "Half cover", effect: "+2", reason: "something blocks at least half of you from the source", group: "cover", apply: { flat: 2, dice: [] } });
+    if (has < 5) dex.suggestions.push({ label: "Three-quarters cover", effect: `+${5 - has}`, reason: has ? "about three-quarters of you is blocked (better than the half cover on your sheet)" : "about three-quarters of you is blocked from the source", group: "cover", apply: { flat: 5 - has, dice: [] } });
   }
   // Death saves: advantage or disadvantage from what covers them (Beacon of Hope; Holy Aura's "all saving throws").
   const deathRoll = roll(["roll.save.death"], [], undefined, true);

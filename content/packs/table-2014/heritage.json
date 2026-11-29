@@ -102,12 +102,12 @@
         "pack": "table-2014",
         "book": "Homebrew (Heritage)"
       },
-      "summary": "From 10th level, proficiency bonus times per long rest: when you'd roll an attack roll, ability check or saving throw with advantage or disadvantage, roll 2d20 instead with no modifiers. A 20 on either die, or a total of 20, counts as a 20 on an attack roll or a death saving throw (your crit range counts, for a die or the total); otherwise the result is the two dice added.",
+      "summary": "From 10th level, proficiency bonus times per long rest: when you'd roll an attack roll, ability check or saving throw with advantage or disadvantage, roll 2d20 instead and add them. A 20 on either die, or a total of 20, counts as a 20 on an attack roll or a death saving throw (your crit range counts, for a die or the total); otherwise add your usual modifiers to the two dice.",
       "text": [
         "Your heritage allows you to understand both what separates elves from other creatures and what can bring them together. You belong wholly to neither of these worlds; instead, you can bridge the divide between them.",
         "Most importantly, as someone once said for the first time: \"I am not two halves, but two wholes.\"",
-        "When you make an attack roll, an ability check or a saving throw with advantage or disadvantage, you can forgo that roll and instead roll 2d20 without adding any modifiers, bonuses or penalties. You must decide before you roll.",
-        "If either die shows a 20, the result counts as a 20 for an attack roll or a death saving throw. Otherwise, add the two dice together: a total of 20 also counts as a 20 for an attack roll or a death saving throw. On any other roll, the result is simply the two dice added together.",
+        "When you make an attack roll, an ability check or a saving throw with advantage or disadvantage, you can forgo that roll and instead roll 2d20. You must decide before you roll.",
+        "If either die shows a 20, the result counts as a 20 for an attack roll or a death saving throw. Otherwise, add the two dice together: a total of 20 also counts as a 20 for an attack roll or a death saving throw. If the result doesn't count as a 20, add your usual modifiers to the two dice, such as your ability modifier and proficiency bonus.",
         "Features that let you score a critical hit on a lower roll, such as Improved Critical, also apply: a die or a total within that range counts as well.",
         "You can use this feature a number of times equal to your proficiency bonus, and you regain all expended uses when you finish a long rest. Nothing can change either of the two dice, positively or negatively."
       ],
@@ -138,7 +138,7 @@
               "amount": 1
             },
             "when": {
-              "text": "only with advantage or disadvantage: roll 2d20 with no modifiers. A 20 on either die, or a total of 20 (or within your crit range on an attack), is a 20; otherwise they're added. Decide before rolling."
+              "text": "only with advantage or disadvantage: roll 2d20 and add them. A 20 on either die, or a total of 20 (or within your crit range on an attack), is a 20; otherwise your usual modifiers are added to the two dice. Decide before rolling."
             }
           },
           {
@@ -152,7 +152,7 @@
               "amount": 1
             },
             "when": {
-              "text": "only with advantage or disadvantage: roll 2d20 with no modifiers. A 20 on either die, or a total of 20 (or within your crit range on an attack), is a 20; otherwise they're added. Decide before rolling."
+              "text": "only with advantage or disadvantage: roll 2d20 and add them. A 20 on either die, or a total of 20 (or within your crit range on an attack), is a 20; otherwise your usual modifiers are added to the two dice. Decide before rolling."
             }
           },
           {
@@ -166,7 +166,7 @@
               "amount": 1
             },
             "when": {
-              "text": "only with advantage or disadvantage: roll 2d20 with no modifiers. A 20 on either die, or a total of 20 (or within your crit range on an attack), is a 20; otherwise they're added. Decide before rolling."
+              "text": "only with advantage or disadvantage: roll 2d20 and add them. A 20 on either die, or a total of 20 (or within your crit range on an attack), is a 20; otherwise your usual modifiers are added to the two dice. Decide before rolling."
             }
           }
         ]

@@ -217,6 +217,17 @@ button {
   scrollbar-width: none;
 }
 
+/* Who a spell's effect goes on: chips that wrap, the label and notes on lines of their own. */
+.switches.target-picks {
+  flex-wrap: wrap;
+  overflow: visible;
+  align-items: center;
+  padding: 4px 0 8px;
+}
+.target-picks-label {
+  width: 100%;
+}
+
 .switch {
   flex: none;
   border: 1px solid var(--line);

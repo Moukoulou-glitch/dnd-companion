@@ -36,6 +36,28 @@ function addDice(dice: string, extraCount: number): string {
 const AREA = /\b\d+-foot[- ](?:radius|cone|cube|line|sphere|square|emanation|cylinder|wide)|\beach (?:creature|target|ally|enemy|object)\b|\bcreatures of your choice\b|\bany number of\b|\bup to (?:two|three|four|five|six|seven|eight|nine|ten|twelve|\d+) (?:creatures|willing|targets|humanoids|beasts|allies)\b|\ball creatures\b|\ba point (?:you choose )?(?:within range|that you can see)|\bother targets\b|\b(?:appears?|summon\w*|create\w*)\b[^.]*\bunoccupied space\b/i;
 const ONE_TARGET = /\b(?:spell attack|an? (?:creature|target) of your choice that you can see|a target (?:that )?you can see|a target in range|one (?:creature|humanoid|beast|target|object)|an? (?:creature|humanoid|beast|undead|fiend|celestial|object)(?: or object)? (?:you can see|within range|you touch|that you can see)|the creature you touch|you touch an? (?:creature|willing creature)|choose an? (?:creature|humanoid|beast)|choose one creature)\b/i;
 
+const COUNT_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12 };
+const ONE_FRIEND = /\b(?:(?:an?|one) (?:willing )?creature (?:of your choice )?(?:you touch|within range|that you can see|you can see)|you touch (?:an?|one) (?:willing |living )?creature|(?:an?|one|the) (?:willing )?creature you touch|surrounds an? creature)\b/i;
+
+/**
+ * How many creatures a spell can be cast on, read from its words: "up to three creatures" is 3; one creature
+ * (a target you touch, one you can see, a spell attack) is 1; one more for each slot level above when its
+ * higher levels say "one additional creature". Undefined: an area, any number, or words the app can't read.
+ */
+export function targetCountFromText(range: string, text: string[], higher: string[] = [], singleTarget = false): { max: number; perLevel: boolean } | undefined {
+  const all = text.join(" ");
+  const perLevel = /\badditional (?:willing )?(?:creature|humanoid|beast|target|corpse|object)s? for each\b/i.test(higher.join(" ") + " " + all);
+  const upTo = /\bup to (one|two|three|four|five|six|seven|eight|nine|ten|twelve|\d+) (?:willing )?(?:creatures|targets|humanoids|beasts|allies|willing)\b/i.exec(all);
+  if (upTo) return { max: COUNT_WORDS[upTo[1]!.toLowerCase()] ?? Number(upTo[1]), perLevel };
+  if (!all.trim()) return singleTarget ? { max: 1, perLevel } : undefined;
+  // Marked as aimed at one creature (War Caster's list): one, whatever else its words mention (Disintegrate's cube of force).
+  if (singleTarget) return { max: 1, perLevel };
+  if (/^self\b/i.test(range.trim()) && !/\(/.test(range)) return undefined;
+  if (AREA.test(all) || /\bunoccupied spaces\b/i.test(all)) return undefined;
+  if (ONE_TARGET.test(all) || ONE_FRIEND.test(all)) return { max: 1, perLevel };
+  return undefined;
+}
+
 /**
  * Whether a book spell is aimed at a single creature (War Caster's opportunity spell).
  * Read from its words, conservatively: a spell with an area, or one that names

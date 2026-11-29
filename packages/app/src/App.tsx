@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, type TurnIntent, type RollBreakdown } from "@dnd/engine";
+import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
 import type { RollRecord } from "./rolls";
@@ -4601,6 +4601,7 @@ export function App() {
           return {
             askSave: {
               targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+              ...(spellTargetCount(sp, castAt) !== undefined ? { max: spellTargetCount(sp, castAt)! } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
                 void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
@@ -5026,7 +5027,7 @@ export function App() {
           companions={allTargets()
             .filter((t) => t.kind !== "me" && t.hp > 0)
             .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
-          {...(SPELL_TARGETS[sp.id]?.max || SPELL_TARGETS[sp.id]?.perLevel ? { maxTargets: { max: SPELL_TARGETS[sp.id]!.max ?? 1, perLevel: !!SPELL_TARGETS[sp.id]!.perLevel } } : {})}
+          targetCount={(level) => spellTargetCount(sp, level)}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
             castOnCompanions.current = onCompanions ?? [];
             chargeOptionRef.current = using === "charges" ? chargeOption : undefined;
@@ -5180,6 +5181,7 @@ export function App() {
         spell={sp.name}
         save={`DC ${save.dc} ${ABILITY_NAMES[save.ability]} saving throw`}
         mates={inSession().map((m) => ({ id: m.id, name: m.character.name }))}
+        {...(spellTargetCount(sp, level) !== undefined ? { max: spellTargetCount(sp, level)! } : {})}
         onNone={() => openSpell(sp, level)}
         onAsk={(ids) =>
           void askSaves(ids.map((id) => id), { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: sp.level === 0 ? 0 : level }, magical: true, effect: saveEffect(sp, level, choice) }, `${sp.name}: the saves`)
@@ -5253,6 +5255,7 @@ export function App() {
         save={`DC ${guess} ${ABILITY_NAMES[fs.ability]} saving throw`}
         dc={{ value: guess, note: fs.dc ? "From the feature." : "The app's guess (your best DC): set it to the feature's." }}
         mates={inSession().map((m) => ({ id: m.id, name: m.character.name }))}
+        {...(targetCountFromText("", [a.note ?? ""])?.max !== undefined ? { max: targetCountFromText("", [a.note ?? ""])!.max } : {})}
         onNone={close}
         onAsk={(ids, dc) =>
           void askSaves(

@@ -53,13 +53,26 @@ export function PartyInfo({ party, reg }: { party: PartyEntry[]; reg: ContentReg
  * After casting a spell with a save (Command, Suggestion, Zone of Truth…): which party members must save against it.
  * Each is asked; the spell's effect lands on those who fail.
  */
-export function SaveTargets({ spell, save, mates, onAsk, onNone, dc }: { spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[], dc?: number) => void; onNone: () => void; dc?: { value: number; note?: string } }) {
+/** One more picked, as far as `max` allows: with one creature only, the new pick replaces the old one; at the limit, nothing. */
+export function togglePick(picked: string[], id: string, max?: number): string[] {
+  if (picked.includes(id)) return picked.filter((x) => x !== id);
+  if (max === 1) return [id];
+  if (max !== undefined && picked.length >= max) return picked;
+  return [...picked, id];
+}
+
+/** "Pick one" or "Pick up to N", for a spell or feature with a set number of targets. */
+export function pickHint(max?: number): string {
+  return max === undefined ? "" : max === 1 ? "One creature only." : `Up to ${max} creatures.`;
+}
+
+export function SaveTargets({ spell, save, mates, onAsk, onNone, dc, max }: { spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[], dc?: number) => void; onNone: () => void; dc?: { value: number; note?: string }; max?: number }) {
   const [pick, setPick] = useState<string[]>([]);
   const [dcNow, setDc] = useState(dc?.value ?? 10);
   return (
     <>
       <p className="question">Who must save against {spell}?</p>
-      <p className="note">{dc ? save.replace(/^DC \d+ /, `DC ${dcNow} `) : save}. Each party member you pick is asked to roll; on a failure it takes hold.</p>
+      <p className="note">{dc ? save.replace(/^DC \d+ /, `DC ${dcNow} `) : save}. Each party member you pick is asked to roll; on a failure it takes hold.{max !== undefined ? ` ${pickHint(max)}` : ""}</p>
       {dc && (
         <div className="row">
           <div className="row-main">
@@ -77,7 +90,7 @@ export function SaveTargets({ spell, save, mates, onAsk, onNone, dc }: { spell: 
       )}
       <div className="choice-grid">
         {mates.map((m) => (
-          <button key={m.id} className="tag" aria-pressed={pick.includes(m.id)} onClick={() => setPick((p) => (p.includes(m.id) ? p.filter((x) => x !== m.id) : [...p, m.id]))}>
+          <button key={m.id} className="tag" aria-pressed={pick.includes(m.id)} disabled={!pick.includes(m.id) && max !== undefined && max > 1 && pick.length >= max} onClick={() => setPick((p) => togglePick(p, m.id, max))}>
             {m.name}
           </button>
         ))}

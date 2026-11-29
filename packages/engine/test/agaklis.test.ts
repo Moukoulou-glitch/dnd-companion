@@ -78,7 +78,7 @@ describe("Αγακλής (Barbarian 9)", () => {
   });
 
   it("Danger Sense is offered on Dexterity saves", () => {
-    expect(sheet.saves.dex.suggestions.map((s) => s.label)).toEqual(["Danger Sense"]);
+    expect(sheet.saves.dex.suggestions.map((s) => s.label)).toEqual(["Danger Sense", "Half cover", "Three-quarters cover"]);
   });
 
   it("weapons all +8 / +4", () => {

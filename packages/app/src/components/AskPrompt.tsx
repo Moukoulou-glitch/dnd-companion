@@ -92,7 +92,8 @@ export function AskPrompt({
   // Advantage from an aura you're inside (Holy Aura; Aura of Purity against the conditions it names).
   const auraAdv = auras.filter((x) => x.advSaves && inAura.includes(x.key)).map((x) => `${x.fromName}'s ${x.name}`);
   const saveBase = (ab: Ability) => {
-    const base = sheet.saves[ab];
+    // Cover is picked above for an asked save, not among the roll's options.
+    const base = { ...sheet.saves[ab], suggestions: sheet.saves[ab].suggestions.filter((x) => x.group !== "cover") };
     const extra = [...(coverAdd ? [{ label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] : []), ...auraParts];
     const withExtra = extra.length ? { ...base, total: base.total + extra.reduce((n, x) => n + x.value, 0), parts: [...base.parts, ...extra] } : base;
     return auraAdv.length ? { ...withExtra, advantage: [...withExtra.advantage, ...auraAdv] } : withExtra;

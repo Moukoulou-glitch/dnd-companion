@@ -1,5 +1,6 @@
 import { RichText } from "./Conditions";
 import { HealTargets, type HealTarget } from "./HealTargets";
+import { pickHint, togglePick } from "./Party";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { rollThrown } from "../dice3d";
 import { NoWebGLError, SkipError, skipThrow, throwDice } from "../diceBox";
@@ -132,7 +133,7 @@ interface Props {
   /** Magic Missile on party members: how many darts each takes; Shield on theirs stops them. */
   askMissile?: { targets: { id: string; name: string }[]; onFire: (darts: Record<string, number>, each: number, total: number) => void };
   /** A save-based spell's damage on party members: they're asked to save, and what lands follows their roll. */
-  askSave?: { targets: { id: string; name: string }[]; label: string; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
+  askSave?: { targets: { id: string; name: string }[]; label: string; /** How many it can take (Toll the Dead: 1). */ max?: number; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
 }
 
 /**
@@ -811,11 +812,10 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     setAttackMode(composed.d20Mode);
     commit();
     if (choices.enabled.length) onOptionsUsed?.(choices.enabled);
-    // Adama counts only with advantage or disadvantage; when it does, nothing else is added, so only what
-    // gave the advantage or disadvantage is spent with it.
+    // Adama counts only with advantage or disadvantage (its use is spent only then); the roll's other options still add.
     const adama = base.suggestions.find((x) => x.apply.sumD20 && choices.enabled.includes(x.label));
     const adamaOn = !!adama && composed.d20Mode !== "normal";
-    onSpend?.(base.suggestions.filter((x) => choices.enabled.includes(x.label) && (x.spends || x.endsEffect) && (x.apply.sumD20 ? adamaOn : !adamaOn || !!x.apply.mode)));
+    onSpend?.(base.suggestions.filter((x) => choices.enabled.includes(x.label) && (x.spends || x.endsEffect) && (x.apply.sumD20 ? adamaOn : true)));
     const usedNow = usedUpBy(base.suggestions, choices.enabled);
     if (usedNow.length) setUsedUp((u) => [...u, ...usedNow]);
     onRolled(rec);
@@ -1534,10 +1534,10 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
         })()}
         {!healing && askSave && askSave.targets.length > 0 && (
           <div className="vs-targets">
-            <p className="sub-head small">Ask for the save ({askSave.label})</p>
+            <p className="sub-head small">Ask for the save ({askSave.label}){askSave.max !== undefined ? ` · ${pickHint(askSave.max)}` : ""}</p>
             <div className="choice-grid">
               {askSave.targets.map((t) => (
-                <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} onClick={() => setAskPick((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))}>
+                <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} disabled={!askPick.includes(t.id) && askSave.max !== undefined && askSave.max > 1 && askPick.length >= askSave.max} onClick={() => setAskPick((p) => togglePick(p, t.id, askSave.max))}>
                   {t.name}
                 </button>
               ))}
