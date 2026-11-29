@@ -29,6 +29,10 @@ export interface AskSave {
   damage?: { amount: number; type?: string }[];
   onSuccess?: "half" | "none" | "other";
   magical?: boolean;
+  /** Its damage can't take them below this many hit points (Harm: 1). */
+  floor?: number;
+  /** On a failure, their hit point maximum drops by the damage taken, for a time (Harm: an hour, a disease). */
+  maxHpCut?: { name: string; minutes: number; disease?: boolean; from?: string };
   /** An effect on a failure (Hold Person), with the caster's concentration when it has one. */
   effect?: {
     instanceId: string;

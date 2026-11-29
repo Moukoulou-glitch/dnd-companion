@@ -43,6 +43,13 @@ export const OPERATION_PAYLOADS = {
       bound: z.boolean().optional(),
       /** From a ranged weapon attack (resistance to ranged weapon attacks' damage: Tattoo of Guardian Winds). */
       ranged: z.boolean().optional(),
+      /** It can't take you below this many hit points (Harm: 1). */
+      floor: z.number().int().min(1).optional(),
+      /**
+       * Your hit point maximum drops by the damage you take, for a time (Harm: an hour; a disease, so what cures
+       * diseases ends it): an effect named `name` that comes with it.
+       */
+      maxHpCut: z.object({ name: z.string().max(60), minutes: z.number().int().min(1).max(14400), disease: z.boolean().optional(), from: z.string().max(120).optional() }).strict().optional(),
     })
     .strict(),
   /** Healing, capped at maximum HP. Healing from 0 HP clears death saves. */

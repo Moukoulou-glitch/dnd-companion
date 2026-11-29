@@ -565,6 +565,30 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
 
       const before = c.hp.current;
       c.hp.current = Math.max(0, before - rest);
+      // Damage that can't take you below a number of hit points (Harm: 1).
+      const floor = op.payload.floor;
+      if (floor && before >= floor && c.hp.current < floor) {
+        c.hp.current = floor;
+        notes.push(`${op.payload.maxHpCut?.name ?? "This damage"} can't reduce you below ${floor} hit point${floor === 1 ? "" : "s"}: you're at ${floor}.`);
+      }
+      // Your hit point maximum drops by the damage taken (Harm), for its time: an effect that carries it.
+      const cut = op.payload.maxHpCut;
+      if (cut && dmg > 0) {
+        c.effects.push({
+          id: `${op.id}-maxhp`,
+          effect: "custom",
+          custom: {
+            name: cut.name,
+            modifiers: [{ selector: "stat.hp.max", op: "add", value: -dmg, mode: "auto", label: cut.name }],
+            text: `Your hit point maximum is ${dmg} lower${cut.from ? ` (${cut.from})` : ""}.${cut.disease ? " A disease: anything that removes a disease ends it." : ""}`,
+            ...(cut.disease ? { disease: true } : {}),
+          },
+          minutes: cut.minutes,
+        });
+        const newMax = derive(c, reg).hpMax.total;
+        if (c.hp.current > newMax) c.hp.current = Math.max(0, newMax);
+        notes.push(`${cut.name}: your hit point maximum drops by ${dmg} to ${newMax} for ${cut.minutes >= 60 && cut.minutes % 60 === 0 ? `${cut.minutes / 60} hour${cut.minutes === 60 ? "" : "s"}` : `${cut.minutes} minutes`}.`);
+      }
       if (c.hp.current === 0 && before > 0) {
         // Death Ward: automatic, the first time you'd drop to 0; you drop to 1 instead and the spell ends.
         const ward = c.effects.find((e) => e.effect !== "custom" && reg.effectId(e.effect) === "effect:death-ward");

@@ -450,7 +450,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.asks]);
   /** Damage from a failed save, waiting a moment for this character's reactions (Stone's Endurance, Hellish Rebuke). */
-  const [localDamage, setLocalDamage] = useState<{ targetId: string; fromId: string; fromName: string; what: string; parts: { amount: number; type?: string }[]; magical: boolean; fromSpell: boolean; deadline: number } | null>(null);
+  const [localDamage, setLocalDamage] = useState<{ targetId: string; fromId: string; fromName: string; what: string; parts: { amount: number; type?: string }[]; magical: boolean; fromSpell: boolean; rules?: ReturnType<typeof saveDamageRules>; deadline: number } | null>(null);
   /** A sheet in an exchange: the open character's own, or a party member's as the party sees it. */
   function sheetOf(id: string): DerivedSheet | undefined {
     if (id === live.current.selectedId && live.current.sheet) return live.current.sheet;
@@ -506,7 +506,7 @@ export function App() {
       else void live.current.partySend(a.fromId, a.targetId, ops);
     }
     if (b.kind === "save" && !ans.countered && !ans.skipped && ans.success !== undefined) {
-      const dmg = saveDamage(b, ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } }));
+      const dmg = saveDamage(b, ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...saveDamageRules(b, !!ans.success) } }));
       const ops = [...dmg, ...(!ans.success ? effectOps(b) : [])];
       if (by === "target") {
         // Something to use on taking it (Stone's Endurance, Hellish Rebuke): a moment first, then it lands.
@@ -514,7 +514,7 @@ export function App() {
         const raw = dmg.map((o) => ({ amount: o.payload.amount, ...(o.payload.damageType ? { type: o.payload.damageType } : {}) }));
         if (mine && raw.length && damageOptions(mine, { parts: raw }).length) {
           if (!ans.success) for (const o of effectOps(b)) live.current.actOn(a.targetId, o.type, o.payload);
-          setLocalDamage({ targetId: a.targetId, fromId: a.fromId, fromName: a.fromName, what: b.what, parts: raw, magical: !!b.magical, fromSpell: !!b.spell, deadline: Date.now() + asksLive.current.skew + 20_000 });
+          setLocalDamage({ targetId: a.targetId, fromId: a.fromId, fromName: a.fromName, what: b.what, parts: raw, magical: !!b.magical, fromSpell: !!b.spell, rules: saveDamageRules(b, !!ans.success), deadline: Date.now() + asksLive.current.skew + 20_000 });
         } else for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
       } else {
         if (ops.length) void live.current.partySend(a.fromId, a.targetId, ops);
@@ -4604,7 +4604,7 @@ export function App() {
               ...(spellTargetCount(sp, castAt) !== undefined ? { max: spellTargetCount(sp, castAt)! } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
-                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
+                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...withCaster(SAVE_DAMAGE_RULES[sp.id], ch?.name), ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
             },
           };
         })()}
@@ -5800,7 +5800,7 @@ export function App() {
                 onDone={(taken, used) => {
                   const ld = localDamage;
                   setLocalDamage(null);
-                  for (const d of taken) s.actOn(ld.targetId, "damage", { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(ld.magical ? { magical: true } : {}), ...(ld.fromSpell ? { fromSpell: true } : {}) });
+                  for (const d of taken) s.actOn(ld.targetId, "damage", { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(ld.magical ? { magical: true } : {}), ...(ld.fromSpell ? { fromSpell: true } : {}), ...(ld.rules ?? {}) });
                   if (used.length) s.setToast({ id: Date.now(), text: `${ld.what}: you take ${taken.reduce((n, d) => n + d.amount, 0)} (${used.map((u) => (u.said ? `${u.name}: ${u.said}` : u.name)).join(", ")}).`, canUndo: false });
                 }}
               />
@@ -6716,6 +6716,22 @@ function AmmoAsk({ attack, enabled, act }: { attack: WeaponAttack; enabled: stri
 }
 
 /** Features for several creatures at once, and how many: a number, or "con" (your Constitution modifier, at least 1). */
+/**
+ * What a save spell's damage does besides the hit points (Harm: it can't take them below 1, and on a failed save
+ * their hit point maximum drops by the necrotic damage taken for an hour, a disease).
+ */
+const SAVE_DAMAGE_RULES: Record<string, Pick<AskSave, "floor" | "maxHpCut">> = {
+  "spell:harm": { floor: 1, maxHpCut: { name: "Harm", minutes: 60, disease: true } },
+};
+/** The rules with who cast it (named on the effect that lowers the maximum). */
+function withCaster(r: Pick<AskSave, "floor" | "maxHpCut"> | undefined, caster?: string): Pick<AskSave, "floor" | "maxHpCut"> {
+  if (!r) return {};
+  return { ...r, ...(r.maxHpCut && caster ? { maxHpCut: { ...r.maxHpCut, from: `${caster}'s ${r.maxHpCut.name}` } } : {}) };
+}
+/** The damage op's extra rules for a save's damage: the floor always, the cut to the maximum only on a failure. */
+function saveDamageRules(b: AskSave, success: boolean): { floor?: number; maxHpCut?: NonNullable<AskSave["maxHpCut"]> } {
+  return { ...(b.floor ? { floor: b.floor } : {}), ...(b.maxHpCut && !success ? { maxHpCut: b.maxHpCut } : {}) };
+}
 const MULTI_TARGET: Record<string, number | "con"> = { "celestial-resilience": 5, "call-the-hunt": "con" };
 
 /** Features whose text has a save that's yours, not someone else's (a shard's burden, the Dodge action). */
