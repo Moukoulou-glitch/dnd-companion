@@ -436,3 +436,36 @@ describe("29d: campaigns in session", () => {
     expect((await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns.find((c: { name: string }) => c.name === "Έρω")).toMatchObject({ active: false });
   });
 });
+
+describe("29e: the exchange", () => {
+  const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
+    const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);
+    return { status: res.status, data: (await res.json()) as any };
+  };
+  it("moves take turns; a stale move doesn't count; the other side's app moves only once the time is up; done ends it", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const t0 = Date.now();
+    const made = await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "attack", body: { what: "Mace", ac: 13 }, moves: [{ kind: "roll", total: 15 }] });
+    const id = made.data.ask.id;
+    expect(made.data.ask).toMatchObject({ turn: "target", seq: 0, moves: [{ kind: "roll", total: 15, side: "from" }] });
+    // Not Eleni's turn, and there's still time.
+    expect((await callAt(t0 + 1000, "POST", `/api/asks/${id}/move`, "eleni@gmail.com", { side: "from", seq: 0, move: { kind: "pass" }, next: "done" })).status).toBe(409);
+    // Kostas casts Shield: Eleni's turn.
+    const m1 = await callAt(t0 + 2000, "POST", `/api/asks/${id}/move`, "kostas@gmail.com", { side: "target", seq: 0, move: { kind: "after", spell: { id: "spell:shield" } }, next: "from" });
+    expect(m1.data).toMatchObject({ accepted: true, ask: { turn: "from", seq: 1, deadline: t0 + 22000 } });
+    // A move from an older state doesn't count.
+    expect((await callAt(t0 + 3000, "POST", `/api/asks/${id}/move`, "eleni@gmail.com", { side: "from", seq: 0, move: { kind: "x" }, next: "done" })).data.accepted).toBe(false);
+    // Eleni doesn't answer in time: Kostas's app passes for her and ends it.
+    expect((await callAt(t0 + 10000, "POST", `/api/asks/${id}/move`, "kostas@gmail.com", { side: "target", seq: 1, move: { kind: "pass" }, next: "done", answer: { hit: false } })).status).toBe(409);
+    const m2 = await callAt(t0 + 23000, "POST", `/api/asks/${id}/move`, "kostas@gmail.com", { side: "target", seq: 1, move: { kind: "pass" }, next: "done", answer: { hit: false } });
+    expect(m2.data).toMatchObject({ accepted: true, ask: { turn: "done", answer: { hit: false }, answeredBy: "target", targetSeen: true } });
+    expect(m2.data.ask.moves.at(-1)).toMatchObject({ kind: "pass", side: "from", auto: true });
+    expect((await callAt(t0 + 24000, "POST", `/api/asks/${id}/move`, "eleni@gmail.com", { side: "from", seq: 2, move: { kind: "x" }, next: "target" })).data.accepted).toBe(false);
+  });
+});

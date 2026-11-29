@@ -103,11 +103,20 @@ async function activeCampaigns(env: Env): Promise<Set<string>> {
 }
 const NOT_IN_SESSION = "Your campaign isn't in session: your DM starts it.";
 /** Asks between party members (a save to make, an attack to answer), made the first time they're needed. */
+const asksReady = new WeakSet<object>();
 async function asksTable(env: Env): Promise<void> {
+  if (asksReady.has(env.DB)) return;
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS party_asks (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, from_name TEXT NOT NULL, from_owner TEXT NOT NULL, target_id TEXT NOT NULL, target_name TEXT NOT NULL, target_owner TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, deadline INTEGER NOT NULL, answer TEXT, answered_at INTEGER, answered_by TEXT, target_seen INTEGER NOT NULL, from_seen INTEGER NOT NULL)",
   ).run();
+  // 29e: whose turn it is in the exchange, its moves so far, and a counter so two moves can't cross.
+  const cols = new Set(((await env.DB.prepare("PRAGMA table_info(party_asks)").all<{ name: string }>()).results ?? []).map((c) => c.name));
+  if (!cols.has("turn")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN turn TEXT").run();
+  if (!cols.has("moves")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN moves TEXT").run();
+  if (!cols.has("seq")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN seq INTEGER NOT NULL DEFAULT 0").run();
+  asksReady.add(env.DB);
 }
+const MAX_MOVES = 30;
 const ASK_SECONDS = 20;
 const MAX_ASK = 8000;
 interface AskRow {
@@ -127,6 +136,9 @@ interface AskRow {
   answered_by: string | null;
   target_seen: number;
   from_seen: number;
+  turn?: string | null;
+  moves?: string | null;
+  seq?: number;
 }
 const askOut = (r: AskRow) => ({
   id: r.id,
@@ -141,6 +153,10 @@ const askOut = (r: AskRow) => ({
   ...(r.answer ? { answer: JSON.parse(r.answer) as unknown, answeredAt: r.answered_at, answeredBy: r.answered_by } : {}),
   targetSeen: !!r.target_seen,
   fromSeen: !!r.from_seen,
+  // Rows from before the exchange (29c): the target's turn until answered.
+  turn: r.answer ? "done" : (r.turn ?? "target"),
+  moves: r.moves ? (JSON.parse(r.moves) as unknown[]) : [],
+  seq: r.seq ?? 0,
 });
 /** A character's campaign: its Campaign tag (the first, when several are typed). */
 const campaignOf = (tags: string | null | undefined): string | undefined => {
@@ -403,12 +419,16 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if ((kind !== "save" && kind !== "attack") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     const deadline = now + ASK_SECONDS * 1000;
+    // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
+    const first = Array.isArray(body.value.moves) ? (body.value.moves as unknown[]).slice(0, 3).map((m) => ({ ...(m as object), side: "from", at: now })) : [];
+    const moves = JSON.stringify(first);
+    if (moves.length > MAX_ASK) return fail(400, "That can't be asked.");
     await env.DB.prepare(
-      "INSERT INTO party_asks (id, from_id, from_name, from_owner, target_id, target_name, target_owner, kind, body, created_at, deadline, target_seen, from_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
+      "INSERT INTO party_asks (id, from_id, from_name, from_owner, target_id, target_name, target_owner, kind, body, created_at, deadline, target_seen, from_seen, turn, moves, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'target', ?, 0)",
     )
-      .bind(id, from.id, from.name, from.owner, target.id, target.name, target.owner, kind, JSON.stringify(ask), now, deadline)
+      .bind(id, from.id, from.name, from.owner, target.id, target.name, target.owner, kind, JSON.stringify(ask), now, deadline, moves)
       .run();
-    return json({ ask: askOut({ id, from_id: from.id, from_name: from.name, from_owner: from.owner, target_id: target.id, target_name: target.name, target_owner: target.owner, kind, body: JSON.stringify(ask), created_at: now, deadline, answer: null, answered_at: null, answered_by: null, target_seen: 0, from_seen: 0 }) }, 201);
+    return json({ ask: askOut({ id, from_id: from.id, from_name: from.name, from_owner: from.owner, target_id: target.id, target_name: target.name, target_owner: target.owner, kind, body: JSON.stringify(ask), created_at: now, deadline, answer: null, answered_at: null, answered_by: null, target_seen: 0, from_seen: 0, turn: "target", moves, seq: 0 }) }, 201);
   }
   // Asks to my characters and from them that their side hasn't dealt with yet (the DM: every campaign's).
   if (path === "/api/asks" && req.method === "GET") {
@@ -419,7 +439,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
     return json({ asks: (rows.results ?? []).map(askOut), now });
   }
-  const ak = /^\/api\/asks\/([A-Za-z0-9_-]{1,100})\/(answer|seen)$/.exec(path);
+  const ak = /^\/api\/asks\/([A-Za-z0-9_-]{1,100})\/(answer|seen|move)$/.exec(path);
   if (ak && req.method === "POST") {
     const body = await readBody(req);
     if (!body.ok) return body.res;
@@ -434,6 +454,37 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       await env.DB.prepare(`UPDATE party_asks SET ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ?`).bind(row.id).run();
       return json({ id: row.id, seen: side });
     }
+    // A move in the exchange: by the side whose turn it is (or, once its time is up, by the other side's app for it,
+    // while the campaign is in session). `next`: whose turn follows, or "done" with the final answer.
+    if (ak[2] === "move") {
+      const turn = row.answer ? "done" : (row.turn ?? "target");
+      if (turn === "done") return json({ ask: askOut(row), accepted: false });
+      const seq = Number(body.value.seq);
+      if (seq !== (row.seq ?? 0)) return json({ ask: askOut(row), accepted: false });
+      const forOther = turn !== side;
+      if (forOther) {
+        if (now < row.deadline) return fail(409, "It's their turn: they still have time.");
+        await tagsTable(env);
+        const t = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(row.target_id).first<{ tags: string }>();
+        const camp = campaignOf(t?.tags);
+        if (!camp || !(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
+      }
+      const move = body.value.move;
+      const next = body.value.next;
+      if (!move || typeof move !== "object" || Array.isArray(move) || (next !== "target" && next !== "from" && next !== "done")) return fail(400, "That isn't a move.");
+      const list = row.moves ? (JSON.parse(row.moves) as unknown[]) : [];
+      if (list.length >= MAX_MOVES) return fail(400, "Too many moves.");
+      const moves = JSON.stringify([...list, { ...(move as object), side: turn, at: now, ...(forOther ? { auto: true } : {}) }]);
+      const answer = next === "done" ? JSON.stringify(body.value.answer ?? {}) : null;
+      if (moves.length > MAX_ASK * 4 || (answer && answer.length > MAX_ASK)) return fail(400, "That move is too long.");
+      const res = await env.DB.prepare(
+        `UPDATE party_asks SET moves = ?, seq = seq + 1, turn = ?, deadline = ?${answer ? `, answer = ?, answered_at = ?, answered_by = ?, ${side === "target" ? "target_seen" : "from_seen"} = 1` : ""} WHERE id = ? AND seq = ? AND answer IS NULL`,
+      )
+        .bind(...[moves, next, next === "done" ? row.deadline : now + ASK_SECONDS * 1000, ...(answer ? [answer, now, side] : []), row.id, seq])
+        .run();
+      const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();
+      return json({ ask: askOut(after!), accepted: !!res.meta.changes });
+    }
     // The caster's app answers only once the time is up (it rolls for a player who didn't).
     if (side === "from" && now < row.deadline) return fail(409, "There's still time for them to answer.");
     // The caster's app rolls for them only while the campaign is in session.
@@ -446,7 +497,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const answer = body.value.answer;
     if (!answer || typeof answer !== "object" || Array.isArray(answer) || JSON.stringify(answer).length > MAX_ASK) return fail(400, "That isn't an answer.");
     // The first answer counts: the player's or the caster's app, whichever comes first.
-    const res = await env.DB.prepare(`UPDATE party_asks SET answer = ?, answered_at = ?, answered_by = ?, ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ? AND answer IS NULL`)
+    const res = await env.DB.prepare(`UPDATE party_asks SET answer = ?, answered_at = ?, answered_by = ?, turn = 'done', seq = seq + 1, ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ? AND answer IS NULL`)
       .bind(JSON.stringify(answer), now, side, row.id)
       .run();
     const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();

@@ -183,8 +183,8 @@ export class Cloud {
   }
 
   /** Asks a party member to roll (a save) or to answer an attack (a reaction): 20 seconds. */
-  async ask(from: string, target: string, kind: PartyAsk["kind"], body: unknown): Promise<{ ask: PartyAsk } | { error: string }> {
-    const res = await this.call("/api/asks", { method: "POST", body: JSON.stringify({ from, target, kind, body }) });
+  async ask(from: string, target: string, kind: PartyAsk["kind"], body: unknown, moves?: unknown[]): Promise<{ ask: PartyAsk } | { error: string }> {
+    const res = await this.call("/api/asks", { method: "POST", body: JSON.stringify({ from, target, kind, body, ...(moves ? { moves } : {}) }) });
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; error?: string };
@@ -194,6 +194,15 @@ export class Cloud {
   /** The answer to an ask: the target's player, or the caster's app once the time is up. The first one counts. */
   async answerAsk(id: string, side: "target" | "from", answer: unknown): Promise<{ ask: PartyAsk; accepted: boolean } | { error: string }> {
     const res = await this.call(`/api/asks/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify({ side, answer }) });
+    if (res === "offline" || res === "not-cloud") return { error: "No connection." };
+    if (res === "signed-out") return { error: "Sign in again." };
+    const out = (await res.json()) as { ask?: PartyAsk; accepted?: boolean; error?: string };
+    return res.ok && out.ask ? { ask: out.ask, accepted: !!out.accepted } : { error: out.error ?? `HTTP ${res.status}` };
+  }
+
+  /** A move in the exchange (a reaction, a roll, a pass); `seq`: the count it was made from; "done" ends it with the answer. */
+  async moveAsk(id: string, side: "target" | "from", seq: number, move: unknown, next: "target" | "from" | "done", answer?: unknown): Promise<{ ask: PartyAsk; accepted: boolean } | { error: string }> {
+    const res = await this.call(`/api/asks/${encodeURIComponent(id)}/move`, { method: "POST", body: JSON.stringify({ side, seq, move, next, ...(answer !== undefined ? { answer } : {}) }) });
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; accepted?: boolean; error?: string };
@@ -280,6 +289,10 @@ export interface PartyAsk {
   answeredBy?: "target" | "from";
   targetSeen: boolean;
   fromSeen: boolean;
+  /** 29e: whose turn it is ("done" once answered), the moves so far, and how many there have been. */
+  turn?: "target" | "from" | "done";
+  moves?: unknown[];
+  seq?: number;
 }
 
 /** A campaign's in-world date and calendar, set by the DM for every character tagged with it. */

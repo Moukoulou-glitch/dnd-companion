@@ -35,8 +35,9 @@ export interface AskSave {
 export interface AskAttack {
   kind: "attack";
   what: string;
-  total: number;
-  crit: boolean;
+  /** 29c asks: the roll came with the ask. From 29e it comes in a "roll" move. */
+  total?: number;
+  crit?: boolean;
   natural?: number;
   ac: number;
   spell?: AskSpell;
@@ -60,6 +61,8 @@ export interface AskAnswer {
   success?: boolean;
   /** The target has Evasion (a Dexterity save for half damage: none on a success, half on a failure). */
   evasion?: boolean;
+  /** Your DM let the target skip it: nothing happens. */
+  skipped?: boolean;
   /** Counterspell worked: nothing happens. */
   countered?: boolean;
   /** An attack: its AC after reactions, whether it hits, and whether the damage is halved. */
@@ -72,6 +75,169 @@ export interface AskAnswer {
 export interface Ask extends PartyAsk {
   body: AskBody;
   answer?: AskAnswer;
+  moves?: Move[];
+}
+
+/** A spell cast in a move (Shield, Counterspell): the other side's Counterspell can stop it. */
+export interface MoveSpell {
+  id: string;
+  name: string;
+  level: number;
+}
+
+/**
+ * One step of the exchange. The attacker or caster ("from") locks the target and rolls; the target answers
+ * before the roll (Warding Flare, Portent, Counterspell) and after it (Shield, Lucky, Cutting Words, Uncanny
+ * Dodge); each side can answer the other's (Counterspell on Shield, Homing Strikes) until one passes.
+ */
+export interface Move {
+  side: "target" | "from";
+  at?: number;
+  /** Made by the other side's app once the time was up. */
+  auto?: boolean;
+  kind: "before" | "roll" | "after" | "answer" | "counter" | "pass" | "skip" | "save";
+  /** A spell this move casts. */
+  spell?: MoveSpell;
+  /** Counterspell: on which move's spell (its index; -1 the asked spell itself), at which level, and whether it works. */
+  counter?: { on: number; level: number; ok: boolean; check?: number; dc?: number };
+  used?: AskUsed[];
+  /** Before the roll: disadvantage on it (Warding Flare), or a foretold d20 instead (Portent). */
+  disadvantage?: string;
+  portent?: number;
+  /** The attack roll as it stands now (the attacker's own changes included: Homing Strikes, Precision Attack). */
+  roll?: { total: number; natural: number; d20s: number[]; crit: boolean; critAt: number };
+  /** After the roll: Shield (+5 AC), Lucky (a d20 and which one counts), Cutting Words (minus a die), Uncanny Dodge (half). */
+  shield?: boolean;
+  lucky?: { d20: number; chosen: number };
+  cutting?: { die: string; value: number };
+  halve?: boolean;
+}
+
+/** Spells stopped by a Counterspell that stood (-1: the asked spell). Read from the last move back, so a Counterspell countered doesn't count. */
+export function negated(moves: Move[]): Set<number> {
+  const out = new Set<number>();
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const c = moves[i]!.counter;
+    if (c?.ok && !out.has(i)) out.add(c.on);
+  }
+  return out;
+}
+
+/** Where an attack stands after every move: the roll, the AC, hit or miss, halved, skipped by the DM, countered. */
+export interface AttackState {
+  rolled: boolean;
+  disadvantage?: string;
+  portent?: number;
+  total: number;
+  natural?: number;
+  crit: boolean;
+  ac: number;
+  hit: boolean;
+  halve: boolean;
+  skipped: boolean;
+  countered: boolean;
+  shield: boolean;
+  notes: string[];
+}
+export function attackState(a: Ask): AttackState {
+  const b = a.body as AskAttack;
+  const moves = a.moves ?? [];
+  const neg = negated(moves);
+  const notes: string[] = [];
+  const skipped = moves.some((m) => m.kind === "skip");
+  const countered = neg.has(-1);
+  const before = moves.filter((m) => m.kind === "before");
+  const disadvantage = before.find((m) => m.disadvantage)?.disadvantage;
+  const portent = before.find((m) => m.portent !== undefined)?.portent;
+  const rolls = moves.filter((m) => m.roll);
+  const roll = rolls.at(-1)?.roll;
+  let total = roll?.total ?? b.total ?? 0;
+  let natural = roll?.natural ?? b.natural;
+  let crit = roll?.crit ?? b.crit ?? false;
+  const lucky = moves.filter((m) => m.lucky).at(-1)?.lucky;
+  if (lucky && natural !== undefined) {
+    total = total - natural + lucky.chosen;
+    natural = lucky.chosen;
+    crit = lucky.chosen >= (roll?.critAt ?? 20);
+    notes.push(`Lucky: the d20 that counts is ${lucky.chosen}`);
+  }
+  for (const m of moves)
+    if (m.cutting) {
+      total -= m.cutting.value;
+      notes.push(`Cutting Words: −${m.cutting.value}`);
+    }
+  const shieldIdx = moves.findIndex((m) => m.shield);
+  const shield = shieldIdx >= 0 && !neg.has(shieldIdx);
+  if (shieldIdx >= 0) notes.push(shield ? "Shield: +5 AC" : "Shield was countered");
+  const ac = b.ac + (shield ? 5 : 0);
+  const halve = moves.some((m) => m.halve);
+  const rolled = !!roll || b.total !== undefined;
+  return { rolled, ...(disadvantage ? { disadvantage } : {}), ...(portent !== undefined ? { portent } : {}), total, ...(natural !== undefined ? { natural } : {}), crit, ac, hit: rolled && !skipped && !countered && attackHits({ total, crit, ...(natural !== undefined ? { natural } : {}) }, ac), halve, skipped, countered, shield, notes };
+}
+
+/** The answer an attack's exchange ends with. */
+export function attackAnswer(a: Ask, extra: Partial<AskAnswer> = {}): AskAnswer {
+  const st = attackState(a);
+  const used = (a.moves ?? []).flatMap((m) => m.used ?? []);
+  return { ac: st.ac, hit: st.hit, ...(st.halve ? { halve: true } : {}), ...(st.countered ? { countered: true } : {}), ...(st.skipped ? { skipped: true } : {}), used, ...extra };
+}
+
+/** What a sheet can use in an exchange (only what applies decides whether a window opens). */
+export interface SheetLike {
+  spells: { id: string; name: string; level: number; castingTime: string; ready: string; cast: { slotLevels: number[]; pact?: { level: number; remaining: number }; free?: { remaining: number; level?: number }; atWill?: boolean }; list: { id: string } }[];
+  spellSlots: { level: number; total: number; used: number }[];
+  actions: { id: string; name: string; economy: string; cost?: { remaining: number; amount: number } }[];
+  resources: { id: string; name: string; remaining: number; die?: string; pool?: { values: number[] } }[];
+}
+/** The levels a spell can be cast at now (slots left, a pact slot, a free use; cantrips and at-will: their own level). */
+export function castLevels(sheet: SheetLike, id: string): { level: number; using: "slot" | "pact" | "none" | "free" }[] {
+  const sp = sheet.spells.find((x) => x.id === id && x.ready !== "not prepared");
+  if (!sp) return [];
+  if (sp.level === 0 || sp.cast.atWill) return [{ level: sp.level, using: "none" }];
+  const out: { level: number; using: "slot" | "pact" | "none" | "free" }[] = [];
+  if (sp.cast.free && sp.cast.free.remaining > 0) out.push({ level: sp.cast.free.level ?? sp.level, using: "free" });
+  for (const sl of sheet.spellSlots) if (sl.level >= sp.level && sl.total - sl.used > 0 && sp.cast.slotLevels.includes(sl.level)) out.push({ level: sl.level, using: "slot" });
+  if (sp.cast.pact && sp.cast.pact.remaining > 0) out.push({ level: sp.cast.pact.level, using: "pact" });
+  return out;
+}
+const hasAction = (sheet: SheetLike, id: string) => sheet.actions.some((x) => x.id === id && (!x.cost || x.cost.remaining >= x.cost.amount));
+
+/** A spell the other side cast in its last move and that still stands: what this side's Counterspell could stop. */
+export function counterable(a: Ask, side: "target" | "from"): { on: number; spell: MoveSpell } | undefined {
+  const moves = a.moves ?? [];
+  const neg = negated(moves);
+  const other = side === "target" ? "from" : "target";
+  // The asked spell itself, while it's being cast (before any roll or save).
+  if (side === "target" && a.body.spell && a.body.spell.level >= 0 && !neg.has(-1) && !moves.some((m) => m.kind === "roll" || m.kind === "save" || m.kind === "pass" || m.kind === "after") && !moves.some((m) => m.side === "target" && m.counter?.on === -1))
+    return { on: -1, spell: a.body.spell };
+  const i = moves.length - 1;
+  const last = moves[i];
+  if (last && last.side === other && last.spell && !neg.has(i)) return { on: i, spell: last.spell };
+  return undefined;
+}
+
+/** What one side could use now. Empty: its window doesn't open (the app passes for it at once). */
+export function exchangeOptions(sheet: SheetLike, a: Ask, side: "target" | "from"): string[] {
+  const out: string[] = [];
+  const c = counterable(a, side);
+  if (c && castLevels(sheet, "spell:counterspell").length) out.push("counterspell");
+  if (side === "from" || a.body.kind !== "attack") return out;
+  const st = attackState(a);
+  const moves = a.moves ?? [];
+  const usedIds = new Set(moves.filter((m) => m.side === "target").flatMap((m) => (m.used ?? []).map((u) => u.id)));
+  if (!st.rolled) {
+    if (!moves.some((m) => m.kind === "before") ) {
+      if (hasAction(sheet, "warding-flare")) out.push("warding-flare");
+      if (sheet.resources.some((r) => r.pool && r.pool.values.length > 0)) out.push("portent");
+    }
+    return out;
+  }
+  if (!st.hit) return out;
+  if (!usedIds.has("spell:shield") && castLevels(sheet, "spell:shield").length) out.push("shield");
+  if (!usedIds.has("lucky") && hasAction(sheet, "lucky")) out.push("lucky");
+  if (!usedIds.has("cutting-words") && hasAction(sheet, "cutting-words")) out.push("cutting-words");
+  if (!usedIds.has("uncanny-dodge") && sheet.actions.some((x) => x.id === "uncanny-dodge")) out.push("uncanny-dodge");
+  return out;
 }
 
 /** The parts of the damage that land: all on a failure, half (rounded down) on a success that halves, none otherwise. */
@@ -102,10 +268,10 @@ export function hasEvasion(sheet: { saves: { dex: { notes?: string[] } } }): boo
 }
 
 /** Whether an attack hits against this AC: a 20 always does, a 1 never. */
-export function attackHits(a: Pick<AskAttack, "total" | "crit" | "natural">, ac: number): boolean {
+export function attackHits(a: { total?: number; crit?: boolean; natural?: number }, ac: number): boolean {
   if (a.crit) return true;
   if (a.natural === 1) return false;
-  return a.total >= ac;
+  return (a.total ?? 0) >= ac;
 }
 
 /** A save rolled by the app: a d20 (two with advantage or disadvantage) plus the bonus and its dice (Bless). */
@@ -155,7 +321,15 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
   const ans = a.answer;
   if (!ans) return `${a.targetName} hasn't answered yet.`;
   const evaded = ans.evasion && a.body.kind === "save" && a.body.ability === "dex" && a.body.onSuccess === "half" ? " (Evasion)" : "";
-  const used = ans.used.length ? ` ${a.targetName} used ${ans.used.map((u) => (u.said ? `${u.name} (${u.said})` : u.name)).join(", ")}.` : "";
+  const fmt = (list: AskUsed[]) => list.map((u) => (u.said ? `${u.name} (${u.said})` : u.name)).join(", ");
+  // Who used what, from the moves (29e); older answers list only the target's.
+  const bySide = (side: "target" | "from") => (a.moves ?? []).filter((m) => m.side === side).flatMap((m) => (m.used ?? []).filter((u) => u.id !== "dm-skip"));
+  const used = a.moves?.length
+    ? [bySide("target").length ? ` ${a.targetName} used ${fmt(bySide("target"))}.` : "", bySide("from").length ? ` ${a.fromName} used ${fmt(bySide("from"))}.` : ""].join("")
+    : ans.used.length
+      ? ` ${a.targetName} used ${fmt(ans.used)}.`
+      : "";
+  if (ans.skipped) return `${a.body.what} on ${a.targetName}: skipped, as your DM allows. Nothing happens.`;
   if (ans.countered) return `${a.body.what}: countered by ${a.targetName}. Nothing happens.`;
   if (a.body.kind === "attack") {
     const hit = ans.hit ?? attackHits(a.body, ans.ac ?? a.body.ac);
@@ -175,9 +349,11 @@ export interface PartyAsks {
   asks: Ask[];
   /** The server's clock minus this device's, so countdowns agree across phones. */
   skew: number;
-  create: (from: string, target: string, body: AskBody) => Promise<Ask | string>;
+  create: (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[]) => Promise<Ask | string>;
   answer: (id: string, side: "target" | "from", answer: AskAnswer) => Promise<{ ask: Ask; accepted: boolean } | string>;
   seen: (id: string, side: "target" | "from") => Promise<void>;
+  /** A move in the exchange, made from the ask as this phone has it. */
+  move: (a: Ask, side: "target" | "from", move: Omit<Move, "side" | "at">, next: "target" | "from" | "done", answer?: AskAnswer) => Promise<{ ask: Ask; accepted: boolean } | string>;
   refresh: () => Promise<void>;
 }
 
@@ -217,8 +393,8 @@ export function usePartyAsks(on: boolean): PartyAsks {
     };
   }, [on, refresh]);
   const merge = (a: Ask) => setAsks((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
-  const create = useCallback(async (from: string, target: string, body: AskBody) => {
-    const r = await api.ask(from, target, body.kind, body);
+  const create = useCallback(async (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[]) => {
+    const r = await api.ask(from, target, body.kind, body, moves);
     if ("error" in r) return r.error;
     merge(r.ask as Ask);
     return r.ask as Ask;
@@ -233,5 +409,54 @@ export function usePartyAsks(on: boolean): PartyAsks {
     setAsks((list) => list.map((x) => (x.id === id ? { ...x, ...(side === "target" ? { targetSeen: true } : { fromSeen: true }) } : x)));
     await api.askSeen(id, side);
   }, []);
-  return { asks, skew, create, answer, seen, refresh };
+  const move = useCallback(async (a: Ask, side: "target" | "from", m: Omit<Move, "side" | "at">, next: "target" | "from" | "done", ans?: AskAnswer) => {
+    const r = await api.moveAsk(a.id, side, a.seq ?? 0, m, next, ans);
+    if ("error" in r) return r.error;
+    merge(r.ask as Ask);
+    return { ask: r.ask as Ask, accepted: r.accepted };
+  }, []);
+  return { asks, skew, create, answer, seen, move, refresh };
+}
+
+/** The ask with one more move, as it will stand once the move is made. */
+export function withMove(a: Ask, side: "target" | "from", m: Omit<Move, "side" | "at">): Ask {
+  return { ...a, moves: [...(a.moves ?? []), { ...m, side }] };
+}
+
+/**
+ * Whose turn follows a move (already added to `a`): the other side only when it has something that applies,
+ * or when it still has to act (the attacker rolls; the target saves); otherwise the exchange is over.
+ */
+export function decideNext(a: Ask, sheets: { target?: SheetLike; from?: SheetLike }): "target" | "from" | "done" {
+  const moves = a.moves ?? [];
+  const m = moves.at(-1);
+  if (!m) return "target";
+  if (m.kind === "skip" || m.kind === "save") return "done";
+  const can = (side: "target" | "from") => {
+    const sh = sheets[side];
+    return !!sh && exchangeOptions(sh, a, side).length > 0;
+  };
+  const neg = negated(moves);
+  if (a.body.kind === "save") {
+    // The target still has to save, unless the spell was countered and stays so.
+    if (m.side === "target" && m.kind === "counter") return m.counter?.ok ? (can("from") ? "from" : "done") : "target";
+    if (m.side === "from") return neg.has(-1) ? (m.kind === "counter" && can("target") ? "target" : "done") : "target";
+    return "target";
+  }
+  const st = attackState(a);
+  if (m.side === "target") {
+    // Before the roll: the attacker rolls next (or answers a Counterspell on its spell attack).
+    if (!st.rolled) return st.countered && !can("from") ? "done" : "from";
+    if (m.kind === "pass") return "done";
+    // The attacker answers when it can (Counterspell), or when it now misses (it may raise its roll: Homing Strikes, Precision Attack).
+    return can("from") || (m.kind === "after" && !st.hit) ? "from" : "done";
+  }
+  if (!st.rolled) {
+    // Before the attacker's roll: letting the target's Counterspell stand ends it; otherwise the attacker rolls next.
+    if (st.countered || st.skipped) return "done";
+    return m.kind === "counter" && can("target") ? "target" : "from";
+  }
+  if (m.kind === "pass") return "done";
+  if (st.countered || st.skipped) return m.kind === "counter" && can("target") ? "target" : "done";
+  return can("target") ? "target" : "done";
 }

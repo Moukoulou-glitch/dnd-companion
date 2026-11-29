@@ -7,14 +7,14 @@ import { ShapePanel, TextList, TransformPanel } from "./components/Shapes";
 import { SummonGroupPanel, SummonMemberPanel, SummonPicker, SummonSpellPanel, type SpellSource } from "./components/Summons";
 import type { ShapeKind } from "@dnd/engine";
 import { BookChecks, formatCopyTime } from "./components/CopySpell";
-import type { ActionResult, EffectResult, SpellResult, WeaponAttack } from "@dnd/engine";
+import type { ActionResult, DerivedSheet, EffectResult, SpellResult, WeaponAttack } from "@dnd/engine";
 import { ActionsTab } from "./components/ActionsTab";
 import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
-import { AskPrompt, AskWait, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, attackHits, autoSave, describeAnswer, hasEvasion, saveDamage, usePartyAsks, type Ask, type AskAnswer, type AskBody, type AskSave } from "./partyAsks";
+import { AskPrompt, AskWait, Countdown, type AskRollProps } from "./components/AskPrompt";
+import { ASK_GRACE_MS, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -440,46 +440,95 @@ export function App() {
       if (s.has(a.targetId) && !s.playerOf(a.targetId) && !a.targetSeen && a.answeredBy === "from") {
         askDealt.current.add(a.id);
         if (a.answer.roll) s.addRollTo(a.targetId, a.answer.roll);
-        s.setToast({ id: Date.now(), text: `While you were away: ${describeAnswer(a, name)}`, canUndo: false });
+        s.setToast({ id: Date.now(), text: `${a.answer.auto && a.body.kind === "save" ? "While you were away: " : ""}${describeAnswer(a, name)}`, canUndo: false });
         void pa.seen(a.id, "target");
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.asks]);
-  // Asked by mine, not answered once the time is up (and a little more): this app rolls for them.
+  /** A sheet in an exchange: the open character's own, or a party member's as the party sees it. */
+  function sheetOf(id: string): DerivedSheet | undefined {
+    if (id === live.current.selectedId && live.current.sheet) return live.current.sheet;
+    return live.current.party.find((p) => p.id === id)?.sheet;
+  }
+  /**
+   * A move in a party exchange: `turn` is whose move it is, `by` which side this phone is (the same, or the other
+   * side's app moving for it once its time is up). Whose turn follows is worked out here; the last move ends it
+   * with the answer, and a save's damage and effect are taken (on this phone's character, or sent to the party member).
+   */
+  async function makeMove(a: Ask, turn: "target" | "from", move: Omit<Move, "side" | "at">, extra: Partial<AskAnswer> = {}, by: "target" | "from" = turn): Promise<Ask | undefined> {
+    const sheets = { target: sheetOf(a.targetId), from: sheetOf(a.fromId) };
+    const after = withMove(a, turn, move);
+    const next = decideNext(after, sheets);
+    let answer: AskAnswer | undefined;
+    if (next === "done") {
+      if (a.body.kind === "attack") answer = attackAnswer(after, extra);
+      else {
+        const neg = negated(after.moves ?? []);
+        answer = {
+          used: (after.moves ?? []).flatMap((m) => m.used ?? []),
+          ...(neg.has(-1) ? { countered: true } : {}),
+          ...(after.moves?.some((m) => m.kind === "skip") ? { skipped: true } : {}),
+          ...(sheets.target && hasEvasion(sheets.target) ? { evasion: true } : {}),
+          ...extra,
+        };
+      }
+    }
+    const res = await asksLive.current.move(a, by, move, next, answer);
+    if (typeof res === "string") {
+      live.current.setToast({ id: Date.now(), text: `Not sent: ${res}`, canUndo: false });
+      return undefined;
+    }
+    if (!res.accepted) return undefined;
+    askCache.current.set(a.id, res.ask);
+    if (next === "done") finishAsk(res.ask, by);
+    return res.ask;
+  }
+  /** An exchange this phone ended: the save's roll recorded, its damage and effect taken or sent, and what happened said. */
+  function finishAsk(a: Ask, by: "target" | "from") {
+    askDealt.current.add(a.id);
+    const ans = a.answer;
+    const b = a.body;
+    if (!ans) return;
+    if (ans.roll && live.current.has(a.targetId) && !live.current.playerOf(a.targetId)) live.current.addRollTo(a.targetId, ans.roll);
+    if (b.kind === "save" && !ans.countered && !ans.skipped && ans.success !== undefined) {
+      const dmg = saveDamage(b, ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } }));
+      const ops = [...dmg, ...(!ans.success && b.effect ? [{ type: "addEffect" as const, payload: effectPayload(b.effect) }] : [])];
+      if (by === "target") for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
+      else {
+        if (ops.length) void live.current.partySend(a.fromId, a.targetId, ops);
+        if (!ans.success && b.effect?.concentration && b.spell) live.current.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
+      }
+    }
+    live.current.setToast({ id: Date.now(), text: describeAnswer(a, (ab) => ABILITY_NAMES[ab]), canUndo: false });
+  }
+  const makeMoveRef = useRef(makeMove);
+  makeMoveRef.current = makeMove;
+  // The other side's time is up (and a little more): this app moves for it. The target: the save is rolled, or no
+  // reaction. The attacker or caster: it lets things stand.
   useEffect(() => {
     const t = setInterval(() => {
       const now = Date.now() + asksLive.current.skew;
       for (const a of asksLive.current.asks) {
-        if (a.answer || !live.current.has(a.fromId) || now < a.deadline + ASK_GRACE_MS || askAuto.current.has(a.id)) continue;
-        askAuto.current.add(a.id);
-        void (async () => {
-          const b = a.body;
-          let ans: AskAnswer;
-          if (b.kind === "save") {
-            const mate = live.current.party.find((p) => p.id === a.targetId);
-            if (!mate) return;
-            const r = autoSave(mate.sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
-            ans = { auto: true, roll: r.record, success: r.success, used: [], ...(hasEvasion(mate.sheet) ? { evasion: true } : {}) };
-          } else ans = { auto: true, ac: b.ac, hit: attackHits(b, b.ac), used: [] };
-          const res = await asksLive.current.answer(a.id, "from", ans);
-          if (typeof res === "string") {
-            askAuto.current.delete(a.id);
-            return;
-          }
-          if (!res.accepted) return;
-          askCache.current.set(a.id, res.ask);
-          askDealt.current.add(a.id);
-          if (b.kind === "save") {
-            const ops = [
-              ...saveDamage(b, !!ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } })),
-              ...(!ans.success && b.effect ? [{ type: "addEffect" as const, payload: effectPayload(b.effect) }] : []),
-            ];
-            if (ops.length) await live.current.partySend(a.fromId, a.targetId, ops);
-            if (!ans.success && b.effect?.concentration && b.spell) live.current.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
-          }
-          live.current.setToast({ id: Date.now(), text: describeAnswer(res.ask, (ab) => ABILITY_NAMES[ab]), canUndo: false });
-        })();
+        const turn = a.turn ?? "target";
+        if (a.answer || turn === "done" || now < a.deadline + ASK_GRACE_MS) continue;
+        const key = `${a.id}:${a.seq ?? 0}`;
+        if (askAuto.current.has(key)) continue;
+        const mineFrom = live.current.has(a.fromId);
+        const mineTarget = live.current.has(a.targetId) && !live.current.playerOf(a.targetId);
+        let by: "target" | "from" | undefined;
+        if (turn === "target" && mineFrom) by = "from";
+        else if (turn === "from" && mineTarget) by = "target";
+        else if (turn === "from" && mineFrom) by = "from";
+        if (!by) continue;
+        askAuto.current.add(key);
+        const b = a.body;
+        if (turn === "target" && b.kind === "save") {
+          const sh = sheetOf(a.targetId);
+          if (!sh) continue;
+          const r = autoSave(sh.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
+          void makeMoveRef.current(a, "target", { kind: "save", auto: true }, { auto: true, roll: r.record, success: r.success }, by);
+        } else void makeMoveRef.current(a, turn, { kind: "pass", auto: true }, { auto: true }, by);
       }
     }, 1000);
     return () => clearInterval(t);
@@ -4932,28 +4981,6 @@ export function App() {
   }
 
   /** This phone answers an ask to one of its characters: the roll recorded, and a failed save's damage and effect taken. */
-  async function answerAsk(a: Ask, ansIn: AskAnswer) {
-    const ans: AskAnswer = { ...ansIn, ...(a.body.kind === "save" && live.current.sheet && hasEvasion(live.current.sheet) ? { evasion: true } : {}) };
-    setAskAnswered((x) => [...x, a.id]);
-    const res = await asksLive.current.answer(a.id, "target", ans);
-    if (typeof res === "string") {
-      setAskAnswered((x) => x.filter((id) => id !== a.id));
-      live.current.setToast({ id: Date.now(), text: `Not answered: ${res}`, canUndo: false });
-      return;
-    }
-    askCache.current.set(a.id, res.ask);
-    // Too late: the caster's app had already rolled (that roll is recorded when it comes in).
-    if (!res.accepted) return live.current.setToast({ id: Date.now(), text: "Too late: the app had already rolled for you.", canUndo: false });
-    askDealt.current.add(a.id);
-    if (ans.roll) live.current.addRollTo(a.targetId, ans.roll);
-    const b = a.body;
-    if (b.kind === "save" && !ans.countered && ans.success !== undefined) {
-      for (const d of saveDamage(b, ans.success, ans.evasion))
-        live.current.actOn(a.targetId, "damage", { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) });
-      if (!ans.success && b.effect) live.current.actOn(a.targetId, "addEffect", effectPayload(b.effect));
-    }
-    live.current.setToast({ id: Date.now(), text: describeAnswer(res.ask, (ab) => ABILITY_NAMES[ab]), canUndo: false });
-  }
   /** Asks a party member to save (Sacred Flame) and shows the answers as they come. */
   async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string) {
     const ch = live.current.character;
@@ -4991,29 +5018,100 @@ export function App() {
           `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.`,
         );
       },
-      ask: async (id: string, roll: { total: number; crit: boolean; natural?: number }) => {
+      lock: async (id: string) => {
         const m = mates.find((x) => x.id === id);
         if (!m) return undefined;
-        const body: AskBody = { kind: "attack", what: attack.name, total: roll.total, crit: roll.crit, ...(roll.natural !== undefined ? { natural: roll.natural } : {}), ac: m.sheet.ac.total, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) };
+        const body = attackBody(m.sheet.ac.total);
+        // Nothing they could use before the roll: no window, the roll goes ahead.
+        if (!exchangeOptions(m.sheet, probeAsk(body, []), "target").length) return undefined;
         const r = await asksLive.current.create(ch.id, id, body);
+        if (typeof r === "string") {
+          live.current.setToast({ id: Date.now(), text: `${m.character.name} wasn't told (${r}).`, canUndo: false });
+          return undefined;
+        }
+        return r.id;
+      },
+      rolled: async (id: string, askId: string | undefined, roll: NonNullable<Move["roll"]>) => {
+        const m = mates.find((x) => x.id === id);
+        if (!m) return undefined;
+        if (askId) {
+          const a = findAsk(askId);
+          if (a && (a.turn ?? "target") === "from" && !attackState(a).rolled) await makeMove(a, "from", { kind: "roll", roll });
+          return askId;
+        }
+        const body = attackBody(m.sheet.ac.total);
+        // Nothing they could use after it (or it misses anyway): no window, it's read against their AC.
+        if (!exchangeOptions(m.sheet, probeAsk(body, [{ side: "from", kind: "roll", roll }]), "target").length) return undefined;
+        const r = await asksLive.current.create(ch.id, id, body, [{ kind: "roll", roll }]);
         if (typeof r === "string") {
           live.current.setToast({ id: Date.now(), text: `${m.character.name} wasn't asked (${r}): read it against AC ${m.sheet.ac.total}.`, canUndo: false });
           return undefined;
         }
         return r.id;
       },
-      answerOf: (askId: string) => {
+      view: (askId: string, record?: RollRecord) => {
         const a = findAsk(askId);
         if (!a || a.body.kind !== "attack") return undefined;
-        const ans = a.answer;
-        const ac = ans?.ac ?? a.body.ac;
+        const st = attackState(a);
+        const turn = a.answer ? "done" : (a.turn ?? "target");
+        const skew = asksLive.current.skew;
+        const imposed = { ...(st.disadvantage ? { disadvantage: st.disadvantage } : {}), ...(st.portent !== undefined ? { portent: st.portent } : {}) };
+        const history = (a.moves ?? []).flatMap((mv) => (mv.used ?? []).map((u) => `${mv.side === "target" ? a.targetName : a.fromName}: ${u.name}${u.said ? ` (${u.said})` : ""}${mv.auto ? ", by the app" : ""}`));
+        const hist = history.length ? <p className="note">So far: {history.join("; ")}.</p> : null;
+        if (turn === "done") {
+          const ans = a.answer ?? attackAnswer(a);
+          const note = describeAnswer({ ...a, answer: ans }, (ab) => ABILITY_NAMES[ab]);
+          const stop = ans.skipped ? `${a.targetName}: your DM allows them to skip it. Nothing happens.` : ans.countered ? `${a.body.what} was countered: nothing happens.` : undefined;
+          return { node: <>{hist}<p className={ans.hit ? "pass" : "warn"}>{stop ?? note}</p></>, canRoll: !st.rolled && !stop, imposed, ...(stop ? { stop } : {}), ...(st.rolled ? { final: { hit: !!ans.hit, halve: !!ans.halve, note } } : {}) };
+        }
+        if (turn === "target")
+          return {
+            node: (
+              <>
+                {hist}
+                <p className="note">{st.rolled ? `Waiting for ${a.targetName} to react (Shield, Lucky, Uncanny Dodge…).` : `Locked on ${a.targetName}: they have a moment before your roll (Warding Flare, Portent…).`}</p>
+                <Countdown deadline={a.deadline} skew={skew} />
+              </>
+            ),
+            canRoll: false,
+            imposed,
+          };
+        // My turn: roll (after their moment before it), or answer what they did after it.
+        if (!st.rolled && !st.countered)
+          return { node: <>{hist}{st.disadvantage && <p className="warn">Disadvantage on this attack: {st.disadvantage}.</p>}</>, canRoll: true, imposed };
+        const changed = record && st.rolled && (record.total !== ([...(a.moves ?? [])].reverse().find((mv) => mv.roll)?.roll?.total ?? record.total));
+        const summary = st.countered ? `${a.targetName} counters your ${a.body.what}.` : st.hit ? `It still hits (${st.total} against AC ${st.ac}).` : `It misses now: ${st.total} against AC ${st.ac}. You can change your roll above (Homing Strikes, Precision Attack, Lucky…) before you accept.`;
         return {
-          deadline: a.deadline,
-          skew: asksLive.current.skew,
-          ...(ans ? { answer: { hit: !ans.countered && (ans.hit ?? attackHits(a.body, ac)), ac, ...(ans.halve ? { halve: true } : {}), ...(ans.countered ? { countered: true } : {}), note: describeAnswer(a, (ab) => ABILITY_NAMES[ab]) } } : {}),
+          node: (
+            <AskPrompt
+              key={`${a.id}:${a.seq ?? 0}`}
+              ask={a}
+              side="from"
+              embedded
+              skew={skew}
+              sheet={live.current.sheet!}
+              act={(type, payload, said) => live.current.act(type, payload, said ?? "Done.")}
+              renderRoll={(p) => <AskRoll key={p.title} p={p} check afterRoll={afterRollFor()} physical={live.current.character?.settings.physicalDice ?? true} onPhysicalChange={setPhysicalDice} addRoll={live.current.addRoll} />}
+              extraNote={<p className={st.hit ? "pass" : "warn"}>{summary}{changed ? ` Your changed roll (${record!.total}) goes with your answer.` : ""}</p>}
+              onMove={(move) => {
+                if (move.kind === "pass" && changed && record) void makeMove(a, "from", { kind: "answer", roll: { total: record.total, natural: record.natural ?? 0, d20s: record.d20s ?? [], crit: record.crit, critAt: record.critAt ?? 20 } });
+                else void makeMove(a, "from", move);
+              }}
+            />
+          ),
+          canRoll: false,
+          imposed,
+          ...(st.countered ? {} : {}),
         };
       },
     };
+    function attackBody(ac: number): AskBody {
+      return { kind: "attack", what: attack.name, ac, ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) };
+    }
+  }
+  /** An ask as it would stand (for working out whether the other side has anything to use). */
+  function probeAsk(body: AskBody, moves: Move[]): Ask {
+    return { id: "probe", fromId: "", fromName: "", targetId: "", targetName: "", kind: body.kind, body, at: 0, deadline: 0, targetSeen: false, fromSeen: false, turn: "target", moves, seq: 0 };
   }
 
   /** Who else is in this character's campaign, and how they are (only to see). */
@@ -5102,11 +5200,16 @@ export function App() {
         </button>
       )}
       {(() => {
-        // Asked of one of this phone's own characters (not one the DM opened): the open one answers here; another gets a banner.
+        // My turn in an exchange. The target (one of this phone's own characters, not one the DM opened): the open
+        // one answers here, another gets a banner. The caster of a save spell: answering the target's Counterspell.
+        // (An attacker's turn is in the attack roll itself.)
         const now = Date.now() + pa.skew;
-        const incoming = pa.asks.filter((a) => !a.answer && !a.targetSeen && s.has(a.targetId) && !s.playerOf(a.targetId) && !askAnswered.includes(a.id) && now < a.deadline + 10 * 60_000);
-        const here = incoming.find((a) => a.targetId === s.selectedId);
+        const open = (a: Ask) => !a.answer && a.turn !== "done" && !askAnswered.includes(`${a.id}:${a.seq ?? 0}`) && now < a.deadline + 10 * 60_000;
+        const incoming = pa.asks.filter((a) => open(a) && (a.turn ?? "target") === "target" && s.has(a.targetId) && !s.playerOf(a.targetId));
+        const mineTurn = pa.asks.find((a) => open(a) && a.turn === "from" && a.body.kind === "save" && a.fromId === s.selectedId);
+        const here = incoming.find((a) => a.targetId === s.selectedId) ?? mineTurn;
         const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId);
+        const side = here && here === mineTurn ? "from" : "target";
         return (
           <>
             {elsewhere.map((a) => (
@@ -5116,8 +5219,9 @@ export function App() {
             ))}
             {here && (
               <AskPrompt
-                key={here.id}
+                key={`${here.id}:${here.seq ?? 0}`}
                 ask={here}
+                side={side}
                 skew={pa.skew}
                 sheet={sheet}
                 hp={`HP ${hpNow}/${sheet.hpMax.total}`}
@@ -5133,7 +5237,13 @@ export function App() {
                     addRoll={s.addRoll}
                   />
                 )}
-                onAnswer={(ans) => void answerAsk(here, ans)}
+                onMove={(move, extra) => {
+                  const key = `${here.id}:${here.seq ?? 0}`;
+                  setAskAnswered((x) => [...x, key]);
+                  void makeMove(here, side, move, extra).then((r) => {
+                    if (!r) setAskAnswered((x) => x.filter((k) => k !== key));
+                  });
+                }}
               />
             )}
           </>

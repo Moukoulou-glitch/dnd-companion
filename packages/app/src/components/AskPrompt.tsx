@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type OperationType } from "@dnd/schema";
-import { attackHits, ASK_SECONDS, autoSave, describeAnswer, hasEvasion, saveDamage, type Ask, type AskAnswer, type AskUsed } from "../partyAsks";
+import { ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -43,79 +43,104 @@ export interface AskRollProps {
   onDone: (record: RollRecord | undefined, passed: boolean) => void;
 }
 
+/** What this phone sends for a move: the move, and for a save the roll that ends it. */
+export type MoveOut = (move: Omit<Move, "side" | "at">, extra?: Partial<AskAnswer>) => void;
+
 /**
- * A party member's save or attack, on the target's phone: 20 seconds to roll the save (or the app rolls it)
- * and to use a reaction (Counterspell, Shield, Uncanny Dodge, any other the character has).
+ * One side's turn in a party exchange (29e), on that side's phone.
+ * Target: before an attack roll (Warding Flare, Portent, Counterspell on a spell attack), after it (Shield,
+ * Lucky, Cutting Words, Uncanny Dodge, any reaction), and a save (Counterspell, then the roll). Attacker or
+ * caster ("from"): answering the target's spell (Counterspell on Shield or on their Counterspell).
+ * The time runs out: the app passes (or rolls the save).
  */
 export function AskPrompt({
   ask,
+  side = "target",
   skew,
   sheet,
   hp,
   act,
   renderRoll,
-  onAnswer,
+  onMove,
+  embedded,
+  extraNote,
 }: {
   ask: Ask;
+  side?: "target" | "from";
   skew: number;
   sheet: DerivedSheet;
   hp?: string;
   act: (type: OperationType, payload: unknown, said?: string) => void;
   renderRoll: (p: AskRollProps) => ReactNode;
-  onAnswer: (answer: AskAnswer) => void;
+  onMove: MoveOut;
+  /** Inside the attack roll (the attacker's turn): no overlay. */
+  embedded?: boolean;
+  extraNote?: ReactNode;
 }) {
   const b = ask.body;
+  const moves = ask.moves ?? [];
   const evades = b.kind === "save" && b.ability === "dex" && b.onSuccess === "half" && hasEvasion(sheet);
   const left = useSecondsLeft(ask.deadline, skew);
-  const [used, setUsed] = useState<AskUsed[]>([]);
-  const [ac, setAc] = useState(b.kind === "attack" ? b.ac : 0);
-  const [halve, setHalve] = useState(false);
+  const st = b.kind === "attack" ? attackState(ask) : undefined;
+  const phase: "before" | "after" | "save" | "answer" = side === "from" ? "answer" : b.kind === "save" ? "save" : !st!.rolled ? "before" : "after";
+  // The target's choices after the roll, sent together with "Done".
+  const [pending, setPending] = useState<Omit<Move, "side" | "at">>({ kind: "after", used: [] });
   const [see, setSee] = useState(false);
   const [rolling, setRolling] = useState(false);
   const [counter, setCounter] = useState<{ step: "level" } | { step: "check"; level: number; using: string } | null>(null);
-  const done = useRef(false);
-  const answer = (a: AskAnswer) => {
-    if (done.current) return;
-    done.current = true;
-    onAnswer(a);
+  const [lucky, setLucky] = useState<number | null>(null);
+  const [portentPick, setPortentPick] = useState(false);
+  const sent = useRef(false);
+  const send: MoveOut = (m, extra) => {
+    if (sent.current) return;
+    sent.current = true;
+    onMove(m, extra);
   };
-  const usedNow = () => usedRef.current;
-  const usedRef = useRef<AskUsed[]>([]);
-  usedRef.current = used;
-  const acRef = useRef(ac);
-  acRef.current = ac;
-  const halveRef = useRef(halve);
-  halveRef.current = halve;
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  const somethingPending = () => !!(pendingRef.current.shield || pendingRef.current.lucky || pendingRef.current.cutting || pendingRef.current.halve || pendingRef.current.used?.length);
 
-  // Out of time: the app rolls the save, or the attack lands as it is.
+  // Out of time: the app rolls the save, or sends what was chosen, or passes.
   useEffect(() => {
-    if (left > 0 || done.current) return;
-    if (b.kind === "save") {
+    if (left > 0 || sent.current) return;
+    if (phase === "save" && b.kind === "save") {
       const r = autoSave(sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
-      answer({ auto: true, roll: r.record, success: r.success, used: usedNow() });
-    } else {
-      answer({ auto: true, ac: acRef.current, hit: attackHits(b, acRef.current), halve: halveRef.current, used: usedNow() });
-    }
+      send({ kind: "save", auto: true }, { auto: true, roll: r.record, success: r.success });
+    } else if (phase === "after" && somethingPending()) send(pendingRef.current);
+    else send({ kind: "pass", auto: true });
   }, [left]);
 
-  const spells = sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && sp.ready !== "not prepared" && castOptions(sp, sheet).length > 0);
-  const actions = sheet.actions.filter((a) => a.economy === "reaction" && !a.id.startsWith("common-") && !a.spells?.length && (!a.cost || a.cost.remaining >= a.cost.amount));
-  const counterspell = b.spell ? spells.find((sp) => sp.id === "spell:counterspell") : undefined;
-  const used1 = (id: string) => used.some((u) => u.id === id);
-  const cast = (sp: SpellResult, level: number, using: string, said?: string) => {
+  const opts = exchangeOptions(sheet, ask, side);
+  const target = counterable(ask, side);
+  const counterspell = sheet.spells.find((sp) => sp.id === "spell:counterspell");
+  const reactionSpells = sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && sp.ready !== "not prepared" && castOptions(sp, sheet).length > 0 && !["spell:counterspell", "spell:shield"].includes(sp.id));
+  const reactionActions = sheet.actions.filter((a) => a.economy === "reaction" && !a.id.startsWith("common-") && !a.spells?.length && !["warding-flare", "uncanny-dodge", "cutting-words"].includes(a.id) && (!a.cost || a.cost.remaining >= a.cost.amount));
+  const preview = st && phase === "after" ? attackState(withMove(ask, "target", pending)) : st;
+  const usedNow = pending.used ?? [];
+  const addUsed = (u: AskUsed, more: Partial<Move> = {}) => setPending((p) => ({ ...p, ...more, used: [...(p.used ?? []), u] }));
+  const isUsed = (id: string) => usedNow.some((u) => u.id === id);
+  const castNow = (id: string, level: number, using: string) => {
+    const sp = sheet.spells.find((x) => x.id === id)!;
     act("castSpell", { spell: sp.id, list: sp.list.id, level, using, selfEffect: ["spell:shield", "spell:absorb-elements"].includes(sp.id), castingTime: "1 reaction" }, `${sp.name} cast as a reaction.`);
-    setUsed((u) => [...u, { id: sp.id, name: sp.name, ...(said ? { said } : {}) }]);
   };
-  const countered = (level: number, how: string) => {
-    const all = [...used, { id: "spell:counterspell", name: "Counterspell", said: how }];
-    answer({ countered: true, used: all, ...(b.kind === "attack" ? { hit: false, ac } : {}) });
+  const counterDone = (level: number, ok: boolean, check?: number) => {
+    if (!target) return;
+    const dc = 10 + target.spell.level;
+    send({ kind: "counter", spell: { id: "spell:counterspell", name: "Counterspell", level }, counter: { on: target.on, level, ok, ...(check !== undefined ? { check, dc } : {}) }, used: [{ id: "spell:counterspell", name: "Counterspell", said: ok ? `stops ${target.spell.name}` : `the check failed against ${target.spell.name}` }] });
   };
 
-  const who = `${ask.fromName}`;
+  const who = side === "target" ? ask.fromName : ask.targetName;
+  const lastOther = [...moves].reverse().find((m) => m.side !== side);
   const head =
-    b.kind === "save"
-      ? `${who} casts ${b.what} at ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
-      : `${who} attacks ${ask.targetName} with ${b.what}: ${b.crit ? "a critical hit" : `${b.total} to hit`} against AC ${b.ac}.`;
+    side === "from"
+      ? target
+        ? `${ask.targetName} casts ${target.spell.name}${target.on === -1 ? "" : ` against your ${b.what}`}.`
+        : `${ask.targetName} answered your ${b.what}.`
+      : b.kind === "save"
+        ? `${ask.fromName} casts ${b.what} at ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
+        : phase === "before"
+          ? `${ask.fromName} is about to attack ${ask.targetName} with ${b.what}.`
+          : `${ask.fromName} attacks ${ask.targetName} with ${b.what}: ${preview!.crit ? "a critical hit" : `${preview!.total} to hit`} against AC ${preview!.ac}.`;
   const stakes =
     b.kind === "save"
       ? [
@@ -123,130 +148,265 @@ export function AskPrompt({
           b.damage?.length && !evades ? `On a failure: ${b.damage.map((d) => `${d.amount}${d.type ? ` ${d.type}` : ""}`).join(" + ")} damage${b.onSuccess === "half" ? `; on a success, half (${saveDamage(b, true).reduce((n, d) => n + d.amount, 0)})` : b.onSuccess === "none" ? "; none on a success" : ""}.` : "",
           b.effect ? `On a failure: ${b.effect.name}.` : "",
         ].filter(Boolean).join(" ")
-      : attackHits(b, ac)
-        ? `It hits${ac !== b.ac ? ` even against AC ${ac}` : ""}.${halve ? " Its damage will be halved." : ""}`
-        : `It misses now (AC ${ac}).`;
+      : phase === "before"
+        ? `Before the roll: anything you use now applies to it.${st?.disadvantage ? ` Disadvantage: ${st.disadvantage}.` : ""}`
+        : phase === "after" && preview
+          ? preview.hit
+            ? `It hits${preview.ac !== b.ac ? ` even against AC ${preview.ac}` : ""}.${preview.halve ? " Its damage will be halved." : ""}`
+            : `It misses now (${preview.total} against AC ${preview.ac}).`
+          : "";
+  const history = moves.flatMap((m) => (m.used ?? []).map((u) => `${m.side === "target" ? ask.targetName : ask.fromName}: ${u.name}${u.said ? ` (${u.said})` : ""}${m.auto ? ", by the app" : ""}`));
 
-  return (
-    <div className="ask-prompt" role="dialog" aria-label="Asked to roll">
-      <div className="ask-card">
-        <p className="sub-head small">For {ask.targetName}{hp ? ` · ${hp}` : ""}</p>
-        <h3 className="ask-head">{head}</h3>
-        {stakes && <p className="note">{stakes}</p>}
-        <Countdown deadline={ask.deadline} skew={skew} label={b.kind === "save" ? "Roll before the app does" : "Time to react"} />
+  const counterBlock =
+    target && counterspell && opts.includes("counterspell") ? (
+      counter?.step === "check" && counterspell.check ? (
+        renderRoll({
+          title: `Counterspell against ${target.spell.name}`,
+          base: counterspell.check.roll,
+          dc: 10 + target.spell.level,
+          dcLabel: `${ABILITY_NAMES[counterspell.check.ability]} check (your spellcasting ability)`,
+          onDone: (r, passed) => counterDone(counter.level, passed, r?.total),
+        })
+      ) : counter?.step === "level" ? (
+        <div className="choice-grid">
+          {castOptions(counterspell, sheet).map((o) => (
+            <button
+              key={`${o.using}-${o.level}`}
+              className="tag use"
+              onClick={() => {
+                castNow(counterspell.id, o.level, o.using);
+                if (o.level >= target.spell.level) counterDone(o.level, true);
+                else setCounter({ step: "check", level: o.level, using: o.using });
+              }}
+            >
+              {o.label}
+              <small>{o.level >= target.spell.level ? `${target.spell.name} fails` : `check, DC ${10 + target.spell.level}`}</small>
+            </button>
+          ))}
+          <button className="tag" onClick={() => setCounter(null)}>
+            Not now
+          </button>
+        </div>
+      ) : (
+        <button className="tag use" onClick={() => setCounter({ step: "level" })}>
+          Counterspell
+          <small>against {target.spell.name} (level {target.spell.level})</small>
+        </button>
+      )
+    ) : null;
 
-        {counter?.step === "check" && counterspell?.check && b.spell ? (
-          renderRoll({
-            title: `Counterspell against ${b.spell.name}`,
-            base: counterspell.check.roll,
-            dc: 10 + b.spell.level,
-            dcLabel: `${ABILITY_NAMES[counterspell.check.ability]} check (your spellcasting ability)`,
-            onDone: (_r, passed) => {
-              setCounter(null);
-              if (passed) countered(counter.level, `level ${counter.level}, the check succeeded`);
-              else setUsed((u) => [...u, { id: "spell:counterspell", name: "Counterspell", said: "the check failed" }]);
-            },
-          })
-        ) : rolling && b.kind === "save" ? (
-          renderRoll({
-            title: `${b.what}: ${ABILITY_NAMES[b.ability]} save`,
-            base: sheet.saves[b.ability],
-            dc: b.dc,
-            dcLabel: `${ABILITY_NAMES[b.ability]} save against ${who}'s ${b.what}`,
-            onDone: (r, passed) => answer({ ...(r ? { roll: r } : {}), success: passed, used: usedNow() }),
-          })
-        ) : (
-          <>
-            {(spells.length > 0 || actions.length > 0) && <p className="sub-head small">Reactions</p>}
-            {counter?.step === "level" && counterspell && b.spell && (
-              <div className="choice-grid">
-                {castOptions(counterspell, sheet).map((o) => (
-                  <button
-                    key={`${o.using}-${o.level}`}
-                    className="tag use"
-                    onClick={() => {
-                      act("castSpell", { spell: counterspell.id, list: counterspell.list.id, level: o.level, using: o.using, selfEffect: false, castingTime: "1 reaction" }, `Counterspell at level ${o.level}.`);
-                      if (o.level >= b.spell!.level) countered(o.level, `level ${o.level}`);
-                      else setCounter({ step: "check", level: o.level, using: o.using });
-                    }}
-                  >
-                    {o.label}
-                    <small>{o.level >= b.spell!.level ? "it fails" : `check, DC ${10 + b.spell!.level}`}</small>
-                  </button>
-                ))}
-                <button className="tag" onClick={() => setCounter(null)}>
-                  Not now
+  const skipButton = side === "target" && (
+    <button className="link" onClick={() => send({ kind: "skip", used: [{ id: "dm-skip", name: "DM allows to skip" }] }, { skipped: true })}>
+      DM allows to skip: nothing happens
+    </button>
+  );
+
+  const body = (
+    <>
+      <p className="sub-head small">
+        {side === "target" ? `For ${ask.targetName}` : `${ask.fromName}'s turn`}
+        {hp ? ` · ${hp}` : ""}
+      </p>
+      <h3 className="ask-head">{head}</h3>
+      {stakes && <p className="note">{stakes}</p>}
+      {history.length > 0 && <p className="note">So far: {history.join("; ")}.</p>}
+      {extraNote}
+      <Countdown deadline={ask.deadline} skew={skew} label={phase === "save" ? "Roll before the app does" : "Time to answer"} />
+
+      {phase === "save" && b.kind === "save" && rolling ? (
+        renderRoll({
+          title: `${b.what}: ${ABILITY_NAMES[b.ability]} save`,
+          base: sheet.saves[b.ability],
+          dc: b.dc,
+          dcLabel: `${ABILITY_NAMES[b.ability]} save against ${ask.fromName}'s ${b.what}`,
+          onDone: (r, passed) => send({ kind: "save" }, { ...(r ? { roll: r } : {}), success: passed }),
+        })
+      ) : counter?.step === "check" ? (
+        counterBlock
+      ) : (
+        <>
+          {/* Before the roll. */}
+          {phase === "before" && (
+            <div className="choice-grid">
+              {opts.includes("warding-flare") && (
+                <button
+                  className="tag use"
+                  onClick={() => {
+                    act("useAction", { action: "warding-flare" }, "Warding Flare used.");
+                    send({ kind: "before", disadvantage: `${ask.targetName}'s Warding Flare`, used: [{ id: "warding-flare", name: "Warding Flare", said: "disadvantage on the attack" }] });
+                  }}
+                >
+                  Warding Flare
+                  <small>disadvantage on the attack</small>
                 </button>
-              </div>
-            )}
-            {!counter && (
-              <div className="choice-grid">
-                {spells.map((sp) => {
-                  const opts = castOptions(sp, sheet);
-                  const isCounter = sp.id === "spell:counterspell";
-                  if (isCounter && !b.spell) return null;
-                  const isShield = sp.id === "spell:shield" && b.kind === "attack";
-                  return (
+              )}
+              {opts.includes("portent") && !portentPick && (
+                <button className="tag use" onClick={() => setPortentPick(true)}>
+                  Portent
+                  <small>a foretold roll for its d20</small>
+                </button>
+              )}
+              {portentPick &&
+                (() => {
+                  const pool = sheet.resources.find((r) => r.pool && r.pool.values.length > 0)!;
+                  return pool.pool!.values.map((v, i) => (
+                    <button
+                      key={i}
+                      className="tag adv"
+                      onClick={() => {
+                        act("usePool", { resource: pool.id, index: i }, `${pool.name}: ${v} used.`);
+                        send({ kind: "before", portent: v, used: [{ id: "portent", name: "Portent", said: `the d20 is ${v}` }] });
+                      }}
+                    >
+                      {v}
+                    </button>
+                  ));
+                })()}
+              {counterBlock}
+            </div>
+          )}
+
+          {/* After the roll: choose, then Done. */}
+          {phase === "after" && (
+            <>
+              {(lastOther?.kind === "counter" || !preview?.hit) && counterBlock ? (
+                <div className="choice-grid">{counterBlock}</div>
+              ) : (
+                <div className="choice-grid">
+                  {opts.includes("shield") && (
+                    <button
+                      className="tag use"
+                      disabled={isUsed("spell:shield")}
+                      onClick={() => {
+                        const o = castLevels(sheet, "spell:shield")[0]!;
+                        castNow("spell:shield", o.level, o.using);
+                        addUsed({ id: "spell:shield", name: "Shield", said: `AC ${(preview?.ac ?? 0) + 5}` }, { shield: true, spell: { id: "spell:shield", name: "Shield", level: o.level } });
+                      }}
+                    >
+                      Shield
+                      <small>{isUsed("spell:shield") ? "used" : `+5 AC: ${(preview?.ac ?? 0) + 5}`}</small>
+                    </button>
+                  )}
+                  {opts.includes("lucky") && lucky === null && (
+                    <button
+                      className="tag use"
+                      disabled={isUsed("lucky")}
+                      onClick={() => {
+                        act("useAction", { action: "lucky" }, "Luck point used.");
+                        setLucky(1 + Math.floor(Math.random() * 20));
+                      }}
+                    >
+                      Lucky
+                      <small>roll a d20: you choose which counts</small>
+                    </button>
+                  )}
+                  {lucky !== null &&
+                    !isUsed("lucky") &&
+                    (() => {
+                      const r = [...moves].reverse().find((m) => m.roll)?.roll;
+                      const faces = [...(r?.d20s ?? (r ? [r.natural] : [])).map((v, i) => ({ v, label: `${v} (${ask.fromName}'s d20${(r?.d20s?.length ?? 1) > 1 ? ` ${i + 1}` : ""})` })), { v: lucky, label: `${lucky} (your Lucky d20)` }];
+                      return (
+                        <>
+                          <p className="note">Lucky rolled {lucky}. Which d20 does {ask.fromName}'s attack use?</p>
+                          {faces.map((f, i) => (
+                            <button key={i} className="tag adv" onClick={() => addUsed({ id: "lucky", name: "Lucky", said: `the d20 is ${f.v}` }, { lucky: { d20: lucky, chosen: f.v } })}>
+                              {f.label}
+                            </button>
+                          ))}
+                        </>
+                      );
+                    })()}
+                  {opts.includes("cutting-words") && (
+                    <button
+                      className="tag use"
+                      disabled={isUsed("cutting-words")}
+                      onClick={() => {
+                        const die = sheet.resources.find((r) => r.id === "bardic-inspiration")?.die ?? "d6";
+                        const sides = Number(die.replace(/^1?d/, "")) || 6;
+                        const v = 1 + Math.floor(Math.random() * sides);
+                        act("useAction", { action: "cutting-words" }, `Cutting Words: −${v}.`);
+                        addUsed({ id: "cutting-words", name: "Cutting Words", said: `−${v} (${die})` }, { cutting: { die, value: v } });
+                      }}
+                    >
+                      Cutting Words
+                      <small>{isUsed("cutting-words") ? "used" : "minus your Bardic Inspiration die"}</small>
+                    </button>
+                  )}
+                  {opts.includes("uncanny-dodge") && (
+                    <button
+                      className="tag use"
+                      disabled={isUsed("uncanny-dodge")}
+                      onClick={() => {
+                        act("useAction", { action: "uncanny-dodge" }, "Uncanny Dodge used.");
+                        addUsed({ id: "uncanny-dodge", name: "Uncanny Dodge", said: see ? "halves the damage" : "halves the damage, without seeing the attacker" }, { halve: true });
+                      }}
+                    >
+                      Uncanny Dodge
+                      <small>{isUsed("uncanny-dodge") ? "used" : "halve the damage"}</small>
+                    </button>
+                  )}
+                  {reactionSpells.map((sp) => (
                     <button
                       key={sp.id}
                       className="tag use"
-                      disabled={used1(sp.id)}
+                      disabled={isUsed(sp.id)}
                       onClick={() => {
-                        if (isCounter) return setCounter({ step: "level" });
-                        const o = opts[0]!;
-                        if (isShield) {
-                          cast(sp, o.level, o.using, `AC ${ac + 5}`);
-                          setAc(ac + 5);
-                          return;
-                        }
-                        cast(sp, o.level, o.using);
+                        const o = castOptions(sp, sheet)[0]!;
+                        castNow(sp.id, o.level, o.using);
+                        addUsed({ id: sp.id, name: sp.name }, { spell: { id: sp.id, name: sp.name, level: o.level } });
                       }}
                     >
                       {sp.name}
-                      <small>{used1(sp.id) ? "used" : isCounter ? `against ${b.spell!.name} (level ${b.spell!.level})` : isShield ? `+5 AC: ${ac + 5}` : opts[0]!.label}</small>
+                      <small>{isUsed(sp.id) ? "used" : castOptions(sp, sheet)[0]!.label}</small>
                     </button>
-                  );
-                })}
-                {actions.map((a) => {
-                  const dodge = a.id === "uncanny-dodge" && b.kind === "attack";
-                  return (
+                  ))}
+                  {reactionActions.map((a) => (
                     <button
                       key={a.id}
                       className="tag use"
-                      disabled={used1(a.id)}
+                      disabled={isUsed(a.id)}
                       onClick={() => {
                         act("useAction", { action: a.id }, `${a.name} used.`);
-                        setUsed((u) => [...u, { id: a.id, name: a.name, ...(dodge ? { said: see ? "halves the damage" : "halves the damage, without seeing the attacker" } : {}) }]);
-                        if (dodge) setHalve(true);
+                        addUsed({ id: a.id, name: a.name });
                       }}
                     >
                       {a.name}
-                      <small>{used1(a.id) ? "used" : dodge ? "halve the damage" : a.cost ? `${a.cost.remaining} ${a.cost.name} left` : a.source}</small>
+                      <small>{isUsed(a.id) ? "used" : a.cost ? `${a.cost.remaining} ${a.cost.name} left` : a.source}</small>
                     </button>
-                  );
-                })}
-              </div>
-            )}
-            {b.kind === "attack" && actions.some((a) => a.id === "uncanny-dodge") && (
-              <>
-                <label className="row check">
-                  <input type="checkbox" checked={see} onChange={() => setSee(!see)} />
-                  <div className="row-main">
-                    <div className="row-title">I can see {ask.fromName}</div>
-                    <div className="row-sub">Uncanny Dodge needs an attacker you can see.</div>
-                  </div>
-                </label>
-                {!see && <p className="warn">Not ticked: Uncanny Dodge may not apply. Your DM decides.</p>}
-              </>
-            )}
-            {used.length > 1 && <p className="warn">That's more than one reaction: a creature gets one reaction a round. Your DM decides.</p>}
-            {used.length > 0 && (
-              <p className="note">
-                Used: {used.map((u) => (u.said ? `${u.name} (${u.said})` : u.name)).join(", ")}.{" "}
-                {used.some((u) => !["spell:shield", "uncanny-dodge", "spell:counterspell"].includes(u.id)) ? `${who} sees it; your DM rules what it changes.` : ""}
-              </p>
-            )}
-            {b.kind === "save" ? (
+                  ))}
+                  {counterBlock}
+                </div>
+              )}
+              {opts.includes("uncanny-dodge") && (
+                <>
+                  <label className="row check">
+                    <input type="checkbox" checked={see} onChange={() => setSee(!see)} />
+                    <div className="row-main">
+                      <div className="row-title">I can see {ask.fromName}</div>
+                      <div className="row-sub">Uncanny Dodge needs an attacker you can see.</div>
+                    </div>
+                  </label>
+                  {!see && <p className="warn">Not ticked: Uncanny Dodge may not apply. Your DM decides.</p>}
+                </>
+              )}
+              {usedNow.length > 1 && <p className="warn">That's more than one reaction: a creature gets one reaction a round. Your DM decides.</p>}
+              {usedNow.some((u) => !["spell:shield", "uncanny-dodge", "lucky", "cutting-words"].includes(u.id)) && <p className="note">{who} sees what you used; your DM rules what it changes.</p>}
+              <button className="big primary wide" onClick={() => send(somethingPending() ? pending : { kind: "pass" })}>
+                {somethingPending() ? "Done" : "No reaction"}
+              </button>
+            </>
+          )}
+
+          {phase === "before" && (
+            <button className="big primary wide" onClick={() => send({ kind: "pass" })}>
+              Nothing before the roll
+            </button>
+          )}
+
+          {/* A save: Counterspell first if it applies, then the roll. */}
+          {phase === "save" && b.kind === "save" && (
+            <>
+              {counterBlock && <div className="choice-grid">{counterBlock}</div>}
               <div className="big-actions">
                 <button className="big primary" onClick={() => setRolling(true)}>
                   Roll the {ABILITY_NAMES[b.ability]} save
@@ -255,20 +415,33 @@ export function AskPrompt({
                   className="big"
                   onClick={() => {
                     const r = autoSave(sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
-                    answer({ roll: { ...r.record, title: r.record.title.replace(", rolled by the app", "") }, success: r.success, used });
+                    send({ kind: "save" }, { roll: { ...r.record, title: r.record.title.replace(", rolled by the app", "") }, success: r.success });
                   }}
                 >
                   Let the app roll it
                 </button>
               </div>
-            ) : (
-              <button className="big primary wide" onClick={() => answer({ ac, hit: attackHits(b, ac), halve, used })}>
-                {used.length ? "Done" : "No reaction"}
+            </>
+          )}
+
+          {/* The attacker's or caster's answer. */}
+          {phase === "answer" && (
+            <>
+              {counterBlock && <div className="choice-grid">{counterBlock}</div>}
+              <button className="big primary wide" onClick={() => send({ kind: "pass" })}>
+                {embedded ? "Accept" : "Let it stand"}
               </button>
-            )}
-          </>
-        )}
-      </div>
+            </>
+          )}
+        </>
+      )}
+      {skipButton}
+    </>
+  );
+  if (embedded) return <div className="ask-embedded">{body}</div>;
+  return (
+    <div className="ask-prompt" role="dialog" aria-label={side === "target" ? "Asked to answer" : "Your answer"}>
+      <div className="ask-card">{body}</div>
     </div>
   );
 }

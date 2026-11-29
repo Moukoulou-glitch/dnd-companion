@@ -118,10 +118,12 @@ interface Props {
     targets: { id: string; name: string; ac: number; sub?: string }[];
     range?: string;
     onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
-    /** A party member's player gets to react (Shield, Uncanny Dodge): the ask's id, once it's sent. */
-    ask?: (id: string, roll: { total: number; crit: boolean; natural?: number }) => Promise<string | undefined>;
-    /** How that ask stands: its time, and once answered, whether it hits, the AC, a halving, and what was used. */
-    answerOf?: (askId: string) => { deadline: number; skew: number; answer?: { hit: boolean; ac: number; halve?: boolean; countered?: boolean; note: string } } | undefined;
+    /** The target is locked: an exchange opens before the roll when they have something for it (Warding Flare, Portent, Counterspell). */
+    lock?: (id: string) => Promise<string | undefined>;
+    /** The d20 as it stands (rolled, or changed by the attacker): the exchange it goes on in, if any. */
+    rolled?: (id: string, askId: string | undefined, roll: { total: number; natural: number; d20s: number[]; crit: boolean; critAt: number }) => Promise<string | undefined>;
+    /** How the exchange stands and what to show for it; `record`: the roll as it is now (the attacker's answer). */
+    view?: (askId: string, record?: RollRecord) => ExchangeView | undefined;
   };
   /** A save-based spell's damage on party members: they're asked to save, and what lands follows their roll. */
   askSave?: { targets: { id: string; name: string }[]; label: string; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
@@ -131,6 +133,17 @@ interface Props {
  * What the app knows about one optional modifier: a warning, whether it starts
  * on, and for smites the spell slots to spend, with the dice each one gives.
  */
+/** A party exchange as the attack roll shows it. */
+export interface ExchangeView {
+  node?: ReactNode;
+  /** The roll can be made (nothing more to wait for before it). */
+  canRoll: boolean;
+  imposed: { disadvantage?: string; portent?: number };
+  /** Nothing happens: skipped by the DM, or the spell countered. */
+  stop?: string;
+  /** The exchange is over: hit or miss, halved, and what happened. */
+  final?: { hit: boolean; halve: boolean; note: string };
+}
 export interface OptionInfo {
   warning?: string;
   preselect?: boolean;
@@ -537,7 +550,9 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
   const [vsSent, setVsSent] = useState<string | null>(null);
   const vsTarget = vsTargets?.targets.find((t) => t.id === vs);
-  /** The ask sent for this attack roll (by the roll's id), so the target's player can react. */
+  /** The target locked before the roll, and the exchange opened for it (when they had something for before the roll). */
+  const [lock, setLock] = useState<{ target: string; askId?: string; pending: boolean } | null>(null);
+  /** The exchange this attack roll goes on in (by the roll's id). */
   const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(null);
   const [askPick, setAskPick] = useState<string[]>([]);
   const [askSent, setAskSent] = useState<string | null>(null);
@@ -570,7 +585,12 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [typePick, setTypePick] = useState<{ via: number; type: string } | null>(null);
   // A smite used on an earlier hit (Extra Attack's first attack, or this one rolled again) is gone: it can't be ticked again.
   const [usedUp, setUsedUp] = useState<UsedUp[]>([]);
-  const base = useMemo(() => withoutUsedUp(baseIn, usedUp), [baseIn, usedUp]);
+  // Disadvantage the target put on this attack before the roll (Warding Flare).
+  const [imposedDis, setImposedDis] = useState<string | undefined>();
+  const base = useMemo(() => {
+    const b = withoutUsedUp(baseIn, usedUp);
+    return imposedDis ? { ...b, disadvantage: [...b.disadvantage, imposedDis] } : b;
+  }, [baseIn, usedUp, imposedDis]);
   // Ticked from the start: what the app was told to (Hex on its target), options that wait for the next hit (a smite), and Riposte or Brace on a reaction attack.
   const presetOn = (sg: { label: string; preset?: string }) => optionInfo?.[sg.label]?.preselect || sg.preset === "always" || (sg.preset === "reaction" && reaction);
   const preselected = base.suggestions.filter(presetOn).map((sg) => sg.label);
@@ -614,17 +634,25 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   /** The target's hit point maximum, typed in on a critical hit with Wave (half of it as necrotic damage). */
   const [targetMax, setTargetMax] = useState("");
   const [stage, setStage] = useState<Stage>(damageOnly ? { step: "damage-setup", crit: false } : { step: "setup" });
-  // An attack on a party member that would hit: their player has a moment to react (Shield, Uncanny Dodge).
+  // The attack roll on a party member: it goes on in the exchange (their reactions), when there is one to have.
   const stageRec = stage.step === "d20-result" ? stage.record : undefined;
+  const rollInfo = (r: RollRecord) => ({ total: r.total, natural: r.natural ?? 0, d20s: r.d20s ?? (r.natural !== undefined ? [r.natural] : []), crit: r.crit, critAt: r.critAt ?? 20 });
   useEffect(() => {
-    if (!stageRec || !attack || !vsTarget || !vsTargets?.ask || vsAsk?.rec === stageRec.id) return;
+    if (!stageRec || !attack || !vsTarget || !vsTargets?.rolled || vsAsk?.rec === stageRec.id) return;
     const rec = stageRec.id;
-    if (stageRec.fumble || (!stageRec.crit && stageRec.total < vsTarget.ac)) return setVsAsk({ rec });
+    // A changed roll (Lucky, Precision Attack) while the exchange is on: it's sent with the answer, not as a new one.
+    if (vsAsk?.id) return setVsAsk({ rec, id: vsAsk.id });
     setVsAsk({ rec });
-    void vsTargets.ask(vsTarget.id, { total: stageRec.total, crit: stageRec.crit, ...(stageRec.natural !== undefined ? { natural: stageRec.natural } : {}) }).then((id) => setVsAsk((v) => (v?.rec === rec ? { rec, ...(id ? { id } : {}) } : v)));
+    void vsTargets.rolled(vsTarget.id, lock?.target === vsTarget.id ? lock.askId : undefined, rollInfo(stageRec)).then((id) => setVsAsk((v) => (v?.rec === rec ? { rec, ...(id ? { id } : {}) } : v)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageRec?.id]);
-  const vsInfo = vsAsk?.id && vsTargets?.answerOf ? vsTargets.answerOf(vsAsk.id) : undefined;
+  const lockView = lock?.askId && vsTargets?.view && vsTarget && lock.target === vsTarget.id ? vsTargets.view(lock.askId) : undefined;
+  const lockDis = lockView?.imposed.disadvantage;
+  useEffect(() => setImposedDis(lockDis), [lockDis]);
+  const holdRoll = !!vsTarget && !!lock && lock.target === vsTarget.id && (lock.pending || (!!lockView && (!lockView.canRoll || !!lockView.stop)));
+  const portentFixed = lockView?.imposed.portent;
+  const vsView = vsAsk?.id && vsTargets?.view ? vsTargets.view(vsAsk.id, stageRec ?? (stage.step === "damage-result" || stage.step === "damage-setup" ? stage.attackRecord : undefined)) : undefined;
+
   const [entering, setEntering] = useState(false);
   /** Your own d20s are in; the roll's other dice (Bless's d4, a die added by hand) wait for their total. */
   const [otherFor, setOtherFor] = useState<{ values: number[]; composed: Composed } | null>(null);
@@ -893,11 +921,31 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
           <div className="vs-targets">
             <p className="sub-head small">Against</p>
             <div className="choice-grid">
-              <button className="tag" aria-pressed={vs === null} onClick={() => setVs(null)}>
+              <button
+                className="tag"
+                aria-pressed={vs === null}
+                disabled={!!lock?.askId && !lockView?.stop && !lockView?.canRoll}
+                onClick={() => {
+                  setVs(null);
+                  setLock(null);
+                }}
+              >
                 Someone the app doesn't track
               </button>
               {vsTargets.targets.map((t) => (
-                <button key={t.id} className="tag" aria-pressed={vs === t.id} onClick={() => setVs(t.id)}>
+                <button
+                  key={t.id}
+                  className="tag"
+                  aria-pressed={vs === t.id}
+                  disabled={!!lock?.askId && lock.target !== t.id && !lockView?.stop && !lockView?.canRoll}
+                  onClick={() => {
+                    setVs(t.id);
+                    if (!vsTargets.lock || lock?.target === t.id) return;
+                    // Locked on them: they get their moment before the roll, when they have something for it.
+                    setLock({ target: t.id, pending: true });
+                    void vsTargets.lock(t.id).then((askId) => setLock((l) => (l?.target === t.id ? { target: t.id, ...(askId ? { askId } : {}), pending: false } : l)));
+                  }}
+                >
                   {t.name} · AC {t.ac}
                 </button>
               ))}
@@ -922,6 +970,25 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             )}
           </div>
         )}
+        {holdRoll && (
+          <div className="vs-hold">
+            {lock?.pending ? <p className="note">Locking the target…</p> : lockView?.node}
+            {lockView?.stop && onDone && (
+              <button className="big primary wide" onClick={onDone}>
+                Done
+              </button>
+            )}
+          </div>
+        )}
+        {!holdRoll && portentFixed !== undefined && vsTarget && (
+          <>
+            <p className="note">{vsTarget.name}'s Portent: the d20 of this attack is {portentFixed}.</p>
+            <button className="big primary wide" onClick={() => rollD20([portentFixed], composeD20(base, { ...choices, force: "normal" }))}>
+              Roll with {portentFixed} on the d20
+            </button>
+          </>
+        )}
+        {!holdRoll && portentFixed === undefined && <>
         {diceSwitch}
         {handsSwitch}
         {base.autoFail && base.autoFail.length > 0 && (
@@ -1008,6 +1075,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             Skip to damage
           </button>
         )}
+        </>}
       </>
     );
   }
@@ -1067,14 +1135,8 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             {r.total >= dc ? `Success against DC ${dc}.` : `Failed against DC ${dc}.`}
           </p>
         )}
-        {attack && vsTarget && vsInfo && !vsInfo.answer && (
-          <>
-            <p className="note">Waiting for {vsTarget.name}'s player to react (Shield, Uncanny Dodge…).</p>
-            <Countdown deadline={vsInfo.deadline} skew={vsInfo.skew} />
-          </>
-        )}
-        {attack && vsTarget && vsInfo?.answer && <p className={vsInfo.answer.hit ? "pass" : "warn"}>{vsInfo.answer.note}</p>}
-        {attack && vsTarget && !vsInfo && (
+        {attack && vsTarget && vsView?.node}
+        {attack && vsTarget && !vsView && (
           <p className={r.crit || (r.natural !== 1 && r.total >= vsTarget.ac) ? "pass" : "warn"}>
             {r.crit ? `A critical hit on ${vsTarget.name}!` : r.natural !== 1 && r.total >= vsTarget.ac ? `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
           </p>
@@ -1375,10 +1437,10 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             Heal myself {stage.record.total}
           </button>
         )}
-        {!healing && vsTarget && vsTargets && (vsInfo?.answer ? vsInfo.answer.hit : !vsInfo) && (() => {
+        {!healing && vsTarget && vsTargets && (vsView ? !!vsView.final?.hit : true) && (() => {
           const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
           const whole = byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }];
-          const halve = !!vsInfo?.answer?.halve;
+          const halve = !!vsView?.final?.halve;
           const parts = halve ? attackDamage(whole, true) : whole;
           const total = parts.reduce((n, p) => n + p.amount, 0);
           return (
