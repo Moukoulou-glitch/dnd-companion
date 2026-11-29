@@ -118,6 +118,7 @@ async function asksTable(env: Env): Promise<void> {
 }
 const MAX_MOVES = 30;
 const ASK_SECONDS = 20;
+const HELP_SECONDS = 6;
 const MAX_ASK = 8000;
 interface AskRow {
   id: string;
@@ -432,7 +433,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const ask = body.value.body;
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
-    const deadline = now + ASK_SECONDS * 1000;
+    // A helper's moment to step in is short (6 seconds), so the attack isn't held up.
+    const deadline = now + (kind === "help" ? HELP_SECONDS : ASK_SECONDS) * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
     const first = Array.isArray(body.value.moves) ? (body.value.moves as unknown[]).slice(0, 3).map((m) => ({ ...(m as object), side: "from", at: now })) : [];
     const moves = JSON.stringify(first);

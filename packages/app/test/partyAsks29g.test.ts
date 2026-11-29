@@ -57,3 +57,21 @@ describe("29j: effects that end on damage", () => {
     expect(endsOnDamage({ summary: "Wisdom save or frightened with speed 0 for 1 minute (ends if damaged).", reminders: [] })).toBe(true);
   });
 });
+
+import { partyAuras } from "../src/partyAsks.js";
+
+describe("29o: party auras on saves", () => {
+  it("a conscious paladin's Aura of Protection (their Charisma, at least +1; 30 ft from 18th level), and the others as reminders", () => {
+    const pal = { name: "Nikos", hp: 40, paladinLevel: 10, cha: 3, features: ["feature:aura-of-protection", "feature:aura-of-courage"] };
+    expect(partyAuras([pal])).toEqual([
+      { key: "Nikos:protection", fromName: "Nikos", name: "Aura of Protection", feet: 10, bonus: 3 },
+      { key: "Nikos:courage", fromName: "Nikos", name: "Aura of Courage", feet: 10, note: "you can't be frightened" },
+    ]);
+    expect(partyAuras([{ ...pal, hp: 0 }])).toEqual([]);
+    expect(partyAuras([{ ...pal, paladinLevel: 18, cha: -1 }])[0]).toMatchObject({ feet: 30, bonus: 1 });
+    // The real paladin's sheet has the feature.
+    const c = newCharacter({ id: "p", name: "P", race: "race:human", class: "class:paladin", abilities: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha: 16 } }, reg);
+    c.classes = [{ class: "class:paladin", level: 6 }];
+    expect(derive(c, reg).features.map((f) => f.id)).toContain("feature:aura-of-protection");
+  });
+});

@@ -14,7 +14,7 @@ import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { AskPrompt, AskWait, Countdown, DamagePrompt, HelpPrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -5293,19 +5293,38 @@ export function App() {
     if (!ids.length) return undefined;
     setHelpWait(`${helpers.map((h) => h.p.character.name).join(", ")} can step in for ${forMate.character.name}: waiting for them…`);
     try {
-      for (;;) {
+      for (let tick = 1; ; tick++) {
         await new Promise((r) => setTimeout(r, 500));
+        // Fetched more often than the usual 3 seconds while waiting, so a quick answer counts at once.
+        if (tick % 2 === 0) void asksLive.current.refresh();
         const asks = ids.map(findAsk);
         const won = asks.find((a) => a?.answer?.use);
         if (won?.answer?.use) return { use: won.answer.use, helperId: won.targetId, helperName: won.targetName };
         if (asks.every((a) => a?.answer)) return undefined;
         const last = Math.max(...asks.map((a) => a?.deadline ?? 0));
-        if (Date.now() + asksLive.current.skew > last + ASK_GRACE_MS) return undefined;
-        if (asks.some((a) => !a)) void asksLive.current.refresh();
+        // A helper's 6 seconds, and one more for the answer to come in.
+        if (Date.now() + asksLive.current.skew > last + 1000) return undefined;
       }
     } finally {
       setHelpWait(null);
     }
+  }
+
+  /** The auras of the others in the party (not the one asking) that could be around you for this save. */
+  function aurasFor(a: Ask) {
+    const mine = live.current.sheet;
+    const ownProtection = !!mine?.effects.some((e) => e.id === "other:aura-of-protection");
+    return partyAuras(
+      inSession()
+        .filter((p) => p.id !== a.fromId)
+        .map((p) => ({
+          name: p.character.name,
+          hp: p.character.hp.current,
+          paladinLevel: p.character.classes.find((c) => c.class === "class:paladin")?.level ?? 0,
+          cha: p.sheet.abilities.cha.modifier,
+          features: p.sheet.features.map((f) => f.id),
+        })),
+    ).filter((x) => !(ownProtection && x.name === "Aura of Protection"));
   }
 
   /** A melee hit on this party member: what their magic does back to you (Armor of Agathys, Fire Shield, the Tale of the Avenger), taken here. */
@@ -5735,6 +5754,7 @@ export function App() {
                 key={`${here.id}:${here.seq ?? 0}`}
                 ask={here}
                 side={side}
+                {...(side === "target" && here.body.kind === "save" ? { auras: aurasFor(here) } : {})}
                 skew={pa.skew}
                 sheet={sheet}
                 hp={`HP ${hpNow}/${sheet.hpMax.total}`}

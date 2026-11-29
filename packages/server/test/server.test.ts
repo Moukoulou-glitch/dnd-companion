@@ -515,7 +515,10 @@ describe("29n: helpers", () => {
     }
     await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     const body = { kind: "help", group: "g1", stage: "damage", what: "Mace", forName: "Kostas's" };
-    const m = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask.id;
+    const made = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask;
+    // Six seconds to step in.
+    expect(made.deadline - made.at).toBe(6000);
+    const m = made.id;
     const n = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "n1", kind: "help", body })).data.ask.id;
     expect((await call("POST", `/api/asks/${n}/answer`, "nikos@gmail.com", { side: "target", answer: { use: { id: "interception" }, used: [] } })).data).toMatchObject({ accepted: true });
     expect((await call("POST", `/api/asks/${m}/answer`, "maria@gmail.com", { side: "target", answer: { use: { id: "interception" }, used: [] } })).data).toMatchObject({ accepted: false, late: true });

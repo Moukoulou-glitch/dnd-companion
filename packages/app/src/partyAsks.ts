@@ -7,6 +7,8 @@ import type { RollRecord } from "./rolls";
 export const ASK_SECONDS = 20;
 /** After the time is up, the caster's app waits this long more before rolling, so the target's own app goes first. */
 export const ASK_GRACE_MS = 4000;
+/** A helper's moment to step in (Interception, Protection), in seconds (the server holds the same). */
+export const HELP_SECONDS = 6;
 
 /** A spell behind an ask: Counterspell needs its level. */
 export interface AskSpell {
@@ -728,4 +730,33 @@ export function helperOptions(sheet: SheetLike, stage: "before" | "after" | "dam
   return Object.entries(HELPERS)
     .filter(([id, h]) => h.stages.includes(stage) && hasAction(sheet, id) && (id !== "sentinel-at-deaths-door" || !!ctx.crit))
     .map(([id]) => id);
+}
+
+
+/** A party member's aura you may be inside: its bonus to your saves, or what it keeps off you, and its reach. */
+export interface PartyAura {
+  key: string;
+  fromName: string;
+  name: string;
+  feet: number;
+  bonus?: number;
+  note?: string;
+}
+/**
+ * The auras of the others in the party, while they're conscious: Aura of Protection (their Charisma modifier,
+ * at least +1, to your saves; 30 ft from their 18th paladin level), Aura of Courage (no frightened), Aura of
+ * Devotion (no charmed), Aura of Warding (resistance to spell damage).
+ */
+export function partyAuras(mates: { name: string; hp: number; paladinLevel: number; cha: number; features: string[] }[]): PartyAura[] {
+  const out: PartyAura[] = [];
+  for (const m of mates) {
+    if (m.hp <= 0) continue;
+    const feet = m.paladinLevel >= 18 ? 30 : 10;
+    const has = (id: string) => m.features.some((f) => f === `feature:${id}` || f.endsWith(`-${id}`));
+    if (has("aura-of-protection")) out.push({ key: `${m.name}:protection`, fromName: m.name, name: "Aura of Protection", feet, bonus: Math.max(1, m.cha) });
+    if (has("aura-of-courage")) out.push({ key: `${m.name}:courage`, fromName: m.name, name: "Aura of Courage", feet, note: "you can't be frightened" });
+    if (has("aura-of-devotion")) out.push({ key: `${m.name}:devotion`, fromName: m.name, name: "Aura of Devotion", feet, note: "you can't be charmed" });
+    if (has("aura-of-warding")) out.push({ key: `${m.name}:warding`, fromName: m.name, name: "Aura of Warding", feet, note: "resistance to damage from spells" });
+  }
+  return out;
 }

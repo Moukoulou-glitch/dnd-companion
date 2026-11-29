@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
-import { coverOn, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
+import { coverOn, HELP_SECONDS, type PartyAura, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -14,11 +14,11 @@ export function useSecondsLeft(deadline: number, skew: number): number {
   return Math.max(0, Math.ceil((deadline - now) / 1000));
 }
 
-export function Countdown({ deadline, skew, label }: { deadline: number; skew: number; label?: string }) {
+export function Countdown({ deadline, skew, label, total = ASK_SECONDS }: { deadline: number; skew: number; label?: string; total?: number }) {
   const left = useSecondsLeft(deadline, skew);
   return (
     <div className="ask-timer" role="timer" aria-label={`${left} seconds left`}>
-      <div className="ask-timer-bar" style={{ width: `${(left / ASK_SECONDS) * 100}%` }} />
+      <div className="ask-timer-bar" style={{ width: `${Math.min(100, (left / total) * 100)}%` }} />
       <span>{label ? `${label}: ` : ""}{left} s</span>
     </div>
   );
@@ -64,7 +64,10 @@ export function AskPrompt({
   onMove,
   embedded,
   extraNote,
+  auras = [],
 }: {
+  /** Party members' auras you may be inside (Aura of Protection): ticked, their bonus goes on your save. */
+  auras?: PartyAura[];
   ask: Ask;
   side?: "target" | "from";
   skew: number;
@@ -83,9 +86,13 @@ export function AskPrompt({
   // A Dexterity save: the cover you have against it (only the best counts, with any on your sheet).
   const [cover, setCover] = useState<0 | 2 | 5 | "total">(0);
   const coverAdd = b.kind === "save" && b.ability === "dex" && cover !== "total" ? Math.max(0, cover - coverOn(sheet)) : 0;
+  // Inside a party member's aura: ticked by you (only you know where you stand).
+  const [inAura, setInAura] = useState<string[]>([]);
+  const auraParts = auras.filter((x) => x.bonus && inAura.includes(x.key)).map((x) => ({ label: `${x.fromName}'s ${x.name}`, value: x.bonus! }));
   const saveBase = (ab: Ability) => {
     const base = sheet.saves[ab];
-    return coverAdd ? { ...base, total: base.total + coverAdd, parts: [...base.parts, { label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] } : base;
+    const extra = [...(coverAdd ? [{ label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] : []), ...auraParts];
+    return extra.length ? { ...base, total: base.total + extra.reduce((n, x) => n + x.value, 0), parts: [...base.parts, ...extra] } : base;
   };
   const left = useSecondsLeft(ask.deadline, skew);
   const st = b.kind === "attack" ? attackState(ask) : undefined;
@@ -497,6 +504,24 @@ export function AskPrompt({
           {phase === "save" && b.kind === "save" && (
             <>
               {counterBlock && <div className="choice-grid">{counterBlock}</div>}
+              {auras.length > 0 && (
+                <>
+                  <p className="sub-head small">Party auras</p>
+                  {auras.map((x) => (
+                    <label className="row check" key={x.key}>
+                      <input type="checkbox" checked={inAura.includes(x.key)} onChange={() => setInAura((l) => (l.includes(x.key) ? l.filter((k) => k !== x.key) : [...l, x.key]))} />
+                      <div className="row-main">
+                        <div className="row-title">
+                          I'm within {x.feet} ft of {x.fromName}
+                        </div>
+                        <div className="row-sub">
+                          {x.name}: {x.bonus ? `+${x.bonus} to the save` : x.note}
+                        </div>
+                      </div>
+                    </label>
+                  ))}
+                </>
+              )}
               {b.ability === "dex" && (
                 <>
                   <p className="sub-head small">Your cover against it{coverOn(sheet) ? ` (on your sheet: +${coverOn(sheet)}, already in your save)` : ""}</p>
@@ -833,7 +858,7 @@ export function HelpPrompt({
         </p>
         <h3 className="ask-head">{head}</h3>
         <p className="note">You can step in with a reaction. Everyone who can is asked; the first one counts.</p>
-        <Countdown deadline={ask.deadline} skew={skew} label="Time to step in" />
+        <Countdown deadline={ask.deadline} skew={skew} label="Time to step in" total={HELP_SECONDS} />
         <div className="choice-grid">
           {b.options.map((id) => {
             const h = HELPERS[id];
