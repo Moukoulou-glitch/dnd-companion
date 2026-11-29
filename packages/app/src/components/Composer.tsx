@@ -115,13 +115,14 @@ interface Props {
    * against their AC, and the damage can be sent to their sheet. `range`: what to confirm (reach, range).
    */
   vsTargets?: {
-    targets: { id: string; name: string; ac: number; sub?: string }[];
+    /** `cover`: the cover already on their own sheet (in `ac`), 2 or 5. */
+    targets: { id: string; name: string; ac: number; sub?: string; cover?: number }[];
     range?: string;
     onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
     /** The target is locked: an exchange opens before the roll when they have something for it (Warding Flare, Portent, Counterspell). */
     lock?: (id: string) => Promise<string | undefined>;
     /** The d20 as it stands (rolled, or changed by the attacker): the exchange it goes on in, if any. */
-    rolled?: (id: string, askId: string | undefined, roll: { total: number; natural: number; d20s: number[]; crit: boolean; critAt: number }) => Promise<string | undefined>;
+    rolled?: (id: string, askId: string | undefined, roll: { total: number; natural: number; d20s: number[]; crit: boolean; critAt: number }, cover?: number) => Promise<string | undefined>;
     /** How the exchange stands and what to show for it; `record`: the roll as it is now (the attacker's answer). */
     view?: (askId: string, record?: RollRecord) => ExchangeView | undefined;
   };
@@ -551,7 +552,11 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [vs, setVs] = useState<string | null>(null);
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
   const [vsSent, setVsSent] = useState<string | null>(null);
-  const vsTarget = vsTargets?.targets.find((t) => t.id === vs);
+  const vsTargetRaw = vsTargets?.targets.find((t) => t.id === vs);
+  /** Cover the attacker sees on the target (none, half +2, three-quarters +5, total): only the best counts with theirs. */
+  const [cover, setCover] = useState<0 | 2 | 5 | "total">(0);
+  const coverAdd = vsTargetRaw ? Math.max(0, (cover === "total" ? 0 : cover) - (vsTargetRaw.cover ?? 0)) : 0;
+  const vsTarget = vsTargetRaw ? { ...vsTargetRaw, ac: vsTargetRaw.ac + coverAdd } : undefined;
   /** The target locked before the roll, and the exchange opened for it (when they had something for before the roll). */
   const [lock, setLock] = useState<{ target: string; askId?: string; pending: boolean } | null>(null);
   /** The exchange this attack roll goes on in (by the roll's id). */
@@ -646,7 +651,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     // A changed roll (Lucky, Precision Attack) while the exchange is on: it's sent with the answer, not as a new one.
     if (vsAsk?.id) return setVsAsk({ rec, id: vsAsk.id });
     setVsAsk({ rec });
-    void vsTargets.rolled(vsTarget.id, lock?.target === vsTarget.id ? lock.askId : undefined, rollInfo(stageRec)).then((id) => setVsAsk((v) => (v?.rec === rec ? { rec, ...(id ? { id } : {}) } : v)));
+    void vsTargets.rolled(vsTarget.id, lock?.target === vsTarget.id ? lock.askId : undefined, rollInfo(stageRec), coverAdd || undefined).then((id) => setVsAsk((v) => (v?.rec === rec ? { rec, ...(id ? { id } : {}) } : v)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageRec?.id]);
   const lockView = lock?.askId && vsTargets?.view && vsTarget && lock.target === vsTarget.id ? vsTargets.view(lock.askId) : undefined;
@@ -980,6 +985,21 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   </div>
                 </label>
                 {(!vsOk.reach || !vsOk.see) && <p className="warn">Not confirmed: the attack may not reach or may have disadvantage. Your DM decides.</p>}
+                <p className="sub-head small">Cover{vsTargetRaw?.cover ? ` (their sheet: ${vsTargetRaw.cover === 5 ? "three-quarters" : "half"}, in AC ${vsTargetRaw.ac})` : ""}</p>
+                <div className="segmented" role="radiogroup" aria-label="Cover">
+                  {([
+                    [0, "None"],
+                    [2, "Half +2"],
+                    [5, "¾ +5"],
+                    ["total", "Total"],
+                  ] as const).map(([v, label]) => (
+                    <button key={String(v)} role="radio" aria-checked={cover === v} onClick={() => setCover(v)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {cover !== 0 && cover !== "total" && <p className="note">Against AC {vsTarget!.ac}{coverAdd < cover ? " (only the best cover counts)" : ""}.</p>}
+                {cover === "total" && <p className="warn">Total cover: {vsTarget!.name} can't be targeted directly. Your DM decides.</p>}
               </>
             )}
           </div>

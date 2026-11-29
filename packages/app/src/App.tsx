@@ -14,7 +14,7 @@ import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { AskPrompt, AskWait, Countdown, DamagePrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -5328,7 +5328,7 @@ export function App() {
     const mates = ch ? inSession() : [];
     if (!ch || !mates.length) return undefined;
     return {
-      targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total })),
+      targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}) })),
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
         const name = mates.find((m) => m.id === id)?.character.name ?? "them";
@@ -5366,18 +5366,18 @@ export function App() {
         }
         return r.id;
       },
-      rolled: async (id: string, askId: string | undefined, roll: NonNullable<Move["roll"]>) => {
+      rolled: async (id: string, askId: string | undefined, roll: NonNullable<Move["roll"]>, cover?: number) => {
         const m = mates.find((x) => x.id === id);
         if (!m) return undefined;
         if (askId) {
           const a = findAsk(askId);
-          if (a && (a.turn ?? "target") === "from" && !attackState(a).rolled) await makeMove(a, "from", { kind: "roll", roll });
+          if (a && (a.turn ?? "target") === "from" && !attackState(a).rolled) await makeMove(a, "from", { kind: "roll", roll, ...(cover ? { cover } : {}) });
           return askId;
         }
         const body = attackBody(m.sheet.ac.total);
         // Nothing they could use after it (or it misses anyway): no window, it's read against their AC.
-        if (!exchangeOptions(m.sheet, probeAsk(body, [{ side: "from", kind: "roll", roll }]), "target").length) return undefined;
-        const r = await asksLive.current.create(ch.id, id, body, [{ kind: "roll", roll }]);
+        if (!exchangeOptions(m.sheet, probeAsk(body, [{ side: "from", kind: "roll", roll, ...(cover ? { cover } : {}) }]), "target").length) return undefined;
+        const r = await asksLive.current.create(ch.id, id, body, [{ kind: "roll", roll, ...(cover ? { cover } : {}) }]);
         if (typeof r === "string") {
           live.current.setToast({ id: Date.now(), text: `${m.character.name} wasn't asked (${r}): read it against AC ${m.sheet.ac.total}.`, canUndo: false });
           return undefined;

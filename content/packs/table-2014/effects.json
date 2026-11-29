@@ -1202,7 +1202,7 @@
       "id": "other:half-cover",
       "name": "Half cover",
       "category": "other",
-      "summary": "+2 AC and Dexterity saves.",
+      "summary": "+2 AC and Dexterity saves. Only the best cover counts.",
       "source": {
         "pack": "table-2014",
         "book": "PHB",
@@ -1212,12 +1212,16 @@
         {
           "selector": "stat.ac",
           "op": "add",
-          "value": 2
+          "value": 2,
+          "stackingKey": "cover",
+          "label": "Half cover"
         },
         {
           "selector": "roll.save.dex",
           "op": "add",
-          "value": 2
+          "value": 2,
+          "stackingKey": "cover",
+          "label": "Half cover"
         }
       ]
     },
@@ -1226,7 +1230,7 @@
       "id": "other:three-quarters-cover",
       "name": "Three-quarters cover",
       "category": "other",
-      "summary": "+5 AC and Dexterity saves.",
+      "summary": "+5 AC and Dexterity saves. Only the best cover counts.",
       "source": {
         "pack": "table-2014",
         "book": "PHB",
@@ -1236,14 +1240,31 @@
         {
           "selector": "stat.ac",
           "op": "add",
-          "value": 5
+          "value": 5,
+          "stackingKey": "cover",
+          "label": "Three-quarters cover"
         },
         {
           "selector": "roll.save.dex",
           "op": "add",
-          "value": 5
+          "value": 5,
+          "stackingKey": "cover",
+          "label": "Three-quarters cover"
         }
       ]
+    },
+    {
+      "kind": "effect",
+      "id": "other:total-cover",
+      "name": "Total cover",
+      "category": "other",
+      "summary": "Completely behind an obstacle: you can't be targeted directly by an attack or a spell (an area can still reach you).",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB",
+        "page": 196
+      },
+      "modifiers": []
     },
     {
       "kind": "effect",

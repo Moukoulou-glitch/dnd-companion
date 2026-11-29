@@ -155,6 +155,8 @@ export interface Move {
   halve?: boolean;
   /** After the roll: more AC against it (Arcane Deflection +2, Defensive Duelist), less on the roll (Cosmic Omen), a sure miss (Illusory Self, Armor of Hexes), a critical made a normal hit (Sentinel at Death's Door). */
   acBonus?: { name: string; value: number }[];
+  /** The attacker's roll: cover it saw on the target, over what the target's sheet already has (AC +2 or +5). */
+  cover?: number;
   minus?: { name: string; value: number }[];
   miss?: string;
   noCrit?: boolean;
@@ -220,7 +222,9 @@ export function attackState(a: Ask): AttackState {
   const shieldIdx = moves.findIndex((m) => m.shield);
   const shield = shieldIdx >= 0 && !neg.has(shieldIdx);
   if (shieldIdx >= 0) notes.push(shield ? "Shield: +5 AC" : "Shield was countered");
-  let ac = b.ac + (shield ? 5 : 0);
+  const coverAdd = moves.filter((m) => m.cover !== undefined).at(-1)?.cover ?? 0;
+  if (coverAdd) notes.push(`Cover: +${coverAdd} AC`);
+  let ac = b.ac + (shield ? 5 : 0) + coverAdd;
   moves.forEach((m, i) => {
     if (neg.has(i)) return;
     for (const x of m.acBonus ?? []) {
@@ -624,5 +628,11 @@ export function decideNext(a: Ask, sheets: { target?: SheetLike; from?: SheetLik
 export function endsOnDamage(e: { summary?: string; reminders: string[] }): boolean {
   const t = [e.summary ?? "", ...e.reminders].join(" ");
   return /\b(ends?|end) (early )?if (it|you) takes? (any )?damage|\bends if damaged|\buntil damaged|\buntil (it|you) takes? damage|\beach time you take damage, a \w+ save ends|\bends early if it takes damage|\bor until damaged/i.test(t);
+}
+
+
+/** The cover on a sheet (its own Half or Three-quarters cover effect): 2, 5, or 0. */
+export function coverOn(sheet: { effects: { id: string }[] }): number {
+  return sheet.effects.some((e) => e.id === "other:three-quarters-cover") ? 5 : sheet.effects.some((e) => e.id === "other:half-cover") ? 2 : 0;
 }
 

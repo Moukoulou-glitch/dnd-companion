@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
-import { ABILITY_NAMES, type OperationType } from "@dnd/schema";
-import { AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
+import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
+import { coverOn, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -80,6 +80,13 @@ export function AskPrompt({
   const b = ask.body as AskSave | AskAttack;
   const moves = ask.moves ?? [];
   const evades = b.kind === "save" && b.ability === "dex" && b.onSuccess === "half" && hasEvasion(sheet);
+  // A Dexterity save: the cover you have against it (only the best counts, with any on your sheet).
+  const [cover, setCover] = useState<0 | 2 | 5 | "total">(0);
+  const coverAdd = b.kind === "save" && b.ability === "dex" && cover !== "total" ? Math.max(0, cover - coverOn(sheet)) : 0;
+  const saveBase = (ab: Ability) => {
+    const base = sheet.saves[ab];
+    return coverAdd ? { ...base, total: base.total + coverAdd, parts: [...base.parts, { label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] } : base;
+  };
   const left = useSecondsLeft(ask.deadline, skew);
   const st = b.kind === "attack" ? attackState(ask) : undefined;
   const phase: "before" | "after" | "save" | "answer" = side === "from" ? "answer" : b.kind === "save" ? "save" : !st!.rolled ? "before" : "after";
@@ -105,7 +112,7 @@ export function AskPrompt({
     if (left > 0 || sent.current) return;
     if (phase === "save" && b.kind === "save" && failed) send({ kind: "save", auto: true }, { ...(failed.r ? { roll: failed.r } : {}), success: false });
     else if (phase === "save" && b.kind === "save") {
-      const r = autoSave(sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
+      const r = autoSave(saveBase(b.ability), `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
       send({ kind: "save", auto: true }, { auto: true, roll: r.record, success: r.success });
     } else if (phase === "after" && somethingPending()) send(pendingRef.current);
     else send({ kind: "pass", auto: true });
@@ -260,7 +267,7 @@ export function AskPrompt({
       ) : phase === "save" && b.kind === "save" && rolling ? (
         renderRoll({
           title: `${b.what}: ${ABILITY_NAMES[b.ability]} save`,
-          base: sheet.saves[b.ability],
+          base: saveBase(b.ability),
           dc: b.dc,
           dcLabel: `${ABILITY_NAMES[b.ability]} save against ${ask.fromName}'s ${b.what}`,
           onDone: (r, passed) => saved(r, passed),
@@ -490,6 +497,24 @@ export function AskPrompt({
           {phase === "save" && b.kind === "save" && (
             <>
               {counterBlock && <div className="choice-grid">{counterBlock}</div>}
+              {b.ability === "dex" && (
+                <>
+                  <p className="sub-head small">Your cover against it{coverOn(sheet) ? ` (on your sheet: +${coverOn(sheet)}, already in your save)` : ""}</p>
+                  <div className="segmented" role="radiogroup" aria-label="Cover">
+                    {([
+                      [0, "None"],
+                      [2, "Half +2"],
+                      [5, "¾ +5"],
+                      ["total", "Total"],
+                    ] as const).map(([v, label]) => (
+                      <button key={String(v)} role="radio" aria-checked={cover === v} onClick={() => setCover(v)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {cover === "total" && <p className="warn">Total cover: you can't be targeted directly (an area can still reach you). Your DM decides; skip it if they agree.</p>}
+                </>
+              )}
               <div className="big-actions">
                 <button className="big primary" onClick={() => setRolling(true)}>
                   Roll the {ABILITY_NAMES[b.ability]} save
@@ -497,7 +522,7 @@ export function AskPrompt({
                 <button
                   className="big"
                   onClick={() => {
-                    const r = autoSave(sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
+                    const r = autoSave(saveBase(b.ability), `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
                     saved({ ...r.record, title: r.record.title.replace(", rolled by the app", "") }, r.success);
                   }}
                 >
