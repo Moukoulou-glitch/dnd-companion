@@ -323,3 +323,18 @@ describe("28b: the party", () => {
     expect((await call("GET", "/api/characters/k1", "kostas@gmail.com")).data.data.ops.filter((o: { id: string }) => o.id === "p1")).toHaveLength(1);
   });
 });
+
+describe("29a: the DM's party view", () => {
+  it("the DM gets every campaign's party, and can act from a player's character", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    const party = (await call("GET", "/api/party", ADMIN)).data.party;
+    expect(party.map((p: { id: string; with: string[] }) => [p.id, p.with]).sort()).toEqual([["e1", ["k1"]], ["k1", ["e1"]]]);
+    const op = { id: "r1", at: "9", type: "removeEffect", payload: { instanceId: "i" } };
+    expect((await call("POST", "/api/party/k1", ADMIN, { from: "e1", ops: [op] })).status).toBe(200);
+  });
+});

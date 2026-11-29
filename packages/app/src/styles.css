@@ -5779,3 +5779,5 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .bubble-head { font-size: 0.75rem; color: var(--muted); margin-bottom: 2px; }
 .bubble-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply textarea { width: 100%; resize: vertical; margin-bottom: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+/* 29a: the party, only to see. */
+.party-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }

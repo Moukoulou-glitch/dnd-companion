@@ -842,6 +842,11 @@ export const Character = z
     critAdjust: z.object({ at: z.number().int().min(2).max(20), note: z.string().max(80).optional() }).strict().optional(),
     rollAdjust: z.record(z.string(), z.object({ bonus: z.number().int().min(0).default(0), penalty: z.number().int().min(0).default(0), note: z.string().max(80).optional() }).strict()).default({}),
     customBackground: CustomBackground.optional(),
+    /**
+     * Effects of my concentration spells on other characters of my campaign (Bless on a friend): when the
+     * concentration ends, the app ends them there too.
+     */
+    partyLinks: z.array(z.object({ target: z.string(), instance: z.string(), spell: z.string(), name: z.string().max(200) }).strict()).optional(),
     /** Actions and spells the player wrote. */
     customActions: z.array(CustomAction).default([]),
     customSpells: z.array(CustomSpell).default([]),

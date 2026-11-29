@@ -326,6 +326,7 @@ export function SpellPanel({
   selfDefault,
   casterSide,
   casterDamage,
+  maxTargets,
   onCast,
   companions,
   initialCast,
@@ -353,7 +354,9 @@ export function SpellPanel({
   casterDamage?: boolean;
   onCast: (level: number, using: "slot" | "pact" | "free" | "ritual" | "fast-ritual" | "none" | "extra" | "scroll" | "points" | "charges", selfEffect: boolean, castingTime?: string, onCompanions?: string[], chargeOption?: number) => void;
   /** Your companions here now: its effect can go on them too (Bless on your wolf). */
-  companions?: { id: string; name: string; warnings?: string[]; already?: boolean }[];
+  companions?: { id: string; name: string; warnings?: string[]; already?: boolean; party?: boolean }[];
+  /** How many creatures it takes (Bless: 3, one more a slot level above 1st): over it is warned, never stopped. */
+  maxTargets?: { max: number; perLevel: boolean };
   /** Opens already cast at this level (after a turn warning was confirmed). */
   initialCast?: number | undefined;
   onPrepare: (prepared: boolean) => void;
@@ -462,7 +465,7 @@ export function SpellPanel({
           {hasSelfEffect && !casterSide && !readying && !sp.stores && (companions?.length ?? 0) > 0 && (
             <div className="switches" aria-label="Put its effect on a companion" style={{ padding: "4px 0 8px" }}>
               <span className="row-sub" style={{ marginRight: 6 }}>
-                On a companion too:
+                On someone else too:
               </span>
               {companions!.map((cp) => {
                 const on = onComps.includes(cp.id);
@@ -479,6 +482,25 @@ export function SpellPanel({
                   </button>
                 );
               })}
+              {maxTargets && (() => {
+                const lvl = cast ?? sp.level;
+                const max = maxTargets.max + (maxTargets.perLevel ? Math.max(0, lvl - sp.level) : 0);
+                const n = (onMe ? 1 : 0) + onComps.length;
+                return n > max ? (
+                  <p className="warn" role="alert" style={{ margin: "6px 0 0", width: "100%" }}>
+                    {n} creatures: {sp.name} takes {max} at level {lvl}{maxTargets.perLevel ? ` (one more for each slot level above ${sp.level})` : ""}.
+                  </p>
+                ) : (
+                  <p className="row-sub" style={{ margin: "6px 0 0", width: "100%" }}>
+                    {n} of {max}
+                  </p>
+                );
+              })()}
+              {companions!.some((cp) => cp.party && onComps.includes(cp.id)) && (
+                <p className="row-sub" style={{ margin: "6px 0 0", width: "100%" }}>
+                  Party members: within its range ({sp.range}) and seen by you, as the spell needs. It goes on their sheet{sp.concentration ? " and ends with your concentration" : ""}.
+                </p>
+              )}
               {companions!
                 .filter((cp) => onComps.includes(cp.id))
                 .flatMap((cp) => cp.warnings ?? [])

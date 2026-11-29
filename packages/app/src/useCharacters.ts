@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { derive, type DerivedSheet } from "@dnd/engine";
+import { derive, partyTarget, type DerivedSheet, type FriendlyTarget } from "@dnd/engine";
 import { Character as CharacterSchema, Operation as OperationSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
 import { CharacterLog, HybridClock, type Prompt } from "@dnd/store";
 import { addBooks, referencesOf, registry, starterCharacters, stubMissing } from "./content";
@@ -74,7 +74,7 @@ export function useCharacters() {
   const unowned = useRef<StoredCharacter[]>([]);
   const [moveOver, setMoveOver] = useState<MoveOver | null>(null);
   /** The other characters of my campaigns (fetched with each sync): their sheets, for targeting them. */
-  const [party, setParty] = useState<{ id: string; name: string; with: string[]; character: Character }[]>([]);
+  const [party, setParty] = useState<PartyMate[]>([]);
 
   useEffect(() => {
     (async () => {
@@ -283,9 +283,12 @@ export function useCharacters() {
     // Changes the DM made to one of mine: said so, with what the sheet says about them (a concentration check).
     // So are a party member's (author "party:<their character>").
     const fromDm = new Map<string, string[]>();
+    // What ended on mine is named from how it was before ("Bless ended").
+    const endedNames = new Map<string, string>();
     for (const s2 of [...plan.take, ...plan.merge.map((m) => m.server)]) {
       const had = logs.current.get(s2.id);
       if (!had) continue;
+      for (const e of had.character.effects) endedNames.set(e.id, e.custom?.name ?? registry.find(registry.effectId(e.effect), "effect")?.name ?? "an effect");
       const known = new Set(had.operations.map((o) => o.id));
       const ids = s2.data.ops.filter((o) => !known.has(o.id) && (o.author === "dm" || o.author.startsWith("party:"))).map((o) => o.id);
       if (ids.length) fromDm.set(s2.id, ids);
@@ -299,7 +302,7 @@ export function useCharacters() {
         const byWho = new Map<string, typeof entries>();
         for (const h of entries) byWho.set(h.op.author, [...(byWho.get(h.op.author) ?? []), h]);
         const text = [...byWho.entries()]
-          .map(([who, es]) => dmToast(l.character.name, es.map((h) => h.op), es.flatMap((h) => h.notes), (e) => registry.find(registry.effectId(e), "effect")?.name, who === "dm" ? "Your DM" : who.slice("party:".length)))
+          .map(([who, es]) => dmToast(l.character.name, es.map((h) => h.op), es.flatMap((h) => h.notes), (e) => registry.find(registry.effectId(e), "effect")?.name, who === "dm" ? "Your DM" : who.slice("party:".length), (i) => endedNames.get(i)))
           .join(" ");
         setToast({ id: Date.now(), text, canUndo: false });
       }
@@ -357,11 +360,11 @@ export function useCharacters() {
   const refreshParty = async () => {
     const r = await cloud.current.party();
     if (typeof r !== "object") return;
-    const out: { id: string; name: string; with: string[]; character: Character }[] = [];
+    const out: PartyMate[] = [];
     for (const m of r) {
       try {
         stubMissing(referencesOf(m.data.snapshot, m.data.ops));
-        out.push({ id: m.id, name: m.name, with: m.with, character: new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character });
+        out.push(mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character));
       } catch {
         /* a character that can't be read here is left out */
       }
@@ -385,7 +388,7 @@ export function useCharacters() {
     const r = await cloud.current.partySend(targetId, fromId, [...l.operations]);
     if ("error" in r) return r.error;
     // Our copy shows it at once; the next sync brings theirs.
-    setParty((ps) => ps.map((p) => (p.id === targetId ? { ...p, character: l.character } : p)));
+    setParty((ps) => ps.map((p) => (p.id === targetId ? mate(p.id, p.name, p.with, l.character) : p)));
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [party]);
@@ -890,6 +893,21 @@ export function parseOps(ops: readonly unknown[]): Operation[] {
     const r = OperationSchema.safeParse(o);
     return r.success ? [r.data] : [];
   });
+}
+
+/** Another character of my campaigns: its sheet as the party sees it, and as a target. */
+export interface PartyMate {
+  id: string;
+  name: string;
+  /** My characters in the same campaign. */
+  with: string[];
+  character: Character;
+  sheet: DerivedSheet;
+  target: FriendlyTarget;
+}
+function mate(id: string, name: string, withIds: string[], character: Character): PartyMate {
+  const sheet = derive(character, registry);
+  return { id, name, with: withIds, character, sheet, target: partyTarget(id, character, sheet, registry) };
 }
 
 export function download(name: string, data: unknown) {

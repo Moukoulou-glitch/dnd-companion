@@ -20,6 +20,8 @@ export interface TargetRule {
   notSelf?: boolean;
   /** How many creatures at most (Mass Healing Word: 6); 1 when left out. */
   max?: number;
+  /** One more creature for each slot level above the spell's own (Bless, Invisibility). */
+  perLevel?: boolean;
 }
 
 const LIVING = ["undead", "construct"];
@@ -36,10 +38,11 @@ export const SPELL_TARGETS: Record<string, TargetRule> = {
   "spell:heal": {},
   "spell:regenerate": {},
   "spell:aid": { max: 3 },
-  "spell:bless": { max: 3 },
+  "spell:bless": { max: 3, perLevel: true },
+  "spell:bane": { max: 3, perLevel: true },
   "spell:beacon-of-hope": { max: 99 },
   "spell:haste": { willing: true },
-  "spell:fly": { willing: true, max: 9 },
+  "spell:fly": { willing: true, perLevel: true },
   "spell:mage-armor": { willing: true },
   "spell:polymorph": { willing: true },
   "spell:true-polymorph": { willing: true },
@@ -55,13 +58,15 @@ export const SPELL_TARGETS: Record<string, TargetRule> = {
   "spell:water-breathing": { willing: true, max: 10 },
   "spell:resistance": { willing: true },
   "spell:guidance": { willing: true },
-  "spell:heroism": { willing: true },
+  "spell:heroism": { willing: true, perLevel: true },
   "spell:longstrider": {},
   "spell:jump": {},
   "spell:death-ward": {},
   "spell:freedom-of-movement": {},
   "spell:greater-invisibility": {},
-  "spell:invisibility": {},
+  "spell:invisibility": { perLevel: true },
+  "spell:hold-person": { perLevel: true },
+  "spell:charm-person": { perLevel: true },
   "spell:shield-of-faith": {},
   "spell:fizbans-platinum-shield": {},
 };
@@ -77,7 +82,7 @@ export const ACTION_TARGETS: Record<string, TargetRule> = {
 export interface FriendlyTarget {
   /** "me", the companion's id, or "summon:<id>". */
   id: string;
-  kind: "me" | "companion" | "summon";
+  kind: "me" | "companion" | "summon" | "party";
   name: string;
   /** Its creature type, lower case ("humanoid", "dragon", "undead"). */
   type: string;
@@ -90,8 +95,23 @@ export interface FriendlyTarget {
 
 const typeOf = (t: string | undefined) => (t ?? "humanoid").toLowerCase().replace(/\s*\(.*$/, "").trim();
 
-/** You, your companions out now, and the creatures you summoned that still stand. */
-export function friendlyTargets(c: Character, sheet: DerivedSheet, reg: ContentRegistry): FriendlyTarget[] {
+/** Another character of the campaign as a target: "party:<id>", from their sheet. */
+export function partyTarget(id: string, c: Character, sheet: DerivedSheet, reg: ContentRegistry): FriendlyTarget {
+  const shape = c.shape ? reg.find(c.shape.creature, "creature") : undefined;
+  const race = reg.find(c.race, "race");
+  return {
+    id: `party:${id}`,
+    kind: "party",
+    name: c.name,
+    type: typeOf(shape?.type ?? c.creatureType ?? race?.creatureType),
+    effects: [...c.effects.map((e) => reg.effectId(e.effect)), ...(c.hp.current === 0 ? ["condition:unconscious"] : [])],
+    hp: c.hp.current,
+    max: sheet.hpMax.total,
+  };
+}
+
+/** You, your companions out now, the creatures you summoned that still stand, and the rest of your party. */
+export function friendlyTargets(c: Character, sheet: DerivedSheet, reg: ContentRegistry, party: FriendlyTarget[] = []): FriendlyTarget[] {
   const out: FriendlyTarget[] = [];
   const shape = c.shape ? reg.find(c.shape.creature, "creature") : undefined;
   const race = reg.find(c.race, "race");
@@ -131,6 +151,7 @@ export function friendlyTargets(c: Character, sheet: DerivedSheet, reg: ContentR
       max: (def.hp ?? m.hp) + summonHpBonus(m, reg),
     });
   }
+  out.push(...party);
   return out;
 }
 

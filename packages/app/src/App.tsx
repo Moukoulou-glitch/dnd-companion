@@ -82,7 +82,7 @@ import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
 import { DmSend } from "./components/DmSend";
-import { PartyPanel } from "./components/Party";
+import { PartyInfo } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
 import { signInAgain, signOut } from "./cloud";
@@ -391,6 +391,22 @@ export function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inbox.sendings, isDm]);
+
+  // My concentration spells' effects on party members (Bless on a friend): when the concentration ends, they end there.
+  const unlinking = useRef(new Set<string>());
+  useEffect(() => {
+    const ch = s.character;
+    const stale = (ch?.partyLinks ?? []).filter((l) => ch?.concentration?.spell !== l.spell && !unlinking.current.has(l.instance));
+    if (!ch || !stale.length) return;
+    for (const l of stale) unlinking.current.add(l.instance);
+    const byTarget = new Map<string, typeof stale>();
+    for (const l of stale) byTarget.set(l.target, [...(byTarget.get(l.target) ?? []), l]);
+    void (async () => {
+      for (const [target, links] of byTarget) await s.partySend(ch.id, target.replace(/^party:/, ""), links.map((l) => ({ type: "removeEffect" as const, payload: { instanceId: l.instance } })));
+      s.act("partyLink", { clear: [...new Set(stale.map((l) => l.spell))] }, `Your concentration ended: ${[...new Set(stale.map((l) => l.name))].join(", ")} ends on your party members too.`);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.character?.partyLinks, s.character?.concentration?.spell]);
 
   if (!s.ready) return null;
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
@@ -761,7 +777,7 @@ export function App() {
     };
     /** Ending a charm or fright on another creature: on a companion or summoned creature that has it, it comes off; anyone else tracks it on their own sheet. */
     const endOn = (what: "charmed" | "frightened") => {
-      const others = friendlyTargets(live.current.character!, live.current.sheet!, registry).filter((t) => t.kind !== "me");
+      const others = allTargets().filter((t) => t.kind !== "me");
       const hits = others.flatMap((t) => t.effects.filter((e) => charmish(e) && (e === `condition:${what}` || (registry.find(e, "effect") as { includes?: string[] } | undefined)?.includes?.includes(`condition:${what}`))).map((e) => ({ t, e })));
       const word = what === "charmed" ? "charm" : "fright";
       const someone = () => {
@@ -779,7 +795,8 @@ export function App() {
                 className="row"
                 onClick={() => {
                   const name = registry.find(e, "effect")?.name ?? e;
-                  if (t.kind === "companion") live.current.act("companionEffect", { companion: t.id, effect: e, add: false }, `Twilight Sanctuary: ${name} ends on ${t.name}.`);
+                  if (t.kind === "party") toParty(t.id, partyEffects(t.id, e).slice(0, 1).map((x) => ({ type: "removeEffect" as const, payload: { instanceId: x.id } })), `Twilight Sanctuary: ${name} ends on ${t.name}.`);
+                  else if (t.kind === "companion") live.current.act("companionEffect", { companion: t.id, effect: e, add: false }, `Twilight Sanctuary: ${name} ends on ${t.name}.`);
                   else live.current.act("summonEffect", { id: t.id.slice(7), effect: e, add: false }, `Twilight Sanctuary: ${name} ends on ${t.name}.`);
                   close();
                 }}
@@ -2179,6 +2196,7 @@ export function App() {
             const tempTo = (id: string, amount: number) => {
               if (id === "me") live.current.act("setTempHp", { amount: Math.max(amount, live.current.character?.hp.temp ?? 0) }, `${what}: ${amount} temporary HP.`);
               else if (id.startsWith("summon:")) live.current.act("summonHp", { id: id.slice("summon:".length), temp: amount }, `${what}: ${amount} temporary HP.`);
+              else if (id.startsWith("party:")) toParty(id, [{ type: "setTempHp", payload: { amount } }], `${what}: ${amount} temporary HP.`);
               else if (id !== "other") live.current.act("setTempHp", { amount, companion: id }, `${what}: ${amount} temporary HP.`);
             };
             const effectOn = (id: string) => {
@@ -2256,7 +2274,7 @@ export function App() {
           a={current}
           {...(forWhom ? { defaultTarget: forWhom } : {})}
           beaconIds={[
-            ...friendlyTargets(live.current.character!, live.current.sheet!, registry).filter((t) => t.effects.includes(BEACON_EFFECT)).map((t) => t.id),
+            ...allTargets().filter((t) => t.effects.includes(BEACON_EFFECT)).map((t) => t.id),
             ...(live.current.sheet?.selfMaxHealing ? ["me"] : []),
           ]}
           {...(live.current.sheet?.selfMaxHealing && !live.current.character?.effects.some((e) => e.effect === BEACON_EFFECT) ? { maxLabels: { me: live.current.sheet.selfMaxHealing } } : {})}
@@ -2295,7 +2313,7 @@ export function App() {
                   const list = curableOn(who);
                   const names = keys.map((k) => list.find((x) => x.key === k)?.name ?? k);
                   guard({ name: current.name, economy: current.economy, actionId: current.id }, () => {
-                    const whoName = who === "me" ? "you" : who === "other" ? "the creature you touched" : friendlyTargets(live.current.character!, live.current.sheet!, registry).find((t) => t.id === who)?.name ?? "it";
+                    const whoName = who === "me" ? "you" : who === "other" ? "the creature you touched" : allTargets().find((t) => t.id === who)?.name ?? "it";
                     live.current.act("useAction", { action: current.id, amount, healSelf: false, onMe: who === "me" }, `${current.name}: ${amount} points to end ${[...names, ...(others ? [`${others} more`] : [])].join(", ")} on ${whoName}.`);
                     for (const k of keys) list.find((x) => x.key === k)?.end();
                     flashForFeature(current.id, { zenith: hasZenith(live.current.character) });
@@ -3863,7 +3881,7 @@ export function App() {
       damage: { dice: use.heal.dice, type: "healing", bonus: { ...emptyRoll, total: use.heal.bonus, parts: use.heal.bonus ? [{ label: name, value: use.heal.bonus }] : [] }, onCrit: [], critExtraDice: [] },
       properties: [],
     };
-    const all = friendlyTargets(live.current.character!, live.current.sheet!, registry);
+    const all = allTargets();
     const b = withBeacon(attack, all);
     open(name, () => (
       <Composer
@@ -3904,7 +3922,7 @@ export function App() {
     const def = itemDef(effReg(), inst.item);
     const use = def.use!;
     const name = inst.name ?? def.name;
-    const all = friendlyTargets(live.current.character!, live.current.sheet!, registry);
+    const all = allTargets();
     open(name, () => (
       <ItemUsePanel
         summary={def.summary}
@@ -3931,11 +3949,13 @@ export function App() {
           if (use.damage) {
             const n = rollDice(use.damage.dice).total;
             if (t.kind === "me") live.current.act("damage", { amount: n, damageType: use.damage.type }, `${name}: ${n} ${use.damage.type} damage to you.`);
+            else if (t.kind === "party") toParty(t.id, [{ type: "damage", payload: { amount: n, damageType: use.damage.type } }], `${name}: ${n} ${use.damage.type} damage to ${t.name}.`);
             else if (t.kind === "companion") live.current.act("damage", { amount: n, damageType: use.damage.type, companion: t.id }, `${name}: ${n} ${use.damage.type} damage to ${t.name}.`);
             else live.current.act("summonHp", { id: t.id.slice(7), damage: n, type: use.damage.type }, `${name}: ${n} ${use.damage.type} damage to ${t.name}.`);
           }
           for (const gone of use.removes ?? []) {
             if (t.kind === "me") for (const e of live.current.character?.effects.filter((x) => x.effect === gone) ?? []) live.current.act("removeEffect", { instanceId: e.id }, `${registry.find(gone, "effect")?.name ?? gone} ends.`);
+            else if (t.kind === "party") toParty(t.id, partyEffects(t.id, gone).map((x) => ({ type: "removeEffect" as const, payload: { instanceId: x.id } })), `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
             else if (t.kind === "companion") live.current.act("companionEffect", { companion: t.id, effect: gone, add: false }, `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
             else live.current.act("summonEffect", { id: t.id.slice(7), effect: gone, add: false }, `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
           }
@@ -3944,6 +3964,7 @@ export function App() {
             const label = `${eff?.name ?? name}${choice ? ` (${choice})` : ""}${hours !== undefined ? `: ${hours} hour${hours === 1 ? "" : "s"}` : ""}`;
             const rounds = minutes !== undefined ? minutes * 10 : eff?.rounds ?? (eff?.minutes ? eff.minutes * 10 : undefined);
             if (t.kind === "me") live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: use.effect, ...(choice ? { choice } : {}), ...(minutes !== undefined ? { minutes } : {}) }, `${label} on you.`);
+            else if (t.kind === "party") toParty(t.id, [{ type: "addEffect", payload: { instanceId: crypto.randomUUID(), effect: use.effect, from: `${live.current.character?.name}'s ${name}`, ...(choice ? { choice } : {}), ...(minutes !== undefined ? { minutes } : {}) } }], `${label} on ${t.name}.`);
             else if (t.kind === "companion") live.current.act("companionEffect", { companion: t.id, effect: use.effect, add: true, ...(rounds ? { rounds } : {}), ...(choice ? { choice } : {}) }, `${label} on ${t.name}.`);
             else live.current.act("summonEffect", { id: t.id.slice(7), effect: use.effect, add: true, ...(rounds ? { rounds } : {}), ...(choice ? { choice } : {}) }, `${label} on ${t.name}.`);
           }
@@ -4020,6 +4041,12 @@ export function App() {
                 : live.current.act("removeEffect", { instanceId: e.id }, `${nameOf(e)} ends.`),
           };
         });
+    if (who.startsWith("party:")) {
+      const m = live.current.party.find((p) => `party:${p.id}` === who);
+      return (m?.character.effects ?? [])
+        .filter((e) => !!e.custom?.disease || isCurable(e.effect, nameOf(e)))
+        .map((e) => ({ key: e.id, name: nameOf(e), end: () => toParty(who, [{ type: "removeEffect", payload: { instanceId: e.id } }], `${nameOf(e)} ends on ${m!.name}.`) }));
+    }
     if (who.startsWith("summon:")) {
       const m = ch.summons.find((x) => `summon:${x.id}` === who);
       return (m?.effects ?? [])
@@ -4033,7 +4060,7 @@ export function App() {
   };
   const featureTargets = (a: ActionResult) => {
     const rule = ACTION_TARGETS[a.id];
-    const all = friendlyTargets(live.current.character!, live.current.sheet!, registry);
+    const all = allTargets();
     return [
       ...all.map((t) => ({ id: t.id, name: t.name, sub: `${t.hp} / ${t.max} HP${t.kind === "me" ? "" : ` · ${t.type}`}`, warnings: targetWarnings(t, rule, a.name) })),
       { id: "other", name: "Someone else", sub: "They track it on their own sheet", warnings: [] as string[] },
@@ -4041,9 +4068,10 @@ export function App() {
   };
   /** Hit points to a companion or a summoned creature (capped at its maximum). */
   const healTarget = (id: string, n: number, what: string) => {
-    const t = friendlyTargets(live.current.character!, live.current.sheet!, registry).find((x) => x.id === id);
+    const t = allTargets().find((x) => x.id === id);
     if (!t) return;
     if (t.kind === "me") live.current.act("heal", { amount: n }, `${what}: healed ${n}.`);
+    else if (t.kind === "party") toParty(t.id, [{ type: "heal", payload: { amount: n } }], `${what}: ${t.name} healed ${n}.`);
     else if (t.kind === "companion") live.current.act("heal", { amount: n, companion: t.id }, `${what}: ${t.name} healed ${n}.`);
     else {
       const m = live.current.character?.summons.find((x) => `summon:${x.id}` === id);
@@ -4054,6 +4082,11 @@ export function App() {
   const giveEffectTo = (id: string, effect: string, choice: string | undefined, what: string) => {
     const eff = effReg().find(effect, "effect");
     const rounds = eff?.rounds ?? (eff?.minutes ? eff.minutes * 10 : undefined);
+    if (id.startsWith("party:")) {
+      const to = allTargets().find((t) => t.id === id)?.name ?? "them";
+      toParty(id, [{ type: "addEffect", payload: { instanceId: crypto.randomUUID(), effect, from: `${live.current.character?.name}'s ${what}`, ...(choice ? { choice } : {}) } }], `${what} on ${to}${choice ? ` (${choice})` : ""}.`);
+      return;
+    }
     if (id.startsWith("summon:")) {
       const m = live.current.character?.summons.find((x) => `summon:${x.id}` === id);
       if (m) live.current.act("summonEffect", { id: m.id, effect, add: true, ...(rounds ? { rounds } : {}), ...(choice ? { choice } : {}) }, `${what} on ${m.name ?? registry.find(m.creature, "creature")?.name ?? "your creature"}${choice ? ` (${choice})` : ""}.`);
@@ -4102,14 +4135,14 @@ export function App() {
     const sh = live.current.sheet!;
     const key = sp.level === 0 ? 0 : level;
     const rule = SPELL_TARGETS[sp.id];
-    const all = friendlyTargets(ch, sh, registry);
+    const all = allTargets();
     const back = sp.heal?.selfIfOthers?.[key];
     const selfBack = back?.length ? { label: back.map((b) => b.label).join(", "), value: back.reduce((n, b) => n + b.value, 0) } : undefined;
     return {
       targets: [
         ...all.map((t) => ({ id: t.id, name: t.name, sub: `${t.hp} / ${t.max} HP${t.kind === "me" ? "" : ` · ${t.type}`}`, warnings: targetWarnings(t, rule, sp.name), ...beaconFlag(t) })),
         // A party member or anyone the app doesn't track: they add it on their own sheet (Blessed Healer still counts it).
-        { id: "other", name: "Someone else", sub: "A party member: they add it on their own sheet", warnings: [] as string[], ...otherBeaconFlag() },
+        { id: "other", name: "Someone else", sub: "Not in the app: they track it themselves", warnings: [] as string[], ...otherBeaconFlag() },
       ],
       max: rule?.max ?? 1,
       ...(selfBack ? { selfBack } : {}),
@@ -4122,6 +4155,7 @@ export function App() {
           const t = all.find((x) => x.id === id);
           if (!t) continue;
           if (t.kind === "me") live.current.act("heal", { amount: n }, `${sp.name}: healed ${n}.`);
+          else if (t.kind === "party") toParty(t.id, [{ type: "heal", payload: { amount: n } }], `${sp.name}: ${t.name} healed ${n}.`);
           else if (t.kind === "companion") live.current.act("heal", { amount: n, companion: t.id }, `${sp.name}: ${t.name} healed ${n}.`);
           else {
             const now = live.current.character?.summons.find((m) => `summon:${m.id}` === t.id);
@@ -4196,7 +4230,7 @@ export function App() {
     const sp: SpellResult = spIn;
     const dartCount = sp.darts?.byLevel[level];
     // Healing spells: Beacon of Hope's maximum, ticked when you're under it.
-    const healB = sp.heal && !sp.damage ? withBeacon(spellAsAttack(sp, level, alt), friendlyTargets(live.current.character!, live.current.sheet!, registry)) : undefined;
+    const healB = sp.heal && !sp.damage ? withBeacon(spellAsAttack(sp, level, alt), allTargets()) : undefined;
     const beams = sp.beams?.byLevel[sp.level === 0 ? 0 : level];
     const notes = beams && beams > 1 ? [`${beams} ${sp.beams!.what}, each its own attack: they can hit the same target or different ones. The app takes you through them one by one.`] : [];
     if (sp.darts && dartCount) notes.push(`${dartCount} ${sp.darts.what}: ${sp.darts.dice} is rolled once and every ${sp.darts.what.replace(/s$/, "")} deals that. They can hit one creature or several.`);
@@ -4449,6 +4483,18 @@ export function App() {
               const compEff = onComps.length ? effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect") : undefined;
               if (compEff)
                 for (const cid of onComps) {
+                  // A party member (Bless on a friend): on their sheet, and ended with your concentration.
+                  if (cid.startsWith("party:")) {
+                    const instance = crypto.randomUUID();
+                    const to = allTargets().find((t) => t.id === cid)?.name ?? "them";
+                    toParty(
+                      cid,
+                      [{ type: "addEffect", payload: { instanceId: instance, effect: compEff.id, from: `${live.current.character?.name}'s ${sp.name}`, ...(compEff.upcast && level >= compEff.upcast.baseLevel ? { castLevel: level } : {}), ...(choice ? { choice } : {}) } }],
+                      `${compEff.name} on ${to}.`,
+                    );
+                    if (sp.concentration) live.current.act("partyLink", { add: { target: cid, instance, spell: sp.id, name: compEff.name } }, `${compEff.name} on ${to}: it ends with your concentration.`);
+                    continue;
+                  }
                   // A summoned creature (Bless on your conjured wolf): its own effects, until they run out.
                   if (cid.startsWith("summon:")) {
                     const m = live.current.character?.summons.find((x) => `summon:${x.id}` === cid);
@@ -4630,9 +4676,10 @@ export function App() {
           initialCast={castAt}
           readying={readying}
           concentrating={live.current.character?.concentration?.spell ?? ""}
-          companions={friendlyTargets(live.current.character!, live.current.sheet!, registry)
+          companions={allTargets()
             .filter((t) => t.kind !== "me" && t.hp > 0)
-            .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
+            .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
+          {...(SPELL_TARGETS[sp.id]?.max || SPELL_TARGETS[sp.id]?.perLevel ? { maxTargets: { max: SPELL_TARGETS[sp.id]!.max ?? 1, perLevel: !!SPELL_TARGETS[sp.id]!.perLevel } } : {})}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
             castOnCompanions.current = onCompanions ?? [];
             chargeOptionRef.current = using === "charges" ? chargeOption : undefined;
@@ -4741,23 +4788,29 @@ export function App() {
   const openMessages = () =>
     open("Messages", () => (isDm ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />));
 
-  /** Targeting someone else in this character's campaign. */
+  /** You, your companions and summoned creatures, and the rest of this character's party. */
+  function allTargets() {
+    const ch = live.current.character!;
+    return friendlyTargets(ch, live.current.sheet!, registry, live.current.party.filter((p) => p.with.includes(ch.id)).map((p) => p.target));
+  }
+  /** Changes to a party member's sheet ("party:<id>"), sent from this character; said when it fails. */
+  function toParty(target: string, ops: { type: OperationType; payload: unknown }[], said?: string) {
+    const ch = live.current.character;
+    if (!ch) return;
+    void live.current.partySend(ch.id, target.replace(/^party:/, ""), ops).then((err) => {
+      live.current.setToast({ id: Date.now(), text: err ? `Not sent to your party member: ${err}` : said ?? "Sent.", canUndo: false });
+    });
+  }
+  /** A party member's effect instances of one kind (to end it there: Lay on Hands' cure, Twilight Sanctuary). */
+  function partyEffects(target: string, effect: string) {
+    const m = live.current.party.find((p) => `party:${p.id}` === target);
+    return (m?.character.effects ?? []).filter((e) => registry.effectId(e.effect) === effect);
+  }
+
+  /** Who else is in this character's campaign, and how they are (only to see). */
   const openParty = () => {
     live.current.refreshParty();
-    open("Party", () =>
-      live.current.character && live.current.sheet ? (
-        <PartyPanel
-          me={live.current.character}
-          sheet={live.current.sheet}
-          party={live.current.party.filter((p) => p.with.includes(live.current.character!.id))}
-          reg={effReg()}
-          act={live.current.act}
-          send={(target, ops) => live.current.partySend(live.current.character!.id, target, ops)}
-          roll={(f, label) => rollOrThrow(f, true, label).then((r) => r.total)}
-          done={close}
-        />
-      ) : null,
-    );
+    open("Party", () => <PartyInfo party={live.current.party.filter((p) => live.current.character && p.with.includes(live.current.character.id))} reg={effReg()} />);
   };
 
   const openRoster = () =>

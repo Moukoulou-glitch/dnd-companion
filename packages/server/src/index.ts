@@ -165,7 +165,7 @@ const sendingOut = (r: SendingRow) => ({ id: r.id, character: r.character_id, ch
 const MAX_SENDING = 1000;
 
 /** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
-const PARTY_OPS = new Set(["addEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
+const PARTY_OPS = new Set(["addEffect", "removeEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
 /** Operations that carry a player's private writing: left out of what the rest of the party gets. */
 const PRIVATE_OPS = new Set(["addNote", "updateNote", "removeNote", "setStory"]);
 /** A party member's character as the others get it: no notes, no story, no roll history. */
@@ -284,12 +284,13 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   if (path === "/api/party" && req.method === "GET") {
     await tagsTable(env);
     const rows = (await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, c.updated_at, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<Row & { tags: string }>()).results ?? [];
-    const mine = rows.filter((r) => r.owner === u.email);
+    // The DM sees every campaign: any character they open has its party.
+    const mine = u.admin ? rows : rows.filter((r) => r.owner === u.email);
     const party = [];
     for (const r of rows) {
-      if (r.owner === u.email) continue;
+      if (!u.admin && r.owner === u.email) continue;
       const camp = campaignOf(r.tags);
-      const with_ = mine.filter((m) => camp && campaignOf(m.tags) === camp).map((m) => m.id);
+      const with_ = mine.filter((m) => m.id !== r.id && camp && campaignOf(m.tags) === camp).map((m) => m.id);
       if (!with_.length) continue;
       party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data) });
     }
@@ -303,7 +304,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     await tagsTable(env);
     const fromId = String(body.value.from ?? "");
     const from = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(fromId).first<{ id: string; owner: string; name: string; tags: string | null }>();
-    if (!from || from.owner !== u.email) return fail(403, "That isn't your character.");
+    if (!from || (from.owner !== u.email && !u.admin)) return fail(403, "That isn't your character.");
     const target = await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(pt[1]!).first<Row & { tags: string | null }>();
     const camp = campaignOf(from.tags);
     if (!target || !camp || campaignOf(target.tags) !== camp) return fail(403, "That character isn't in your campaign.");

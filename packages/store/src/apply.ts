@@ -3475,6 +3475,16 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       break;
     }
 
+    case "partyLink": {
+      const { add, clear } = op.payload;
+      let links = c.partyLinks ?? [];
+      if (clear) links = links.filter((l) => !clear.includes(l.spell));
+      if (add) links = [...links, add];
+      if (links.length) c.partyLinks = links;
+      else delete c.partyLinks;
+      break;
+    }
+
     case "addNote": {
       const at = new Date(Number(op.at.slice(0, 13)) || Date.now()).toISOString();
       const { title, body, category, pinned, session, gameDate, gameMinutes, fromDm } = op.payload;

@@ -483,6 +483,8 @@ export const OPERATION_PAYLOADS = {
       campaign: z.object({ kind: z.enum(["normal", "mithiologio", "custom"]), custom: CalendarDef.optional(), minutes: z.number().int().min(0) }).strict().nullable().optional(),
     })
     .strict(),
+  /** A concentration spell's effect put on a party member (`add`), or those links gone (`clear`: the spells whose links end). */
+  partyLink: z.object({ add: z.object({ target: z.string(), instance: z.string(), spell: z.string(), name: z.string().max(200) }).strict().optional(), clear: z.array(z.string()).optional() }).strict(),
   /** A note; it is dated with the real time it was written. */
   addNote: z.object({ title: z.string().max(200), body: z.string().max(20000), category: z.string().default("none"), pinned: z.boolean().optional(), session: z.number().int().min(0).optional(), gameDate: z.string().max(120).optional(), gameMinutes: z.number().int().min(0).optional(), fromDm: z.boolean().optional() }).strict(),
   updateNote: z.object({ id: z.string(), title: z.string().max(200).optional(), body: z.string().max(20000).optional(), category: z.string().optional(), pinned: z.boolean().optional(), session: z.number().int().min(0).nullable().optional(),
@@ -668,6 +670,7 @@ export const Operation = z.discriminatedUnion("type", [
   OperationBase.extend({ type: z.literal("removeCustomCompanion"), payload: OPERATION_PAYLOADS.removeCustomCompanion }),
   OperationBase.extend({ type: z.literal("setRollAdjust"), payload: OPERATION_PAYLOADS.setRollAdjust }),
   OperationBase.extend({ type: z.literal("setCalendar"), payload: OPERATION_PAYLOADS.setCalendar }),
+  OperationBase.extend({ type: z.literal("partyLink"), payload: OPERATION_PAYLOADS.partyLink }),
   OperationBase.extend({ type: z.literal("addNote"), payload: OPERATION_PAYLOADS.addNote }),
   OperationBase.extend({ type: z.literal("updateNote"), payload: OPERATION_PAYLOADS.updateNote }),
   OperationBase.extend({ type: z.literal("removeNote"), payload: OPERATION_PAYLOADS.removeNote }),
