@@ -108,6 +108,11 @@ interface Props {
   afterD20?: (enabled: string[]) => ReactNode;
   /** The feature, spell or item rolling these dice ("feature:second-wind"), for its own dice theme. */
   diceSource?: string;
+  /**
+   * Who an attack can be against among the characters the app knows (your party): the roll is read
+   * against their AC, and the damage can be sent to their sheet. `range`: what to confirm (reach, range).
+   */
+  vsTargets?: { targets: { id: string; name: string; ac: number; sub?: string }[]; range?: string; onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void };
 }
 
 /**
@@ -514,7 +519,12 @@ export interface AfterRollResult {
   pick?: { question: string; faces: { label: string; value: number }[]; kept: number; detail: (chosen: number) => string };
 }
 
-export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll }: Props) {
+export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets }: Props) {
+  /** The party member the attack is against (none: someone the app doesn't track), and whether reach and sight were confirmed. */
+  const [vs, setVs] = useState<string | null>(null);
+  const [vsOk, setVsOk] = useState({ reach: false, see: false });
+  const [vsSent, setVsSent] = useState<string | null>(null);
+  const vsTarget = vsTargets?.targets.find((t) => t.id === vs);
   /** A failed save against a DC, waiting: something could still change it (Favored by the Gods), or the player accepts it. */
   const [checkHeld, setCheckHeld] = useState(false);
   const saveAfter = saveRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "save" || o.on === "any") : checkRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "check") : [];
@@ -852,6 +862,39 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
           </div>
         )}
         {which}
+        {attack && !healing && vsTargets && vsTargets.targets.length > 0 && (
+          <div className="vs-targets">
+            <p className="sub-head small">Against</p>
+            <div className="choice-grid">
+              <button className="tag" aria-pressed={vs === null} onClick={() => setVs(null)}>
+                Someone the app doesn't track
+              </button>
+              {vsTargets.targets.map((t) => (
+                <button key={t.id} className="tag" aria-pressed={vs === t.id} onClick={() => setVs(t.id)}>
+                  {t.name} · AC {t.ac}
+                </button>
+              ))}
+            </div>
+            {vsTarget && (
+              <>
+                <label className="row check">
+                  <input type="checkbox" checked={vsOk.reach} onChange={() => setVsOk({ ...vsOk, reach: !vsOk.reach })} />
+                  <div className="row-main">
+                    <div className="row-title">{vsTarget.name} is within {vsTargets.range ?? "reach"}</div>
+                  </div>
+                </label>
+                <label className="row check">
+                  <input type="checkbox" checked={vsOk.see} onChange={() => setVsOk({ ...vsOk, see: !vsOk.see })} />
+                  <div className="row-main">
+                    <div className="row-title">You can see {vsTarget.name}</div>
+                    <div className="row-sub">Unseen: the attack roll has disadvantage.</div>
+                  </div>
+                </label>
+                {(!vsOk.reach || !vsOk.see) && <p className="warn">Not confirmed: the attack may not reach or may have disadvantage. Your DM decides.</p>}
+              </>
+            )}
+          </div>
+        )}
         {diceSwitch}
         {handsSwitch}
         {base.autoFail && base.autoFail.length > 0 && (
@@ -995,6 +1038,11 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
         {dc !== undefined && (
           <p className={r.total >= dc ? "pass" : "warn"}>
             {r.total >= dc ? `Success against DC ${dc}.` : `Failed against DC ${dc}.`}
+          </p>
+        )}
+        {attack && vsTarget && (
+          <p className={r.crit || r.total >= vsTarget.ac ? "pass" : "warn"}>
+            {r.crit ? `A critical hit on ${vsTarget.name}!` : r.total >= vsTarget.ac ? `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
           </p>
         )}
         {saveAfter.length > 0 && (
@@ -1291,6 +1339,20 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
         {healing && onHealSelf && !healTargets && (
           <button className="big heal wide" onClick={() => onHealSelf(stage.record.total)}>
             Heal myself {stage.record.total}
+          </button>
+        )}
+        {!healing && vsTarget && vsTargets && (
+          <button
+            className="big damage wide"
+            disabled={vsSent === stage.record.id}
+            onClick={() => {
+              const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
+              const parts = byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }];
+              vsTargets.onDamage(vsTarget.id, parts, stage.crit);
+              setVsSent(stage.record.id);
+            }}
+          >
+            {vsSent === stage.record.id ? `Sent to ${vsTarget.name}` : `Deal ${stage.record.total} damage to ${vsTarget.name}`}
           </button>
         )}
         {nextButton}

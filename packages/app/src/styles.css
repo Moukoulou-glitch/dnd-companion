@@ -5781,3 +5781,5 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .reply textarea { width: 100%; resize: vertical; margin-bottom: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
 /* 29a: the party, only to see. */
 .party-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+/* 29b: who an attack is against. */
+.vs-targets .choice-grid .tag { white-space: normal; text-align: left; max-width: 100%; }

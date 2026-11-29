@@ -1345,6 +1345,36 @@ export function App() {
             }
           : {})}
         {...(attack && !opts.damageOnly ? { ...(opts.notMine ? {} : { afterRoll: afterRollFor() }), onDone: opts.back ? opts.back.to : close } : {})}
+        {...(() => {
+          // Against a party member: the roll is read against their AC and the damage goes to their sheet.
+          const ch = live.current.character;
+          const mates = ch && attack && !healing && !opts.notMine ? live.current.party.filter((p) => p.with.includes(ch.id)) : [];
+          if (!mates.length || !attack) return {};
+          return {
+            vsTargets: {
+              targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total })),
+              range: attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
+              onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
+                const name = mates.find((m) => m.id === id)?.character.name ?? "them";
+                toParty(
+                  `party:${id}`,
+                  parts.map((p) => {
+                    // A magic weapon or a spell: resistance to nonmagical attacks doesn't apply.
+                    const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
+                    const def = inst ? registry.find(inst.item, "item") : undefined;
+                    const spell = attack.attackId.startsWith("spell:");
+                    const magical = spell || !!(def as { magic?: unknown } | undefined)?.magic;
+                    return {
+                      type: "damage" as const,
+                      payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(spell ? { fromSpell: true } : {}) },
+                    };
+                  }),
+                  `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.`,
+                );
+              },
+            },
+          };
+        })()}
         {...(isMySave ? { afterRoll: afterRollFor(), saveRoll: true } : {})}
         {...(isMyCheck ? { afterRoll: afterRollFor(), checkRoll: true } : {})}
         {...(() => {
