@@ -430,17 +430,19 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
-    if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
+    if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     const deadline = now + ASK_SECONDS * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
     const first = Array.isArray(body.value.moves) ? (body.value.moves as unknown[]).slice(0, 3).map((m) => ({ ...(m as object), side: "from", at: now })) : [];
     const moves = JSON.stringify(first);
     if (moves.length > MAX_ASK) return fail(400, "That can't be asked.");
+    // Whose turn it starts on: the target's, or the asker's own (it rolls next: a window that had nothing for the target).
+    const firstTurn = body.value.turn === "from" ? "from" : "target";
     await env.DB.prepare(
-      "INSERT INTO party_asks (id, from_id, from_name, from_owner, target_id, target_name, target_owner, kind, body, created_at, deadline, target_seen, from_seen, turn, moves, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'target', ?, 0)",
+      "INSERT INTO party_asks (id, from_id, from_name, from_owner, target_id, target_name, target_owner, kind, body, created_at, deadline, target_seen, from_seen, turn, moves, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 0)",
     )
-      .bind(id, from.id, from.name, from.owner, target.id, target.name, target.owner, kind, JSON.stringify(ask), now, deadline, moves)
+      .bind(id, from.id, from.name, from.owner, target.id, target.name, target.owner, kind, JSON.stringify(ask), now, deadline, firstTurn, moves)
       .run();
     // A notice (a repeat save made against the caster's spell): nothing to answer, only to see.
     if (kind === "notice") {
@@ -448,7 +450,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       const row = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(id).first<AskRow>();
       return json({ ask: askOut(row!) }, 201);
     }
-    return json({ ask: askOut({ id, from_id: from.id, from_name: from.name, from_owner: from.owner, target_id: target.id, target_name: target.name, target_owner: target.owner, kind, body: JSON.stringify(ask), created_at: now, deadline, answer: null, answered_at: null, answered_by: null, target_seen: 0, from_seen: 0, turn: "target", moves, seq: 0 }) }, 201);
+    return json({ ask: askOut({ id, from_id: from.id, from_name: from.name, from_owner: from.owner, target_id: target.id, target_name: target.name, target_owner: target.owner, kind, body: JSON.stringify(ask), created_at: now, deadline, answer: null, answered_at: null, answered_by: null, target_seen: 0, from_seen: 0, turn: firstTurn, moves, seq: 0 }) }, 201);
   }
   // Asks to my characters and from them that their side hasn't dealt with yet (the DM: every campaign's).
   if (path === "/api/asks" && req.method === "GET") {
@@ -516,6 +518,16 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     }
     const answer = body.value.answer;
     if (!answer || typeof answer !== "object" || Array.isArray(answer) || JSON.stringify(answer).length > MAX_ASK) return fail(400, "That isn't an answer.");
+    // A helper's reaction (Interception, Protection): the first one used in its group counts; another is too late.
+    if (row.kind === "help" && (answer as { use?: unknown }).use) {
+      const group = (JSON.parse(row.body) as { group?: unknown }).group;
+      const won = (await env.DB.prepare("SELECT id, body, answer FROM party_asks WHERE kind = 'help' AND answer IS NOT NULL AND created_at > ?").bind(now - 3600_000).all<{ id: string; body: string; answer: string }>()).results ?? [];
+      if (typeof group === "string" && won.some((w) => w.id !== row.id && (JSON.parse(w.body) as { group?: unknown }).group === group && (JSON.parse(w.answer) as { use?: unknown }).use)) {
+        await env.DB.prepare("UPDATE party_asks SET answer = ?, answered_at = ?, answered_by = 'target', turn = 'done', target_seen = 1 WHERE id = ? AND answer IS NULL").bind(JSON.stringify({ used: [], late: true }), now, row.id).run();
+        const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();
+        return json({ ask: askOut(after!), accepted: false, late: true });
+      }
+    }
     // The first answer counts: the player's or the caster's app, whichever comes first.
     const res = await env.DB.prepare(`UPDATE party_asks SET answer = ?, answered_at = ?, answered_by = ?, turn = 'done', seq = seq + 1, ${side === "target" ? "target_seen" : "from_seen"} = 1 WHERE id = ? AND answer IS NULL`)
       .bind(JSON.stringify(answer), now, side, row.id)

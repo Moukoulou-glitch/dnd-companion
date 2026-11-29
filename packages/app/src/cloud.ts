@@ -183,8 +183,8 @@ export class Cloud {
   }
 
   /** Asks a party member to roll (a save) or to answer an attack (a reaction): 20 seconds. */
-  async ask(from: string, target: string, kind: PartyAsk["kind"], body: unknown, moves?: unknown[]): Promise<{ ask: PartyAsk } | { error: string }> {
-    const res = await this.call("/api/asks", { method: "POST", body: JSON.stringify({ from, target, kind, body, ...(moves ? { moves } : {}) }) });
+  async ask(from: string, target: string, kind: PartyAsk["kind"], body: unknown, moves?: unknown[], turn?: "from" | "target"): Promise<{ ask: PartyAsk } | { error: string }> {
+    const res = await this.call("/api/asks", { method: "POST", body: JSON.stringify({ from, target, kind, body, ...(moves ? { moves } : {}), ...(turn ? { turn } : {}) }) });
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; error?: string };
@@ -280,7 +280,7 @@ export interface PartyAsk {
   fromName: string;
   targetId: string;
   targetName: string;
-  kind: "save" | "attack" | "damage" | "notice";
+  kind: "save" | "attack" | "damage" | "notice" | "help";
   body: unknown;
   at: number;
   deadline: number;

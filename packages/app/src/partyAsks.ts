@@ -83,7 +83,44 @@ export interface AskNotice {
   spell?: AskSpell;
 }
 
-export type AskBody = AskSave | AskAttack | AskDamage | AskNotice;
+/**
+ * Another party member's moment to step in for the one attacked (Protection, Interception, Glorious Defense,
+ * Cutting Words): asked of everyone with something for it at once; the first one used counts.
+ */
+export interface AskHelp {
+  kind: "help";
+  group: string;
+  stage: "before" | "after" | "damage";
+  what: string;
+  /** Who's attacked (the helper protects them). */
+  forId: string;
+  forName: string;
+  /** What the helper could use, by id. */
+  options: string[];
+  /** After the roll: where it stands. Damage: what's about to land. */
+  total?: number;
+  ac?: number;
+  crit?: boolean;
+  parts?: { amount: number; type?: string }[];
+  melee?: boolean;
+  ranged?: boolean;
+}
+
+/** A helper's answer when it uses something: what it does, worked out on its own phone. */
+export interface HelpUse {
+  id: string;
+  name: string;
+  said: string;
+  disadvantage?: boolean;
+  acBonus?: number;
+  noCrit?: boolean;
+  minus?: number;
+  /** Damage: less of it, or all of it to the helper (with its resistance: half). */
+  reduce?: number;
+  take?: "all" | "half";
+}
+
+export type AskBody = AskSave | AskAttack | AskDamage | AskNotice | AskHelp;
 
 /** A reaction or feature used on an ask. */
 export interface AskUsed {
@@ -103,6 +140,9 @@ export interface AskAnswer {
   evasion?: boolean;
   /** Damage: what the target took after its reactions. */
   taken?: { amount: number; type?: string }[];
+  /** A helper used this (the first one counts). */
+  use?: HelpUse;
+  late?: boolean;
   /** Your DM let the target skip it: nothing happens. */
   skipped?: boolean;
   /** Counterspell worked: nothing happens. */
@@ -278,7 +318,7 @@ export function counterable(a: Ask, side: "target" | "from"): { on: number; spel
   const other = side === "target" ? "from" : "target";
   // The asked spell itself, while it's being cast (before any roll or save).
   const missile = a.body.kind === "attack" && !!a.body.missile;
-  if (side === "target" && a.body.kind !== "damage" && a.body.spell && a.body.spell.level >= 0 && !neg.has(-1) && !moves.some((m) => (m.kind === "roll" && !missile) || m.kind === "save" || m.kind === "pass" || m.kind === "after") && !moves.some((m) => m.side === "target" && m.counter?.on === -1))
+  if (side === "target" && (a.body.kind === "save" || a.body.kind === "attack") && a.body.spell && a.body.spell.level >= 0 && !neg.has(-1) && !moves.some((m) => (m.kind === "roll" && !missile) || m.kind === "save" || m.kind === "pass" || m.kind === "after") && !moves.some((m) => m.side === "target" && m.counter?.on === -1))
     return { on: -1, spell: a.body.spell };
   const i = moves.length - 1;
   const last = moves[i];
@@ -380,7 +420,7 @@ export function exchangeOptions(sheet: SheetLike, a: Ask, side: "target" | "from
   const moves = a.moves ?? [];
   const usedIds = new Set(moves.filter((m) => m.side === "target").flatMap((m) => (m.used ?? []).map((u) => u.id)));
   if (!st.rolled) {
-    if (!moves.some((m) => m.kind === "before")) {
+    if (!moves.some((m) => m.kind === "before" && m.side === "target")) {
       for (const id of BEFORE_DISADVANTAGE) if (hasAction(sheet, id)) out.push(id);
       if (sheet.resources.some((r) => r.pool && r.pool.values.length > 0)) out.push("portent");
     }
@@ -482,11 +522,17 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
   // Who used what, from the moves (29e); older answers list only the target's.
   const bySide = (side: "target" | "from") => (a.moves ?? []).filter((m) => m.side === side).flatMap((m) => (m.used ?? []).filter((u) => u.id !== "dm-skip"));
   const used = a.moves?.length
-    ? [bySide("target").length ? ` ${a.targetName} used ${fmt(bySide("target"))}.` : "", bySide("from").length ? ` ${a.fromName} used ${fmt(bySide("from"))}.` : ""].join("")
+    ? [
+        bySide("target").length ? ` ${a.targetName} used ${fmt(bySide("target"))}.` : "",
+        // A helper's reaction, carried in the attacker's move, is named as theirs ("Lyra's Cutting Words").
+        bySide("from").filter((u) => !u.name.includes("'s ")).length ? ` ${a.fromName} used ${fmt(bySide("from").filter((u) => !u.name.includes("'s ")))}.` : "",
+        bySide("from").filter((u) => u.name.includes("'s ")).length ? ` ${fmt(bySide("from").filter((u) => u.name.includes("'s ")))}.` : "",
+      ].join("")
     : ans.used.length
       ? ` ${a.targetName} used ${fmt(ans.used)}.`
       : "";
   if (a.body.kind === "notice") return a.body.text;
+  if (a.body.kind === "help") return ans.use ? `${a.targetName}: ${ans.use.name} for ${a.body.forName} (${ans.use.said}).` : ans.late ? `${a.targetName} was too late: someone else stepped in.` : `${a.targetName} didn't step in.`;
   if (a.body.kind === "damage") {
     const t = ans.taken ?? a.body.parts;
     const n = t.reduce((x, p) => x + p.amount, 0);
@@ -517,7 +563,7 @@ export interface PartyAsks {
   asks: Ask[];
   /** The server's clock minus this device's, so countdowns agree across phones. */
   skew: number;
-  create: (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[]) => Promise<Ask | string>;
+  create: (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[], turn?: "from" | "target") => Promise<Ask | string>;
   answer: (id: string, side: "target" | "from", answer: AskAnswer) => Promise<{ ask: Ask; accepted: boolean } | string>;
   seen: (id: string, side: "target" | "from") => Promise<void>;
   /** A move in the exchange, made from the ask as this phone has it. */
@@ -561,8 +607,8 @@ export function usePartyAsks(on: boolean): PartyAsks {
     };
   }, [on, refresh]);
   const merge = (a: Ask) => setAsks((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
-  const create = useCallback(async (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[]) => {
-    const r = await api.ask(from, target, body.kind, body, moves);
+  const create = useCallback(async (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[], turn?: "from" | "target") => {
+    const r = await api.ask(from, target, body.kind, body, moves, turn);
     if ("error" in r) return r.error;
     merge(r.ask as Ask);
     return r.ask as Ask;
@@ -659,4 +705,27 @@ export function passiveReturns(
     if (e.id === "other:spirit-tale-avenger" && e.choice?.value) out.push({ name: e.name, dice: `1${e.choice.value}`, type: "force" });
   }
   return out;
+}
+
+
+/** Reactions another party member can use for the one attacked: when, from how far, and what they do. */
+export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]; feet: number; how: "disadvantage" | "ac-pb" | "ac-cha" | "nocrit" | "minus-die" | "reduce-roll" | "absorb" | "take" | "take-half"; melee?: boolean }> = {
+  protection: { stages: ["before"], feet: 5, how: "disadvantage" },
+  "glorious-defense": { stages: ["after"], feet: 10, how: "ac-cha" },
+  "gift-protective-wings": { stages: ["after"], feet: 5, how: "ac-pb" },
+  "sentinel-at-deaths-door": { stages: ["after"], feet: 30, how: "nocrit" },
+  "cutting-words": { stages: ["after", "damage"], feet: 60, how: "minus-die" },
+  interception: { stages: ["damage"], feet: 5, how: "reduce-roll" },
+  "protective-field": { stages: ["damage"], feet: 30, how: "reduce-roll" },
+  "spirit-shield": { stages: ["damage"], feet: 30, how: "reduce-roll" },
+  "projected-ward": { stages: ["damage"], feet: 30, how: "absorb" },
+  "aura-of-the-guardian": { stages: ["damage"], feet: 10, how: "take" },
+  "protective-bond": { stages: ["damage"], feet: 60, how: "take-half" },
+};
+
+/** What a party member could use for someone attacked, at this stage (Sentinel at Death's Door only on a critical hit). */
+export function helperOptions(sheet: SheetLike, stage: "before" | "after" | "damage", ctx: { crit?: boolean } = {}): string[] {
+  return Object.entries(HELPERS)
+    .filter(([id, h]) => h.stages.includes(stage) && hasAction(sheet, id) && (id !== "sentinel-at-deaths-door" || !!ctx.crit))
+    .map(([id]) => id);
 }

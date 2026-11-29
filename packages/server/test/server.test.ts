@@ -505,3 +505,22 @@ describe("29h: giving items", () => {
     expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [{ id: "g3", at: "3", type: "setItem", payload: { instanceId: "theirs", quantity: 0 } }] })).status).toBe(400);
   });
 });
+
+describe("29n: helpers", () => {
+  it("asked at once; the first helper to use something counts, a later one is too late", async () => {
+    for (const p of ["eleni", "kostas", "maria", "nikos"]) await call("PUT", `/api/admin/players/${p}@gmail.com`, ADMIN, {});
+    for (const [p, c] of [["eleni", "e1"], ["kostas", "k1"], ["maria", "m1"], ["nikos", "n1"]]) {
+      await save(`${p}@gmail.com`, c!);
+      await call("PUT", `/api/admin/characters/${c}/tags`, ADMIN, { campaign: "Έρω" });
+    }
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const body = { kind: "help", group: "g1", stage: "damage", what: "Mace", forName: "Kostas's" };
+    const m = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask.id;
+    const n = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "n1", kind: "help", body })).data.ask.id;
+    expect((await call("POST", `/api/asks/${n}/answer`, "nikos@gmail.com", { side: "target", answer: { use: { id: "interception" }, used: [] } })).data).toMatchObject({ accepted: true });
+    expect((await call("POST", `/api/asks/${m}/answer`, "maria@gmail.com", { side: "target", answer: { use: { id: "interception" }, used: [] } })).data).toMatchObject({ accepted: false, late: true });
+    // An exchange can start on the asker's own turn.
+    const own = await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "attack", body: { what: "Mace", ac: 12 }, turn: "from" });
+    expect(own.data.ask.turn).toBe("from");
+  });
+});

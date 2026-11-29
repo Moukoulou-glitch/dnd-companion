@@ -13,8 +13,8 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
-import { AskPrompt, AskWait, Countdown, DamagePrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { AskPrompt, AskWait, Countdown, DamagePrompt, HelpPrompt, type AskRollProps } from "./components/AskPrompt";
+import { ASK_GRACE_MS, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -420,6 +420,8 @@ export function App() {
   const askAuto = useRef(new Set<string>());
   /** Asks this phone has answered as the target, hidden at once. */
   const [askAnswered, setAskAnswered] = useState<string[]>([]);
+  /** Waiting on party members who could step in (Protection, Interception): what's said meanwhile. */
+  const [helpWait, setHelpWait] = useState<string | null>(null);
   useEffect(() => {
     for (const a of pa.asks) if (a.answer) askCache.current.set(a.id, a);
     const name = (ab: Ability) => ABILITY_NAMES[ab];
@@ -431,7 +433,8 @@ export function App() {
         const b = a.body;
         if (b.kind === "save" && b.effect?.concentration && b.spell && a.answer.success === false && !a.answer.countered)
           s.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
-        s.setToast({ id: Date.now(), text: describeAnswer(a, name), canUndo: false });
+        // A helper's answer is read where it's waited on (the attack goes on); only the others are said here.
+        if (b.kind !== "help") s.setToast({ id: Date.now(), text: describeAnswer(a, name), canUndo: false });
         void pa.seen(a.id, "from");
         s.refreshParty();
         continue;
@@ -5265,6 +5268,46 @@ export function App() {
     }
     if (made.length) push(`${sp.name}: the darts`, () => <AskWait asks={made.map(findAsk)} skew={asksLive.current.skew} />);
   }
+  /**
+   * The others in the party who could step in for the one attacked (Protection, Interception…): asked all at once,
+   * the first one used counts. Waits for them (up to their 20 seconds), saying so meanwhile.
+   */
+  async function runHelpers(
+    stage: "before" | "after" | "damage",
+    forMate: { id: string; character: { name: string } },
+    ctx: { what: string; total?: number; ac?: number; crit?: boolean; parts?: { amount: number; type?: string }[]; melee?: boolean; ranged?: boolean },
+  ): Promise<{ use: HelpUse; helperId: string; helperName: string } | undefined> {
+    const ch = live.current.character;
+    if (!ch) return undefined;
+    const helpers = inSession()
+      .filter((p) => p.id !== forMate.id)
+      .map((p) => ({ p, options: helperOptions(p.sheet, stage, { ...(ctx.crit ? { crit: true } : {}) }) }))
+      .filter((x) => x.options.length);
+    if (!helpers.length) return undefined;
+    const group = crypto.randomUUID();
+    const ids: string[] = [];
+    for (const h of helpers) {
+      const r = await asksLive.current.create(ch.id, h.p.id, { kind: "help", group, stage, forId: forMate.id, forName: forMate.character.name, options: h.options, ...ctx });
+      if (typeof r !== "string") ids.push(r.id);
+    }
+    if (!ids.length) return undefined;
+    setHelpWait(`${helpers.map((h) => h.p.character.name).join(", ")} can step in for ${forMate.character.name}: waiting for them…`);
+    try {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 500));
+        const asks = ids.map(findAsk);
+        const won = asks.find((a) => a?.answer?.use);
+        if (won?.answer?.use) return { use: won.answer.use, helperId: won.targetId, helperName: won.targetName };
+        if (asks.every((a) => a?.answer)) return undefined;
+        const last = Math.max(...asks.map((a) => a?.deadline ?? 0));
+        if (Date.now() + asksLive.current.skew > last + ASK_GRACE_MS) return undefined;
+        if (asks.some((a) => !a)) void asksLive.current.refresh();
+      }
+    } finally {
+      setHelpWait(null);
+    }
+  }
+
   /** A melee hit on this party member: what their magic does back to you (Armor of Agathys, Fire Shield, the Tale of the Avenger), taken here. */
   function takeReturns(m: { character: { name: string; hp: { temp: number } }; sheet: DerivedSheet }): string {
     let said = "";
@@ -5364,26 +5407,53 @@ export function App() {
         const melee = !isSpell && attack.mode !== "ranged";
         // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): you take it, by itself.
         const back = m && melee ? takeReturns(m) : "";
+        void (async () => {
+        // Someone nearby can step in first (Interception, Projected Ward, Aura of the Guardian): the first one counts.
+        let parts2 = clean;
+        let helped = "";
+        if (m) {
+          const h = await runHelpers("damage", m, { what: attack.name, parts: clean, ...(ranged ? { ranged: true } : {}), ...(melee ? { melee: true } : {}) });
+          if (h?.use.take) {
+            // All of it to the helper instead (Protective Bond: with resistance, so half).
+            const to = h.use.take === "half" ? damageAfter(clean, { halve: "all" }) : clean;
+            toParty(`party:${h.helperId}`, to.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${to.reduce((n, p) => n + p.amount, 0)} damage to ${h.helperName} instead of ${name}.${back}`);
+            return;
+          }
+          if (h?.use.reduce || h?.use.minus) {
+            parts2 = damageAfter(clean, { off: (h.use.reduce ?? 0) + (h.use.minus ?? 0) });
+            helped = ` ${h.helperName}'s ${h.use.name}: ${h.use.said}.`;
+          }
+          if (!parts2.length) return live.current.setToast({ id: Date.now(), text: `${attack.name}: no damage lands on ${name}.${helped}${back}`, canUndo: false });
+        }
+        const clean2 = parts2;
         // Something they can use on taking it (Stone's Endurance, Hellish Rebuke): they get their moment first.
-        if (m && damageOptions(m.sheet, { parts: clean, ranged, melee }).length) {
+        if (m && damageOptions(m.sheet, { parts: clean2, ranged, melee }).length) {
           void asksLive.current
-            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : { melee: !isSpell }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
-            .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.${back}`, canUndo: false }));
+            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean2, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : { melee: !isSpell }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
+            .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean2.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.${helped}${back}`, canUndo: false }));
           return;
         }
         toParty(
           `party:${id}`,
-          parts.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })),
-          `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.${back}`,
+          clean2.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })),
+          `${attack.name}${crit ? " (critical)" : ""}: ${clean2.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.${helped}${back}`,
         );
+        })();
       },
       lock: async (id: string) => {
         const m = mates.find((x) => x.id === id);
         if (!m) return undefined;
         const body = attackBody(m.sheet.ac.total);
-        // Nothing they could use before the roll: no window, the roll goes ahead.
-        if (!exchangeOptions(m.sheet, probeAsk(body, []), "target").length) return undefined;
-        const r = await asksLive.current.create(ch.id, id, body);
+        // Someone nearby with Protection: disadvantage on the attack, if they use it.
+        const h = await runHelpers("before", m, { what: attack.name });
+        const first: Omit<Move, "side" | "at">[] = h?.use.disadvantage ? [{ kind: "before", disadvantage: `${h.helperName}'s ${h.use.name}`, used: [{ id: h.use.id, name: `${h.helperName}'s ${h.use.name}`, said: h.use.said }] }] : [];
+        // Nothing they could use before the roll: no window, the roll goes ahead (with the helper's disadvantage, if any).
+        if (!exchangeOptions(m.sheet, probeAsk(body, first.map((x) => ({ ...x, side: "from" as const }))), "target").length) {
+          if (!first.length) return undefined;
+          const own = await asksLive.current.create(ch.id, id, body, first, "from");
+          return typeof own === "string" ? undefined : own.id;
+        }
+        const r = await asksLive.current.create(ch.id, id, body, first.length ? first : undefined);
         if (typeof r === "string") {
           live.current.setToast({ id: Date.now(), text: `${m.character.name} wasn't told (${r}).`, canUndo: false });
           return undefined;
@@ -5393,15 +5463,33 @@ export function App() {
       rolled: async (id: string, askId: string | undefined, roll: NonNullable<Move["roll"]>, cover?: number) => {
         const m = mates.find((x) => x.id === id);
         if (!m) return undefined;
+        // It would hit: someone nearby can step in first (Glorious Defense, Cutting Words, Sentinel at Death's Door).
+        const acNow = m.sheet.ac.total + (cover ?? 0);
+        const h = attackHits(roll, acNow) ? await runHelpers("after", m, { what: attack.name, total: roll.total, ac: acNow, crit: roll.crit }) : undefined;
+        const extra: Partial<Move> = h
+          ? {
+              ...(h.use.acBonus ? { acBonus: [{ name: `${h.helperName}'s ${h.use.name}`, value: h.use.acBonus }] } : {}),
+              ...(h.use.minus ? { minus: [{ name: `${h.helperName}'s ${h.use.name}`, value: h.use.minus }] } : {}),
+              ...(h.use.noCrit ? { noCrit: true } : {}),
+              used: [{ id: h.use.id, name: `${h.helperName}'s ${h.use.name}`, said: h.use.said }],
+            }
+          : {};
+        const rollMove: Omit<Move, "side" | "at"> = { kind: "roll", roll, ...(cover ? { cover } : {}), ...extra };
         if (askId) {
           const a = findAsk(askId);
-          if (a && (a.turn ?? "target") === "from" && !attackState(a).rolled) await makeMove(a, "from", { kind: "roll", roll, ...(cover ? { cover } : {}) });
+          if (a && (a.turn ?? "target") === "from" && !attackState(a).rolled) await makeMove(a, "from", rollMove);
           return askId;
         }
         const body = attackBody(m.sheet.ac.total);
-        // Nothing they could use after it (or it misses anyway): no window, it's read against their AC.
-        if (!exchangeOptions(m.sheet, probeAsk(body, [{ side: "from", kind: "roll", roll, ...(cover ? { cover } : {}) }]), "target").length) return undefined;
-        const r = await asksLive.current.create(ch.id, id, body, [{ kind: "roll", roll, ...(cover ? { cover } : {}) }]);
+        // Nothing they could use after it (or it misses anyway): no window, it's read against their AC (with a helper's change, if any).
+        if (!exchangeOptions(m.sheet, probeAsk(body, [{ side: "from", ...rollMove }]), "target").length) {
+          if (!h) return undefined;
+          const own = await asksLive.current.create(ch.id, id, body, [rollMove], "from");
+          if (typeof own === "string") return undefined;
+          await makeMove(own, "from", { kind: "pass" });
+          return own.id;
+        }
+        const r = await asksLive.current.create(ch.id, id, body, [rollMove]);
         if (typeof r === "string") {
           live.current.setToast({ id: Date.now(), text: `${m.character.name} wasn't asked (${r}): read it against AC ${m.sheet.ac.total}.`, canUndo: false });
           return undefined;
@@ -5567,7 +5655,8 @@ export function App() {
         const incoming = pa.asks.filter((a) => open(a) && (a.turn ?? "target") === "target" && s.has(a.targetId) && !s.playerOf(a.targetId));
         const mineTurn = pa.asks.find((a) => open(a) && a.turn === "from" && (a.body.kind === "save" || (a.body.kind === "attack" && !!a.body.missile)) && a.fromId === s.selectedId);
         const dmgHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "damage");
-        const here = incoming.find((a) => a.targetId === s.selectedId && a.body.kind !== "damage") ?? mineTurn;
+        const helpHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "help");
+        const here = incoming.find((a) => a.targetId === s.selectedId && a.body.kind !== "damage" && a.body.kind !== "help") ?? mineTurn;
         const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId);
         const side = here && here === mineTurn ? "from" : "target";
         return (
@@ -5619,7 +5708,29 @@ export function App() {
                 }}
               />
             )}
-            {here && !localDamage && (
+            {helpHere && !localDamage && !dmgHere && (
+              <HelpPrompt
+                key={helpHere.id}
+                ask={helpHere}
+                skew={pa.skew}
+                sheet={sheet}
+                hp={`HP ${hpNow}/${sheet.hpMax.total}`}
+                onPass={() => {
+                  setAskAnswered((x) => [...x, `${helpHere.id}:${helpHere.seq ?? 0}`]);
+                  void pa.answer(helpHere.id, "target", { used: [] });
+                }}
+                onUse={(use, ops) => {
+                  setAskAnswered((x) => [...x, `${helpHere.id}:${helpHere.seq ?? 0}`]);
+                  void pa.answer(helpHere.id, "target", { use, used: [{ id: use.id, name: use.name, said: use.said }] }).then((r) => {
+                    if (typeof r === "string") return s.setToast({ id: Date.now(), text: `Not sent: ${r}`, canUndo: false });
+                    // Too late: someone else stepped in first; nothing is spent.
+                    if (!r.accepted) return s.setToast({ id: Date.now(), text: `${use.name}: someone else stepped in first. Nothing spent.`, canUndo: false });
+                    for (const o of ops) s.act(o.type, o.payload, o.said);
+                  });
+                }}
+              />
+            )}
+            {here && !localDamage && !helpHere && (
               <AskPrompt
                 key={`${here.id}:${here.seq ?? 0}`}
                 ask={here}
@@ -5651,6 +5762,7 @@ export function App() {
           </>
         );
       })()}
+      {helpWait && <div className="message-banner ask-banner">⚔ {helpWait}</div>}
       {playerOwner && (
         <div className="dm-banner">
           <span>

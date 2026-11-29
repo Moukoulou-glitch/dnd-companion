@@ -170,3 +170,16 @@ describe("29m: passive returns", () => {
     expect(passiveReturns(fx([{ id: "other:spirit-tale-avenger", name: "Tale of the Avenger", choice: { value: "d8" } }]), 0)).toEqual([{ name: "Tale of the Avenger", dice: "1d8", type: "force" }]);
   });
 });
+
+import { helperOptions } from "../src/partyAsks";
+
+describe("29n: helpers", () => {
+  it("what another party member could step in with, by stage", () => {
+    const paladin: SheetLike = { ...fighter, actions: [{ id: "protection", name: "Protection", economy: "reaction" }, { id: "sentinel-at-deaths-door", name: "Sentinel at Death's Door", economy: "reaction", cost: { remaining: 1, amount: 1 } }, { id: "interception", name: "Interception", economy: "reaction" }] };
+    expect(helperOptions(paladin, "before")).toEqual(["protection"]);
+    expect(helperOptions(paladin, "after")).toEqual([]);
+    expect(helperOptions(paladin, "after", { crit: true })).toEqual(["sentinel-at-deaths-door"]);
+    expect(helperOptions(paladin, "damage")).toEqual(["interception"]);
+    expect(helperOptions(fighter, "damage")).toEqual([]);
+  });
+});

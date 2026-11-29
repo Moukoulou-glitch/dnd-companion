@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
-import { coverOn, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
+import { coverOn, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -751,6 +751,111 @@ export function DamagePrompt({
         {used.length > 1 && <p className="warn">That's more than one reaction: a creature gets one reaction a round. Your DM decides.</p>}
         <button className="big primary wide" onClick={finish}>
           {used.length ? `Take ${now} damage` : "No reaction"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Another party member is attacked (or about to take damage) near you: 20 seconds to step in with a reaction
+ * (Protection, Interception, Glorious Defense, Cutting Words…). Everyone with one is asked at once; the first
+ * one used counts, and what it spends is spent only then.
+ */
+export function HelpPrompt({
+  ask,
+  skew,
+  sheet,
+  hp,
+  onUse,
+  onPass,
+}: {
+  ask: Ask;
+  skew: number;
+  sheet: DerivedSheet;
+  hp?: string;
+  /** The reaction used, and what to record (spend) once it counts. */
+  onUse: (use: HelpUse, ops: { type: OperationType; payload: unknown; said: string }[]) => void;
+  onPass: () => void;
+}) {
+  const b = ask.body as AskHelp;
+  const left = useSecondsLeft(ask.deadline, skew);
+  const sent = useRef(false);
+  useEffect(() => {
+    if (left <= 0 && !sent.current) {
+      sent.current = true;
+      onPass();
+    }
+  }, [left]);
+  const total = (b.parts ?? []).reduce((n, p) => n + p.amount, 0);
+  const head =
+    b.stage === "before"
+      ? `${ask.fromName} is about to attack ${b.forName} with ${b.what}.`
+      : b.stage === "after"
+        ? `${ask.fromName}'s ${b.what} hits ${b.forName}: ${b.crit ? "a critical hit" : `${b.total} against AC ${b.ac}`}.`
+        : `${ask.fromName}'s ${b.what}: ${total} damage is about to land on ${b.forName}.`;
+  const use = (id: string) => {
+    if (sent.current) return;
+    const h = HELPERS[id]!;
+    const ax = sheet.actions.find((a) => a.id === id);
+    const name = ax?.name ?? id;
+    let u: HelpUse;
+    const op = (type: OperationType, payload: unknown, said: string) => ({ type, payload, said });
+    let ops = [op("useAction", { action: id }, `${name} used for ${b.forName}.`)];
+    if (h.how === "disadvantage") u = { id, name, said: "disadvantage on the attack", disadvantage: true };
+    else if (h.how === "ac-pb" || h.how === "ac-cha") {
+      const v = h.how === "ac-pb" ? sheet.proficiencyBonus : Math.max(1, sheet.abilities.cha.modifier);
+      u = { id, name, said: `+${v} AC`, acBonus: v };
+    } else if (h.how === "nocrit") u = { id, name, said: "a normal hit, not a critical one", noCrit: true };
+    else if (h.how === "minus-die") {
+      const die = sheet.resources.find((r) => r.id === "bardic-inspiration")?.die ?? "d6";
+      const v = rollAmount({ dice: [die.startsWith("d") ? `1${die}` : die], flat: 0 }).total;
+      u = { id, name, said: `−${v} (${die})`, minus: v };
+    } else if (h.how === "reduce-roll") {
+      const r = rollAmount(ax?.roll ?? { dice: [], flat: 0 });
+      u = { id, name, said: `−${r.total} damage (${r.text})`, reduce: r.total };
+    } else if (h.how === "absorb") {
+      // The ward's hit points take it, as far as they go (the action spends one; the rest here).
+      const ward = sheet.resources.find((r) => r.id === "arcane-ward");
+      const v = Math.min(ward?.remaining ?? 0, total);
+      u = { id, name, said: `the ward takes ${v}`, reduce: v };
+      ops = [op("useAction", { action: id }, `${name}: your ward takes ${v} for ${b.forName}.`), ...(v > 1 ? [op("spendResource", { resource: "arcane-ward", amount: v - 1 }, `Arcane Ward: ${v} hit points spent.`)] : [])];
+    } else u = { id, name, said: h.how === "take" ? "takes the damage instead" : "takes it instead, with resistance", take: h.how === "take" ? "all" : "half" };
+    sent.current = true;
+    onUse(u, ops);
+  };
+  return (
+    <div className="ask-prompt" role="dialog" aria-label="Step in">
+      <div className="ask-card">
+        <p className="sub-head small">
+          For {ask.targetName}
+          {hp ? ` · ${hp}` : ""}
+        </p>
+        <h3 className="ask-head">{head}</h3>
+        <p className="note">You can step in with a reaction. Everyone who can is asked; the first one counts.</p>
+        <Countdown deadline={ask.deadline} skew={skew} label="Time to step in" />
+        <div className="choice-grid">
+          {b.options.map((id) => {
+            const h = HELPERS[id];
+            const ax = sheet.actions.find((a) => a.id === id);
+            if (!h) return null;
+            return (
+              <button key={id} className="tag use" onClick={() => use(id)}>
+                {ax?.name ?? id}
+                <small>only if you're within {h.feet} ft of {b.forName}</small>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          className="big primary wide"
+          onClick={() => {
+            if (sent.current) return;
+            sent.current = true;
+            onPass();
+          }}
+        >
+          Not this time
         </button>
       </div>
     </div>
