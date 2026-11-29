@@ -28,7 +28,19 @@ export interface AskSave {
   onSuccess?: "half" | "none" | "other";
   magical?: boolean;
   /** An effect on a failure (Hold Person), with the caster's concentration when it has one. */
-  effect?: { instanceId: string; effect: string; name: string; from: string; castLevel?: number; choice?: string; concentration?: boolean };
+  effect?: {
+    instanceId: string;
+    effect: string;
+    name: string;
+    from: string;
+    castLevel?: number;
+    choice?: string;
+    concentration?: boolean;
+    /** A spell the app has no effect for: its own (its name, what it does) for the spell's time. */
+    custom?: { name: string; text?: string };
+    rounds?: number;
+    minutes?: number;
+  };
 }
 
 /** An attack on a party member: it hits as rolled unless a reaction changes that (Shield), and its damage can be halved (Uncanny Dodge). */
@@ -63,7 +75,15 @@ export interface AskDamage {
   spell?: AskSpell;
 }
 
-export type AskBody = AskSave | AskAttack | AskDamage;
+/** Only to tell the caster (a repeat save against their spell). */
+export interface AskNotice {
+  kind: "notice";
+  what: string;
+  text: string;
+  spell?: AskSpell;
+}
+
+export type AskBody = AskSave | AskAttack | AskDamage | AskNotice;
 
 /** A reaction or feature used on an ask. */
 export interface AskUsed {
@@ -457,6 +477,7 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
     : ans.used.length
       ? ` ${a.targetName} used ${fmt(ans.used)}.`
       : "";
+  if (a.body.kind === "notice") return a.body.text;
   if (a.body.kind === "damage") {
     const t = ans.taken ?? a.body.parts;
     const n = t.reduce((x, p) => x + p.amount, 0);

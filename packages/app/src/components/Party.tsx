@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ContentRegistry, DerivedSheet } from "@dnd/engine";
 import type { Character } from "@dnd/schema";
 
@@ -44,6 +45,33 @@ export function PartyInfo({ party, reg }: { party: PartyEntry[]; reg: ContentReg
           );
         })}
       </div>
+    </>
+  );
+}
+
+/**
+ * After casting a spell with a save (Command, Suggestion, Zone of Truth…): which party members must save against it.
+ * Each is asked; the spell's effect lands on those who fail.
+ */
+export function SaveTargets({ spell, save, mates, onAsk, onNone }: { spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[]) => void; onNone: () => void }) {
+  const [pick, setPick] = useState<string[]>([]);
+  return (
+    <>
+      <p className="question">Who must save against {spell}?</p>
+      <p className="note">{save}. Each party member you pick is asked to roll; on a failure it takes hold.</p>
+      <div className="choice-grid">
+        {mates.map((m) => (
+          <button key={m.id} className="tag" aria-pressed={pick.includes(m.id)} onClick={() => setPick((p) => (p.includes(m.id) ? p.filter((x) => x !== m.id) : [...p, m.id]))}>
+            {m.name}
+          </button>
+        ))}
+      </div>
+      <button className="big primary wide" disabled={!pick.length} onClick={() => onAsk(pick)}>
+        {pick.length ? `Ask ${mates.filter((m) => pick.includes(m.id)).map((m) => m.name).join(", ")} to save` : "Pick who"}
+      </button>
+      <button className="link" onClick={onNone}>
+        No one in the party
+      </button>
     </>
   );
 }

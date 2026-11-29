@@ -8072,6 +8072,139 @@
       "reminders": [
         "Only the condition the caster set, or dispel magic at 9th level, frees you."
       ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:vicious-mockery",
+      "name": "Vicious Mockery",
+      "category": "spell",
+      "summary": "Stung by the insult: disadvantage on your next attack roll before the end of your next turn.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [
+        {
+          "selector": "roll.attack.*",
+          "op": "disadvantage",
+          "label": "Vicious Mockery (next attack)"
+        }
+      ],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:tashas-mind-whip",
+      "name": "Tasha's Mind Whip",
+      "category": "spell",
+      "summary": "Mind lashed: no reactions until the end of your next turn, and on that turn only one of these: move, take an action, or take a bonus action.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCE"
+      },
+      "modifiers": [],
+      "rounds": 1,
+      "reminders": [
+        "No reactions. On your next turn: move, or an action, or a bonus action, only one."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:dissonant-whispers",
+      "name": "Dissonant Whispers",
+      "category": "spell",
+      "summary": "The whispers drive you off: right away, use your reaction (if you have it) to move as far as your speed allows away from the caster, not into obvious danger.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "rounds": 1,
+      "reminders": [
+        "Your reaction now: move your speed away from the caster (not into obvious danger)."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:sunburst",
+      "name": "Sunburst",
+      "category": "spell",
+      "summary": "Blinded by the burst of sunlight for 1 minute. A Constitution save at the end of each of your turns ends it.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:blinded"
+      ],
+      "rounds": 10,
+      "turn": {
+        "when": "end",
+        "save": {
+          "ability": "con",
+          "ends": true
+        }
+      }
+    },
+    {
+      "kind": "effect",
+      "id": "effect:sunbeam",
+      "name": "Sunbeam",
+      "category": "spell",
+      "summary": "Blinded by the beam until your next turn ends.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:blinded"
+      ],
+      "rounds": 1
+    },
+    {
+      "kind": "effect",
+      "id": "effect:maximilians-earthen-grasp",
+      "name": "Maximilian's Earthen Grasp",
+      "category": "spell",
+      "summary": "Held by an earthen hand: restrained while the caster keeps it. An action and a Strength check against the caster's DC frees you.",
+      "source": {
+        "pack": "table-2014",
+        "book": "XGtE"
+      },
+      "modifiers": [],
+      "includes": [
+        "condition:restrained"
+      ],
+      "rounds": 10,
+      "concentration": true,
+      "reminders": [
+        "Your action: a Strength (Athletics) check against the caster's DC to break free."
+      ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:rimes-binding-ice",
+      "name": "Rime's Binding Ice",
+      "category": "spell",
+      "summary": "Encased in ice: your speed is 0 for 1 minute, or until you or someone near you spends an action to break the ice.",
+      "source": {
+        "pack": "table-2014",
+        "book": "FTD"
+      },
+      "modifiers": [
+        {
+          "selector": "stat.speed.*",
+          "op": "set",
+          "value": 0,
+          "label": "Rime's Binding Ice"
+        }
+      ],
+      "rounds": 10,
+      "reminders": [
+        "An action (yours or someone's within reach) breaks the ice."
+      ]
     }
   ]
 }

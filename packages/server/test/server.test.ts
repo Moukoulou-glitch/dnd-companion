@@ -469,3 +469,22 @@ describe("29e: the exchange", () => {
     expect((await callAt(t0 + 24000, "POST", `/api/asks/${id}/move`, "eleni@gmail.com", { side: "from", seq: 2, move: { kind: "x" }, next: "target" })).data.accepted).toBe(false);
   });
 });
+
+describe("29g: notices", () => {
+  it("a notice to the caster is done at once: only the caster's side sees it, until seen", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const made = await call("POST", "/api/asks", "kostas@gmail.com", { from: "k1", target: "e1", kind: "notice", body: { kind: "notice", what: "Hold", text: "Kostas's save: 14, failed." } });
+    expect(made.data.ask).toMatchObject({ turn: "done", answeredBy: "from", fromSeen: true, targetSeen: false });
+    expect((await call("GET", "/api/asks", "kostas@gmail.com")).data.asks).toEqual([]);
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.asks[0]).toMatchObject({ kind: "notice", body: { text: "Kostas's save: 14, failed." } });
+    // A party member's effect can be updated (its save DC for the repeat saves).
+    const up = { id: "u1", at: "9", type: "updateEffect", payload: { instanceId: "i", dc: 14 } };
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [up] })).status).toBe(200);
+  });
+});

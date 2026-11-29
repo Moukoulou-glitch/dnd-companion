@@ -84,7 +84,7 @@ import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
 import { DmSend } from "./components/DmSend";
-import { PartyInfo } from "./components/Party";
+import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
 import { signInAgain, signOut } from "./cloud";
@@ -504,13 +504,13 @@ export function App() {
     }
     if (b.kind === "save" && !ans.countered && !ans.skipped && ans.success !== undefined) {
       const dmg = saveDamage(b, ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } }));
-      const ops = [...dmg, ...(!ans.success && b.effect ? [{ type: "addEffect" as const, payload: effectPayload(b.effect) }] : [])];
+      const ops = [...dmg, ...(!ans.success ? effectOps(b) : [])];
       if (by === "target") {
         // Something to use on taking it (Stone's Endurance, Hellish Rebuke): a moment first, then it lands.
         const mine = live.current.selectedId === a.targetId ? live.current.sheet : undefined;
         const raw = dmg.map((o) => ({ amount: o.payload.amount, ...(o.payload.damageType ? { type: o.payload.damageType } : {}) }));
         if (mine && raw.length && damageOptions(mine, { parts: raw }).length) {
-          if (!ans.success && b.effect) live.current.actOn(a.targetId, "addEffect", effectPayload(b.effect));
+          if (!ans.success) for (const o of effectOps(b)) live.current.actOn(a.targetId, o.type, o.payload);
           setLocalDamage({ targetId: a.targetId, fromId: a.fromId, fromName: a.fromName, what: b.what, parts: raw, magical: !!b.magical, fromSpell: !!b.spell, deadline: Date.now() + asksLive.current.skew + 20_000 });
         } else for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
       } else {
@@ -1020,6 +1020,16 @@ export function App() {
     void rollOrThrow(dice, true, `${name}: ${type}`).then((r) => take(r.total));
   };
 
+  /** A repeat save against a party member's spell (Hold Person): a notice to that caster, while the campaign is in session. */
+  function tellCaster(from: string | undefined, name: string, ability: Ability | undefined, saved: boolean, ends: boolean | undefined, n?: number) {
+    const ch = live.current.character;
+    if (!ch || !from) return;
+    const caster = inSession().find((p) => from.startsWith(`${p.character.name}'s`));
+    if (!caster) return;
+    const text = `${ch.name}: ${ability ? `${ABILITY_NAMES[ability]} save` : "save"}${n !== undefined ? ` ${n}` : ""} against your ${name}, ${saved ? "succeeded" : "failed"}${ends ? `: ${name} ends` : saved ? "" : `: ${name} goes on`}.`;
+    void asksLive.current.create(ch.id, caster.id, { kind: "notice", what: name, text });
+  }
+
   /**
    * What effects on you ask on your turn: a save (with the caster's DC, typed once and kept) that ends them or decides
    * their damage, damage to take, or both. Each is rolled, skipped, or ended by hand; done ones drop off the list.
@@ -1047,7 +1057,9 @@ export function App() {
               if (t.once) ended();
               reopen(x.instanceId);
             };
-            const decide = (saved: boolean) => {
+            const decide = (saved: boolean, n?: number) => {
+              // Their spell (from a party member): the caster hears how the save went.
+              if (t.save) tellCaster(x.from, x.name, t.save.ability, saved, t.save.ends && saved, n);
               // Counted saves (Contagion, Flesh to Stone): three of a kind decides.
               if (t.save?.tally) {
                 const r = tallySave(live.current.act, x, saved);
@@ -1078,7 +1090,7 @@ export function App() {
                   const dc = live.current.sheet?.effects.find((y) => y.instanceId === x.instanceId)?.turn?.dc;
                   // With the DC known the app decides; without it, the player says.
                   setTimeout(() => {
-                    if (dc) decide(n >= dc);
+                    if (dc) decide(n >= dc, n);
                     else
                       push(x.name, () => (
                         <Choose
@@ -4460,7 +4472,7 @@ export function App() {
               targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
-                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true }, `${sp.name}: the saves`),
+                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
             },
           };
         })()}
@@ -4795,6 +4807,11 @@ export function App() {
                 transformed = true;
                 openWish();
               }
+              // A spell with a save and no damage roll (Command, Zone of Truth): which party members must save.
+              if (sp.save && !sp.damage && !selfEffect && !sp.stores && inSession().length && !onComps.some((x) => x.startsWith("party:"))) {
+                transformed = true;
+                openSaveTargets(sp, level, choice);
+              }
               // Sending: the message, then it's saved in your notes.
               if (sp.id === "spell:sending") {
                 transformed = true;
@@ -5012,6 +5029,34 @@ export function App() {
   }
 
   /** This phone answers an ask to one of its characters: the roll recorded, and a failed save's damage and effect taken. */
+  /** The effect a spell puts on its targets (Bestow Curse's is named apart from the spell). */
+  function spellEffect(id: string) {
+    return effReg().find(SPELL_EFFECT_ALIAS[id] ?? id.replace(/^spell:/, "effect:"), "effect");
+  }
+  /** A save spell's effect on a party member who fails: the app's own, or the spell itself for its time when there's none. */
+  function saveEffect(sp: SpellResult, level: number, choice?: string): NonNullable<AskSave["effect"]> {
+    const ch = live.current.character!;
+    const eff = spellEffect(sp.id);
+    const base = { instanceId: crypto.randomUUID(), from: `${ch.name}'s ${sp.name}`, ...(sp.concentration ? { concentration: true } : {}), ...(choice ? { choice } : {}) };
+    if (eff) return { ...base, effect: eff.id, name: eff.name, ...(eff.upcast && level >= eff.upcast.baseLevel ? { castLevel: level } : {}) };
+    return { ...base, effect: "custom", name: sp.name, custom: { name: sp.name, ...(sp.summary || sp.text[0] ? { text: sp.summary ?? sp.text[0]! } : {}) }, ...(sp.timer?.rounds ? { rounds: sp.timer.rounds } : sp.timer?.minutes ? { minutes: sp.timer.minutes } : {}) };
+  }
+  /** After casting a save spell without a damage roll: who in the party must save. */
+  function openSaveTargets(sp: SpellResult, level: number, choice?: string) {
+    const save = sp.save!;
+    open(sp.name, () => (
+      <SaveTargets
+        spell={sp.name}
+        save={`DC ${save.dc} ${ABILITY_NAMES[save.ability]} saving throw`}
+        mates={inSession().map((m) => ({ id: m.id, name: m.character.name }))}
+        onNone={() => openSpell(sp, level)}
+        onAsk={(ids) =>
+          void askSaves(ids.map((id) => id), { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: sp.level === 0 ? 0 : level }, magical: true, effect: saveEffect(sp, level, choice) }, `${sp.name}: the saves`)
+        }
+      />
+    ));
+  }
+
   /** Magic Missile's darts at party members: those with Shield (or Counterspell) get their moment; the rest take them now. */
   async function fireMissiles(sp: SpellResult, level: number, darts: Record<string, number>, each: number) {
     const ch = live.current.character;
@@ -6225,9 +6270,28 @@ function AmmoAsk({ attack, enabled, act }: { attack: WeaponAttack; enabled: stri
   );
 }
 
+/** Spells whose effect is named apart from them (the spell's own id would put it on the caster). */
+const SPELL_EFFECT_ALIAS: Record<string, string> = { "spell:bestow-curse": "effect:bestow-cursed" };
+
 /** An ask's effect (Hold Person on a failed save) as the addEffect it becomes. */
 function effectPayload(e: NonNullable<AskSave["effect"]>) {
-  return { instanceId: e.instanceId, effect: e.effect, from: e.from, ...(e.castLevel !== undefined ? { castLevel: e.castLevel } : {}), ...(e.choice ? { choice: e.choice } : {}) };
+  return {
+    instanceId: e.instanceId,
+    effect: e.effect,
+    from: e.from,
+    ...(e.castLevel !== undefined ? { castLevel: e.castLevel } : {}),
+    ...(e.choice ? { choice: e.choice } : {}),
+    ...(e.custom ? { custom: { name: e.custom.name, modifiers: [], ...(e.custom.text ? { text: e.custom.text.slice(0, 2000) } : {}) } } : {}),
+    ...(e.rounds ? { rounds: e.rounds } : e.minutes ? { minutes: e.minutes } : {}),
+  };
+}
+/** A failed save's effect, and the caster's DC kept on it for its repeat saves. */
+function effectOps(b: AskSave): { type: "addEffect" | "updateEffect"; payload: Record<string, unknown> }[] {
+  if (!b.effect) return [];
+  return [
+    { type: "addEffect", payload: effectPayload(b.effect) },
+    { type: "updateEffect", payload: { instanceId: b.effect.instanceId, dc: b.dc } },
+  ];
 }
 
 /** The roll on an ask (a save, Counterspell's check): the usual roll, and what finally counts once Bless or Lucky changed it. */

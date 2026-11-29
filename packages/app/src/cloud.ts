@@ -280,7 +280,7 @@ export interface PartyAsk {
   fromName: string;
   targetId: string;
   targetName: string;
-  kind: "save" | "attack" | "damage";
+  kind: "save" | "attack" | "damage" | "notice";
   body: unknown;
   at: number;
   deadline: number;

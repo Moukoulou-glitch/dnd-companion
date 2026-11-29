@@ -230,7 +230,7 @@ const sendingOut = (r: SendingRow) => ({ id: r.id, character: r.character_id, ch
 const MAX_SENDING = 1000;
 
 /** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
-const PARTY_OPS = new Set(["addEffect", "removeEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
+const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
 /** Operations that carry a player's private writing: left out of what the rest of the party gets. */
 const PRIVATE_OPS = new Set(["addNote", "updateNote", "removeNote", "setStory"]);
 /** A party member's character as the others get it: no notes, no story, no roll history. */
@@ -416,7 +416,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
-    if ((kind !== "save" && kind !== "attack" && kind !== "damage") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
+    if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     const deadline = now + ASK_SECONDS * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
@@ -428,6 +428,12 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     )
       .bind(id, from.id, from.name, from.owner, target.id, target.name, target.owner, kind, JSON.stringify(ask), now, deadline, moves)
       .run();
+    // A notice (a repeat save made against the caster's spell): nothing to answer, only to see.
+    if (kind === "notice") {
+      await env.DB.prepare("UPDATE party_asks SET turn = 'done', answer = ?, answered_at = ?, answered_by = 'from', from_seen = 1 WHERE id = ?").bind(JSON.stringify({ used: [] }), now, id).run();
+      const row = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(id).first<AskRow>();
+      return json({ ask: askOut(row!) }, 201);
+    }
     return json({ ask: askOut({ id, from_id: from.id, from_name: from.name, from_owner: from.owner, target_id: target.id, target_name: target.name, target_owner: target.owner, kind, body: JSON.stringify(ask), created_at: now, deadline, answer: null, answered_at: null, answered_by: null, target_seen: 0, from_seen: 0, turn: "target", moves, seq: 0 }) }, 201);
   }
   // Asks to my characters and from them that their side hasn't dealt with yet (the DM: every campaign's).
