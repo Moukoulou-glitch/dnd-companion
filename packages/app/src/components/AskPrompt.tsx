@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type OperationType } from "@dnd/schema";
-import { attackHits, ASK_SECONDS, autoSave, describeAnswer, saveDamage, type Ask, type AskAnswer, type AskUsed } from "../partyAsks";
+import { attackHits, ASK_SECONDS, autoSave, describeAnswer, hasEvasion, saveDamage, type Ask, type AskAnswer, type AskUsed } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -65,10 +65,12 @@ export function AskPrompt({
   onAnswer: (answer: AskAnswer) => void;
 }) {
   const b = ask.body;
+  const evades = b.kind === "save" && b.ability === "dex" && b.onSuccess === "half" && hasEvasion(sheet);
   const left = useSecondsLeft(ask.deadline, skew);
   const [used, setUsed] = useState<AskUsed[]>([]);
   const [ac, setAc] = useState(b.kind === "attack" ? b.ac : 0);
   const [halve, setHalve] = useState(false);
+  const [see, setSee] = useState(false);
   const [rolling, setRolling] = useState(false);
   const [counter, setCounter] = useState<{ step: "level" } | { step: "check"; level: number; using: string } | null>(null);
   const done = useRef(false);
@@ -117,7 +119,8 @@ export function AskPrompt({
   const stakes =
     b.kind === "save"
       ? [
-          b.damage?.length ? `On a failure: ${b.damage.map((d) => `${d.amount}${d.type ? ` ${d.type}` : ""}`).join(" + ")} damage${b.onSuccess === "half" ? `; on a success, half (${saveDamage(b, true).reduce((n, d) => n + d.amount, 0)})` : b.onSuccess === "none" ? "; none on a success" : ""}.` : "",
+          b.damage?.length && evades ? `Evasion: ${saveDamage(b, false, true).reduce((n, d) => n + d.amount, 0)} damage on a failure (half), none on a success.` : "",
+          b.damage?.length && !evades ? `On a failure: ${b.damage.map((d) => `${d.amount}${d.type ? ` ${d.type}` : ""}`).join(" + ")} damage${b.onSuccess === "half" ? `; on a success, half (${saveDamage(b, true).reduce((n, d) => n + d.amount, 0)})` : b.onSuccess === "none" ? "; none on a success" : ""}.` : "",
           b.effect ? `On a failure: ${b.effect.name}.` : "",
         ].filter(Boolean).join(" ")
       : attackHits(b, ac)
@@ -213,7 +216,7 @@ export function AskPrompt({
                       disabled={used1(a.id)}
                       onClick={() => {
                         act("useAction", { action: a.id }, `${a.name} used.`);
-                        setUsed((u) => [...u, { id: a.id, name: a.name, ...(dodge ? { said: "halves the damage" } : {}) }]);
+                        setUsed((u) => [...u, { id: a.id, name: a.name, ...(dodge ? { said: see ? "halves the damage" : "halves the damage, without seeing the attacker" } : {}) }]);
                         if (dodge) setHalve(true);
                       }}
                     >
@@ -223,6 +226,18 @@ export function AskPrompt({
                   );
                 })}
               </div>
+            )}
+            {b.kind === "attack" && actions.some((a) => a.id === "uncanny-dodge") && (
+              <>
+                <label className="row check">
+                  <input type="checkbox" checked={see} onChange={() => setSee(!see)} />
+                  <div className="row-main">
+                    <div className="row-title">I can see {ask.fromName}</div>
+                    <div className="row-sub">Uncanny Dodge needs an attacker you can see.</div>
+                  </div>
+                </label>
+                {!see && <p className="warn">Not ticked: Uncanny Dodge may not apply. Your DM decides.</p>}
+              </>
             )}
             {used.length > 1 && <p className="warn">That's more than one reaction: a creature gets one reaction a round. Your DM decides.</p>}
             {used.length > 0 && (

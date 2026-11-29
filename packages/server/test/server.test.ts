@@ -247,6 +247,7 @@ describe("27c: messages", () => {
     await save("kostas@gmail.com", "k1");
     await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
     await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     expect((await call("POST", "/api/admin/messages", ADMIN, { body: "   " })).status).toBe(400);
     expect((await call("POST", "/api/admin/messages", ADMIN, { body: "Hi", campaign: "Nowhere" })).status).toBe(400);
     const sent = await call("POST", "/api/admin/messages", ADMIN, { body: "Session on Friday", campaign: "Έρω" });
@@ -303,6 +304,7 @@ describe("28b: the party", () => {
     await call("PUT", "/api/characters/k2", "kostas@gmail.com", { data: withNotes("k2"), name: "Other campaign" });
     await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
     await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     await call("PUT", "/api/admin/characters/k2/tags", ADMIN, { campaign: "Πάτο2" });
     const party = (await call("GET", "/api/party", "eleni@gmail.com")).data.party;
     expect(party.map((p: { id: string; with: string[] }) => [p.id, p.with])).toEqual([["k1", ["e1"]]]);
@@ -332,6 +334,7 @@ describe("29a: the DM's party view", () => {
     await save("kostas@gmail.com", "k1");
     await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
     await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     const party = (await call("GET", "/api/party", ADMIN)).data.party;
     expect(party.map((p: { id: string; with: string[] }) => [p.id, p.with]).sort()).toEqual([["e1", ["k1"]], ["k1", ["e1"]]]);
     const op = { id: "r1", at: "9", type: "removeEffect", payload: { instanceId: "i" } };
@@ -352,6 +355,7 @@ describe("29c: asks between party members", () => {
     await save("kostas@gmail.com", "k2");
     await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
     await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     const body = { kind: "save", what: "Sacred Flame", ability: "dex", dc: 13 };
     // Only from my character, only to my campaign.
     expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "k1", target: "e1", kind: "save", body })).status).toBe(403);
@@ -387,6 +391,7 @@ describe("29c: asks between party members", () => {
     await save("kostas@gmail.com", "k1");
     await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
     await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
     const t0 = Date.now();
     const id = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body: { ability: "dex", dc: 13 } })).data.ask.id;
     const a = await callAt(t0 + 21000, "POST", `/api/asks/${id}/answer`, "eleni@gmail.com", { side: "from", answer: { success: false, auto: true } });
@@ -397,5 +402,37 @@ describe("29c: asks between party members", () => {
     expect((await call("GET", "/api/asks", ADMIN)).data.asks.map((x: { id: string }) => x.id)).toEqual([id]);
     await call("POST", `/api/asks/${id}/seen`, "kostas@gmail.com", { side: "target" });
     expect((await call("GET", "/api/asks", "kostas@gmail.com")).data.asks).toEqual([]);
+  });
+});
+
+describe("29d: campaigns in session", () => {
+  it("party members can target each other only while the DM has their campaign in session", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    const op = { id: "p1", at: "3", type: "damage", payload: { amount: 2 } };
+    const ask = { from: "e1", target: "k1", kind: "save", body: { ability: "dex", dc: 13 } };
+    // Not in session: they still see each other, but can't target each other.
+    expect((await call("GET", "/api/party", "eleni@gmail.com")).data.party[0]).toMatchObject({ id: "k1", active: false });
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [op] })).data).toMatchObject({ code: "not-in-session" });
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", ask)).status).toBe(403);
+    // Ending an effect (concentration) still goes through.
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [{ id: "r1", at: "4", type: "removeEffect", payload: { instanceId: "i" } }] })).status).toBe(200);
+    // Only the DM starts it.
+    expect((await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, "eleni@gmail.com", { active: true })).status).toBe(403);
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    expect((await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns.find((c: { name: string }) => c.name === "Έρω")).toMatchObject({ active: true });
+    expect((await call("GET", "/api/party", "eleni@gmail.com")).data.party[0]).toMatchObject({ active: true });
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [op] })).status).toBe(200);
+    const t0 = Date.now();
+    const id = (await call("POST", "/api/asks", "eleni@gmail.com", ask)).data.ask.id;
+    // Ended before the time ran out: the caster's app no longer rolls for them.
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: false });
+    const late = await handle(new Request(`https://app.example/api/asks/${id}/answer`, { method: "POST", headers: { "Cf-Access-Jwt-Assertion": token("eleni@gmail.com") }, body: JSON.stringify({ side: "from", answer: { auto: true } }) }), env, certs, t0 + 30000);
+    expect(late.status).toBe(403);
+    expect((await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns.find((c: { name: string }) => c.name === "Έρω")).toMatchObject({ active: false });
   });
 });

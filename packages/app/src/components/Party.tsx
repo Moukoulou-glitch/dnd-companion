@@ -6,6 +6,7 @@ export interface PartyEntry {
   name: string;
   character: Character;
   sheet: DerivedSheet;
+  active?: boolean;
 }
 
 /**
@@ -17,6 +18,7 @@ export function PartyInfo({ party, reg }: { party: PartyEntry[]; reg: ContentReg
   return (
     <>
       <p className="note">Your party. To heal, bless, attack or hand someone an item, do it from its own place (a spell, an action, an item): they're offered there as targets.</p>
+      {party.some((p) => p.active === false) && <p className="warn">Not in session: you can see your party, but not target them until your DM starts the session.</p>}
       <div className="group">
         {party.map((p) => {
           const c = p.character;

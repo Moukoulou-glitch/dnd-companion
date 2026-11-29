@@ -58,6 +58,8 @@ export interface AskAnswer {
   /** The save, as rolled. */
   roll?: RollRecord;
   success?: boolean;
+  /** The target has Evasion (a Dexterity save for half damage: none on a success, half on a failure). */
+  evasion?: boolean;
   /** Counterspell worked: nothing happens. */
   countered?: boolean;
   /** An attack: its AC after reactions, whether it hits, and whether the damage is halved. */
@@ -73,10 +75,13 @@ export interface Ask extends PartyAsk {
 }
 
 /** The parts of the damage that land: all on a failure, half (rounded down) on a success that halves, none otherwise. */
-export function saveDamage(body: AskSave, success: boolean): { amount: number; type?: string }[] {
+export function saveDamage(body: AskSave, success: boolean, evasion = false): { amount: number; type?: string }[] {
   if (!body.damage) return [];
-  if (!success) return body.damage.filter((d) => d.amount > 0);
-  if (body.onSuccess !== "half") return [];
+  // Evasion: a Dexterity save for half damage takes none on a success and half on a failure.
+  const evades = evasion && body.ability === "dex" && body.onSuccess === "half";
+  if (evades && success) return [];
+  if (!success && !evades) return body.damage.filter((d) => d.amount > 0);
+  if (!evades && body.onSuccess !== "half") return [];
   // Halved as one total, shared back over the types: each its half, the odd point to the first.
   const parts = body.damage.filter((d) => d.amount > 0);
   const half = Math.floor(parts.reduce((n, d) => n + d.amount, 0) / 2);
@@ -89,6 +94,11 @@ export function saveDamage(body: AskSave, success: boolean): { amount: number; t
 export function attackDamage(parts: { amount: number; type?: string }[], halve: boolean): { amount: number; type?: string }[] {
   if (!halve) return parts;
   return saveDamage({ kind: "save", what: "", ability: "dex", dc: 0, damage: parts, onSuccess: "half" }, true);
+}
+
+/** Evasion on this sheet (a rogue's or monk's, or a ranger's Superior Hunter's Defense): its note on Dexterity saves. */
+export function hasEvasion(sheet: { saves: { dex: { notes?: string[] } } }): boolean {
+  return (sheet.saves.dex.notes ?? []).some((n) => /^Evasion\b/.test(n));
 }
 
 /** Whether an attack hits against this AC: a 20 always does, a 1 never. */
@@ -144,6 +154,7 @@ export function autoSave(
 export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): string {
   const ans = a.answer;
   if (!ans) return `${a.targetName} hasn't answered yet.`;
+  const evaded = ans.evasion && a.body.kind === "save" && a.body.ability === "dex" && a.body.onSuccess === "half" ? " (Evasion)" : "";
   const used = ans.used.length ? ` ${a.targetName} used ${ans.used.map((u) => (u.said ? `${u.name} (${u.said})` : u.name)).join(", ")}.` : "";
   if (ans.countered) return `${a.body.what}: countered by ${a.targetName}. Nothing happens.`;
   if (a.body.kind === "attack") {
@@ -151,11 +162,11 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
     return `${a.body.what} against ${a.targetName}: ${hit ? (a.body.crit ? "a critical hit" : "hits") : "misses"} (AC ${ans.ac ?? a.body.ac}).${used}${hit && ans.halve ? " The damage is halved." : ""}`;
   }
   const b = a.body;
-  const dmg = ans.success !== undefined ? saveDamage(b, ans.success) : [];
+  const dmg = ans.success !== undefined ? saveDamage(b, ans.success, ans.evasion) : [];
   const dmgText = dmg.length ? `: ${dmg.map((d) => `${d.amount}${d.type ? ` ${d.type}` : ""}`).join(" + ")} damage` : b.damage && ans.success ? ": no damage" : "";
   const eff = b.effect && ans.success === false ? `, ${b.effect.name} takes hold` : "";
   const roll = ans.roll ? ` ${ans.roll.total}` : "";
-  return `${b.what}: ${a.targetName}'s ${abilityName(b.ability)} save${roll} vs DC ${b.dc}, ${ans.success ? "succeeded" : "failed"}${ans.auto ? " (rolled by the app)" : ""}${dmgText}${eff}.${used}`;
+  return `${b.what}: ${a.targetName}'s ${abilityName(b.ability)} save${roll} vs DC ${b.dc}, ${ans.success ? "succeeded" : "failed"}${ans.auto ? " (rolled by the app)" : ""}${dmgText}${evaded}${eff}.${used}`;
 }
 
 const api = new Cloud();

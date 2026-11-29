@@ -54,7 +54,7 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
   if (!list) return msg ? <p className="note danger-text">{msg.text}</p> : <p className="note">Loading the campaigns…</p>;
   return (
     <section className="campaign-clocks">
-      <h3 className="level-head">Campaign clocks</h3>
+      <h3 className="level-head">Campaigns: sessions and clocks</h3>
       <p className="note">One date for every character with the same Campaign tag. Only you move it: players can't change it, and their rests don't move it.</p>
       {msg && <p className={`note${msg.bad ? " danger-text" : ""}`}>{msg.text}</p>}
       {!list.length && <p className="note">No Campaign tags yet: give characters one under Tags.</p>}
@@ -69,6 +69,26 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
               <div className="row-main">
                 <div className="row-title">{cp.name}</div>
                 <div className="row-sub">{cp.characters.map((c) => c.name).join(", ") || "No characters tagged now"}</div>
+                <label className="row check session-switch">
+                  <input
+                    type="checkbox"
+                    checked={!!cp.active}
+                    disabled={busy}
+                    onChange={async () => {
+                      setBusy(true);
+                      const r = await api.setActive(cp.name, !cp.active);
+                      setBusy(false);
+                      if ("error" in r) return setMsg({ text: r.error, bad: true });
+                      setMsg({ text: r.active ? `${cp.name} is in session: its characters can target each other.` : `${cp.name} is out of session: no targeting each other until you start it again.` });
+                      await load();
+                      onChanged?.();
+                    }}
+                  />
+                  <div className="row-main">
+                    <div className="row-title">{cp.active ? "In session" : "Not in session"}</div>
+                    <div className="row-sub">Only in session can these characters heal, attack, give effects to or ask saves of each other.</div>
+                  </div>
+                </label>
                 {ck && d ? (
                   <>
                     <div className="world-day">

@@ -364,7 +364,7 @@ export function useCharacters() {
     for (const m of r) {
       try {
         stubMissing(referencesOf(m.data.snapshot, m.data.ops));
-        out.push(mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character));
+        out.push(mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character, m.active !== false));
       } catch {
         /* a character that can't be read here is left out */
       }
@@ -388,7 +388,7 @@ export function useCharacters() {
     const r = await cloud.current.partySend(targetId, fromId, [...l.operations]);
     if ("error" in r) return r.error;
     // Our copy shows it at once; the next sync brings theirs.
-    setParty((ps) => ps.map((p) => (p.id === targetId ? mate(p.id, p.name, p.with, l.character) : p)));
+    setParty((ps) => ps.map((p) => (p.id === targetId ? mate(p.id, p.name, p.with, l.character, p.active) : p)));
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [party]);
@@ -919,10 +919,12 @@ export interface PartyMate {
   character: Character;
   sheet: DerivedSheet;
   target: FriendlyTarget;
+  /** Their campaign is in session (the DM started it): only then can they be targeted. */
+  active: boolean;
 }
-function mate(id: string, name: string, withIds: string[], character: Character): PartyMate {
+function mate(id: string, name: string, withIds: string[], character: Character, active: boolean): PartyMate {
   const sheet = derive(character, registry);
-  return { id, name, with: withIds, character, sheet, target: partyTarget(id, character, sheet, registry) };
+  return { id, name, with: withIds, character, sheet, target: partyTarget(id, character, sheet, registry), active };
 }
 
 export function download(name: string, data: unknown) {

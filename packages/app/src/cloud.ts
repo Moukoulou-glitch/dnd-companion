@@ -260,6 +260,8 @@ export interface PartyMember {
   /** My characters in the same campaign. */
   with: string[];
   data: CloudData;
+  /** Their campaign is in session (older servers don't say: taken as yes). */
+  active?: boolean;
 }
 
 /** A save or an attack one party member's character puts to another's, with its answer once there is one. */
@@ -346,6 +348,8 @@ export interface AdminCampaign {
   characters: { id: string; name: string }[];
   clock?: CampaignClock;
   updatedAt?: number;
+  /** In session: its characters can target each other. */
+  active?: boolean;
 }
 
 export interface AdminPlayer {
@@ -411,6 +415,8 @@ export class AdminApi {
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
   removeClock = (name: string) => this.call<{ removed: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "DELETE" });
+  /** Puts a campaign in session (its characters can target each other) or out of it. */
+  setActive = (name: string, active: boolean) => this.call<{ name: string; active: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}/active`, { method: "PUT", body: JSON.stringify({ active }) });
   setTags = (id: string, tags: Partial<Record<TagKind, string>>) => this.call<{ id: string; tags: Partial<Record<TagKind, string>> }>(`/api/admin/characters/${encodeURIComponent(id)}/tags`, { method: "PUT", body: JSON.stringify(tags) });
 }
 

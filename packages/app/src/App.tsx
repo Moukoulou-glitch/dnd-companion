@@ -14,7 +14,7 @@ import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { AskPrompt, AskWait, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, attackHits, autoSave, describeAnswer, saveDamage, usePartyAsks, type Ask, type AskAnswer, type AskBody, type AskSave } from "./partyAsks";
+import { ASK_GRACE_MS, attackHits, autoSave, describeAnswer, hasEvasion, saveDamage, usePartyAsks, type Ask, type AskAnswer, type AskBody, type AskSave } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -411,7 +411,7 @@ export function App() {
   }, [s.character?.partyLinks, s.character?.concentration?.spell]);
 
   // Saves and attacks between party members: asked here, answered on the target's phone (or rolled by the app).
-  const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && s.party.length > 0);
+  const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && s.party.some((p) => p.active));
   const asksLive = useRef(pa);
   asksLive.current = pa;
   /** Answered asks, kept after the server stops sending them (the roll that waits on one still shows it). */
@@ -460,7 +460,7 @@ export function App() {
             const mate = live.current.party.find((p) => p.id === a.targetId);
             if (!mate) return;
             const r = autoSave(mate.sheet.saves[b.ability], `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
-            ans = { auto: true, roll: r.record, success: r.success, used: [] };
+            ans = { auto: true, roll: r.record, success: r.success, used: [], ...(hasEvasion(mate.sheet) ? { evasion: true } : {}) };
           } else ans = { auto: true, ac: b.ac, hit: attackHits(b, b.ac), used: [] };
           const res = await asksLive.current.answer(a.id, "from", ans);
           if (typeof res === "string") {
@@ -472,7 +472,7 @@ export function App() {
           askDealt.current.add(a.id);
           if (b.kind === "save") {
             const ops = [
-              ...saveDamage(b, !!ans.success).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } })),
+              ...saveDamage(b, !!ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) } })),
               ...(!ans.success && b.effect ? [{ type: "addEffect" as const, payload: effectPayload(b.effect) }] : []),
             ];
             if (ops.length) await live.current.partySend(a.fromId, a.targetId, ops);
@@ -4372,7 +4372,7 @@ export function App() {
             return v ? { vsTargets: v } : {};
           }
           const ch = live.current.character;
-          const mates = ch ? live.current.party.filter((p) => p.with.includes(ch.id)) : [];
+          const mates = ch ? inSession() : [];
           if (!sp.save || !mates.length) return {};
           const save = sp.save;
           return {
@@ -4907,10 +4907,15 @@ export function App() {
   const openMessages = () =>
     open("Messages", () => (isDm ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />));
 
+  /** This character's party members whose campaign the DM has in session: the only ones it can target. */
+  function inSession() {
+    const ch = live.current.character;
+    return ch ? live.current.party.filter((p) => p.with.includes(ch.id) && p.active) : [];
+  }
   /** You, your companions and summoned creatures, and the rest of this character's party. */
   function allTargets() {
     const ch = live.current.character!;
-    return friendlyTargets(ch, live.current.sheet!, registry, live.current.party.filter((p) => p.with.includes(ch.id)).map((p) => p.target));
+    return friendlyTargets(ch, live.current.sheet!, registry, inSession().map((p) => p.target));
   }
   /** Changes to a party member's sheet ("party:<id>"), sent from this character; said when it fails. */
   function toParty(target: string, ops: { type: OperationType; payload: unknown }[], said?: string) {
@@ -4927,7 +4932,8 @@ export function App() {
   }
 
   /** This phone answers an ask to one of its characters: the roll recorded, and a failed save's damage and effect taken. */
-  async function answerAsk(a: Ask, ans: AskAnswer) {
+  async function answerAsk(a: Ask, ansIn: AskAnswer) {
+    const ans: AskAnswer = { ...ansIn, ...(a.body.kind === "save" && live.current.sheet && hasEvasion(live.current.sheet) ? { evasion: true } : {}) };
     setAskAnswered((x) => [...x, a.id]);
     const res = await asksLive.current.answer(a.id, "target", ans);
     if (typeof res === "string") {
@@ -4942,7 +4948,7 @@ export function App() {
     if (ans.roll) live.current.addRollTo(a.targetId, ans.roll);
     const b = a.body;
     if (b.kind === "save" && !ans.countered && ans.success !== undefined) {
-      for (const d of saveDamage(b, ans.success))
+      for (const d of saveDamage(b, ans.success, ans.evasion))
         live.current.actOn(a.targetId, "damage", { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}) });
       if (!ans.success && b.effect) live.current.actOn(a.targetId, "addEffect", effectPayload(b.effect));
     }
@@ -4967,7 +4973,7 @@ export function App() {
   /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
   function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }) {
     const ch = live.current.character;
-    const mates = ch ? live.current.party.filter((p) => p.with.includes(ch.id)) : [];
+    const mates = ch ? inSession() : [];
     if (!ch || !mates.length) return undefined;
     return {
       targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total })),

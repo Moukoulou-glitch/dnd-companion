@@ -93,6 +93,15 @@ async function tagsTable(env: Env): Promise<void> {
 async function clocksTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_clocks (name TEXT PRIMARY KEY, clock TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
 }
+/** Campaigns the DM has put in session: only then can its characters target each other. */
+async function activeTable(env: Env): Promise<void> {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_active (name TEXT PRIMARY KEY, since INTEGER NOT NULL)").run();
+}
+async function activeCampaigns(env: Env): Promise<Set<string>> {
+  await activeTable(env);
+  return new Set(((await env.DB.prepare("SELECT name FROM campaign_active").all<{ name: string }>()).results ?? []).map((r) => r.name));
+}
+const NOT_IN_SESSION = "Your campaign isn't in session: your DM starts it.";
 /** Asks between party members (a save to make, an attack to answer), made the first time they're needed. */
 async function asksTable(env: Env): Promise<void> {
   await env.DB.prepare(
@@ -326,13 +335,14 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const rows = (await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, c.updated_at, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<Row & { tags: string }>()).results ?? [];
     // The DM sees every campaign: any character they open has its party.
     const mine = u.admin ? rows : rows.filter((r) => r.owner === u.email);
+    const active = await activeCampaigns(env);
     const party = [];
     for (const r of rows) {
       if (!u.admin && r.owner === u.email) continue;
       const camp = campaignOf(r.tags);
       const with_ = mine.filter((m) => m.id !== r.id && camp && campaignOf(m.tags) === camp).map((m) => m.id);
       if (!with_.length) continue;
-      party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data) });
+      party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data), active: !!camp && active.has(camp) });
     }
     return json({ party });
   }
@@ -349,6 +359,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const camp = campaignOf(from.tags);
     if (!target || !camp || campaignOf(target.tags) !== camp) return fail(403, "That character isn't in your campaign.");
     const raw = Array.isArray(body.value.ops) ? (body.value.ops as unknown[]) : [];
+    // Out of session only an ending goes through (a concentration spell's effect ending on them).
+    if (!(await activeCampaigns(env)).has(camp) && !raw.every((o) => (o as { type?: unknown })?.type === "removeEffect")) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     if (!raw.length || raw.length > 10) return fail(400, "Nothing to send.");
     const ops = [];
     for (const o of raw) {
@@ -385,6 +397,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const target = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(targetId).first<{ id: string; owner: string; name: string; tags: string | null }>();
     const camp = campaignOf(from.tags);
     if (!target || target.id === from.id || !camp || campaignOf(target.tags) !== camp) return fail(403, "That character isn't in your campaign.");
+    if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
     if ((kind !== "save" && kind !== "attack") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
@@ -423,6 +436,13 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     }
     // The caster's app answers only once the time is up (it rolls for a player who didn't).
     if (side === "from" && now < row.deadline) return fail(409, "There's still time for them to answer.");
+    // The caster's app rolls for them only while the campaign is in session.
+    if (side === "from") {
+      await tagsTable(env);
+      const t = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(row.target_id).first<{ tags: string }>();
+      const camp = campaignOf(t?.tags);
+      if (!camp || !(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
+    }
     const answer = body.value.answer;
     if (!answer || typeof answer !== "object" || Array.isArray(answer) || JSON.stringify(answer).length > MAX_ASK) return fail(400, "That isn't an answer.");
     // The first answer counts: the player's or the caster's app, whichever comes first.
@@ -669,7 +689,21 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         e.updatedAt = r.updated_at;
         byName.set(r.name, e);
       }
-      return json({ campaigns: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+      const active = await activeCampaigns(env);
+      for (const n of active) if (!byName.has(n)) byName.set(n, { name: n, characters: [] });
+      return json({ campaigns: [...byName.values()].map((c) => ({ ...c, active: active.has(c.name) })).sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    // A campaign in session (or not): its characters can target each other only while it is.
+    const ca = /^\/api\/admin\/campaigns\/([^/]+)\/active$/.exec(path);
+    if (ca && req.method === "PUT") {
+      const name = decodeURIComponent(ca[1]!).trim().slice(0, 200);
+      if (!name) return fail(400, "Which campaign?");
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      await activeTable(env);
+      if (body.value.active === true) await env.DB.prepare("INSERT OR REPLACE INTO campaign_active (name, since) VALUES (?, ?)").bind(name, now).run();
+      else await env.DB.prepare("DELETE FROM campaign_active WHERE name = ?").bind(name).run();
+      return json({ name, active: body.value.active === true });
     }
     const cc = /^\/api\/admin\/campaigns\/([^/]+)$/.exec(path);
     if (cc) {
