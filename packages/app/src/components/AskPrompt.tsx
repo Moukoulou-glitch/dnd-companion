@@ -89,10 +89,13 @@ export function AskPrompt({
   // Inside a party member's aura: ticked by you (only you know where you stand).
   const [inAura, setInAura] = useState<string[]>([]);
   const auraParts = auras.filter((x) => x.bonus && inAura.includes(x.key)).map((x) => ({ label: `${x.fromName}'s ${x.name}`, value: x.bonus! }));
+  // Advantage from an aura you're inside (Holy Aura; Aura of Purity against the conditions it names).
+  const auraAdv = auras.filter((x) => x.advSaves && inAura.includes(x.key)).map((x) => `${x.fromName}'s ${x.name}`);
   const saveBase = (ab: Ability) => {
     const base = sheet.saves[ab];
     const extra = [...(coverAdd ? [{ label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] : []), ...auraParts];
-    return extra.length ? { ...base, total: base.total + extra.reduce((n, x) => n + x.value, 0), parts: [...base.parts, ...extra] } : base;
+    const withExtra = extra.length ? { ...base, total: base.total + extra.reduce((n, x) => n + x.value, 0), parts: [...base.parts, ...extra] } : base;
+    return auraAdv.length ? { ...withExtra, advantage: [...withExtra.advantage, ...auraAdv] } : withExtra;
   };
   const left = useSecondsLeft(ask.deadline, skew);
   const st = b.kind === "attack" ? attackState(ask) : undefined;
@@ -504,10 +507,10 @@ export function AskPrompt({
           {phase === "save" && b.kind === "save" && (
             <>
               {counterBlock && <div className="choice-grid">{counterBlock}</div>}
-              {auras.length > 0 && (
+              {auras.some((x) => x.bonus || x.advSaves || x.blocks) && (
                 <>
                   <p className="sub-head small">Party auras</p>
-                  {auras.map((x) => (
+                  {auras.filter((x) => x.bonus || x.advSaves || x.blocks).map((x) => (
                     <label className="row check" key={x.key}>
                       <input type="checkbox" checked={inAura.includes(x.key)} onChange={() => setInAura((l) => (l.includes(x.key) ? l.filter((k) => k !== x.key) : [...l, x.key]))} />
                       <div className="row-main">
@@ -515,7 +518,7 @@ export function AskPrompt({
                           I'm within {x.feet} ft of {x.fromName}
                         </div>
                         <div className="row-sub">
-                          {x.name}: {x.bonus ? `+${x.bonus} to the save` : x.note}
+                          {x.name}: {x.bonus ? `+${x.bonus} to the save` : x.advSaves ? (x.advSaves === "all" ? "advantage on the save" : `advantage on the save if it's against being ${x.advSaves.join(", ")}`) : x.note}
                         </div>
                       </div>
                     </label>

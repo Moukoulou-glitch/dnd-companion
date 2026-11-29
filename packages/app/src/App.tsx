@@ -14,7 +14,7 @@ import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { AskPrompt, AskWait, Countdown, DamagePrompt, HelpPrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -569,6 +569,8 @@ export function App() {
     if (n === seen.n) return;
     const fresh = s.history.slice(seen.n);
     damageSeen.current = { id, n };
+    // Party members' auras that matter for what just happened (resistance, Aura of Life at 0 HP, Courage, Devotion).
+    askAuras(fresh.map((h) => h.op));
     const hurt = fresh.some((h) => h.op.type === "damage" && !(h.op.payload as { companion?: string }).companion && ((h.op.payload as { amount?: number }).amount ?? 0) > 0);
     if (!hurt) return;
     const ending = (s.sheet?.effects ?? []).filter(endsOnDamage);
@@ -1043,6 +1045,74 @@ export function App() {
       ));
     void rollOrThrow(dice, true, `${name}: ${type}`).then((r) => take(r.total));
   };
+
+  /**
+   * What just happened, against the party's auras you may be inside: damage of a type one resists (Aura of Life:
+   * necrotic, Aura of Purity: poison, Aura of Warding: from spells) gives half of it back; at 0 HP when your turn
+   * starts, Aura of Life gives 1 HP; frightened or charmed in Aura of Courage or Devotion ends at once. Each asks first.
+   */
+  function askAuras(ops: { type: string; payload: unknown }[]) {
+    const auras = myAuras();
+    if (!auras.length) return;
+    const sh = live.current.sheet;
+    const ch = live.current.character;
+    if (!sh || !ch) return;
+    const asks: { question: string; detail: string; yes: string; run: () => void }[] = [];
+    for (const op of ops) {
+      if (op.type === "damage") {
+        const p = op.payload as { amount?: number; damageType?: string; fromSpell?: boolean; companion?: string };
+        if (p.companion || !p.amount) continue;
+        // Already resisted on your own sheet: nothing more.
+        if (p.damageType && sh.defenses.resist.includes(p.damageType)) continue;
+        const a = auras.find((x) => x.resist?.some((r) => (r === "spells" ? !!p.fromSpell : r === p.damageType)));
+        if (!a) continue;
+        const back = p.amount - Math.floor(p.amount / 2);
+        asks.push({
+          question: `You took ${p.amount}${p.damageType ? ` ${p.damageType}` : ""} damage. Are you within ${a.feet} ft of ${a.fromName}?`,
+          detail: `${a.fromName}'s ${a.name}: ${a.note ?? "resistance"}. Resistance halves it: ${back} back.`,
+          yes: `Yes: ${back} back`,
+          run: () => live.current.act("heal", { amount: back }, `${a.fromName}'s ${a.name}: resistance, ${back} back.`),
+        });
+      }
+      if (op.type === "startTurn" && ch.hp.current === 0) {
+        const a = auras.find((x) => x.regain1);
+        if (a)
+          asks.push({
+            question: `At 0 hit points as your turn starts. Are you within ${a.feet} ft of ${a.fromName}?`,
+            detail: `${a.fromName}'s ${a.name}: you regain 1 hit point.`,
+            yes: "Yes: 1 hit point",
+            run: () => live.current.act("heal", { amount: 1 }, `${a.fromName}'s ${a.name}: 1 hit point.`),
+          });
+      }
+      if (op.type === "addEffect") {
+        const p = op.payload as { instanceId: string; effect: string; custom?: { includes?: string[] } };
+        const def = p.effect === "custom" ? undefined : (registry.find(registry.effectId(p.effect), "effect") as { includes?: string[] } | undefined);
+        const conds = [p.effect, ...(def?.includes ?? []), ...(p.custom?.includes ?? [])];
+        for (const a of auras.filter((x) => x.blocks && conds.includes(`condition:${x.blocks}`)))
+          asks.push({
+            question: `You'd be ${a.blocks}. Are you within ${a.feet} ft of ${a.fromName}?`,
+            detail: `${a.fromName}'s ${a.name}: ${a.note}.`,
+            yes: `Yes: not ${a.blocks}`,
+            run: () => live.current.act("removeEffect", { instanceId: p.instanceId }, `${a.fromName}'s ${a.name}: you aren't ${a.blocks}.`),
+          });
+      }
+    }
+    const next = (i: number): void => {
+      const q = asks[i];
+      if (!q) return;
+      push("Party aura", () => (
+        <Choose
+          question={q.question}
+          detail={q.detail}
+          options={[
+            { label: q.yes, onPick: () => (q.run(), back(), next(i + 1)) },
+            { label: "No, I'm not", onPick: () => (back(), next(i + 1)) },
+          ]}
+        />
+      ));
+    };
+    next(0);
+  }
 
   /** You took damage: for each effect that can end on it, its text, and whether it ends. */
   function askEndsOnDamage(ids: string[]): void {
@@ -1520,7 +1590,10 @@ export function App() {
     return open(title, () => {
       // The attack as the sheet has it now (a smite used on the first hit of Extra Attack is gone from the next).
       const atk = attack ? liveAttack(live.current.sheet, attack) : undefined;
-      const rollBase = attack && atk && base === attack.attack ? atk.attack : base;
+      const rollBase0 = attack && atk && base === attack.attack ? atk.attack : base;
+      // Party members' auras you may be inside (Aura of Protection, Holy Aura): offered on your saves.
+      const sv = isMySave ? auraSuggestions(myAuras(), "save") : [];
+      const rollBase = sv.length ? { ...rollBase0, suggestions: [...rollBase0.suggestions, ...sv] } : rollBase0;
       return (
       <>
       {opts.back && (
@@ -1574,7 +1647,13 @@ export function App() {
         base={rollBase}
         {...(opts.header ? { header: opts.header() } : {})}
         {...(opts.damageOnly ? { damageOnly: true } : {})}
-        {...(atk ? { attack: atk } : {})}
+        {...(atk
+          ? (() => {
+              // Crusader's Mantle on a party member near you: its radiant die offered on your weapon's damage.
+              const dm = !opts.notMine && !atk.attackId.startsWith("spell:") ? auraSuggestions(myAuras(), "damage") : [];
+              return { attack: dm.length ? { ...atk, damage: { ...atk.damage, bonus: { ...atk.damage.bonus, suggestions: [...atk.damage.bonus.suggestions, ...dm] } } } : atk };
+            })()
+          : {})}
         {...(atk?.typeChoices?.length ? { typeChoices: atk.typeChoices } : {})}
         {...(opts.notes ? { notes: opts.notes } : {})}
         {...(opts.optionInfo ? { optionInfo: typeof opts.optionInfo === "function" ? opts.optionInfo() : opts.optionInfo } : {})}
@@ -5312,19 +5391,27 @@ export function App() {
 
   /** The auras of the others in the party (not the one asking) that could be around you for this save. */
   function aurasFor(a: Ask) {
+    return myAuras(a.fromId);
+  }
+  /**
+   * The auras of the others in the party in session (not `except`: the one asking) you may be inside: their
+   * features while conscious, and their aura spells. One already on your own sheet as an effect isn't offered again.
+   */
+  function myAuras(except?: string) {
     const mine = live.current.sheet;
-    const ownProtection = !!mine?.effects.some((e) => e.id === "other:aura-of-protection");
+    const own = new Set((mine?.effects ?? []).map((e) => e.name));
     return partyAuras(
       inSession()
-        .filter((p) => p.id !== a.fromId)
+        .filter((p) => p.id !== except)
         .map((p) => ({
           name: p.character.name,
           hp: p.character.hp.current,
           paladinLevel: p.character.classes.find((c) => c.class === "class:paladin")?.level ?? 0,
           cha: p.sheet.abilities.cha.modifier,
           features: p.sheet.features.map((f) => f.id),
+          effects: p.sheet.effects.map((e) => e.id),
         })),
-    ).filter((x) => !(ownProtection && x.name === "Aura of Protection"));
+    ).filter((x) => !own.has(x.name));
   }
 
   /** A melee hit on this party member: what their magic does back to you (Armor of Agathys, Fire Shield, the Tale of the Avenger), taken here. */

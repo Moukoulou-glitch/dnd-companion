@@ -733,30 +733,64 @@ export function helperOptions(sheet: SheetLike, stage: "before" | "after" | "dam
 }
 
 
-/** A party member's aura you may be inside: its bonus to your saves, or what it keeps off you, and its reach. */
+/** A party member's aura you may be inside: what it does for you there, and its reach. */
 export interface PartyAura {
   key: string;
   fromName: string;
   name: string;
   feet: number;
+  /** A bonus to your saves (Aura of Protection). */
   bonus?: number;
+  /** Advantage on your saves: all of them (Holy Aura), or against some conditions (Aura of Purity). */
+  advSaves?: "all" | string[];
+  /** Resistance to these damage types ("spells": damage from spells, Aura of Warding). */
+  resist?: string[];
+  /** Your weapon hits deal more (Crusader's Mantle). */
+  weaponDamage?: { dice: string; type: string };
+  /** A condition you can't have there (Aura of Courage: frightened). */
+  blocks?: string;
+  /** At 0 hit points at the start of your turn, you regain 1 (Aura of Life). */
+  regain1?: boolean;
   note?: string;
 }
+
+const PURITY = ["blinded", "charmed", "deafened", "frightened", "paralyzed", "poisoned", "stunned"];
+
 /**
- * The auras of the others in the party, while they're conscious: Aura of Protection (their Charisma modifier,
- * at least +1, to your saves; 30 ft from their 18th paladin level), Aura of Courage (no frightened), Aura of
- * Devotion (no charmed), Aura of Warding (resistance to spell damage).
+ * The auras of the others in the party: a paladin's own (while conscious: Aura of Protection, their Charisma
+ * modifier, at least +1, 10 ft or 30 ft from paladin 18; Courage; Devotion; Warding), and spells active on them
+ * (Aura of Life, Aura of Purity, Holy Aura, Crusader's Mantle: 30 ft).
  */
-export function partyAuras(mates: { name: string; hp: number; paladinLevel: number; cha: number; features: string[] }[]): PartyAura[] {
+export function partyAuras(mates: { name: string; hp: number; paladinLevel: number; cha: number; features: string[]; effects?: string[] }[]): PartyAura[] {
   const out: PartyAura[] = [];
   for (const m of mates) {
-    if (m.hp <= 0) continue;
     const feet = m.paladinLevel >= 18 ? 30 : 10;
     const has = (id: string) => m.features.some((f) => f === `feature:${id}` || f.endsWith(`-${id}`));
-    if (has("aura-of-protection")) out.push({ key: `${m.name}:protection`, fromName: m.name, name: "Aura of Protection", feet, bonus: Math.max(1, m.cha) });
-    if (has("aura-of-courage")) out.push({ key: `${m.name}:courage`, fromName: m.name, name: "Aura of Courage", feet, note: "you can't be frightened" });
-    if (has("aura-of-devotion")) out.push({ key: `${m.name}:devotion`, fromName: m.name, name: "Aura of Devotion", feet, note: "you can't be charmed" });
-    if (has("aura-of-warding")) out.push({ key: `${m.name}:warding`, fromName: m.name, name: "Aura of Warding", feet, note: "resistance to damage from spells" });
+    const on = (id: string) => (m.effects ?? []).includes(id);
+    if (m.hp > 0) {
+      if (has("aura-of-protection")) out.push({ key: `${m.name}:protection`, fromName: m.name, name: "Aura of Protection", feet, bonus: Math.max(1, m.cha) });
+      if (has("aura-of-courage")) out.push({ key: `${m.name}:courage`, fromName: m.name, name: "Aura of Courage", feet, blocks: "frightened", note: "you can't be frightened" });
+      if (has("aura-of-devotion")) out.push({ key: `${m.name}:devotion`, fromName: m.name, name: "Aura of Devotion", feet, blocks: "charmed", note: "you can't be charmed" });
+      if (has("aura-of-warding")) out.push({ key: `${m.name}:warding`, fromName: m.name, name: "Aura of Warding", feet, resist: ["spells"], note: "resistance to damage from spells" });
+    }
+    // Spells: they last while the caster keeps them (concentration ends them on the caster's sheet).
+    if (on("effect:aura-of-life")) out.push({ key: `${m.name}:life`, fromName: m.name, name: "Aura of Life", feet: 30, resist: ["necrotic"], regain1: true, note: "resistance to necrotic damage; at 0 HP you regain 1 at the start of your turn" });
+    if (on("effect:aura-of-purity")) out.push({ key: `${m.name}:purity`, fromName: m.name, name: "Aura of Purity", feet: 30, resist: ["poison"], advSaves: PURITY, note: "resistance to poison; advantage on saves against being blinded, charmed, deafened, frightened, paralyzed, poisoned or stunned" });
+    if (on("effect:holy-aura")) out.push({ key: `${m.name}:holy`, fromName: m.name, name: "Holy Aura", feet: 30, advSaves: "all", note: "advantage on all saves; attacks against you have disadvantage" });
+    if (on("effect:crusaders-mantle")) out.push({ key: `${m.name}:mantle`, fromName: m.name, name: "Crusader's Mantle", feet: 30, weaponDamage: { dice: "1d4", type: "radiant" }, note: "your weapon hits deal 1d4 radiant more" });
+  }
+  return out;
+}
+
+/** Party auras as options on your own roll (ticked if you're within them): a save, or a weapon's damage. */
+export function auraSuggestions(auras: PartyAura[], on: "save" | "damage"): { label: string; effect: string; reason: string; apply: { flat: number; dice: string[]; mode?: "advantage"; damageType?: string } }[] {
+  const out: { label: string; effect: string; reason: string; apply: { flat: number; dice: string[]; mode?: "advantage"; damageType?: string } }[] = [];
+  for (const x of auras) {
+    const reason = `only if you're within ${x.feet} ft of ${x.fromName}`;
+    const label = `${x.fromName}'s ${x.name}`;
+    if (on === "save" && x.bonus) out.push({ label, effect: `+${x.bonus}`, reason, apply: { flat: x.bonus, dice: [] } });
+    if (on === "save" && x.advSaves) out.push({ label, effect: "advantage", reason: x.advSaves === "all" ? reason : `${reason}, against being ${x.advSaves.join(", ")}`, apply: { flat: 0, dice: [], mode: "advantage" } });
+    if (on === "damage" && x.weaponDamage) out.push({ label, effect: `+${x.weaponDamage.dice} ${x.weaponDamage.type}`, reason, apply: { flat: 0, dice: [x.weaponDamage.dice], damageType: x.weaponDamage.type } });
   }
   return out;
 }

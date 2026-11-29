@@ -65,7 +65,7 @@ describe("29o: party auras on saves", () => {
     const pal = { name: "Nikos", hp: 40, paladinLevel: 10, cha: 3, features: ["feature:aura-of-protection", "feature:aura-of-courage"] };
     expect(partyAuras([pal])).toEqual([
       { key: "Nikos:protection", fromName: "Nikos", name: "Aura of Protection", feet: 10, bonus: 3 },
-      { key: "Nikos:courage", fromName: "Nikos", name: "Aura of Courage", feet: 10, note: "you can't be frightened" },
+      { key: "Nikos:courage", fromName: "Nikos", name: "Aura of Courage", feet: 10, blocks: "frightened", note: "you can't be frightened" },
     ]);
     expect(partyAuras([{ ...pal, hp: 0 }])).toEqual([]);
     expect(partyAuras([{ ...pal, paladinLevel: 18, cha: -1 }])[0]).toMatchObject({ feet: 30, bonus: 1 });
@@ -73,5 +73,23 @@ describe("29o: party auras on saves", () => {
     const c = newCharacter({ id: "p", name: "P", race: "race:human", class: "class:paladin", abilities: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha: 16 } }, reg);
     c.classes = [{ class: "class:paladin", level: 6 }];
     expect(derive(c, reg).features.map((f) => f.id)).toContain("feature:aura-of-protection");
+  });
+});
+
+import { auraSuggestions } from "../src/partyAsks.js";
+
+describe("29p: party auras everywhere", () => {
+  it("aura spells active on a party member, and what they offer on your rolls", () => {
+    const cleric = { name: "Eleni", hp: 30, paladinLevel: 0, cha: 0, features: [], effects: ["effect:aura-of-life", "effect:holy-aura", "effect:crusaders-mantle", "effect:aura-of-purity"] };
+    const a = partyAuras([cleric]);
+    expect(a.map((x) => x.name)).toEqual(["Aura of Life", "Aura of Purity", "Holy Aura", "Crusader's Mantle"]);
+    expect(a.find((x) => x.name === "Aura of Life")).toMatchObject({ feet: 30, resist: ["necrotic"], regain1: true });
+    // Unconscious, their spells still last (concentration ends them on their own sheet).
+    expect(partyAuras([{ ...cleric, hp: 0 }]).length).toBe(4);
+    const sv = auraSuggestions(a, "save");
+    expect(sv.map((x) => [x.label, x.effect])).toEqual([["Eleni's Aura of Purity", "advantage"], ["Eleni's Holy Aura", "advantage"]]);
+    expect(sv[1]?.reason).toBe("only if you're within 30 ft of Eleni");
+    expect(auraSuggestions(a, "damage")).toEqual([{ label: "Eleni's Crusader's Mantle", effect: "+1d4 radiant", reason: "only if you're within 30 ft of Eleni", apply: { flat: 0, dice: ["1d4"], damageType: "radiant" } }]);
+    expect(auraSuggestions(partyAuras([{ name: "Nikos", hp: 9, paladinLevel: 6, cha: 3, features: ["feature:aura-of-protection"] }]), "save")[0]).toMatchObject({ effect: "+3", apply: { flat: 3 } });
   });
 });
