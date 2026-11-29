@@ -156,6 +156,11 @@ export const EffectInstance = z
     from: z.string().optional(),
     /** Ends when this character's own concentration ends (a spell they cast on themselves). */
     concentration: z.boolean().optional(),
+    /**
+     * Its time is kept by the caster's concentration (Bless from a party member): it doesn't count down here; the
+     * caster's app sets what's left. Who that is.
+     */
+    timedBy: z.string().max(120).optional(),
   })
   .strict();
 export type EffectInstance = z.infer<typeof EffectInstance>;

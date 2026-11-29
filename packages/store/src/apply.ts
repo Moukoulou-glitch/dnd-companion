@@ -332,6 +332,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
     releaseHolds();
     const ended: Character["effects"] = [];
     for (const e of c.effects) {
+      // Kept by the caster's concentration (a party member's Bless): their app moves it.
+      if (e.timedBy) continue;
       if (e.minutes !== undefined) {
         e.minutes = Math.max(0, e.minutes - minutes);
         if (e.minutes === 0) ended.push(e);
@@ -2333,6 +2335,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       }
       const entry: Character["effects"][number] = { id: instanceId, effect };
       if (custom) entry.custom = custom;
+      if (op.payload.timedBy) entry.timedBy = op.payload.timedBy;
       const minutes = op.payload.minutes ?? (rounds === undefined ? def?.minutes : undefined);
       const r = rounds ?? (minutes === undefined ? def?.rounds : undefined);
       if (r !== undefined) entry.rounds = r;
@@ -2579,8 +2582,9 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
 
     case "endTurn": {
       const ended = c.effects.filter((e) => {
-        // Dodge and Ready last until your next turn starts, not to the end of this one.
-        if (e.rounds === undefined || e.untilTurnStart) return false;
+        // Dodge and Ready last until your next turn starts, not to the end of this one. A party member's
+        // concentration spell (Bless) keeps its own time: the caster's app sets it.
+        if (e.rounds === undefined || e.untilTurnStart || e.timedBy) return false;
         e.rounds -= 1;
         return e.rounds <= 0;
       });

@@ -570,6 +570,15 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [dartsTo, setDartsTo] = useState<Record<string, number>>({});
   /** A failed save against a DC, waiting: something could still change it (Favored by the Gods), or the player accepts it. */
   const [checkHeld, setCheckHeld] = useState(false);
+  // Closed while a failed save is held (nothing used to change it): the failure stands (a concentration check ends it).
+  const heldRef = useRef({ held: false, onCheck });
+  heldRef.current = { held: checkHeld && dc !== undefined, onCheck };
+  useEffect(
+    () => () => {
+      if (heldRef.current.held) heldRef.current.onCheck?.(false);
+    },
+    [],
+  );
   const saveAfter = saveRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "save" || o.on === "any") : checkRoll && !attack ? (afterRoll ?? []).filter((o) => o.on === "check") : [];
   /** Adds an after-roll option to the shown d20 result (once per roll each); a held failed check is decided again. */
   const applyAfter = async (o: AfterRollOption, r: RollRecord, used: string[], done: boolean) => {

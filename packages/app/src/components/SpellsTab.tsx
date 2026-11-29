@@ -368,6 +368,9 @@ export function SpellPanel({
   const [cast, setCast] = useState<number | null>(initialCast ?? null);
   const [onMe, setOnMe] = useState(selfDefault ?? (hasSelfEffect && /self/i.test(sp.range)));
   const [onComps, setOnComps] = useState<string[]>([]);
+  // A slot level with none left, tapped: the warning, and casting anyway only when the player says so.
+  const [emptySlot, setEmptySlotState] = useState<{ level: number; using: "slot" | "pact" } | null>(null);
+  const setEmptySlot = (level: number | null, using: "slot" | "pact" = "slot") => setEmptySlotState(level === null ? null : { level, using });
   // "1 action or 8 hours" (Plant Growth): which one.
   // Another casting time a feature gives (Untamed Flame: "1 bonus action (Untamed Flame)").
   const times = [...sp.castingTime.split(/\s+or\s+/i).filter(Boolean), ...(sp.altCasts ?? []).map((x) => `${x.time} (${x.label})`)];
@@ -405,6 +408,8 @@ export function SpellPanel({
   const topLevel = Math.max(sp.level, ...sp.cast.slotLevels, sp.cast.pact?.level ?? 0, ...(sp.cast.charges?.options.map((o) => o.level) ?? []), sp.cast.scroll?.level ?? 0);
   const maxAll = hasSelfEffect && !casterSide ? targetCount?.(topLevel) : undefined;
   const picks = (onMe ? 1 : 0) + onComps.length;
+  /** The lowest slot level with one left (none: every slot it could use is spent). */
+  const firstWithSlots = sp.cast.slotLevels.find((l) => slotsLeft(l) > 0);
   const tooFew = (level: number) => {
     const n = targetCount?.(level);
     return n !== undefined && picks > n ? n : undefined;
@@ -524,6 +529,33 @@ export function SpellPanel({
                 ))}
             </div>
           )}
+          {sp.level > 0 && sp.cast.slotLevels.length > 0 && firstWithSlots === undefined && !sp.cast.pact && !sp.cast.atWill && (
+            <p className="warn" role="alert">
+              No spell slots left that can cast {sp.name} ({ordinal(sp.level)} level or higher). Casting it with a slot goes beyond the rules; a long rest brings them back.
+            </p>
+          )}
+          {emptySlot !== null && (
+            <div className="over-banner" role="alert">
+              <p>
+                <strong>{emptySlot.using === "pact" ? "No Pact Magic slots left." : `No ${ordinal(emptySlot.level)}-level slots left.`}</strong> Casting it anyway goes beyond the rules: only if your DM allows.
+              </p>
+              <div className="choice-grid">
+                <button className="tag" onClick={() => setEmptySlot(null)}>
+                  Don't cast
+                </button>
+                <button
+                  className="tag"
+                  onClick={() => {
+                    const e = emptySlot;
+                    setEmptySlot(null);
+                    doCast(e.level, e.using);
+                  }}
+                >
+                  Cast anyway
+                </button>
+              </div>
+            </div>
+          )}
           <div className="cast-options">
             {sp.level === 0 && (
               <button className="big primary" onClick={() => doCast(0, "none")}>
@@ -537,13 +569,18 @@ export function SpellPanel({
               </button>
             )}
             {sp.cast.slotLevels.map((l) => (
-              <button key={l} className={`big${l === sp.level ? " primary" : ""}`} disabled={tooFew(l) !== undefined} onClick={() => doCast(l, "slot")}>
+              <button
+                key={l}
+                className={`big${slotsLeft(l) <= 0 ? " damage" : l === sp.level || (l === firstWithSlots && slotsLeft(sp.level) <= 0) ? " primary" : ""}`}
+                disabled={tooFew(l) !== undefined}
+                onClick={() => (slotsLeft(l) <= 0 ? setEmptySlot(l) : doCast(l, "slot"))}
+              >
                 {ordinal(l)} slot
-                <span className="sub">{tooFew(l) !== undefined ? `takes ${tooFew(l)} creatures` : `${slotsLeft(l)} left`}</span>
+                <span className="sub">{tooFew(l) !== undefined ? `takes ${tooFew(l)} creatures` : slotsLeft(l) <= 0 ? "none left" : `${slotsLeft(l)} left`}</span>
               </button>
             ))}
             {sp.cast.pact && (
-              <button className={`big${sp.cast.slotLevels.includes(sp.level) ? "" : " primary"}`} onClick={() => doCast(sp.cast.pact!.level, "pact")}>
+              <button className={`big${sp.cast.pact.remaining <= 0 ? " damage" : sp.cast.slotLevels.includes(sp.level) ? "" : " primary"}`} onClick={() => (sp.cast.pact!.remaining <= 0 ? setEmptySlot(sp.cast.pact!.level, "pact") : doCast(sp.cast.pact!.level, "pact"))}>
                 Pact slot
                 <span className="sub">
                   {ordinal(sp.cast.pact.level)} level, {sp.cast.pact.remaining} left

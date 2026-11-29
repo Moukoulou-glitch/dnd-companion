@@ -394,6 +394,28 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inbox.sendings, isDm]);
 
+  // My concentration spells' effects on party members (Bless on a friend): their time follows my concentration's.
+  // Each time it moves (my turn ends, time passes, set by hand), what's left is sent to them.
+  const linkTime = useRef(new Map<string, string>());
+  useEffect(() => {
+    const ch = s.character;
+    const conc = ch?.concentration;
+    const links = (ch?.partyLinks ?? []).filter((l) => conc?.spell === l.spell);
+    if (!ch || !conc || !links.length || (conc.rounds === undefined && conc.minutes === undefined)) return;
+    const left = conc.rounds !== undefined ? { rounds: conc.rounds, minutes: null } : { minutes: conc.minutes!, rounds: null };
+    const key = JSON.stringify(left);
+    const byTarget = new Map<string, string[]>();
+    for (const l of links) {
+      const was = linkTime.current.get(l.instance);
+      linkTime.current.set(l.instance, key);
+      // Seen for the first time (just cast, or the app opened): it already has this time.
+      if (was === undefined || was === key) continue;
+      byTarget.set(l.target, [...(byTarget.get(l.target) ?? []), l.instance]);
+    }
+    for (const [target, ids] of byTarget) void s.partySend(ch.id, target.replace(/^party:/, ""), ids.map((instanceId) => ({ type: "updateEffect" as const, payload: { instanceId, ...left } })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.character?.concentration?.rounds, s.character?.concentration?.minutes, s.character?.partyLinks]);
+
   // My concentration spells' effects on party members (Bless on a friend): when the concentration ends, they end there.
   const unlinking = useRef(new Set<string>());
   useEffect(() => {
@@ -4637,8 +4659,9 @@ export function App() {
           ]}
         />
       ));
-    // Its effect asks for something first (Hex: which ability).
-    const eff = selfEffect ? effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect") : undefined;
+    // Its effect asks for something first (Hex: which ability; Lesser Restoration: what it ends), on you or on
+    // whoever else it goes on.
+    const eff = selfEffect || castOnCompanions.current.length ? effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect") : undefined;
     // A scroll needs no material components.
     const go = (choice?: string) =>
       using === "scroll" ? castFlowAfterComponent(sp, level, using, selfEffect, readying, false, choice, castingTime) : withComponent(sp, (consume) => castFlowAfterComponent(sp, level, using, selfEffect, readying, consume, choice, castingTime));
@@ -4685,7 +4708,7 @@ export function App() {
     if (eff?.choice && !readying)
       return open(sp.name, () => (
         <Choose
-          question={eff.choice!.label}
+          question={selfEffect ? eff.choice!.label : eff.choice!.label.replace(/\bon you\b/, "on them").replace(/\byour\b/, "their")}
           options={eff.choice!.options.map((o) => ({ label: ABILITY_NAMES[o as keyof typeof ABILITY_NAMES] ?? o, onPick: () => go(o) }))}
         />
       ));
@@ -4832,7 +4855,7 @@ export function App() {
                     }
                     toParty(
                       cid,
-                      [{ type: "addEffect", payload: { instanceId: instance, effect: compEff.id, from: `${live.current.character?.name}'s ${sp.name}`, ...(compEff.upcast && level >= compEff.upcast.baseLevel ? { castLevel: level } : {}), ...(choice ? { choice } : {}) } }],
+                      [{ type: "addEffect", payload: { instanceId: instance, effect: compEff.id, from: `${live.current.character?.name}'s ${sp.name}`, ...(compEff.upcast && level >= compEff.upcast.baseLevel ? { castLevel: level } : {}), ...(choice ? { choice } : {}), ...(sp.concentration ? { timedBy: `${live.current.character?.name}'s ${sp.name}` } : {}) } }],
                       `${compEff.name} on ${to}.`,
                     );
                     if (sp.concentration) live.current.act("partyLink", { add: { target: cid, instance, spell: sp.id, name: compEff.name } }, `${compEff.name} on ${to}: it ends with your concentration.`);
@@ -6750,6 +6773,8 @@ function effectPayload(e: NonNullable<AskSave["effect"]>) {
     ...(e.choice ? { choice: e.choice } : {}),
     ...(e.custom ? { custom: { name: e.custom.name, modifiers: [], ...(e.custom.text ? { text: e.custom.text.slice(0, 2000) } : {}) } } : {}),
     ...(e.rounds ? { rounds: e.rounds } : e.minutes ? { minutes: e.minutes } : {}),
+    // The caster's concentration keeps its time (their app sets what's left).
+    ...(e.concentration ? { timedBy: e.from } : {}),
   };
 }
 /** A failed save's effect, and the caster's DC kept on it for its repeat saves. */

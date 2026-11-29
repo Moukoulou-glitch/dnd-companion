@@ -291,6 +291,8 @@ export const OPERATION_PAYLOADS = {
       untilTurnStart: z.boolean().optional(),
       level: z.number().int().min(1).optional(),
       from: z.string().optional(),
+      /** Its time is kept by the caster's concentration (a party member's Bless): it doesn't count down here. */
+      timedBy: z.string().max(120).optional(),
     })
     .strict(),
   removeEffect: z.object({ instanceId: z.string() }).strict(),
