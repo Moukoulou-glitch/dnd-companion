@@ -488,3 +488,20 @@ describe("29g: notices", () => {
     expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [up] })).status).toBe(200);
   });
 });
+
+describe("29h: giving items", () => {
+  it("an item given can be set up in the same send; another item of theirs can't be touched", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const add = { id: "g1", at: "1", type: "addItem", payload: { instanceId: "new", item: "item:wand", quantity: 1 } };
+    const charge = { id: "g2", at: "2", type: "useCharge", payload: { instanceId: "new", amount: 3 } };
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [add, charge] })).status).toBe(200);
+    // Their own sword: not anyone else's to change.
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [{ id: "g3", at: "3", type: "setItem", payload: { instanceId: "theirs", quantity: 0 } }] })).status).toBe(400);
+  });
+});

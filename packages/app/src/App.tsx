@@ -2679,6 +2679,7 @@ export function App() {
           {...(scrollSpell ? { onRead: () => openSpell(scrollSpell) } : {})}
           {...(copyable(inst) ? { onCopy: () => openCopyScroll(inst.id) } : {})}
           onCustomSpell={() => openCustomSpell(undefined, () => openItem(inst.id))}
+          {...(inSession().length ? { giveTo: { mates: inSession().map((m) => ({ id: m.id, name: m.character.name })), onGive: (to: string, n: number) => void giveItem(inst.id, to, n) } } : {})}
           {...(itemDef(effReg(), inst.item).use ? { onUse: () => openItemUse(inst.id) } : {})}
         />
       );
@@ -5057,6 +5058,38 @@ export function App() {
     ));
   }
 
+  /**
+   * An item handed to a party member: it goes into their inventory as it is (its charges used, what it holds, its
+   * spell, a player's own item with its definition), then leaves yours, or some of a stack does.
+   */
+  async function giveItem(instanceId: string, to: string, n: number) {
+    const ch = live.current.character;
+    const inst = ch?.inventory.find((i) => i.id === instanceId);
+    const m = live.current.party.find((p) => p.id === to);
+    if (!ch || !inst || !m) return;
+    const id = crypto.randomUUID();
+    const custom = ch.customItems.find((x) => x.id === inst.item);
+    const name = inst.name ?? effReg().find(inst.item, "item")?.name ?? "the item";
+    const ops: { type: OperationType; payload: unknown }[] = [
+      custom ? { type: "setCustomItem", payload: { item: custom, instanceId: id, quantity: n } } : { type: "addItem", payload: { instanceId: id, item: inst.item, quantity: n, ...(inst.name ? { name: inst.name } : {}) } },
+    ];
+    const state = {
+      ...(custom && inst.name ? { name: inst.name } : {}),
+      ...(inst.holds ? { holds: inst.holds } : {}),
+      ...(inst.amount !== undefined ? { amount: inst.amount } : {}),
+      ...(inst.scroll ? { scroll: { spell: inst.scroll.spell, ...(inst.scroll.level !== undefined ? { level: inst.scroll.level } : {}), ...(inst.scroll.dc !== undefined ? { dc: inst.scroll.dc } : {}), ...(inst.scroll.attack !== undefined ? { attack: inst.scroll.attack } : {}), ...(inst.scroll.stored ? { stored: true } : {}), ...(inst.scroll.by ? { by: inst.scroll.by } : {}) } } : {}),
+      ...(inst.base ? { base: inst.base } : {}),
+      ...(inst.picks?.length ? { picks: inst.picks } : {}),
+      ...(inst.storedSpells?.length ? { storedSpells: inst.storedSpells } : {}),
+    };
+    if (Object.keys(state).length) ops.push({ type: "setItem", payload: { instanceId: id, ...state } });
+    if (inst.chargesUsed) ops.push({ type: "useCharge", payload: { instanceId: id, amount: inst.chargesUsed } });
+    const err = await live.current.partySend(ch.id, to, ops);
+    if (err) return live.current.setToast({ id: Date.now(), text: `Not given: ${err}`, canUndo: false });
+    if (n >= inst.quantity) live.current.act("removeItem", { instanceId }, `${n > 1 ? `${n} ` : ""}${name} given to ${m.character.name}. (Undo here doesn't take it back from them.)`);
+    else live.current.act("setItem", { instanceId, quantity: inst.quantity - n }, `${n} ${name} given to ${m.character.name}. (Undo here doesn't take them back.)`);
+    close();
+  }
   /** Magic Missile's darts at party members: those with Shield (or Counterspell) get their moment; the rest take them now. */
   async function fireMissiles(sp: SpellResult, level: number, darts: Record<string, number>, each: number) {
     const ch = live.current.character;

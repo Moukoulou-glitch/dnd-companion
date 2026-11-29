@@ -453,7 +453,10 @@ export function ItemPanel({
   mine,
   resources = [],
   holderPresent = true,
+  giveTo,
 }: {
+  /** Party members in session: the item (or some of a stack) moves to one of them. */
+  giveTo?: { mates: { id: string; name: string }[]; onGive: (id: string, quantity: number) => void };
   /** The companion an item's stored spell needs (Master's Amulet: your shield guardian) is there. */
   holderPresent?: boolean;
   /** Your resources, for the uses an item's parts have left (a prayer bead used until dawn). */
@@ -607,6 +610,7 @@ export function ItemPanel({
           </label>
         )}
       </div>
+      {giveTo && giveTo.mates.length > 0 && inst.quantity > 0 && <GiveItem name={name} quantity={inst.quantity} attuned={inst.attuned} giveTo={giveTo} />}
       <button
         className="big damage wide"
         style={{ marginTop: 14 }}
@@ -619,6 +623,35 @@ export function ItemPanel({
       </button>
       {custom && <p className="note">Your item stays in “Add an item”, to add it again; Edit → Delete removes it for good.</p>}
     </>
+  );
+}
+
+/** Hands the item (or some of a stack) to a party member: it leaves your inventory and goes into theirs. */
+function GiveItem({ name, quantity, attuned, giveTo }: { name: string; quantity: number; attuned: boolean; giveTo: NonNullable<Parameters<typeof ItemPanel>[0]["giveTo"]> }) {
+  const [to, setTo] = useState<string | null>(null);
+  const [n, setN] = useState(1);
+  const who = giveTo.mates.find((m) => m.id === to)?.name;
+  return (
+    <div className="give-item">
+      <p className="sub-head small">Give to a party member</p>
+      <div className="choice-grid">
+        {giveTo.mates.map((m) => (
+          <button key={m.id} className="tag" aria-pressed={to === m.id} onClick={() => setTo(to === m.id ? null : m.id)}>
+            {m.name}
+          </button>
+        ))}
+      </div>
+      {to && (
+        <>
+          {quantity > 1 && <NumberStep label="How many" value={n} min={1} max={quantity} onChange={setN} />}
+          {attuned && <p className="warn">You're attuned to it: the attunement ends when it leaves you, and they attune to it themselves.</p>}
+          <button className="big primary wide" onClick={() => giveTo.onGive(to, Math.min(n, quantity))}>
+            Give {quantity > 1 ? `${Math.min(n, quantity)} ` : ""}
+            {name} to {who}
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -231,6 +231,8 @@ const MAX_SENDING = 1000;
 
 /** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
 const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
+/** Allowed only on an item the same send gives (its charges used, its state, a player's own item's definition). */
+const GIFT_OPS = new Set(["setItem", "useCharge", "setCustomItem"]);
 /** Operations that carry a player's private writing: left out of what the rest of the party gets. */
 const PRIVATE_OPS = new Set(["addNote", "updateNote", "removeNote", "setStory"]);
 /** A party member's character as the others get it: no notes, no story, no roll history. */
@@ -378,10 +380,22 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     // Out of session only an ending goes through (a concentration spell's effect ending on them).
     if (!(await activeCampaigns(env)).has(camp) && !raw.every((o) => (o as { type?: unknown })?.type === "removeEffect")) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     if (!raw.length || raw.length > 10) return fail(400, "Nothing to send.");
+    // Items this send gives: only they can be set up further (their charges, their state).
+    const given = new Set(
+      raw.flatMap((o) => {
+        const op = o as { type?: unknown; payload?: { instanceId?: unknown } };
+        return (op.type === "addItem" || op.type === "setCustomItem") && typeof op.payload?.instanceId === "string" ? [op.payload.instanceId] : [];
+      }),
+    );
+    // A player's own item given: a new one to them, never a change to an item of theirs.
+    for (const o of raw) {
+      const op = o as { type?: unknown; payload?: { item?: { id?: unknown } } };
+      if (op.type === "setCustomItem" && (typeof op.payload?.item?.id !== "string" || target.data.includes(JSON.stringify(op.payload.item.id)))) return fail(400, "That item is already theirs.");
+    }
     const ops = [];
     for (const o of raw) {
       const op = o as { id?: unknown; at?: unknown; type?: unknown; payload?: unknown };
-      if (typeof op.id !== "string" || op.id.length > 100 || typeof op.at !== "string" || op.at.length > 60 || !PARTY_OPS.has(String(op.type)) || !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload))
+      if (typeof op.id !== "string" || op.id.length > 100 || typeof op.at !== "string" || op.at.length > 60 || !(PARTY_OPS.has(String(op.type)) || (GIFT_OPS.has(String(op.type)) && given.has(String((op.payload as { instanceId?: unknown } | undefined)?.instanceId)))) || !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload))
         return fail(400, "That change can't be sent to another character.");
       // Who it came from is the server's to say.
       ops.push({ id: op.id, characterId: target.id, at: op.at, author: `party:${from.name}`, type: op.type, payload: op.payload });
