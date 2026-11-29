@@ -318,12 +318,12 @@ export const DAMAGE_REDUCE: Record<string, { how: "roll" | "halve" | "none" | "s
   "song-of-defense": { how: "slot" },
 };
 /** Taking damage from someone: hitting back (a save for them). */
-export const HIT_BACK = ["hellish-rebuke", "wrath-of-the-storm"];
+export const HIT_BACK = ["hellish-rebuke", "wrath-of-the-storm", "sun-shield"];
 /** Taking damage: something else to do with it, named to the attacker (Misty Escape, Fade Away, Retaliation). */
 export const ON_DAMAGE_OTHER = ["misty-escape", "fade-away", "fey-step-reaction", "retaliation", "gift-telekinetic-reprisal", "storms-fury", "absorbing-tattoo"];
 
 /** What a sheet could do on taking this damage (an empty list: it lands at once). */
-export function damageOptions(sheet: SheetLike, d: { parts: { amount: number; type?: string }[]; ranged?: boolean; fromCreature?: boolean }): string[] {
+export function damageOptions(sheet: SheetLike, d: { parts: { amount: number; type?: string }[]; ranged?: boolean; melee?: boolean; fromCreature?: boolean }): string[] {
   const types = new Set(d.parts.map((p) => p.type ?? ""));
   const out: string[] = [];
   for (const [id, r] of Object.entries(DAMAGE_REDUCE)) {
@@ -335,6 +335,8 @@ export function damageOptions(sheet: SheetLike, d: { parts: { amount: number; ty
   if (d.fromCreature !== false) {
     if (castLevels(sheet, "spell:hellish-rebuke").length || hasAction(sheet, "hellish-rebuke")) out.push("hellish-rebuke");
     if (hasAction(sheet, "wrath-of-the-storm")) out.push("wrath-of-the-storm");
+    // Sun Shield: while glowing, a melee attacker that hits you takes its radiant damage (your reaction).
+    if (d.melee && hasAction(sheet, "sun-shield")) out.push("sun-shield");
   }
   for (const id of ON_DAMAGE_OTHER) if (hasAction(sheet, id)) out.push(id);
   return out;
@@ -639,3 +641,22 @@ export function coverOn(sheet: { effects: { id: string }[] }): number {
   return sheet.effects.some((e) => e.id === "other:three-quarters-cover") ? 5 : sheet.effects.some((e) => e.id === "other:half-cover") ? 2 : 0;
 }
 
+
+/**
+ * What hits back by itself when you hit this creature with a melee attack: Armor of Agathys (5 cold per slot
+ * level, while its temporary hit points last), Fire Shield (2d8 fire from the warm shield, cold from the chill one),
+ * the Tale of the Avenger (its die of force). The attacker takes it.
+ */
+export function passiveReturns(
+  sheet: { effects: { id: string; name: string; choice?: { value?: string }; upcast?: { castLevel: number } }[] },
+  tempHp: number,
+): { name: string; dice?: string; amount?: number; type: string }[] {
+  const out: { name: string; dice?: string; amount?: number; type: string }[] = [];
+  for (const e of sheet.effects) {
+    if (e.id === "effect:armor-of-agathys" && tempHp > 0) out.push({ name: e.name, amount: 5 * (e.upcast?.castLevel ?? 1), type: "cold" });
+    // The warm shield resists cold and burns (fire); the chill shield resists fire and freezes (cold).
+    if (e.id === "effect:fire-shield") out.push({ name: e.name, dice: "2d8", type: e.choice?.value === "fire" ? "cold" : "fire" });
+    if (e.id === "other:spirit-tale-avenger" && e.choice?.value) out.push({ name: e.name, dice: `1${e.choice.value}`, type: "force" });
+  }
+  return out;
+}

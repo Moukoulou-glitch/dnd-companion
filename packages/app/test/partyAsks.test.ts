@@ -157,3 +157,16 @@ describe("29l: Cutting Words on damage", () => {
     expect(damageAfter([{ amount: 9, type: "slashing" }], { off: 6 })).toEqual([{ amount: 3, type: "slashing" }]);
   });
 });
+
+import { passiveReturns } from "../src/partyAsks";
+
+describe("29m: passive returns", () => {
+  it("Armor of Agathys while its temp HP lasts, Fire Shield by its kind, the Tale of the Avenger by its die", () => {
+    const fx = (effects: { id: string; name: string; choice?: { value?: string }; upcast?: { castLevel: number } }[]) => ({ effects });
+    expect(passiveReturns(fx([{ id: "effect:armor-of-agathys", name: "Armor of Agathys", upcast: { castLevel: 3 } }]), 4)).toEqual([{ name: "Armor of Agathys", amount: 15, type: "cold" }]);
+    expect(passiveReturns(fx([{ id: "effect:armor-of-agathys", name: "Armor of Agathys" }]), 0)).toEqual([]);
+    expect(passiveReturns(fx([{ id: "effect:fire-shield", name: "Fire Shield", choice: { value: "cold" } }]), 0)).toEqual([{ name: "Fire Shield", dice: "2d8", type: "fire" }]);
+    expect(passiveReturns(fx([{ id: "effect:fire-shield", name: "Fire Shield", choice: { value: "fire" } }]), 0)[0]?.type).toBe("cold");
+    expect(passiveReturns(fx([{ id: "other:spirit-tale-avenger", name: "Tale of the Avenger", choice: { value: "d8" } }]), 0)).toEqual([{ name: "Tale of the Avenger", dice: "1d8", type: "force" }]);
+  });
+});

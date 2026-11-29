@@ -590,6 +590,7 @@ export function DamagePrompt({
   hp,
   parts,
   ranged,
+  melee,
   fromName,
   deadline,
   skew,
@@ -603,12 +604,13 @@ export function DamagePrompt({
   hp?: string;
   parts: { amount: number; type?: string }[];
   ranged?: boolean;
+  melee?: boolean;
   fromName: string;
   deadline: number;
   skew: number;
   sheet: DerivedSheet;
   act: (type: OperationType, payload: unknown, said?: string) => void;
-  onHitBack: (id: "hellish-rebuke" | "wrath-of-the-storm", choice?: string) => void;
+  onHitBack: (id: "hellish-rebuke" | "wrath-of-the-storm" | "sun-shield", choice?: string) => void;
   onDone: (taken: { amount: number; type?: string }[], used: AskUsed[]) => void;
 }) {
   const left = useSecondsLeft(deadline, skew);
@@ -631,7 +633,7 @@ export function DamagePrompt({
   useEffect(() => {
     if (left <= 0) finish();
   }, [left]);
-  const opts = damageOptions(sheet, { parts, ...(ranged ? { ranged } : {}) });
+  const opts = damageOptions(sheet, { parts, ...(ranged ? { ranged } : {}), ...(melee ? { melee } : {}) });
   const isUsed = (id: string) => used.some((u) => u.id === id);
   const typesHere = [...new Set(parts.map((p) => p.type).filter(Boolean))] as string[];
   return (
@@ -700,6 +702,8 @@ export function DamagePrompt({
                     : r.how === "die"
                       ? `−your Bardic Inspiration die (${sheet.resources.find((x) => x.id === "bardic-inspiration")?.die ?? "d6"})`
                       : "−5 × a slot's level"
+              : id === "sun-shield"
+                ? `${ax?.roll?.text ?? "5 + Wisdom"} radiant to ${fromName} (while glowing)`
               : HIT_BACK.includes(id)
                 ? `${fromName} makes a Dexterity save`
                 : ax?.source ?? "";
@@ -713,6 +717,10 @@ export function DamagePrompt({
                   if (id === "hellish-rebuke") {
                     onHitBack("hellish-rebuke");
                     return setUsed((u) => [...u, { id, name, said: `a Dexterity save for ${fromName}` }]);
+                  }
+                  if (id === "sun-shield") {
+                    onHitBack("sun-shield");
+                    return setUsed((u) => [...u, { id, name, said: `radiant damage to ${fromName}` }]);
                   }
                   act("useAction", { action: id }, `${name} used.`);
                   if (!r) return setUsed((u) => [...u, { id, name }]);

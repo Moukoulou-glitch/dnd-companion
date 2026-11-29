@@ -14,7 +14,7 @@ import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { AskPrompt, AskWait, Countdown, DamagePrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -5265,14 +5265,35 @@ export function App() {
     }
     if (made.length) push(`${sp.name}: the darts`, () => <AskWait asks={made.map(findAsk)} skew={asksLive.current.skew} />);
   }
+  /** A melee hit on this party member: what their magic does back to you (Armor of Agathys, Fire Shield, the Tale of the Avenger), taken here. */
+  function takeReturns(m: { character: { name: string; hp: { temp: number } }; sheet: DerivedSheet }): string {
+    let said = "";
+    for (const r of passiveReturns(m.sheet, m.character.hp.temp)) {
+      const amount = r.amount ?? rollAmount({ dice: [r.dice!], flat: 0 }).total;
+      const text = `${m.character.name}'s ${r.name}: you take ${amount} ${r.type} damage.`;
+      live.current.act("damage", { amount, damageType: r.type, magical: true }, text);
+      said += ` ${text}`;
+    }
+    return said;
+  }
   /**
    * Hitting back on taking damage: Hellish Rebuke (the spell, or a tiefling's) or Wrath of the Storm, cast or used
    * now; the attacker or caster is asked for its Dexterity save, half on a success.
    */
-  async function hitBack(toId: string, id: "hellish-rebuke" | "wrath-of-the-storm", choice?: string) {
+  async function hitBack(toId: string, id: "hellish-rebuke" | "wrath-of-the-storm" | "sun-shield", choice?: string) {
     const ch = live.current.character;
     const sh = live.current.sheet;
     if (!ch || !sh) return;
+    // Sun Shield: its radiant damage straight to the attacker (no save).
+    if (id === "sun-shield") {
+      const ax = sh.actions.find((x) => x.id === "sun-shield");
+      live.current.act("useAction", { action: "sun-shield" }, "Sun Shield used.");
+      const r = rollAmount(ax?.roll ?? { dice: [], flat: 5 });
+      const to = live.current.party.find((p) => p.id === toId)?.character.name ?? "them";
+      const err = await live.current.partySend(ch.id, toId, [{ type: "damage", payload: { amount: r.total, damageType: "radiant", magical: true } }]);
+      live.current.setToast({ id: Date.now(), text: err ? `Sun Shield not sent: ${err}` : `Sun Shield: ${r.total} radiant damage to ${to}.`, canUndo: false });
+      return;
+    }
     let what = "";
     let dice = "";
     let dc = 0;
@@ -5340,17 +5361,20 @@ export function App() {
         const m = mates.find((x) => x.id === id);
         const ranged = !isSpell && attack.mode === "ranged";
         const clean = parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
+        const melee = !isSpell && attack.mode !== "ranged";
+        // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): you take it, by itself.
+        const back = m && melee ? takeReturns(m) : "";
         // Something they can use on taking it (Stone's Endurance, Hellish Rebuke): they get their moment first.
-        if (m && damageOptions(m.sheet, { parts: clean, ranged }).length) {
+        if (m && damageOptions(m.sheet, { parts: clean, ranged, melee }).length) {
           void asksLive.current
             .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : { melee: !isSpell }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
-            .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.`, canUndo: false }));
+            .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.${back}`, canUndo: false }));
           return;
         }
         toParty(
           `party:${id}`,
           parts.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })),
-          `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.`,
+          `${attack.name}${crit ? " (critical)" : ""}: ${parts.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.${back}`,
         );
       },
       lock: async (id: string) => {
@@ -5581,6 +5605,7 @@ export function App() {
                 hp={`HP ${hpNow}/${sheet.hpMax.total}`}
                 parts={dmgHere.body.parts}
                 {...(dmgHere.body.ranged ? { ranged: true } : {})}
+                {...(dmgHere.body.melee ? { melee: true } : {})}
                 fromName={dmgHere.fromName}
                 deadline={dmgHere.deadline}
                 skew={pa.skew}
