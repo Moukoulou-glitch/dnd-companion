@@ -5057,6 +5057,7 @@
           "id": "aura-of-vitality-heal",
           "name": "Aura of Vitality: heal",
           "economy": "bonus",
+          "others": true,
           "heal": "2d6",
           "note": "One creature within 30 ft, you too."
         }

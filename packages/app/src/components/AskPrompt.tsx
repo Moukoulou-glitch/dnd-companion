@@ -145,7 +145,7 @@ export function AskPrompt({
         ? `${ask.targetName} casts ${target.spell.name}${target.on === -1 ? "" : ` against your ${b.what}`}.`
         : `${ask.targetName} answered your ${b.what}.`
       : b.kind === "save"
-        ? `${ask.fromName} casts ${b.what} at ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
+        ? `${ask.fromName} ${b.spell ? "casts" : "uses"} ${b.what} ${b.spell ? "at" : "on"} ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
         : b.kind === "attack" && b.missile
           ? `${ask.fromName} fires ${b.darts ?? 1} dart${(b.darts ?? 1) === 1 ? "" : "s"} of ${b.what} at ${ask.targetName}: ${(b.damage ?? []).reduce((n, d) => n + d.amount, 0)} force damage. Shield stops them all.`
         : phase === "before"

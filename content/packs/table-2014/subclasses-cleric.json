@@ -1640,6 +1640,7 @@
             "id": "blessing-of-the-trickster",
             "name": "Blessing of the Trickster",
             "economy": "action",
+            "others": true,
             "note": "A willing creature you touch (not you): advantage on Stealth for 1 hour."
           }
         ]

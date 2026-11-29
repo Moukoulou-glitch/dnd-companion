@@ -2557,6 +2557,11 @@ export function App() {
                     const healed = spend?.amount ?? (current.heal && rolled !== undefined ? rolled : undefined);
                     if (current.gives) giveEffectTo(target, current.gives.effect, die, current.name);
                     if (healed !== undefined && (current.heal || current.spendAmount?.heals)) healTarget(target, healed + (spend ? current.healBonus?.value ?? 0 : 0), current.name);
+                    // A party member: what the feature does to them (temporary hit points, stabilized, a spell ended, or the feature itself on them).
+                    if (target.startsWith("party:")) {
+                      const pending = featureOnParty(current, target, rolled);
+                      if (pending) return pending();
+                    }
                   }
                   flashForFeature(current.id, { zenith: hasZenith(live.current.character) });
                   // Divine Intervention: when it was used, for the Backstory; then on as usual.
@@ -2565,6 +2570,8 @@ export function App() {
                 },
               );
             const followUp = () => {
+                  // A feature that makes a creature save (Abjure Enemy, a Breath Weapon): which party members must, if any.
+                  if (featureSave(current) && inSession().length && !(target ?? "").startsWith("party:")) return openFeatureSaves(current, rolled);
                   // Hound of Ill Omen: straight to the companion it brought out.
                   if (current.summons) return openCompanion(current.summons.companion);
                   // Theros' Heammer Wisps: the summon's picker.
@@ -5090,6 +5097,112 @@ export function App() {
     else live.current.act("setItem", { instanceId, quantity: inst.quantity - n }, `${n} ${name} given to ${m.character.name}. (Undo here doesn't take them back.)`);
     close();
   }
+  /** A feature whose text has a creature make a save (not one that only helps): the ability, and the DC when it says. */
+  function featureSave(a: ActionResult): { ability: Ability; dc?: number; half: boolean; type?: string } | undefined {
+    if (a.others || a.gives || a.economy === "reaction" || !a.note || NOT_ON_OTHERS.has(a.id)) return undefined;
+    const m = /\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) (?:save|saving throw)/.exec(a.note);
+    if (!m) return undefined;
+    const ability = (Object.entries(ABILITY_NAMES).find(([, n]) => n === m[1])?.[0] ?? "wis") as Ability;
+    const dcText = /\bDC (\d+)\b/.exec(a.note);
+    // "DC 8 + Con + proficiency": worked out from this sheet.
+    const formula = /\bDC 8 \+ ([^)]{0,40})/.exec(a.note)?.[1];
+    const sh = live.current.sheet;
+    const fromFormula =
+      formula && sh
+        ? 8 +
+          (/prof/i.test(formula) ? sh.proficiencyBonus : 0) +
+          (["str", "dex", "con", "int", "wis", "cha"] as const).filter((ab) => new RegExp(`\\b${ab}`, "i").test(formula)).reduce((n, ab) => n + sh.abilities[ab].modifier, 0)
+        : undefined;
+    const type = /\b(acid|cold|fire|force|lightning|necrotic|poison|psychic|radiant|thunder|bludgeoning|piercing|slashing) damage/.exec(a.note)?.[1];
+    return { ability, ...(a.dc ? { dc: a.dc.value } : fromFormula !== undefined ? { dc: fromFormula } : dcText ? { dc: Number(dcText[1]) } : {}), half: /half/i.test(a.note), ...(type ? { type } : {}) };
+  }
+  /** After such a feature: who in the party must save, at what DC (prefilled; yours to change), and what a failure does. */
+  function openFeatureSaves(a: ActionResult, rolled?: number) {
+    const fs = featureSave(a)!;
+    const sh = live.current.sheet!;
+    const best = [...sh.spellcasting].sort((x, y) => y.saveDc.total - x.saveDc.total)[0]?.saveDc.total;
+    const guess = fs.dc ?? best ?? 8 + sh.proficiencyBonus + Math.max(...Object.values(sh.abilities).map((x) => x.modifier));
+    const damaging = rolled !== undefined && !!a.roll && (!!a.roll.types?.length || /damage/i.test(a.roll.label) || !!fs.type);
+    const ch = live.current.character!;
+    open(a.name, () => (
+      <SaveTargets
+        spell={a.name}
+        save={`DC ${guess} ${ABILITY_NAMES[fs.ability]} saving throw`}
+        dc={{ value: guess, note: fs.dc ? "From the feature." : "The app's guess (your best DC): set it to the feature's." }}
+        mates={inSession().map((m) => ({ id: m.id, name: m.character.name }))}
+        onNone={close}
+        onAsk={(ids, dc) =>
+          void askSaves(
+            ids,
+            {
+              what: a.name,
+              ability: fs.ability,
+              dc: dc ?? guess,
+              ...(damaging
+                ? { damage: [{ amount: rolled!, ...(fs.type ?? a.roll?.types?.[0] ? { type: fs.type ?? a.roll!.types![0]! } : {}) }], onSuccess: fs.half ? ("half" as const) : ("none" as const) }
+                : {
+                    effect: {
+                      instanceId: crypto.randomUUID(),
+                      effect: "custom",
+                      name: a.name,
+                      from: `${ch.name}'s ${a.name}`,
+                      custom: { name: a.name, text: a.note ?? "" },
+                      ...(a.duration?.rounds ? { rounds: a.duration.rounds } : a.duration?.minutes ? { minutes: a.duration.minutes } : {}),
+                    },
+                  }),
+            },
+            `${a.name}: the saves`,
+          )
+        }
+      />
+    ));
+  }
+
+  /**
+   * A feature used on a party member: temporary hit points (Celestial Resilience), stabilized (Medicine at 0 HP),
+   * a spell on them ended (Cleansing Touch: which one is asked), or, for one that only helps them (Help, Blessing of the
+   * Trickster, Call the Hunt, Vigilant Blessing), the feature itself on their sheet for its time. Returns a step
+   * still to take (a question), if any.
+   */
+  function featureOnParty(a: ActionResult, target: string, rolled?: number): (() => void) | undefined {
+    const ch = live.current.character;
+    const m = live.current.party.find((p) => `party:${p.id}` === target);
+    if (!ch || !m) return undefined;
+    const who = m.character.name;
+    if (a.id === "cleansing-touch") {
+      const spells = m.sheet.effects.filter((e) => e.category === "spell");
+      return () =>
+        open(a.name, () => (
+          <Choose
+            question={spells.length ? `Which spell on ${who} ends?` : `${who} has no spell on them that the app knows of.`}
+            options={[
+              ...spells.map((e) => ({ label: e.name, onPick: () => (toParty(target, [{ type: "removeEffect", payload: { instanceId: e.instanceId } }], `${a.name}: ${e.name} ends on ${who}.`), close()) })),
+              { label: spells.length ? "None of these" : "Close", onPick: close },
+            ]}
+          />
+        ));
+    }
+    if (a.id === "common-stabilize-a-creature") {
+      if (m.character.hp.current > 0) live.current.setToast({ id: Date.now(), text: `${who} isn't at 0 hit points: nothing to stabilize.`, canUndo: false });
+      else toParty(target, [{ type: "stabilize", payload: { how: `${ch.name}'s first aid` } }], `${who} is stable.`);
+      return undefined;
+    }
+    if (a.tempHp && !a.heal) {
+      const amount = rolled ?? a.tempHp.flat;
+      toParty(target, [{ type: "setTempHp", payload: { amount } }], `${a.name}: ${amount} temporary hit points for ${who} (the higher stays).`);
+      return undefined;
+    }
+    if (!a.gives && !a.heal && !a.spendAmount) {
+      const d = a.duration;
+      toParty(
+        target,
+        [{ type: "addEffect", payload: { instanceId: crypto.randomUUID(), effect: "custom", custom: { name: a.name, modifiers: [], ...(a.note ? { text: a.note.slice(0, 2000) } : {}) }, from: `${ch.name}'s ${a.name}`, ...(d?.rounds ? { rounds: d.rounds } : d?.minutes ? { minutes: d.minutes } : {}) } }],
+        `${a.name} on ${who}.`,
+      );
+    }
+    return undefined;
+  }
+
   /** Magic Missile's darts at party members: those with Shield (or Counterspell) get their moment; the rest take them now. */
   async function fireMissiles(sp: SpellResult, level: number, darts: Record<string, number>, each: number) {
     const ch = live.current.character;
@@ -6302,6 +6415,9 @@ function AmmoAsk({ attack, enabled, act }: { attack: WeaponAttack; enabled: stri
     </div>
   );
 }
+
+/** Features whose text has a save that's yours, not someone else's (a shard's burden, the Dodge action). */
+const NOT_ON_OTHERS = new Set(["shard-burden", "common-dodge", "patient-defense", "potion-poison-turn"]);
 
 /** Spells whose effect is named apart from them (the spell's own id would put it on the caster). */
 const SPELL_EFFECT_ALIAS: Record<string, string> = { "spell:bestow-curse": "effect:bestow-cursed" };

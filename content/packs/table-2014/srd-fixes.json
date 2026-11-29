@@ -3097,6 +3097,7 @@
             "id": "cleansing-touch",
             "name": "Cleansing Touch",
             "economy": "action",
+            "others": true,
             "cost": {
               "resource": "cleansing-touch"
             },

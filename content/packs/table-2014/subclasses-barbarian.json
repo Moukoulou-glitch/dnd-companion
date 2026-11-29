@@ -1340,6 +1340,7 @@
             "id": "call-the-hunt",
             "name": "Call the Hunt",
             "economy": "free",
+            "others": true,
             "cost": {
               "resource": "call-the-hunt"
             },

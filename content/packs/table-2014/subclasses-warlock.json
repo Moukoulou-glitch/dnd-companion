@@ -669,6 +669,7 @@
             "id": "celestial-resilience",
             "name": "Celestial Resilience",
             "economy": "free",
+            "others": true,
             "tempHp": "classLevel.class:warlock + mod.cha",
             "note": "At the end of a short or long rest. Up to five allies gain half your warlock level + Charisma modifier."
           }

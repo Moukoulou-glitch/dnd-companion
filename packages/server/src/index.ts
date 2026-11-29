@@ -230,7 +230,7 @@ const sendingOut = (r: SendingRow) => ({ id: r.id, character: r.character_id, ch
 const MAX_SENDING = 1000;
 
 /** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
-const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform"]);
+const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform", "stabilize"]);
 /** Allowed only on an item the same send gives (its charges used, its state, a player's own item's definition). */
 const GIFT_OPS = new Set(["setItem", "useCharge", "setCustomItem"]);
 /** Operations that carry a player's private writing: left out of what the rest of the party gets. */

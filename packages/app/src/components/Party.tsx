@@ -53,12 +53,28 @@ export function PartyInfo({ party, reg }: { party: PartyEntry[]; reg: ContentReg
  * After casting a spell with a save (Command, Suggestion, Zone of Truth…): which party members must save against it.
  * Each is asked; the spell's effect lands on those who fail.
  */
-export function SaveTargets({ spell, save, mates, onAsk, onNone }: { spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[]) => void; onNone: () => void }) {
+export function SaveTargets({ spell, save, mates, onAsk, onNone, dc }: { spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[], dc?: number) => void; onNone: () => void; dc?: { value: number; note?: string } }) {
   const [pick, setPick] = useState<string[]>([]);
+  const [dcNow, setDc] = useState(dc?.value ?? 10);
   return (
     <>
       <p className="question">Who must save against {spell}?</p>
-      <p className="note">{save}. Each party member you pick is asked to roll; on a failure it takes hold.</p>
+      <p className="note">{dc ? save.replace(/^DC \d+ /, `DC ${dcNow} `) : save}. Each party member you pick is asked to roll; on a failure it takes hold.</p>
+      {dc && (
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">Save DC</div>
+            {dc.note && <div className="row-sub">{dc.note}</div>}
+          </div>
+          <button className="chip" onClick={() => setDc((n) => Math.max(1, n - 1))}>
+            −
+          </button>
+          <span className="tag">{dcNow}</span>
+          <button className="chip" onClick={() => setDc((n) => Math.min(40, n + 1))}>
+            +
+          </button>
+        </div>
+      )}
       <div className="choice-grid">
         {mates.map((m) => (
           <button key={m.id} className="tag" aria-pressed={pick.includes(m.id)} onClick={() => setPick((p) => (p.includes(m.id) ? p.filter((x) => x !== m.id) : [...p, m.id]))}>
@@ -66,7 +82,7 @@ export function SaveTargets({ spell, save, mates, onAsk, onNone }: { spell: stri
           </button>
         ))}
       </div>
-      <button className="big primary wide" disabled={!pick.length} onClick={() => onAsk(pick)}>
+      <button className="big primary wide" disabled={!pick.length} onClick={() => onAsk(pick, dc ? dcNow : undefined)}>
         {pick.length ? `Ask ${mates.filter((m) => pick.includes(m.id)).map((m) => m.name).join(", ")} to save` : "Pick who"}
       </button>
       <button className="link" onClick={onNone}>

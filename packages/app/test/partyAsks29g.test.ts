@@ -26,3 +26,19 @@ describe("29g: save spells' effects on party members", () => {
     expect(describeAnswer(a, () => "")).toBe("Doran: Wisdom save 14 against your Hold, succeeded: Hold ends.");
   });
 });
+
+describe("29i: features that reach others", () => {
+  it("Help, Blessing of the Trickster, Call the Hunt, Cleansing Touch, Aura of Vitality, Celestial Resilience and Stabilize can target someone else", () => {
+    const found = new Map<string, { others?: boolean }>();
+    const walk = (x: unknown): void => {
+      if (Array.isArray(x)) return x.forEach(walk);
+      if (x && typeof x === "object") {
+        const o = x as { id?: string; economy?: string; others?: boolean };
+        if (o.id && o.economy) found.set(o.id, o);
+        Object.values(o).forEach(walk);
+      }
+    };
+    for (const kind of ["feature", "effect", "item", "race", "feat"] as const) walk(reg.list(kind));
+    for (const id of ["common-help", "blessing-of-the-trickster", "call-the-hunt", "cleansing-touch", "aura-of-vitality-heal", "celestial-resilience", "common-stabilize-a-creature"]) expect(found.get(id)?.others, id).toBe(true);
+  });
+});

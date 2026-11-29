@@ -144,6 +144,7 @@
             "id": "common-help",
             "name": "Help",
             "economy": "action",
+            "others": true,
             "note": "Give an ally advantage on their next check for a task you help with, or on their first attack against a creature within 5 ft of you, before your next turn."
           }
         ]
@@ -411,6 +412,7 @@
             "id": "common-stabilize-a-creature",
             "name": "Stabilize a Creature",
             "economy": "action",
+            "others": true,
             "note": "First aid for a creature at 0 HP: a DC 10 Wisdom (Medicine) check. Stable, it stops making death saves, and regains 1 HP after 1d4 hours unless healed.",
             "check": {
               "skills": [
