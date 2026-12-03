@@ -27,6 +27,8 @@ export type Prompt = { kind: "concentration" | "dead" | "grave" | "rage" | "stab
 
 /** The effect a stable character at 0 HP carries: its minutes count down to 1 HP. */
 export const STABLE_EFFECT = "other:stable";
+/** Back from the dead (Raise Dead, Resurrection): −1 a level, one level less after each long rest. */
+export const RETURNED_EFFECT = "other:returned-from-death";
 export const SURPRISED_EFFECT = "effect:surprised";
 
 /** What changed, in words the UI can show as a toast or reminder. */
@@ -425,6 +427,30 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
     case "damage": {
       let { amount, damageType } = op.payload;
       let concAsked = false;
+      // Your hit point maximum drops by the damage taken (Harm), for its time: an effect that carries it.
+      const cutMax = (n: number) => {
+        const cut = op.payload.maxHpCut;
+        if (!cut || n <= 0) return;
+        c.effects.push({
+          id: `${op.id}-maxhp`,
+          effect: "custom",
+          custom: {
+            name: cut.name,
+            modifiers: [{ selector: "stat.hp.max", op: "add", value: -n, mode: "auto", label: cut.name }],
+            text: `Your hit point maximum is ${n} lower${cut.from ? ` (${cut.from})` : ""}.${cut.disease ? " A disease: anything that removes a disease ends it." : ""}`,
+            ...(cut.disease ? { disease: true } : {}),
+          },
+          minutes: cut.minutes,
+        });
+        const newMax = derive(c, reg).hpMax.total;
+        if (c.hp.current > newMax) c.hp.current = Math.max(0, newMax);
+        notes.push(`${cut.name}: your hit point maximum drops by ${n} to ${newMax} for ${cut.minutes >= 60 && cut.minutes % 60 === 0 ? `${cut.minutes / 60} hour${cut.minutes === 60 ? "" : "s"}` : `${cut.minutes} minutes`}.`);
+      };
+      // The damage went to someone else (Aura of the Guardian), the spell's effect stays: only the drop, by what they took.
+      if (op.payload.maxHpCut?.amount !== undefined) {
+        cutMax(op.payload.maxHpCut.amount);
+        break;
+      }
       if (op.payload.companion) {
         hurtCompanion(op.payload.companion, amount, damageType, !!op.payload.magical);
         break;
@@ -523,6 +549,11 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         dmg = Math.floor(dmg / 2);
         notes.push(`Resistant to damage from spells: ${was} halved to ${dmg}.`);
       }
+      // Damage that can't be reduced in any way (taken for someone with Aura of the Guardian): none of the above.
+      if (op.payload.unreduced && dmg < amount) {
+        notes.push(`This damage can't be reduced: ${amount}, not ${dmg}.`);
+        dmg = amount;
+      }
       // Bound (a shield guardian): within 60 ft of you, wearing its amulet, half the damage you take (rounded up) goes to it.
       if (op.payload.bound && dmg > 0) {
         const g = shieldGuardian();
@@ -573,24 +604,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         c.hp.current = floor;
         notes.push(`${op.payload.maxHpCut?.name ?? "This damage"} can't reduce you below ${floor} hit point${floor === 1 ? "" : "s"}: you're at ${floor}.`);
       }
-      // Your hit point maximum drops by the damage taken (Harm), for its time: an effect that carries it.
-      const cut = op.payload.maxHpCut;
-      if (cut && dmg > 0) {
-        c.effects.push({
-          id: `${op.id}-maxhp`,
-          effect: "custom",
-          custom: {
-            name: cut.name,
-            modifiers: [{ selector: "stat.hp.max", op: "add", value: -dmg, mode: "auto", label: cut.name }],
-            text: `Your hit point maximum is ${dmg} lower${cut.from ? ` (${cut.from})` : ""}.${cut.disease ? " A disease: anything that removes a disease ends it." : ""}`,
-            ...(cut.disease ? { disease: true } : {}),
-          },
-          minutes: cut.minutes,
-        });
-        const newMax = derive(c, reg).hpMax.total;
-        if (c.hp.current > newMax) c.hp.current = Math.max(0, newMax);
-        notes.push(`${cut.name}: your hit point maximum drops by ${dmg} to ${newMax} for ${cut.minutes >= 60 && cut.minutes % 60 === 0 ? `${cut.minutes / 60} hour${cut.minutes === 60 ? "" : "s"}` : `${cut.minutes} minutes`}.`);
-      }
+      cutMax(dmg);
       if (c.hp.current === 0 && before > 0) {
         // Death Ward: automatic, the first time you'd drop to 0; you drop to 1 instead and the spell ends.
         const ward = c.effects.find((e) => e.effect !== "custom" && reg.effectId(e.effect) === "effect:death-ward");
@@ -697,6 +711,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         break;
       }
       const before = c.hp.current;
+      // Healing doesn't return the dead to life: said, and done anyway (the DM's call).
+      if (before === 0 && c.deathSaves.failures >= 3) notes.push("You were dead: healing alone doesn't bring someone back (that takes a spell like Revivify). Undo it if your DM says so.");
       c.hp.current = Math.min(maxHp, before + op.payload.amount);
       if (before === 0 && c.hp.current > 0) {
         c.deathSaves = { successes: 0, failures: 0 };
@@ -1459,6 +1475,18 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         }
         for (const comp of sheet.companions) if (c.companions[comp.id]) delete c.companions[comp.id]!.hp;
         notes.push(`Long rest: HP full, spell slots and long-rest features restored, ${sheet.rules.durable ? "all your Hit Dice regained (Durable)" : "half your Hit Dice regained"}.`);
+        // Back from the dead: the −4 eases by 1 with each long rest.
+        const back = c.effects.find((e) => e.effect === RETURNED_EFFECT);
+        if (back) {
+          const lvl = (back.level ?? 1) - 1;
+          if (lvl <= 0) {
+            removeEffects([back]);
+            notes.push("Back from the dead: the penalty is gone.");
+          } else {
+            back.level = lvl;
+            notes.push(`Back from the dead: the penalty is now −${lvl}.`);
+          }
+        }
         // Exhaustion drops one level after a long rest (with food and drink).
         const ex = c.effects.find((e) => e.effect === "condition:exhaustion");
         if (ex) {
@@ -3007,10 +3035,33 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         notes.push("Not at 0 HP: nothing to stabilize.");
         break;
       }
+      if (c.deathSaves.failures >= 3) {
+        notes.push("Dead: stabilizing can't help; only a spell that returns the dead to life.");
+        break;
+      }
       const { how, hours } = op.payload;
       // Rolling the hours for a stable that's already there keeps how it came about.
       const was = c.effects.find((e) => e.effect === STABLE_EFFECT);
       stabilize(was && !how ? (was.from ?? "stable") : (how ?? "stable"), hours);
+      break;
+    }
+
+    case "revive": {
+      const { how, hp, full, penalty } = op.payload;
+      if (c.hp.current > 0 && c.deathSaves.failures < 3) {
+        notes.push(`${how}: you're not dead, nothing to bring back.`);
+        break;
+      }
+      c.hp.current = full ? maxHp : Math.min(maxHp, hp ?? 1);
+      c.deathSaves = { successes: 0, failures: 0 };
+      c.effects = c.effects.filter((e) => e.effect !== STABLE_EFFECT && e.effect !== "condition:unconscious");
+      notes.push(`${how}: you return to life with ${c.hp.current} hit point${c.hp.current === 1 ? "" : "s"}.`);
+      // Raise Dead, Resurrection: −4 to attack rolls, saves and ability checks, one less after each long rest.
+      if (penalty) {
+        c.effects = c.effects.filter((e) => e.effect !== RETURNED_EFFECT);
+        c.effects.push({ id: `${op.id}-returned`, effect: RETURNED_EFFECT, level: 4, from: how });
+        notes.push("−4 to your attack rolls, saving throws and ability checks; one less after each long rest.");
+      }
       break;
     }
 

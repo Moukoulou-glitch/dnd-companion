@@ -36,7 +36,8 @@ function contentPacks(): Plugin {
         const parts = readdirSync(packsDir + dir).filter((f) => f.endsWith(".json") && f !== "pack.json").sort().map(read);
         return ContentPack.parse(ContentRegistry.mergePack(read("pack.json"), parts));
       });
-      return `export default ${JSON.stringify(packs)};`;
+      // As one JSON string: phones parse JSON.parse("…") much faster than the same data written as code.
+      return `export default JSON.parse(${JSON.stringify(JSON.stringify(packs))});`;
     },
   };
 }

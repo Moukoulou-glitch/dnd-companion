@@ -8,7 +8,7 @@ export const ASK_SECONDS = 20;
 /** After the time is up, the caster's app waits this long more before rolling, so the target's own app goes first. */
 export const ASK_GRACE_MS = 4000;
 /** A helper's moment to step in (Interception, Protection), in seconds (the server holds the same). */
-export const HELP_SECONDS = 6;
+export const HELP_SECONDS = 12;
 
 /** A spell behind an ask: Counterspell needs its level. */
 export interface AskSpell {
@@ -98,6 +98,8 @@ export interface AskHelp {
   group: string;
   stage: "before" | "after" | "damage";
   what: string;
+  /** Whose attack or spell it is, when that's not who asks (a save's damage, asked by the target's own app). */
+  by?: string;
   /** Who's attacked (the helper protects them). */
   forId: string;
   forName: string;
@@ -593,8 +595,11 @@ export function usePartyAsks(on: boolean): PartyAsks {
     try {
       const r = await api.asks();
       if (typeof r === "object") {
-        setAsks(r.asks as Ask[]);
-        setSkew(r.now - Date.now());
+        // Only when something changed: a new list each time would redraw the whole app every few seconds.
+        const next = r.asks as Ask[];
+        setAsks((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+        const sk = r.now - Date.now();
+        setSkew((was) => (Math.abs(was - sk) < 250 ? was : sk));
       }
     } finally {
       busy.current = false;
@@ -738,9 +743,10 @@ export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]
 };
 
 /** What a party member could use for someone attacked, at this stage (Sentinel at Death's Door only on a critical hit). */
-export function helperOptions(sheet: SheetLike, stage: "before" | "after" | "damage", ctx: { crit?: boolean } = {}): string[] {
+export function helperOptions(sheet: SheetLike, stage: "before" | "after" | "damage", ctx: { crit?: boolean; toggles?: string[] } = {}): string[] {
   return Object.entries(HELPERS)
-    .filter(([id, h]) => h.stages.includes(stage) && hasAction(sheet, id) && (id !== "sentinel-at-deaths-door" || !!ctx.crit))
+    // Spirit Shield only while raging (when their toggles are known).
+    .filter(([id, h]) => h.stages.includes(stage) && hasAction(sheet, id) && (id !== "sentinel-at-deaths-door" || !!ctx.crit) && (id !== "spirit-shield" || !ctx.toggles || ctx.toggles.includes("raging")))
     .map(([id]) => id);
 }
 
@@ -761,6 +767,14 @@ export interface PartyAura {
   weaponDamage?: { dice: string; type: string };
   /** A condition you can't have there (Aura of Courage: frightened). */
   blocks?: string;
+  /** Its advantage on saves only for these abilities (Watcher's Will: Intelligence, Wisdom, Charisma). */
+  advAbilities?: string[];
+  /** Advantage on your attack rolls (Zealous Presence). */
+  advAttacks?: boolean;
+  /** A die added to your saves and attacks (Emboldening Bond: 1d4, once per turn). */
+  die?: string;
+  /** Only for those its user picked (Zealous Presence, Watcher's Will, Emboldening Bond). */
+  picked?: boolean;
   /** At 0 hit points at the start of your turn, you regain 1 (Aura of Life). */
   regain1?: boolean;
   note?: string;
@@ -773,7 +787,7 @@ const PURITY = ["blinded", "charmed", "deafened", "frightened", "paralyzed", "po
  * modifier, at least +1, 10 ft or 30 ft from paladin 18; Courage; Devotion; Warding), and spells active on them
  * (Aura of Life, Aura of Purity, Holy Aura, Crusader's Mantle: 30 ft).
  */
-export function partyAuras(mates: { name: string; hp: number; paladinLevel: number; cha: number; features: string[]; effects?: string[] }[]): PartyAura[] {
+export function partyAuras(mates: { name: string; hp: number; paladinLevel: number; cha: number; features: string[]; effects?: string[]; toggles?: string[] }[]): PartyAura[] {
   const out: PartyAura[] = [];
   for (const m of mates) {
     const feet = m.paladinLevel >= 18 ? 30 : 10;
@@ -785,6 +799,15 @@ export function partyAuras(mates: { name: string; hp: number; paladinLevel: numb
       if (has("aura-of-devotion")) out.push({ key: `${m.name}:devotion`, fromName: m.name, name: "Aura of Devotion", feet, blocks: "charmed", note: "you can't be charmed" });
       if (has("aura-of-warding")) out.push({ key: `${m.name}:warding`, fromName: m.name, name: "Aura of Warding", feet, resist: ["spells"], note: "resistance to damage from spells" });
     }
+    // What they've switched on for those around them (on their own sheet as a toggle): Countercharm, Zealous
+    // Presence, Watcher's Will, Emboldening Bond.
+    const tog = (id: string) => (m.toggles ?? []).includes(id);
+    if (m.hp > 0) {
+      if (tog("countercharm")) out.push({ key: `${m.name}:countercharm`, fromName: m.name, name: "Countercharm", feet: 30, advSaves: ["charmed", "frightened"], note: "advantage on saves against being charmed or frightened, if you can hear them" });
+      if (tog("zealous-presence")) out.push({ key: `${m.name}:zealous`, fromName: m.name, name: "Zealous Presence", feet: 60, advSaves: "all", advAttacks: true, picked: true, note: "if they picked you: advantage on attack rolls and saves until the start of their next turn" });
+      if (tog("watchers-will")) out.push({ key: `${m.name}:watchers`, fromName: m.name, name: "Watcher's Will", feet: 30, advSaves: "all", advAbilities: ["int", "wis", "cha"], picked: true, note: "if they picked you: advantage on Intelligence, Wisdom and Charisma saves" });
+      if (tog("emboldening-bond")) out.push({ key: `${m.name}:bond`, fromName: m.name, name: "Emboldening Bond", feet: 30, die: "1d4", picked: true, note: "if you're bonded and within 30 ft of another bonded creature: +1d4 to an attack roll, ability check or save, once per turn" });
+    }
     // Spells: they last while the caster keeps them (concentration ends them on the caster's sheet).
     if (on("effect:aura-of-life")) out.push({ key: `${m.name}:life`, fromName: m.name, name: "Aura of Life", feet: 30, resist: ["necrotic"], regain1: true, note: "resistance to necrotic damage; at 0 HP you regain 1 at the start of your turn" });
     if (on("effect:aura-of-purity")) out.push({ key: `${m.name}:purity`, fromName: m.name, name: "Aura of Purity", feet: 30, resist: ["poison"], advSaves: PURITY, note: "resistance to poison; advantage on saves against being blinded, charmed, deafened, frightened, paralyzed, poisoned or stunned" });
@@ -795,13 +818,15 @@ export function partyAuras(mates: { name: string; hp: number; paladinLevel: numb
 }
 
 /** Party auras as options on your own roll (ticked if you're within them): a save, or a weapon's damage. */
-export function auraSuggestions(auras: PartyAura[], on: "save" | "damage"): { label: string; effect: string; reason: string; apply: { flat: number; dice: string[]; mode?: "advantage"; damageType?: string } }[] {
+export function auraSuggestions(auras: PartyAura[], on: "save" | "damage" | "attack"): { label: string; effect: string; reason: string; apply: { flat: number; dice: string[]; mode?: "advantage"; damageType?: string } }[] {
   const out: { label: string; effect: string; reason: string; apply: { flat: number; dice: string[]; mode?: "advantage"; damageType?: string } }[] = [];
   for (const x of auras) {
-    const reason = `only if you're within ${x.feet} ft of ${x.fromName}`;
+    const reason = `only if you're within ${x.feet} ft of ${x.fromName}${x.picked ? " and they picked you" : ""}`;
+    if (on === "attack" && x.advAttacks) out.push({ label: `${x.fromName}'s ${x.name}`, effect: "advantage", reason, apply: { flat: 0, dice: [], mode: "advantage" } });
+    if ((on === "attack" || on === "save") && x.die) out.push({ label: `${x.fromName}'s ${x.name}`, effect: `+${x.die}`, reason: `${reason}; once per turn`, apply: { flat: 0, dice: [x.die] } });
     const label = `${x.fromName}'s ${x.name}`;
     if (on === "save" && x.bonus) out.push({ label, effect: `+${x.bonus}`, reason, apply: { flat: x.bonus, dice: [] } });
-    if (on === "save" && x.advSaves) out.push({ label, effect: "advantage", reason: x.advSaves === "all" ? reason : `${reason}, against being ${x.advSaves.join(", ")}`, apply: { flat: 0, dice: [], mode: "advantage" } });
+    if (on === "save" && x.advSaves) out.push({ label, effect: "advantage", reason: x.advAbilities ? `${reason}, on Intelligence, Wisdom and Charisma saves` : x.advSaves === "all" ? reason : `${reason}, against being ${x.advSaves.join(", ")}`, apply: { flat: 0, dice: [], mode: "advantage" } });
     if (on === "damage" && x.weaponDamage) out.push({ label, effect: `+${x.weaponDamage.dice} ${x.weaponDamage.type}`, reason, apply: { flat: 0, dice: [x.weaponDamage.dice], damageType: x.weaponDamage.type } });
   }
   return out;

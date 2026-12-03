@@ -3380,7 +3380,7 @@ html.light-fx .sfx-ongoing-invis > span:nth-child(4) { display: none; }
 }
 
 /* ── 3D dice (diceBox.ts): drawn over everything while they roll, never take a tap ── */
-#dice-box-3d { position: fixed; inset: 0; pointer-events: none; z-index: 55; opacity: 0; transition: opacity 250ms ease-out; }
+#dice-box-3d { position: fixed; inset: 0; pointer-events: none; z-index: 955; opacity: 0; transition: opacity 250ms ease-out; }
 #dice-box-3d.on { opacity: 1; }
 #dice-box-3d canvas { width: 100%; height: 100%; display: block; }
 
@@ -3496,7 +3496,7 @@ html.light-fx .sfx-ongoing-invis > span:nth-child(4) { display: none; }
 .turn-order small { font-weight: 400; color: var(--muted); }
 
 /* ── 3D dice: the result strip (each die's value as it settles, by group, in its theme's colour) ── */
-.dice-strip { position: fixed; top: calc(84px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 57; max-width: calc(100vw - 24px); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px; padding: 6px 10px; border-radius: 12px; background: rgba(12, 16, 26, 0.82); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); pointer-events: none; transition: opacity 300ms ease-out; }
+.dice-strip { position: fixed; top: calc(84px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 957; max-width: calc(100vw - 24px); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px; padding: 6px 10px; border-radius: 12px; background: rgba(12, 16, 26, 0.82); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); pointer-events: none; transition: opacity 300ms ease-out; }
 .dice-strip-group { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .dice-strip-group > small { color: var(--muted); margin-right: 2px; text-transform: capitalize; }
 .dice-strip b { min-width: 28px; height: 28px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--die, #c8902e); color: #fff; font-size: 0.95rem; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); opacity: 0.45; }
@@ -3539,7 +3539,7 @@ html.light-fx .sfx-ongoing-invis > span:nth-child(4) { display: none; }
 .dice-strip b.nat20 em { color: #3b2300; }
 .dice-strip b.nat20::before { content: ""; position: absolute; left: -6px; right: -6px; bottom: 30%; height: 44px; pointer-events: none; background: radial-gradient(ellipse at 50% 100%, rgba(255, 240, 180, 0.95), rgba(255, 170, 40, 0.75) 40%, rgba(255, 90, 0, 0) 72%); filter: blur(1px); transform-origin: 50% 100%; animation: dice-flames 420ms ease-in-out infinite alternate; }
 @keyframes dice-flames { 0% { transform: scaleY(0.85) skewX(-4deg); opacity: 0.85; } 100% { transform: scaleY(1.15) skewX(4deg); opacity: 1; } }
-.dice-flash.nat20 { position: fixed; inset: 0; z-index: 56; pointer-events: none; background: radial-gradient(circle at 50% 16%, rgba(255, 236, 170, 0.75), rgba(255, 170, 40, 0.3) 35%, rgba(255, 140, 0, 0) 70%); animation: dice-glory 1400ms ease-out forwards; }
+.dice-flash.nat20 { position: fixed; inset: 0; z-index: 956; pointer-events: none; background: radial-gradient(circle at 50% 16%, rgba(255, 236, 170, 0.75), rgba(255, 170, 40, 0.3) 35%, rgba(255, 140, 0, 0) 70%); animation: dice-glory 1400ms ease-out forwards; }
 @keyframes dice-glory { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
 
 /* Natural 1: the value goes to ash (greyed, cracked, flakes falling) and the screen dims a moment */
@@ -3549,10 +3549,10 @@ html.light-fx .sfx-ongoing-invis > span:nth-child(4) { display: none; }
 .dice-strip b.nat1::after { content: ""; position: absolute; left: 10%; right: 10%; top: 60%; height: 18px; pointer-events: none; background: radial-gradient(circle, rgba(170, 170, 170, 0.9) 1px, transparent 2px) 0 0 / 7px 6px; animation: dice-ash-fall 1100ms ease-in forwards; }
 @keyframes dice-ash { 0% { transform: scale(1.1); } 30% { transform: scale(0.95) rotate(-3deg); } 100% { transform: scale(1) rotate(0); } }
 @keyframes dice-ash-fall { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(22px); } }
-.dice-flash.nat1 { position: fixed; inset: 0; z-index: 56; pointer-events: none; background: radial-gradient(circle at 50% 18%, rgba(20, 20, 24, 0.1), rgba(0, 0, 0, 0.45) 75%); animation: dice-glory 1100ms ease-out forwards; }
+.dice-flash.nat1 { position: fixed; inset: 0; z-index: 956; pointer-events: none; background: radial-gradient(circle at 50% 18%, rgba(20, 20, 24, 0.1), rgba(0, 0, 0, 0.45) 75%); animation: dice-glory 1100ms ease-out forwards; }
 
 /* Particles in the air while the dice roll: one set of spans, shaped by the preset */
-.dice-air { position: fixed; inset: 0; z-index: 54; pointer-events: none; overflow: hidden; }
+.dice-air { position: fixed; inset: 0; z-index: 954; pointer-events: none; overflow: hidden; }
 .dice-air > span { position: absolute; bottom: -10px; left: calc(var(--i) * 8.3% + 2%); width: 6px; height: 6px; border-radius: 50%; background: var(--die); opacity: 0; animation: dice-rise 2200ms ease-out infinite; animation-delay: calc(var(--i) * -180ms); }
 .dice-air.fast > span { animation-duration: 1300ms; }
 .air-embers > span { background: radial-gradient(circle, #fff1b0, #ff8a1c 60%, transparent 70%); width: 5px; height: 5px; }
@@ -4584,7 +4584,8 @@ html.fx-shake-strong .app > .strip, html.fx-shake-strong .app > main, html.fx-sh
 .crest-back { z-index: 0; }
 .crest-front { z-index: 2; }
 .crest-sigil { align-self: center; flex: none; margin: 0 -2px 0 -4px; filter: drop-shadow(0 0 3px var(--crest-glow)); animation: cs-sigil 4.5s ease-in-out infinite; }
-@keyframes cs-sigil { 0%, 100% { filter: drop-shadow(0 0 1px var(--crest-glow)); } 50% { filter: drop-shadow(0 0 4px var(--crest-glow)); } }
+/* Its glow breathes by opacity (a filter redrawn every frame is costly on phones). */
+@keyframes cs-sigil { 0%, 100% { opacity: 0.8; } 50% { opacity: 1; } }
 
 .crest .cs-wing { animation: cs-flap 5.5s ease-in-out infinite; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--crest-glow) 45%, transparent)); }
 .crest g:last-of-type > .cs-wing { animation-name: cs-flap-r; }
@@ -4597,7 +4598,7 @@ html.fx-shake-strong .app > .strip, html.fx-shake-strong .app > main, html.fx-sh
 .crest .cs-ember { animation: cs-ember 3.2s ease-out infinite; }
 @keyframes cs-ember { 0% { opacity: 0; transform: translateY(0); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-22px); } }
 .crest .cs-halo, .crest .cs-glow, .crest .cs-rune { animation: cs-pulse 3.6s ease-in-out infinite; }
-@keyframes cs-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; filter: drop-shadow(0 0 3px var(--crest-glow)); } }
+@keyframes cs-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 .crest .cs-leaf { animation: cs-leaf 4.8s ease-in-out infinite; }
 @keyframes cs-leaf { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(7deg); } }
 .crest .cs-bloom { animation: cs-bloom 5s ease-in-out infinite; }
@@ -5320,7 +5321,7 @@ html.fx-shake-strong .app > .strip, html.fx-shake-strong .app > main, html.fx-sh
 .knot-thread { fill: none; stroke: var(--knot-glow); stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 2px var(--knot-glow)); }
 .knot-shadow { fill: none; stroke: rgba(8, 12, 20, 0.85); stroke-linejoin: round; }
 .knot-loose { fill: none; stroke: var(--muted); stroke-linecap: round; stroke-dasharray: 6 4; opacity: 0.75; }
-.pip.knot-pip:not([data-spent="true"]) .knot { animation: knot-breathe 4s ease-in-out infinite; }
+.pip.knot-pip:not([data-spent="true"]) .knot { animation: knot-breathe 4s ease-in-out infinite; will-change: transform; }
 @keyframes knot-breathe { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(8deg) scale(1.04); } }
 @media (prefers-reduced-motion: reduce) { .pip.knot-pip .knot { animation: none !important; } }
 
@@ -5807,3 +5808,14 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 @keyframes ask-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ask-card { animation: none; } .ask-timer-bar { transition: none; } }
 .ask-card .choice-grid .tag small { display: block; opacity: 0.8; }
+
+/*
+ * Calm: while you're tapping, scrolling or have a panel or prompt open (and while the app isn't on screen), the
+ * ambient motion (crest, slot knots, companions, ongoing spell scenery) holds still, so the phone's time goes to
+ * what you're doing. It moves again a moment after you stop (calm.ts).
+ */
+html.calm .crest *, html.calm .crest-sigil, html.calm .pip.knot-pip .knot, html.calm .critter, html.calm .critter *,
+html.calm [class*="sfx-ongoing"], html.calm [class*="sfx-ongoing"] *, html.calm [class*="sfx-ongoing"]::before, html.calm [class*="sfx-ongoing"]::after,
+html.calm .name-image, html.calm .name-blur .name-real {
+  animation-play-state: paused !important;
+}

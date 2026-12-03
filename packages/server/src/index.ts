@@ -118,9 +118,11 @@ async function asksTable(env: Env): Promise<void> {
 }
 const MAX_MOVES = 30;
 const ASK_SECONDS = 20;
-const HELP_SECONDS = 6;
-// How long a helper's app has to show the prompt (it fetches every 3 seconds); their 6 seconds start once it's shown.
+const HELP_SECONDS = 12;
+// How long a helper's app has to show the prompt (it fetches every 3 seconds); their 12 seconds start once it's shown.
 const HELP_REACH_SECONDS = 5;
+// A helper's answer this late after their time is still taken (it was on its way); later, it's too late.
+const HELP_GRACE_MS = 2000;
 const MAX_ASK = 8000;
 interface AskRow {
   id: string;
@@ -233,7 +235,7 @@ const sendingOut = (r: SendingRow) => ({ id: r.id, character: r.character_id, ch
 const MAX_SENDING = 1000;
 
 /** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
-const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform", "stabilize"]);
+const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform", "stabilize", "revive"]);
 /** Allowed only on an item the same send gives (its charges used, its state, a player's own item's definition). */
 const GIFT_OPS = new Set(["setItem", "useCharge", "setCustomItem"]);
 /** Operations that carry a player's private writing: left out of what the rest of the party gets. */
@@ -435,7 +437,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const ask = body.value.body;
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
-    // A helper's moment to step in is short (6 seconds from when their prompt appears), so the attack isn't held up;
+    // A helper's moment to step in is short (12 seconds from when their prompt appears), so the attack isn't held up;
     // until it appears, only long enough for their app to fetch it.
     const deadline = now + (kind === "help" ? HELP_REACH_SECONDS : ASK_SECONDS) * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
@@ -477,7 +479,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const isFrom = row.from_owner === u.email || u.admin;
     const side = body.value.side === "from" ? "from" : "target";
     if (side === "target" ? !isTarget : !isFrom) return fail(403, "That isn't yours to answer.");
-    // A helper's prompt has appeared: their 6 seconds start now (once; not after the time to show it is up).
+    // A helper's prompt has appeared: their 12 seconds start now (once; not after the time to show it is up).
     if (ak[2] === "start") {
       if (row.kind !== "help" || side !== "target") return fail(400, "Only a helper's prompt starts its time.");
       if (!row.answer && (row.seq ?? 0) === 0 && now < row.deadline) {
@@ -533,6 +535,12 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const answer = body.value.answer;
     if (!answer || typeof answer !== "object" || Array.isArray(answer) || JSON.stringify(answer).length > MAX_ASK) return fail(400, "That isn't an answer.");
     // A helper's reaction (Interception, Protection): the first one used in its group counts; another is too late.
+    // So is one sent after its time (a little leeway for the network): the attack has moved on.
+    if (row.kind === "help" && side === "target" && (answer as { use?: unknown }).use && now > row.deadline + HELP_GRACE_MS) {
+      await env.DB.prepare("UPDATE party_asks SET answer = ?, answered_at = ?, answered_by = 'target', turn = 'done', target_seen = 1 WHERE id = ? AND answer IS NULL").bind(JSON.stringify({ used: [], late: true }), now, row.id).run();
+      const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();
+      return json({ ask: askOut(after!), accepted: false, late: true });
+    }
     if (row.kind === "help" && (answer as { use?: unknown }).use) {
       const group = (JSON.parse(row.body) as { group?: unknown }).group;
       const won = (await env.DB.prepare("SELECT id, body, answer FROM party_asks WHERE kind = 'help' AND answer IS NOT NULL AND created_at > ?").bind(now - 3600_000).all<{ id: string; body: string; answer: string }>()).results ?? [];

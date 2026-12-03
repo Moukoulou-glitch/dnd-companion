@@ -1564,6 +1564,15 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   const pactBlade = sources.some((s) => s.id === "feature:pact-of-the-blade");
   // Attacks: every weapon carried (switching weapons needs no edit), plus attacks features grant.
   const attacks: WeaponAttack[] = [];
+  // Martial Arts' die at this level (1d4, 1d6 from 5th…), for monk weapons; and whether a shield is on.
+  const martialArtsDie = (() => {
+    const src = sources.find((x) => x.id === "feature:martial-arts");
+    const a = src?.grant.attacks?.find((x) => x.id === "martial-arts");
+    if (!src || !a) return undefined;
+    const d = evalExpr(a.damage, ctxFor(src)).find((x) => x.kind === "dice");
+    return d && d.kind === "dice" ? d.dice : undefined;
+  })();
+  const shieldWorn = equipped.some((e) => e.def.category === "shield");
   const buildAttacks = (
     w: WeaponLike,
     o: {
@@ -1577,7 +1586,14 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       requires?: { attack: string; text: string };
     },
   ) => {
-    const ability: Ability = w.kind === "ranged" ? "dex" : w.properties.includes("finesse") && mods.dex > mods.str ? "dex" : "str";
+    // Martial Arts: a monk weapon (a shortsword, or a simple melee weapon that isn't two-handed or heavy), with no
+    // armor or shield: Dexterity if it's better, and the Martial Arts die if it's bigger.
+    const monkWeapon = !!martialArtsDie && !!o.itemInstanceId && !armorWorn && !shieldWorn && w.kind === "melee" && (w.group === "shortsword" || (w.category === "simple" && !w.properties.includes("two-handed") && !w.properties.includes("heavy")));
+    if (monkWeapon) {
+      const sides = (d: string) => Number(/^1d(\d+)$/.exec(d)?.[1] ?? 0);
+      if (sides(martialArtsDie) > sides(w.damage)) w = { ...w, damage: martialArtsDie };
+    }
+    const ability: Ability = w.kind === "ranged" ? "dex" : (w.properties.includes("finesse") || monkWeapon) && mods.dex > mods.str ? "dex" : "str";
     // Shillelagh: an option on melee weapon attacks (tick it when the spell is on that weapon): the spellcasting
     // ability instead of Strength, and a d8 damage die. The table allows it on any weapon, flagged when not a club or quarterstaff.
     let shillelagh: { ability: Ability; diff: number; flag: string } | undefined;

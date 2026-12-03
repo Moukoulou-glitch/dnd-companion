@@ -90,14 +90,19 @@ export function AskPrompt({
   const [inAura, setInAura] = useState<string[]>([]);
   const auraParts = auras.filter((x) => x.bonus && inAura.includes(x.key)).map((x) => ({ label: `${x.fromName}'s ${x.name}`, value: x.bonus! }));
   // Advantage from an aura you're inside (Holy Aura; Aura of Purity against the conditions it names).
-  const auraAdv = auras.filter((x) => x.advSaves && inAura.includes(x.key)).map((x) => `${x.fromName}'s ${x.name}`);
+  const auraAdv = auras.filter((x) => x.advSaves && inAura.includes(x.key) && (!x.advAbilities || (b.kind === "save" && x.advAbilities.includes(b.ability)))).map((x) => `${x.fromName}'s ${x.name}`);
+  // A die from one (Emboldening Bond: +1d4).
+  const auraDice = auras.filter((x) => x.die && inAura.includes(x.key)).map((x) => ({ label: `${x.fromName}'s ${x.name}`, dice: x.die! }));
   const saveBase = (ab: Ability) => {
     // Cover is picked above for an asked save, not among the roll's options.
     const base = { ...sheet.saves[ab], suggestions: sheet.saves[ab].suggestions.filter((x) => x.group !== "cover") };
     const extra = [...(coverAdd ? [{ label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] : []), ...auraParts];
     const withExtra = extra.length ? { ...base, total: base.total + extra.reduce((n, x) => n + x.value, 0), parts: [...base.parts, ...extra] } : base;
-    return auraAdv.length ? { ...withExtra, advantage: [...withExtra.advantage, ...auraAdv] } : withExtra;
+    const withDice = auraDice.length ? { ...withExtra, dice: [...withExtra.dice, ...auraDice] } : withExtra;
+    return auraAdv.length ? { ...withDice, advantage: [...withDice.advantage, ...auraAdv] } : withDice;
   };
+  // The ones that can count on this save (Watcher's Will: only on Intelligence, Wisdom and Charisma saves).
+  const shownAuras = auras.filter((x) => (x.bonus || x.advSaves || x.blocks || x.die) && (!x.advAbilities || (b.kind === "save" && x.advAbilities.includes(b.ability))));
   const left = useSecondsLeft(ask.deadline, skew);
   const st = b.kind === "attack" ? attackState(ask) : undefined;
   const phase: "before" | "after" | "save" | "answer" = side === "from" ? "answer" : b.kind === "save" ? "save" : !st!.rolled ? "before" : "after";
@@ -508,10 +513,10 @@ export function AskPrompt({
           {phase === "save" && b.kind === "save" && (
             <>
               {counterBlock && <div className="choice-grid">{counterBlock}</div>}
-              {auras.some((x) => x.bonus || x.advSaves || x.blocks) && (
+              {shownAuras.length > 0 && (
                 <>
                   <p className="sub-head small">Party auras</p>
-                  {auras.filter((x) => x.bonus || x.advSaves || x.blocks).map((x) => (
+                  {shownAuras.map((x) => (
                     <label className="row check" key={x.key}>
                       <input type="checkbox" checked={inAura.includes(x.key)} onChange={() => setInAura((l) => (l.includes(x.key) ? l.filter((k) => k !== x.key) : [...l, x.key]))} />
                       <div className="row-main">
@@ -519,7 +524,7 @@ export function AskPrompt({
                           I'm within {x.feet} ft of {x.fromName}
                         </div>
                         <div className="row-sub">
-                          {x.name}: {x.bonus ? `+${x.bonus} to the save` : x.advSaves ? (x.advSaves === "all" ? "advantage on the save" : `advantage on the save if it's against being ${x.advSaves.join(", ")}`) : x.note}
+                          {x.name}: {x.bonus ? `+${x.bonus} to the save` : x.die ? `+${x.die} to the save (${x.note})` : x.picked || x.advSaves === undefined ? x.note : x.advSaves === "all" ? "advantage on the save" : `advantage on the save if it's against being ${x.advSaves.join(", ")}`}
                         </div>
                       </div>
                     </label>
@@ -787,7 +792,7 @@ export function DamagePrompt({
 }
 
 /**
- * Another party member is attacked (or about to take damage) near you: 6 seconds from when this appears to step in with a reaction
+ * Another party member is attacked (or about to take damage) near you: 12 seconds from when this appears to step in with a reaction
  * (Protection, Interception, Glorious Defense, Cutting Words…). Everyone with one is asked at once; the first
  * one used counts, and what it spends is spent only then.
  */
@@ -813,7 +818,7 @@ export function HelpPrompt({
   const b = ask.body as AskHelp;
   const left = useSecondsLeft(ask.deadline, skew);
   const sent = useRef(false);
-  // The helper's 6 seconds run from the moment this prompt appears (the server starts them once).
+  // The helper's 12 seconds run from the moment this prompt appears (the server starts them once).
   const started = (ask.seq ?? 0) >= 1;
   const asked = useRef(false);
   useEffect(() => {
@@ -839,7 +844,7 @@ export function HelpPrompt({
       ? `${ask.fromName} is about to attack ${b.forName} with ${b.what}.`
       : b.stage === "after"
         ? `${ask.fromName}'s ${b.what} hits ${b.forName}: ${b.crit ? "a critical hit" : `${b.total} against AC ${b.ac}`}.`
-        : `${ask.fromName}'s ${b.what}: ${total} damage is about to land on ${b.forName}.`;
+        : `${b.by ?? ask.fromName}'s ${b.what}: ${total} damage is about to land on ${b.forName}.`;
   const use = (id: string) => {
     if (sent.current) return;
     const h = HELPERS[id]!;
@@ -860,6 +865,8 @@ export function HelpPrompt({
     } else if (h.how === "reduce-roll") {
       const r = rollAmount(ax?.roll ?? { dice: [], flat: 0 });
       u = { id, name, said: `−${r.total} damage (${r.text})`, reduce: r.total };
+      // The dice as they fell, said on this phone too (Spirit Shield: 2d6 [3, 5]).
+      ops = [op("useAction", { action: id }, `${name} for ${b.forName}: ${r.text} = ${r.total} less damage.`)];
     } else if (h.how === "absorb") {
       // The ward's hit points take it, as far as they go (the action spends one; the rest here).
       const ward = sheet.resources.find((r) => r.id === "arcane-ward");

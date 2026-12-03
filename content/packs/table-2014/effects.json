@@ -8227,6 +8227,110 @@
       "reminders": [
         "An action (yours or someone's within reach) breaks the ice."
       ]
+    },
+    {
+      "kind": "effect",
+      "id": "other:returned-from-death",
+      "name": "Back from the dead",
+      "category": "other",
+      "summary": "Returned to life by Raise Dead or Resurrection: a penalty to attack rolls, saving throws and ability checks that starts at −4 and eases by 1 with each long rest.",
+      "source": {
+        "pack": "table-2014",
+        "book": "PHB"
+      },
+      "selfOnly": true,
+      "modifiers": [],
+      "levels": [
+        [
+          {
+            "selector": "roll.attack.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.save.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.check.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          }
+        ],
+        [
+          {
+            "selector": "roll.attack.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.save.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.check.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          }
+        ],
+        [
+          {
+            "selector": "roll.attack.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.save.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.check.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          }
+        ],
+        [
+          {
+            "selector": "roll.attack.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.save.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          },
+          {
+            "selector": "roll.check.*",
+            "op": "add",
+            "value": -1,
+            "label": "Back from the dead"
+          }
+        ]
+      ],
+      "levelNotes": [
+        "−1",
+        "−2",
+        "−3",
+        "−4"
+      ],
+      "reminders": [
+        "Each long rest takes 1 off the penalty."
+      ]
     }
   ]
 }

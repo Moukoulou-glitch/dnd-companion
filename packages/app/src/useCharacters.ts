@@ -357,19 +357,36 @@ export function useCharacters() {
     return n;
   };
 
+  // Party members as last read, by their saved version: one that hasn't changed isn't read and worked out again
+  // (replaying a whole character is slow on a phone), and the party isn't redrawn when nothing changed.
+  const partyCache = useRef(new Map<string, { key: string; mate: PartyMate }>());
   const refreshParty = async () => {
     const r = await cloud.current.party();
     if (typeof r !== "object") return;
     const out: PartyMate[] = [];
+    let changed = r.length !== partyCache.current.size;
+    const keep = new Map<string, { key: string; mate: PartyMate }>();
     for (const m of r) {
+      const key = `${m.version}|${m.name}|${m.with.join(",")}|${m.active !== false}`;
+      const was = partyCache.current.get(m.id);
+      if (was && was.key === key) {
+        out.push(was.mate);
+        keep.set(m.id, was);
+        continue;
+      }
+      changed = true;
       try {
         stubMissing(referencesOf(m.data.snapshot, m.data.ops));
-        out.push(mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character, m.active !== false));
+        const one = mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character, m.active !== false);
+        out.push(one);
+        keep.set(m.id, { key, mate: one });
       } catch {
         /* a character that can't be read here is left out */
       }
     }
-    setParty(out);
+    partyCache.current = keep;
+    // A copy changed here meanwhile (sent to them): the next version from the server replaces it.
+    if (changed) setParty(out);
   };
 
   /**

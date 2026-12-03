@@ -49,7 +49,19 @@ export const OPERATION_PAYLOADS = {
        * Your hit point maximum drops by the damage you take, for a time (Harm: an hour; a disease, so what cures
        * diseases ends it): an effect named `name` that comes with it.
        */
-      maxHpCut: z.object({ name: z.string().max(60), minutes: z.number().int().min(1).max(14400), disease: z.boolean().optional(), from: z.string().max(120).optional() }).strict().optional(),
+      maxHpCut: z
+        .object({
+          name: z.string().max(60),
+          minutes: z.number().int().min(1).max(14400),
+          disease: z.boolean().optional(),
+          from: z.string().max(120).optional(),
+          /** The drop itself, when someone else took the damage (Aura of the Guardian): only the effect, no damage. */
+          amount: z.number().int().min(0).optional(),
+        })
+        .strict()
+        .optional(),
+      /** It can't be reduced in any way (taken for someone else with Aura of the Guardian): no resistance or other cut. */
+      unreduced: z.boolean().optional(),
     })
     .strict(),
   /** Healing, capped at maximum HP. Healing from 0 HP clears death saves. */
@@ -562,6 +574,11 @@ export const OPERATION_PAYLOADS = {
    * `hours`: the 1d4 rolled for when 1 HP comes back; given alone, it sets the hours on the stable already there.
    */
   stabilize: z.object({ how: z.string().max(80).optional(), hours: z.number().int().min(1).max(4).optional() }).strict(),
+  /**
+   * Back from the dead (Revivify: 1 HP; Raise Dead: 1 HP and a −4 that fades; Resurrection: all of them and the −4;
+   * True Resurrection: all of them). `how`: what did it.
+   */
+  revive: z.object({ how: z.string().max(80), hp: z.number().int().min(1).optional(), full: z.boolean().optional(), penalty: z.boolean().optional() }).strict(),
   toggle: z.object({ name: z.string(), on: z.boolean() }).strict(),
   /** Generic edit of a stored value, e.g. path ["abilities","str"]. Validated after applying. */
   setField: z.object({ path: z.array(z.union([z.string(), z.number()])).min(1), value: z.unknown() }).strict(),
@@ -658,6 +675,7 @@ export const Operation = z.discriminatedUnion("type", [
   OperationBase.extend({ type: z.literal("deathSave"), payload: OPERATION_PAYLOADS.deathSave }),
   OperationBase.extend({ type: z.literal("setDeathSaves"), payload: OPERATION_PAYLOADS.setDeathSaves }),
   OperationBase.extend({ type: z.literal("stabilize"), payload: OPERATION_PAYLOADS.stabilize }),
+  OperationBase.extend({ type: z.literal("revive"), payload: OPERATION_PAYLOADS.revive }),
   OperationBase.extend({ type: z.literal("toggle"), payload: OPERATION_PAYLOADS.toggle }),
   OperationBase.extend({ type: z.literal("setField"), payload: OPERATION_PAYLOADS.setField }),
   OperationBase.extend({ type: z.literal("setStory"), payload: OPERATION_PAYLOADS.setStory }),

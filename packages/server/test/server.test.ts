@@ -528,7 +528,7 @@ describe("29n: helpers", () => {
   });
 });
 
-describe("29q: a helper's 6 seconds start when their prompt appears", () => {
+describe("29q: a helper's 12 seconds (29u) start when their prompt appears", () => {
   const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
     const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);
     return { status: res.status, data: (await res.json()) as any };
@@ -547,16 +547,25 @@ describe("29q: a helper's 6 seconds start when their prompt appears", () => {
     // Not the attacker's to start, nor anyone else's.
     expect((await callAt(t0 + 1000, "POST", `/api/asks/${made.id}/start`, "eleni@gmail.com", { side: "from" })).status).toBe(400);
     expect((await callAt(t0 + 1000, "POST", `/api/asks/${made.id}/start`, "kostas@gmail.com", { side: "target" })).status).toBe(403);
-    // The prompt appears 3 seconds in: 6 seconds from then.
+    // The prompt appears 3 seconds in: 12 seconds from then.
     const s1 = await callAt(t0 + 3000, "POST", `/api/asks/${made.id}/start`, "maria@gmail.com", { side: "target" });
-    expect(s1.data.ask).toMatchObject({ deadline: t0 + 9000, seq: 1 });
+    expect(s1.data.ask).toMatchObject({ deadline: t0 + 15000, seq: 1 });
     // Only once.
     const s2 = await callAt(t0 + 5000, "POST", `/api/asks/${made.id}/start`, "maria@gmail.com", { side: "target" });
-    expect(s2.data.ask.deadline).toBe(t0 + 9000);
+    expect(s2.data.ask.deadline).toBe(t0 + 15000);
     // Shown after the time to show it was up: nothing starts.
     const late = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body: { ...body, group: "g10" } })).data.ask;
     const s3 = await callAt(t0 + 6000, "POST", `/api/asks/${late.id}/start`, "maria@gmail.com", { side: "target" });
     expect(s3.data.ask).toMatchObject({ deadline: t0 + 5000, seq: 0 });
+    // 29u: a helper's answer well after their time is too late (the attack moved on); nothing counts.
+    const tooLate = await callAt(t0 + 15000 + 2500, "POST", `/api/asks/${made.id}/answer`, "maria@gmail.com", { side: "target", answer: { use: { id: "aura-of-the-guardian", name: "Aura of the Guardian", take: "all", said: "takes it" }, used: [] } });
+    expect(tooLate.data).toMatchObject({ accepted: false, late: true });
+    // The attacker's app closes one still open once the time is up: an answer after that doesn't count.
+    const g3 = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body: { ...body, group: "g11" } })).data.ask;
+    await callAt(t0 + 1000, "POST", `/api/asks/${g3.id}/start`, "maria@gmail.com", { side: "target" });
+    expect((await callAt(t0 + 12000, "POST", `/api/asks/${g3.id}/answer`, "eleni@gmail.com", { side: "from", answer: { used: [], late: true } })).status).toBe(409);
+    expect((await callAt(t0 + 13500, "POST", `/api/asks/${g3.id}/answer`, "eleni@gmail.com", { side: "from", answer: { used: [], late: true } })).data.accepted).toBe(true);
+    expect((await callAt(t0 + 13600, "POST", `/api/asks/${g3.id}/answer`, "maria@gmail.com", { side: "target", answer: { use: { id: "x", name: "X", said: "" }, used: [] } })).data.accepted).toBe(false);
     // Other asks don't start this way.
     const save1 = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body: { ability: "dex", dc: 13 } })).data.ask;
     expect((await callAt(t0 + 1000, "POST", `/api/asks/${save1.id}/start`, "kostas@gmail.com", { side: "target" })).status).toBe(400);

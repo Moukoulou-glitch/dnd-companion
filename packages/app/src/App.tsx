@@ -181,6 +181,8 @@ export function App() {
   const live = useRef(s);
   /** Companions the spell being cast also goes on (picked on the spell's panel), used when it's cast. */
   const castOnCompanions = useRef<string[]>([]);
+  /** Revivify, Spare the Dying: the party member it's cast on, sent once it's cast. */
+  const reviveFor = useRef<{ target: string; name: string } | null>(null);
   /** How the spell was last cast (Awakened Spellbook changes a damage type only when a slot was spent). */
   const lastCastUsing = useRef<{ spell: string; using: string } | null>(null);
   /** Which of an item's charge options was picked for the cast being made (the Shard's Longstrider for 20 ft). */
@@ -522,13 +524,60 @@ export function App() {
     // Damage that landed after the target's reactions; Magic Missile's darts when Shield didn't stop them.
     const dmgOps = (parts: { amount: number; type?: string }[], magical: boolean, fromSpell: boolean) => parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(magical ? { magical: true } : {}), ...(fromSpell ? { fromSpell: true } : {}) } }));
     const landing = b.kind === "damage" ? (ans.skipped ? [] : (ans.taken ?? b.parts)) : b.kind === "attack" && b.missile && ans.hit ? (b.damage ?? []) : [];
-    if (landing.length) {
+    // Magic Missile's darts: a party member nearby may step in first (Spirit Shield, Aura of the Guardian).
+    if (landing.length && b.kind === "attack" && b.missile && inSession().length) {
+      void (async () => {
+        let parts = landing;
+        const h = await runHelpers("damage", { id: a.targetId, character: { name: a.targetName } }, { what: b.what, parts, by: a.fromName });
+        if (h?.use.take) {
+          const to = h.use.take === "half" ? damageAfter(parts, { halve: "all" }) : parts;
+          toParty(`party:${h.helperId}`, dmgOps(to, true, true).map((o) => ({ ...o, payload: { ...o.payload, ...(h.use.take === "all" ? { unreduced: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${to.reduce((n, p) => n + p.amount, 0)} damage to ${h.helperName} instead of ${a.targetName}.`);
+          return;
+        }
+        if (h?.use.reduce || h?.use.minus) parts = damageAfter(parts, { off: (h.use.reduce ?? 0) + (h.use.minus ?? 0) });
+        const ops = dmgOps(parts, true, true);
+        if (!ops.length) return;
+        if (by === "target") for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
+        else void live.current.partySend(a.fromId, a.targetId, ops);
+      })();
+    } else if (landing.length) {
       const ops = dmgOps(landing, b.kind === "damage" ? !!b.magical : true, b.kind === "damage" ? !!b.fromSpell : true);
       if (by === "target") for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
       else void live.current.partySend(a.fromId, a.targetId, ops);
     }
-    if (b.kind === "save" && !ans.countered && !ans.skipped && ans.success !== undefined) {
-      const dmg = saveDamage(b, ans.success, ans.evasion).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...saveDamageRules(b, !!ans.success) } }));
+    if (b.kind === "save" && !ans.countered && !ans.skipped && ans.success !== undefined) void landSave(a, by, ans, b);
+    live.current.setToast({ id: Date.now(), text: describeAnswer(a, (ab) => ABILITY_NAMES[ab]), canUndo: false });
+  }
+  /**
+   * A save's damage and effect, once it's known: a party member nearby may step in first (Spirit Shield,
+   * Interception, Aura of the Guardian: then the damage goes to them, unreduced, and the spell's effect stays on
+   * the target; Harm's drop to the maximum by what they took). Then it lands (or is sent).
+   */
+  async function landSave(a: Ask, by: "target" | "from", ans: AskAnswer, b: AskSave) {
+    let parts = saveDamage(b, !!ans.success, ans.evasion);
+    if (parts.some((p) => p.amount > 0) && inSession().length) {
+      const h = await runHelpers("damage", { id: a.targetId, character: { name: a.targetName } }, { what: b.what, parts, by: a.fromName });
+      if (h?.use.take) {
+        const to = h.use.take === "half" ? damageAfter(parts, { halve: "all" }) : parts;
+        const took = to.reduce((n, p) => n + p.amount, 0);
+        toParty(`party:${h.helperId}`, to.filter((p) => p.amount > 0).map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...(h.use.take === "all" ? { unreduced: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${took} damage to ${h.helperName} instead of ${a.targetName}.`);
+        // The rest of the spell stays on the target: its effect, and Harm's drop by what the helper took.
+        const cut = !ans.success && b.maxHpCut ? [{ type: "damage" as const, payload: { amount: 0, maxHpCut: { ...b.maxHpCut, amount: took } } }] : [];
+        const rest = [...cut, ...(!ans.success ? effectOps(b) : [])];
+        if (rest.length) {
+          if (by === "target") for (const o of rest) live.current.actOn(a.targetId, o.type, o.payload);
+          else void live.current.partySend(a.fromId, a.targetId, rest);
+        }
+        if (by === "from" && !ans.success && b.effect?.concentration && b.spell) live.current.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
+        return;
+      }
+      if (h?.use.reduce || h?.use.minus) {
+        parts = damageAfter(parts, { off: (h.use.reduce ?? 0) + (h.use.minus ?? 0) });
+        live.current.setToast({ id: Date.now(), text: `${h.helperName}'s ${h.use.name} for ${a.targetName}: ${h.use.said}.`, canUndo: false });
+      }
+    }
+    {
+      const dmg = parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...saveDamageRules(b, !!ans.success) } }));
       const ops = [...dmg, ...(!ans.success ? effectOps(b) : [])];
       if (by === "target") {
         // Something to use on taking it (Stone's Endurance, Hellish Rebuke): a moment first, then it lands.
@@ -543,7 +592,6 @@ export function App() {
         if (!ans.success && b.effect?.concentration && b.spell) live.current.actOn(a.fromId, "partyLink", { add: { target: `party:${a.targetId}`, instance: b.effect.instanceId, spell: b.spell.id, name: b.effect.name } });
       }
     }
-    live.current.setToast({ id: Date.now(), text: describeAnswer(a, (ab) => ABILITY_NAMES[ab]), canUndo: false });
   }
   const makeMoveRef = useRef(makeMove);
   makeMoveRef.current = makeMove;
@@ -1614,7 +1662,8 @@ export function App() {
       const atk = attack ? liveAttack(live.current.sheet, attack) : undefined;
       const rollBase0 = attack && atk && base === attack.attack ? atk.attack : base;
       // Party members' auras you may be inside (Aura of Protection, Holy Aura): offered on your saves.
-      const sv = isMySave ? auraSuggestions(myAuras(), "save") : [];
+      // On your attack roll: Zealous Presence, Emboldening Bond.
+      const sv = isMySave ? auraSuggestions(myAuras(), "save") : attack && !opts.notMine && !opts.damageOnly && base === attack.attack ? auraSuggestions(myAuras(), "attack") : [];
       const rollBase = sv.length ? { ...rollBase0, suggestions: [...rollBase0.suggestions, ...sv] } : rollBase0;
       return (
       <>
@@ -3585,24 +3634,38 @@ export function App() {
       const ch = live.current.character;
       const sh = live.current.sheet;
       const myMax = ch && sh ? Math.max(0, Math.floor(sh.hpMax.total / 2) - ch.hp.current) : 0;
+      // You, party members in session, companions and summoned creatures: each up to half its maximum.
+      const all = ch && sh ? allTargets() : [];
+      const targets = all.map((t) => ({
+        id: t.id,
+        name: t.name,
+        sub: `${t.hp} / ${t.max} HP`,
+        cap: Math.max(0, Math.floor(t.max / 2) - t.hp),
+        ...(/undead|construct/i.test(t.type ?? "") ? { warn: `${t.name} is ${/undead/i.test(t.type ?? "") ? "an undead" : "a construct"}: Preserve Life doesn't work on it.` } : {}),
+      }));
+      const capOf = (x: { target?: string; me?: boolean; amount: number }) => {
+        const t = targets.find((y) => y.id === x.target);
+        return t ? Math.min(x.amount, t.cap) : x.amount;
+      };
       return (
         <DistributePanel
           pool={pool}
           what="hit points"
-          note="No creature above half its hit point maximum; not undead or constructs"
+          note="Creatures within 30 feet; none above half its hit point maximum; not undead or constructs"
           myMax={myMax}
+          targets={targets}
           onDone={(shares) => {
-            const list = shares.map((x) => `${x.name} ${x.amount}`).join(", ");
+            const list = shares.map((x) => `${x.name} ${capOf(x)}`).join(", ");
             live.current.act("useAction", { action: "preserve-life", ...(free ? { free: true } : {}) }, `Preserve Life: ${list}.`);
-            const me = shares.find((x) => x.me);
-            if (me && Math.min(me.amount, myMax) > 0) live.current.act("heal", { amount: Math.min(me.amount, myMax) }, `You regain ${Math.min(me.amount, myMax)} hit points.`);
+            // Each one picked from the app's creatures gets it (up to half its maximum); someone else tracks it themselves.
+            for (const x of shares) if (x.target && x.target !== "other" && capOf(x) > 0) healTarget(x.target, capOf(x), "Preserve Life");
             open("Preserve Life: who got what", () => (
               <>
                 <div className="group">
                   {shares.map((x, i) => (
                     <div className="row" key={i}>
                       <div className="row-main row-title">{x.name}</div>
-                      <span className="num">+{x.me ? Math.min(x.amount, myMax) : x.amount}</span>
+                      <span className="num">+{capOf(x)}</span>
                     </div>
                   ))}
                 </div>
@@ -4659,6 +4722,28 @@ export function App() {
           ]}
         />
       ));
+    // Bringing someone back (Revivify on the dead, Spare the Dying on the dying): who, among the party in session.
+    const rv = REVIVE[sp.id];
+    if (rv && !readying && !targetAsked && inSession().length) {
+      const fits = inSession().filter((p) => (rv.stabilize ? p.character.hp.current === 0 && p.character.deathSaves.failures < 3 && !p.sheet.effects.some((e) => e.id === "other:stable") : p.character.deathSaves.failures >= 3));
+      const rest = inSession().filter((p) => !fits.includes(p));
+      const pick = (p: (typeof fits)[number]) => () => {
+        reviveFor.current = { target: `party:${p.id}`, name: p.character.name };
+        castFlow(sp, level, using, false, readying, castingTime, true);
+      };
+      return open(sp.name, () => (
+        <Choose
+          question={`Who are you casting ${sp.name} on?`}
+          detail={`${rv.stabilize ? "A party member at 0 hit points" : "A party member who has died"} (${rv.note}).${!fits.length ? ` No one in the party is ${rv.stabilize ? "dying" : "dead"} right now.` : ""}`}
+          options={[
+            ...fits.map((p) => ({ label: p.character.name, onPick: pick(p) })),
+            // Not dead or dying by the app's count: still yours to pick (your DM's call).
+            ...rest.map((p) => ({ label: `${p.character.name} (${p.character.hp.current} HP)`, onPick: pick(p) })),
+            { label: "Someone else", onPick: () => castFlow(sp, level, using, selfEffect, readying, castingTime, true) },
+          ]}
+        />
+      ));
+    }
     // Its effect asks for something first (Hex: which ability; Lesser Restoration: what it ends), on you or on
     // whoever else it goes on.
     const eff = selfEffect || castOnCompanions.current.length ? effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect") : undefined;
@@ -4759,6 +4844,16 @@ export function App() {
     ));
   };
 
+  /** Revivify and the rest: what it does, on the party member picked for it. */
+  const sendRevive = (sp: SpellResult) => {
+    const t = reviveFor.current;
+    reviveFor.current = null;
+    const rv = REVIVE[sp.id];
+    if (!t || !rv) return;
+    const by = `${live.current.character?.name}'s ${sp.name}`;
+    if (rv.stabilize) toParty(t.target, [{ type: "stabilize", payload: { how: by } }], `${sp.name}: ${t.name} is stable.`);
+    else toParty(t.target, [{ type: "revive", payload: { how: by, ...(rv.full ? { full: true } : { hp: rv.hp ?? 1 }), ...(rv.penalty ? { penalty: true } : {}) } }], `${sp.name}: ${t.name} returns to life${rv.full ? " with all their hit points" : " with 1 hit point"}${rv.penalty ? " (−4 to attacks, saves and checks, one less each long rest)" : ""}.`);
+  };
   const castFlowAfterComponent = (
     sp: SpellResult,
     level: number,
@@ -4795,10 +4890,12 @@ export function App() {
           {...(fast ? { fast: true } : {})}
           onNow={() => {
             live.current.act("startTimed", { name, minutes, cast: payload }, `${name} started.`);
+            sendRevive(sp);
             finishTimed();
           }}
           onLater={() => {
             live.current.act("startTimed", { name, minutes, cast: payload }, `${name} started.`);
+            sendRevive(sp);
             close();
           }}
           onCancel={() => openSpell(sp)}
@@ -4818,6 +4915,7 @@ export function App() {
                 { spell: sp.id, list: sp.list.id, level, using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}), ...(using === "charges" && chargeOptionRef.current !== undefined ? { chargeOption: chargeOptionRef.current } : {}) },
                 `${sp.name} cast${castingTime ? ` (${castingTime})` : ""}${choice ? `: ${ABILITY_NAMES[choice as keyof typeof ABILITY_NAMES] ?? choice}` : ""}.`,
               );
+              sendRevive(sp);
               if (!sp.stores) flashForSpell(sp.id, level);
               // Lasting a day or more: a note in the Backstory with the day it ends.
               if (!sp.stores) noteSpellDays(sp.name, sp.duration);
@@ -5380,13 +5478,13 @@ export function App() {
   async function runHelpers(
     stage: "before" | "after" | "damage",
     forMate: { id: string; character: { name: string } },
-    ctx: { what: string; total?: number; ac?: number; crit?: boolean; parts?: { amount: number; type?: string }[]; melee?: boolean; ranged?: boolean },
+    ctx: { what: string; total?: number; ac?: number; crit?: boolean; parts?: { amount: number; type?: string }[]; melee?: boolean; ranged?: boolean; by?: string },
   ): Promise<{ use: HelpUse; helperId: string; helperName: string } | undefined> {
     const ch = live.current.character;
     if (!ch) return undefined;
     const helpers = inSession()
       .filter((p) => p.id !== forMate.id)
-      .map((p) => ({ p, options: helperOptions(p.sheet, stage, { ...(ctx.crit ? { crit: true } : {}) }) }))
+      .map((p) => ({ p, options: helperOptions(p.sheet, stage, { ...(ctx.crit ? { crit: true } : {}), toggles: p.character.toggles ?? [] }) }))
       .filter((x) => x.options.length);
     if (!helpers.length) return undefined;
     const group = crypto.randomUUID();
@@ -5407,9 +5505,26 @@ export function App() {
         if (won?.answer?.use) return { use: won.answer.use, helperId: won.targetId, helperName: won.targetName };
         if (asks.every((a) => a?.answer)) return undefined;
         const last = Math.max(...asks.map((a) => a?.deadline ?? 0));
-        // Until a helper's prompt appears, the time for their app to show it; then their 6 seconds from that moment
+        // Until a helper's prompt appears, the time for their app to show it; then their 12 seconds from that moment
         // (fetched again here), and a little more for the answer to come in.
-        if (Date.now() + asksLive.current.skew > last + 1500) return undefined;
+        if (Date.now() + asksLive.current.skew > last + 2500) {
+          // Time's up: each one still open is closed here, so an answer still on its way can't also count (it
+          // would be spent on their side while the damage went to the one attacked). One that got in first wins.
+          let late: { use: HelpUse; helperId: string; helperName: string } | undefined;
+          let open = false;
+          for (const a of asks) {
+            if (!a || a.answer) continue;
+            const r = await asksLive.current.answer(a.id, "from", { used: [], late: true });
+            if (typeof r === "string") {
+              // Not closed (the server's clock says there's still time): look again in a moment.
+              if (/still time/i.test(r)) open = true;
+              continue;
+            }
+            if (!r.accepted && r.ask.answer?.use && !late) late = { use: r.ask.answer.use, helperId: r.ask.targetId, helperName: r.ask.targetName };
+          }
+          if (late) return late;
+          if (!open) return undefined;
+        }
       }
     } finally {
       setHelpWait(null);
@@ -5437,6 +5552,7 @@ export function App() {
           cha: p.sheet.abilities.cha.modifier,
           features: p.sheet.features.map((f) => f.id),
           effects: p.sheet.effects.map((e) => e.id),
+          toggles: p.character.toggles ?? [],
         })),
     ).filter((x) => !own.has(x.name));
   }
@@ -5558,7 +5674,8 @@ export function App() {
           if (h?.use.take) {
             // All of it to the helper instead (Protective Bond: with resistance, so half).
             const to = h.use.take === "half" ? damageAfter(clean, { halve: "all" }) : clean;
-            toParty(`party:${h.helperId}`, to.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${to.reduce((n, p) => n + p.amount, 0)} damage to ${h.helperName} instead of ${name}.${back}`);
+            // Aura of the Guardian: it can't be reduced in any way.
+            toParty(`party:${h.helperId}`, to.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(h.use.take === "all" ? { unreduced: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${to.reduce((n, p) => n + p.amount, 0)} damage to ${h.helperName} instead of ${name}.${back}`);
             return;
           }
           if (h?.use.reduce || h?.use.minus) {
@@ -5866,8 +5983,8 @@ export function App() {
                   setAskAnswered((x) => [...x, `${helpHere.id}:${helpHere.seq ?? 0}`]);
                   void pa.answer(helpHere.id, "target", { use, used: [{ id: use.id, name: use.name, said: use.said }] }).then((r) => {
                     if (typeof r === "string") return s.setToast({ id: Date.now(), text: `Not sent: ${r}`, canUndo: false });
-                    // Too late: someone else stepped in first; nothing is spent.
-                    if (!r.accepted) return s.setToast({ id: Date.now(), text: `${use.name}: someone else stepped in first. Nothing spent.`, canUndo: false });
+                    // Too late (the time ran out on the way, or someone else stepped in first): nothing is spent.
+                    if (!r.accepted) return s.setToast({ id: Date.now(), text: r.ask.answer?.late && r.ask.answeredBy !== "target" ? `${use.name}: too late, the time ran out. Nothing spent.` : r.ask.answer?.late ? `${use.name}: too late. Nothing spent.` : `${use.name}: someone else stepped in first. Nothing spent.`, canUndo: false });
                     for (const o of ops) s.act(o.type, o.payload, o.said);
                   });
                 }}
@@ -6755,6 +6872,18 @@ function withCaster(r: Pick<AskSave, "floor" | "maxHpCut"> | undefined, caster?:
 function saveDamageRules(b: AskSave, success: boolean): { floor?: number; maxHpCut?: NonNullable<AskSave["maxHpCut"]> } {
   return { ...(b.floor ? { floor: b.floor } : {}), ...(b.maxHpCut && !success ? { maxHpCut: b.maxHpCut } : {}) };
 }
+/**
+ * Spells that bring a party member back: from the dead (Revivify: 1 HP; Raise Dead: 1 HP and the −4; Resurrection:
+ * all their HP and the −4; True Resurrection, Reincarnate: all of them), or stable at 0 HP (Spare the Dying).
+ */
+const REVIVE: Record<string, { stabilize?: true; hp?: number; full?: true; penalty?: true; note: string }> = {
+  "spell:revivify": { hp: 1, note: "dead for no longer than 1 minute" },
+  "spell:raise-dead": { hp: 1, penalty: true, note: "dead for no longer than 10 days" },
+  "spell:resurrection": { full: true, penalty: true, note: "dead for no longer than a century" },
+  "spell:true-resurrection": { full: true, note: "dead for no longer than 200 years" },
+  "spell:reincarnate": { full: true, note: "a new body; your DM rolls what it is" },
+  "spell:spare-the-dying": { stabilize: true, note: "at 0 hit points and not yet stable" },
+};
 const MULTI_TARGET: Record<string, number | "con"> = { "celestial-resilience": 5, "call-the-hunt": "con" };
 
 /** Features whose text has a save that's yours, not someone else's (a shard's burden, the Dodge action). */
