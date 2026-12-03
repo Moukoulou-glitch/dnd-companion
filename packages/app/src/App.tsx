@@ -32,7 +32,8 @@ import { DiceSettings } from "./dice/DiceSettings";
 import { freeSpellsOf, ownFeatureOf, ridersOf, rollOptionsOf, usesOf } from "./ownFeature";
 import { flourishAfter } from "./flourish";
 import { d20s, facesOrRoll, rollOrThrow } from "./dice/quick";
-import { useDiceMode } from "./dice3dSetting";
+import { dice3dOn, useDiceMode } from "./dice3dSetting";
+import { throwDice } from "./diceBox";
 import { useFeedback } from "./dice/feedback";
 import { ProficienciesPanel } from "./components/Proficiencies";
 import { EconomyMenu } from "./components/EconomyMenu";
@@ -458,6 +459,28 @@ export function App() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.character?.partyLinks, s.character?.concentration?.spell]);
+
+  // A spell of mine used up on a party member (Guidance's d4 rolled by them): once it's gone from everyone I put
+  // it on (seen there first, so a copy fetched before it arrived doesn't count), my concentration on it ends.
+  const linkSeen = useRef(new Set<string>());
+  useEffect(() => {
+    const ch = s.character;
+    const conc = ch?.concentration;
+    if (!ch || !conc) return;
+    const links = (ch.partyLinks ?? []).filter((l) => l.spell === conc.spell && l.target.startsWith("party:"));
+    const def = registry.find(conc.spell.replace(/^spell:/, "effect:"), "effect");
+    if (!links.length || !def?.usedUp) return;
+    let gone = 0;
+    for (const l of links) {
+      const mate = s.party.find((p) => `party:${p.id}` === l.target);
+      if (!mate) continue;
+      if (mate.character.effects.some((e) => e.id === l.instance)) linkSeen.current.add(l.instance);
+      else if (linkSeen.current.has(l.instance)) gone++;
+    }
+    const onMe = ch.effects.some((e) => e.effect === def.id);
+    if (gone === links.length && !onMe) s.act("endConcentration", {}, `${def.name} was used: your concentration on it ends.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.party, s.character?.partyLinks, s.character?.concentration?.spell]);
 
   // Saves and attacks between party members: asked here, answered on the target's phone (or rolled by the app).
   const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && s.party.some((p) => p.active));
@@ -5966,9 +5989,12 @@ export function App() {
         const incoming = pa.asks.filter((a) => open(a) && (a.turn ?? "target") === "target" && s.has(a.targetId) && !s.playerOf(a.targetId));
         const mineTurn = pa.asks.find((a) => open(a) && a.turn === "from" && (a.body.kind === "save" || (a.body.kind === "attack" && !!a.body.missile)) && a.fromId === s.selectedId);
         const dmgHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "damage");
-        const helpHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "help");
+        // A helper's prompt comes up whichever of this device's characters it's for (its seconds are short):
+        // the one open first.
+        const helpHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "help") ?? incoming.find((a) => a.body.kind === "help");
+        const helper = helpHere ? (helpHere.targetId === s.selectedId ? { character: c, sheet } : s.sheetOf(helpHere.targetId)) : undefined;
         const here = incoming.find((a) => a.targetId === s.selectedId && a.body.kind !== "damage" && a.body.kind !== "help") ?? mineTurn;
-        const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId);
+        const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId && a.body.kind !== "help");
         const side = here && here === mineTurn ? "from" : "target";
         return (
           <>
@@ -6019,13 +6045,15 @@ export function App() {
                 }}
               />
             )}
-            {helpHere && !localDamage && !dmgHere && (
+            {helpHere && helper && !localDamage && !dmgHere && (
               <HelpPrompt
                 key={helpHere.id}
                 ask={helpHere}
                 skew={pa.skew}
-                sheet={sheet}
-                hp={`HP ${hpNow}/${sheet.hpMax.total}`}
+                sheet={helper.sheet}
+                hp={`HP ${helper.character.hp.current}/${helper.sheet.hpMax.total}`}
+                physical={helper.character.settings.physicalDice ?? true}
+                {...(dice3dOn() ? { toss: (sides: number[]) => throwDice(sides) } : {})}
                 onStart={() => pa.start(helpHere.id)}
                 onPass={() => {
                   setAskAnswered((x) => [...x, `${helpHere.id}:${helpHere.seq ?? 0}`]);
@@ -6037,7 +6065,11 @@ export function App() {
                     if (typeof r === "string") return s.setToast({ id: Date.now(), text: `Not sent: ${r}`, canUndo: false });
                     // Too late (the time ran out on the way, or someone else stepped in first): nothing is spent.
                     if (!r.accepted) return s.setToast({ id: Date.now(), text: r.ask.answer?.late && r.ask.answeredBy !== "target" ? `${use.name}: too late, the time ran out. Nothing spent.` : r.ask.answer?.late ? `${use.name}: too late. Nothing spent.` : `${use.name}: someone else stepped in first. Nothing spent.`, canUndo: false });
-                    for (const o of ops) s.act(o.type, o.payload, o.said);
+                    if (helpHere.targetId === s.selectedId) for (const o of ops) s.act(o.type, o.payload, o.said);
+                    else {
+                      for (const o of ops) s.actOn(helpHere.targetId, o.type, o.payload);
+                      s.setToast({ id: Date.now(), text: `${helpHere.targetName}: ${ops.map((o) => o.said).join(" ")}`, canUndo: false });
+                    }
                   });
                 }}
               />

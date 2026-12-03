@@ -804,11 +804,17 @@ export function HelpPrompt({
   onUse,
   onPass,
   onStart,
+  physical = false,
+  toss,
 }: {
   ask: Ask;
   skew: number;
   sheet: DerivedSheet;
   hp?: string;
+  /** This character rolls their own dice: the total is typed in. */
+  physical?: boolean;
+  /** The 3D dice (when they're on): throws these sides and gives the faces. */
+  toss?: (sides: number[]) => Promise<number[]>;
   /** The prompt has appeared: its seconds start now (the ask as it stands after, or an error). */
   onStart: () => Promise<Ask | string>;
   /** The reaction used, and what to record (spend) once it counts. */
@@ -839,6 +845,43 @@ export function HelpPrompt({
     }
   }, [left, started]);
   const total = (b.parts ?? []).reduce((n, p) => n + p.amount, 0);
+  // A reaction that rolls (Spirit Shield 2d6, Interception 1d10 + PB): rolled here, where it can be seen.
+  const [rolling, setRolling] = useState<{ id: string; name: string; roll: { dice: string[]; flat: number } } | null>(null);
+  const [typed, setTyped] = useState("");
+  const [rolled, setRolled] = useState<{ total: number; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reduceWith = (id: string, name: string, r: { total: number; text: string }) => {
+    if (sent.current) return;
+    sent.current = true;
+    const u: HelpUse = { id, name, said: `−${r.total} damage (${r.text})`, reduce: r.total };
+    onUse(u, [{ type: "useAction", payload: { action: id }, said: `${name} for ${b.forName}: ${r.text} = ${r.total} less damage.` }]);
+  };
+  const appRoll = async (roll: { dice: string[]; flat: number }): Promise<{ total: number; text: string }> => {
+    const terms = roll.dice.map((d) => /^(\d*)d(\d+)$/.exec(d.trim())).filter((m): m is RegExpExecArray => !!m).map((m) => ({ d: m[0], n: Number(m[1] || 1), sides: Number(m[2]) }));
+    const sides = terms.flatMap((t) => Array.from({ length: t.n }, () => t.sides));
+    let faces: number[] | undefined;
+    if (toss && sides.length) {
+      try {
+        const f = await toss(sides);
+        if (f.length === sides.length) faces = f.map((v, i) => (sides[i] === 10 && v === 0 ? 10 : v));
+      } catch {
+        /* the app rolls instead */
+      }
+    }
+    if (!faces) return rollAmount(roll);
+    let k = 0;
+    const bits = terms.map((t) => `${t.d} [${faces!.slice(k, (k += t.n)).join(", ")}]`);
+    if (roll.flat) bits.push(String(roll.flat));
+    return { total: Math.max(0, faces.reduce((x, y) => x + y, 0) + roll.flat), text: bits.join(" + ") };
+  };
+  const rollNow = async (r0: { id: string; name: string; roll: { dice: string[]; flat: number } }) => {
+    setBusy(true);
+    const r = await appRoll(r0.roll);
+    setRolled(r);
+    // A moment to see it, while there's time to spare; then it's sent.
+    if (Date.now() + skew < ask.deadline - 3000) await new Promise((res) => setTimeout(res, 1200));
+    reduceWith(r0.id, r0.name, r);
+  };
   const head =
     b.stage === "before"
       ? `${ask.fromName} is about to attack ${b.forName} with ${b.what}.`
@@ -863,10 +906,9 @@ export function HelpPrompt({
       const v = rollAmount({ dice: [die.startsWith("d") ? `1${die}` : die], flat: 0 }).total;
       u = { id, name, said: `−${v} (${die})`, minus: v };
     } else if (h.how === "reduce-roll") {
-      const r = rollAmount(ax?.roll ?? { dice: [], flat: 0 });
-      u = { id, name, said: `−${r.total} damage (${r.text})`, reduce: r.total };
-      // The dice as they fell, said on this phone too (Spirit Shield: 2d6 [3, 5]).
-      ops = [op("useAction", { action: id }, `${name} for ${b.forName}: ${r.text} = ${r.total} less damage.`)];
+      // Rolled in the prompt, where it can be seen: your own dice typed in, or the app's (thrown in 3D when on).
+      setRolling({ id, name, roll: ax?.roll ?? { dice: [], flat: 0 } });
+      return;
     } else if (h.how === "absorb") {
       // The ward's hit points take it, as far as they go (the action spends one; the rest here).
       const ward = sheet.resources.find((r) => r.id === "arcane-ward");
@@ -888,7 +930,48 @@ export function HelpPrompt({
         <h3 className="ask-head">{head}</h3>
         <p className="note">You can step in with a reaction. Everyone who can is asked; the first one counts.</p>
         <Countdown deadline={ask.deadline} skew={skew} label="Time to step in" total={HELP_SECONDS} />
-        <div className="choice-grid">
+        {rolling && (() => {
+          const dice = [...rolling.roll.dice, ...(rolling.roll.flat ? [String(rolling.roll.flat)] : [])].join(" + ");
+          const n = Math.floor(Number(typed));
+          const ok = typed.trim() !== "" && Number.isFinite(n) && n >= 0;
+          return (
+            <div className="help-roll">
+              <p className="sub-head">
+                {rolling.name}: {dice}
+              </p>
+              {rolled ? (
+                <p className="help-rolled" aria-live="polite">
+                  {rolled.text} = <strong>{rolled.total}</strong> less damage
+                </p>
+              ) : physical ? (
+                <>
+                  <label className="row">
+                    <span className="row-main">Roll your dice and type the total{rolling.roll.flat ? ` (with the +${rolling.roll.flat})` : ""}</span>
+                    <input type="number" inputMode="numeric" min={0} value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus aria-label={`${rolling.name}: your total`} />
+                  </label>
+                  <div className="big-actions">
+                    <button className="big primary" disabled={!ok} onClick={() => reduceWith(rolling.id, rolling.name, { total: n, text: `${dice}, your dice` })}>
+                      {ok ? `−${n} damage` : "Type the total"}
+                    </button>
+                    <button className="big" disabled={busy} onClick={() => void rollNow(rolling)}>
+                      Let the app roll
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button className="big primary wide" disabled={busy} onClick={() => void rollNow(rolling)}>
+                  {busy ? "Rolling…" : `Roll ${dice}`}
+                </button>
+              )}
+              {!rolled && !busy && (
+                <button className="big wide" onClick={() => setRolling(null)}>
+                  Back
+                </button>
+              )}
+            </div>
+          );
+        })()}
+        {!rolling && <div className="choice-grid">
           {b.options.map((id) => {
             const h = HELPERS[id];
             const ax = sheet.actions.find((a) => a.id === id);
@@ -900,8 +983,8 @@ export function HelpPrompt({
               </button>
             );
           })}
-        </div>
-        <button
+        </div>}
+        {!rolling && <button
           className="big primary wide"
           onClick={() => {
             if (sent.current) return;
@@ -910,7 +993,7 @@ export function HelpPrompt({
           }}
         >
           Not this time
-        </button>
+        </button>}
       </div>
     </div>
   );

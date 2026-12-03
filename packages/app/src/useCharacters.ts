@@ -426,6 +426,14 @@ export function useCharacters() {
     return false;
   };
 
+  /** One of this device's characters (not the selected one, say: a helper's prompt), with its sheet. */
+  const sheetOf = (id: string): { character: Character; sheet: DerivedSheet } | undefined => {
+    const l = logs.current.get(id);
+    if (!l) return undefined;
+    const character = l.character;
+    return { character, sheet: derive(character, registry) };
+  };
+
   /** A player's character the DM has open: the account's newer copy merged in. Returns how many changes came. */
   const pullPlayers = async (id: string): Promise<number> => {
     const m = meta.current.get(id);
@@ -929,7 +937,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, behind, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, behind, sheetOf, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 /**

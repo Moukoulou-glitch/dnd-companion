@@ -5819,3 +5819,9 @@ html.calm [class*="sfx-ongoing"], html.calm [class*="sfx-ongoing"] *, html.calm 
 html.calm .name-image, html.calm .name-blur .name-real {
   animation-play-state: paused !important;
 }
+
+/* A helper's reaction that rolls (Spirit Shield): the roll, in the prompt. */
+.help-roll { display: grid; gap: 10px; margin-top: 8px; }
+.help-roll input[type="number"] { width: 6em; font-size: 1.3rem; text-align: center; }
+.help-rolled { font-size: 1.25rem; text-align: center; margin: 6px 0; }
+.help-rolled strong { font-size: 1.8rem; color: var(--accent, inherit); }
