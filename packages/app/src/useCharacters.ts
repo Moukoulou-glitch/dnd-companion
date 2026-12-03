@@ -18,7 +18,9 @@ export interface Toast {
   canUndo: boolean;
 }
 
-const clock = new HybridClock(deviceId());
+/** This device, as it signs its changes (the end of each operation's clock stamp). */
+export const THIS_DEVICE = deviceId();
+const clock = new HybridClock(THIS_DEVICE);
 
 /**
  * Where characters are kept: this device only (the app on GitHub Pages, as before), or the signed-in
@@ -409,6 +411,20 @@ export function useCharacters() {
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [party]);
+
+  /**
+   * Whether the server has a newer copy of one of the characters on this device (mine, a player's the DM has
+   * open, or a party member's) than this device last saw: then it syncs at once instead of at the next round.
+   */
+  const behind = (versions: Record<string, number>): boolean => {
+    for (const [id, v] of Object.entries(versions)) {
+      const m = meta.current.get(id);
+      if (m && logs.current.has(id) && !pushing.current.has(id) && (m.serverVersion ?? 0) < v) return true;
+      const p = partyCache.current.get(id);
+      if (p && Number(p.key.split("|")[0]) < v) return true;
+    }
+    return false;
+  };
 
   /** A player's character the DM has open: the account's newer copy merged in. Returns how many changes came. */
   const pullPlayers = async (id: string): Promise<number> => {
@@ -913,7 +929,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, behind, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 /**

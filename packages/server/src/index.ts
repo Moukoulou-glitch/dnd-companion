@@ -466,7 +466,14 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const rows = u.admin
       ? await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) ORDER BY created_at").bind(since).all<AskRow>()
       : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
-    return json({ asks: (rows.results ?? []).map(askOut), now });
+    // The versions of my characters and my party's (the admin: every one): a device that is behind syncs at once,
+    // so a change a party member sent shows on all my devices within seconds, not at the next sync.
+    await tagsTable(env);
+    const all = (await env.DB.prepare("SELECT c.id, c.owner, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id").all<{ id: string; owner: string; version: number; tags: string | null }>()).results ?? [];
+    const mine = new Set(all.filter((r) => r.owner === u.email).map((r) => campaignOf(r.tags)).filter((c): c is string => !!c));
+    const versions: Record<string, number> = {};
+    for (const r of all) if (u.admin || r.owner === u.email || mine.has(campaignOf(r.tags) ?? "")) versions[r.id] = r.version;
+    return json({ asks: (rows.results ?? []).map(askOut), now, versions });
   }
   const ak = /^\/api\/asks\/([A-Za-z0-9_-]{1,100})\/(answer|seen|move|start)$/.exec(path);
   if (ak && req.method === "POST") {
@@ -603,6 +610,14 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
                 .run();
         if (!res.meta.changes) return atLimit();
         return json({ id, version: 1, updatedAt: now }, 201);
+      }
+      // Campaign gifts and background extras are the DM's to give: a player's save can't add one (only the admin's
+      // changes may; the ones already saved come back unchanged with every save).
+      if (!u.admin) {
+        const was = await env.DB.prepare("SELECT data FROM characters WHERE id = ?").bind(id).first<{ data: string }>();
+        const had = new Set(((JSON.parse(was?.data ?? "{}") as { ops?: { id?: string }[] }).ops ?? []).map((o) => o.id));
+        const gift = ((data as { ops?: { id?: string; type?: string; payload?: { on?: boolean } }[] }).ops ?? []).find((o) => o.type === "setExtraFeature" && o.payload?.on && !had.has(o.id));
+        if (gift) return fail(403, "Only your DM can give a campaign gift or a background extra.");
       }
       // Saved from an older copy than the one here (another device saved in between): the newer one is sent back.
       if (typeof baseVersion !== "number" || baseVersion !== row.version) {

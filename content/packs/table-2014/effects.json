@@ -544,12 +544,13 @@
           "mode": "suggested",
           "label": "Guidance",
           "when": {
-            "text": "one check; remove Guidance after using it"
+            "text": "one check; then it ends"
           }
         }
       ],
       "rounds": 10,
-      "concentration": true
+      "concentration": true,
+      "usedUp": true
     },
     {
       "kind": "effect",

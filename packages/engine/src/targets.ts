@@ -170,7 +170,7 @@ export function targetWarnings(t: FriendlyTarget, rule: TargetRule | undefined, 
     out.push(`${t.name} must understand you, and has no language listed.`);
   if (rule.willing && t.kind !== "me" && (has("condition:unconscious") || has("condition:charmed")))
     out.push(`${t.name} must be willing, and is ${has("condition:unconscious") ? "unconscious" : "charmed"}: your DM's call.`);
-  if (t.hp === 0 && t.kind !== "me") out.push(`${t.name} is at 0 hit points: healing a summoned creature or a companion doesn't bring it back.`);
+  if (t.hp === 0 && (t.kind === "companion" || t.kind === "summon")) out.push(`${t.name} is at 0 hit points: healing a summoned creature or a companion doesn't bring it back.`);
   return out;
 }
 

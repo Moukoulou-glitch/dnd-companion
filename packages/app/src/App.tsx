@@ -92,7 +92,7 @@ import type { Account } from "./useCharacters";
 import { BottomSheet, BreakdownLines } from "./components/Sheet";
 import { SheetTab } from "./components/SheetTab";
 import { SpellPanel, SpellsTab, spellAsAttack, type ClassList } from "./components/SpellsTab";
-import { filesIn, useCharacters } from "./useCharacters";
+import { filesIn, THIS_DEVICE, useCharacters } from "./useCharacters";
 import { backupDue, daysSince, lastBackup, snoozeBackup, snoozedUntil } from "./backup";
 import { formatMinutes } from "./time";
 import { DiePick } from "./components/DiePick";
@@ -172,10 +172,35 @@ const WAR_CASTER_TIME = "1 reaction (War Caster)";
 /** Smites with nothing lasting after the hit: their concentration ends with it. */
 const ENDS_ON_HIT = new Set(["spell:thunderous-smite"]);
 
+
+/** Changes this device has already asked about (a concentration check): kept across reloads for a day. */
+const ASKED_KEY = "dnd-asked-ops";
+const askedHere = new Set<string>();
+function firstAsk(opId: string): boolean {
+  if (askedHere.has(opId)) return false;
+  askedHere.add(opId);
+  let list: [string, number][] = [];
+  try {
+    list = JSON.parse(localStorage.getItem(ASKED_KEY) ?? "[]") as [string, number][];
+  } catch {
+    /* no storage here: asked as it comes */
+  }
+  if (list.some(([id]) => id === opId)) return false;
+  const now = Date.now();
+  try {
+    localStorage.setItem(ASKED_KEY, JSON.stringify([...list.filter(([, at]) => now - at < 86400_000).slice(-200), [opId, now]]));
+  } catch {
+    /* fine */
+  }
+  return true;
+}
+
 export function App() {
   const s = useCharacters();
   // Messages between the DM and the players (on the account only).
   const isDm = s.account.kind === "cloud" && s.account.me.admin;
+  /** Who gives campaign gifts and background extras: the DM (with no account, on this device alone: anyone). */
+  const canGift = s.account.kind !== "cloud" || isDm;
   const inbox = useInbox(s.account.kind === "cloud" && s.account.online && !s.account.signedOut, isDm);
   // Panels opened earlier read the latest state through this ref, never a stale copy.
   const live = useRef(s);
@@ -436,6 +461,16 @@ export function App() {
 
   // Saves and attacks between party members: asked here, answered on the target's phone (or rolled by the app).
   const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && s.party.some((p) => p.active));
+  // A party member (or my other device) changed one of the characters here: brought in within seconds.
+  const catching = useRef(false);
+  useEffect(() => {
+    if (catching.current || !s.behind(pa.versions)) return;
+    catching.current = true;
+    void s.syncNow().finally(() => {
+      catching.current = false;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pa.versions]);
   const asksLive = useRef(pa);
   asksLive.current = pa;
   /** Answered asks, kept after the server stops sending them (the roll that waits on one still shows it). */
@@ -641,6 +676,22 @@ export function App() {
     damageSeen.current = { id, n };
     // Party members' auras that matter for what just happened (resistance, Aura of Life at 0 HP, Courage, Devotion).
     askAuras(fresh.map((h) => h.op));
+    // Damage that asks for a concentration save, wherever it was recorded (a party member's attack, a save's damage
+    // landed here, your other device): the save is asked here, while you still hold that spell. Recent ones only
+    // (not a day's worth caught up at once); several hits: the hardest one.
+    {
+      const now = Date.now();
+      const conc = s.character?.concentration;
+      // Asked once per change on this device (not again when the app is opened again).
+      const recent = fresh.filter((h) => h.op.type === "damage" && now - Number(h.op.at.slice(0, 13)) < 10 * 60_000 && firstAsk(h.op.id));
+      const checks = recent.flatMap((h) => (h.prompts ?? []).filter((p) => p.kind === "concentration" && !p.summon));
+      const dead = recent.find((h) => !h.op.at.endsWith(`-${THIS_DEVICE}`) && (h.prompts ?? []).some((p) => p.kind === "dead"));
+      if (dead) openDead(dead.prompts!.find((p) => p.kind === "dead")!.reason ?? "");
+      else if (checks.length && conc) {
+        const dc = Math.max(...checks.map((p) => p.dc));
+        setTimeout(() => openConcentrationCheck(dc), 0);
+      }
+    }
     const hurt = fresh.some((h) => h.op.type === "damage" && !(h.op.payload as { companion?: string }).companion && ((h.op.payload as { amount?: number }).amount ?? 0) > 0);
     if (!hurt) return;
     const ending = (s.sheet?.effects ?? []).filter(endsOnDamage);
@@ -1384,9 +1435,8 @@ export function App() {
       const prompts = live.current.act("damage", { ...payload, ...extra }, `Took ${amount}${type ? ` ${type}` : ""} damage${fromSpell ? " from a spell" : ""}.`) as { kind: string; dc: number; reason?: string }[];
       const dead = prompts.find((p) => p.kind === "dead");
       if (dead) return openDead(dead.reason ?? "");
-      const check = prompts.find((p) => p.kind === "concentration");
-      if (check) openConcentrationCheck(check.dc);
-      else close();
+      // A concentration save is asked by the damage watcher (the same for damage sent by a party member).
+      close();
     });
   };
   const openDead = (reason: string) =>
@@ -1594,7 +1644,11 @@ export function App() {
     if (labels.includes("Inspiration") && (cur.character?.inspirations ?? 0) > 0) cur.act("setInspiration", { count: cur.character!.inspirations - 1 }, "Inspiration spent.");
     // A Bardic Inspiration die is lost once it's rolled.
     for (const e of cur.sheet?.effects ?? []) {
-      if (e.usedUp && labels.includes(e.usedUp)) cur.act("removeEffect", { instanceId: e.instanceId }, `${e.name} used: it's gone.`);
+      if (!e.usedUp || !labels.includes(e.usedUp)) continue;
+      cur.act("removeEffect", { instanceId: e.instanceId }, `${e.name} used: it's gone.`);
+      // A spell of my own that ends when used (Guidance on myself): my concentration on it ends too.
+      const eff = cur.character?.effects.find((x) => x.id === e.instanceId)?.effect;
+      if (eff && cur.character?.concentration?.spell === eff.replace(/^effect:/, "spell:")) cur.act("endConcentration", {}, `${e.name} ended.`);
     }
     // Vigilant Blessing on your initiative: used up by the roll (not used again as an action).
     if (labels.includes("Vigilant Blessing") && cur.character?.toggles.includes("vigilant-blessing")) cur.act("toggle", { name: "vigilant-blessing", on: false }, "Vigilant Blessing: used on this initiative roll.");
@@ -2385,10 +2439,8 @@ export function App() {
           // No damage (Feather Fall, Slow Fall taking it all, under 10 ft): you land on your feet.
           if (dmg <= 0) return close();
           withZeroHp({ amount: dmg, damageType: "bludgeoning" }, (extra) => {
-            const prompts = live.current.act("damage", { amount: dmg, damageType: "bludgeoning", ...extra }, `Fell: ${dmg} bludgeoning damage.`);
+            live.current.act("damage", { amount: dmg, damageType: "bludgeoning", ...extra }, `Fell: ${dmg} bludgeoning damage.`);
             live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: "condition:prone" }, "You land prone.");
-            const check = prompts.find((p) => p.kind === "concentration" && !p.summon);
-            if (check) return openConcentrationCheck(check.dc);
             close();
           });
         }}
@@ -2413,9 +2465,7 @@ export function App() {
           use();
           if (left > 0) {
             return withZeroHp({ amount: left }, (extra) => {
-              const prompts = live.current.act("damage", { amount: left, ...extra }, `${a.name} stopped ${reduced}: ${left} damage taken.`);
-              const check = prompts.find((p) => p.kind === "concentration" && !p.summon);
-              if (check) return openConcentrationCheck(check.dc);
+              live.current.act("damage", { amount: left, ...extra }, `${a.name} stopped ${reduced}: ${left} damage taken.`);
               close();
             });
           }
@@ -5146,7 +5196,9 @@ export function App() {
           readying={readying}
           concentrating={live.current.character?.concentration?.spell ?? ""}
           companions={allTargets()
-            .filter((t) => t.kind !== "me" && t.hp > 0)
+            // A party member at 0 HP is unconscious, not gone: still a target (Shield of Faith on a fallen friend).
+            // The dead aren't.
+            .filter((t) => t.kind !== "me" && (t.hp > 0 || (t.kind === "party" && (live.current.party.find((p) => `party:${p.id}` === t.id)?.character.deathSaves.failures ?? 0) < 3)))
             .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
           targetCount={(level) => spellTargetCount(sp, level)}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
@@ -6242,11 +6294,14 @@ export function App() {
       {tab === "sheet" && <SheetTab
           sheet={sheet}
           character={c}
+          // Campaign gifts and background extras are the DM's to give: a player sees only the ones they were given
+          // (on this device alone, with no account, the player is their own DM).
           gifts={registry
             .list("feature")
             .filter((f) => f.source.book === "Campaign" || f.source.book === "Background extras")
+            .filter((f) => canGift || c.extraFeatures.includes(f.id))
             .map((f) => ({ id: f.id, name: f.name, summary: (f as { summary?: string }).summary ?? "", have: c.extraFeatures.includes(f.id), ...(f.source.book === "Background extras" ? { background: true } : {}) }))}
-          onGift={(id, on) => s.act("setExtraFeature", { feature: id, on }, `${registry.find(id, "feature")?.name ?? id} ${on ? "given to" : "taken from"} ${c.name}.`)}
+          {...(canGift ? { onGift: (id: string, on: boolean) => s.act("setExtraFeature", { feature: id, on }, `${registry.find(id, "feature")?.name ?? id} ${on ? "given to" : "taken from"} ${c.name}.`) } : {})}
           openAbility={(ab) =>
             open(`${ABILITY_NAMES[ab]} score`, () =>
               live.current.character && live.current.sheet ? <AbilityAdjustPanel ab={ab} character={live.current.character} sheet={live.current.sheet} act={live.current.act} race={raceInfo(live.current.character)} onCheck={() => live.current.sheet && openRoll(`${ABILITY_NAMES[ab]} check`, live.current.sheet.abilityChecks[ab], undefined, { check: true })} /> : null,

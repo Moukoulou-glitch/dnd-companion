@@ -6,6 +6,8 @@ import { HybridClock } from "./clock.js";
 export interface HistoryEntry {
   op: Operation;
   notes: string[];
+  /** What it asks of the player (a concentration save, instant death), wherever it was recorded. */
+  prompts?: Prompt[];
 }
 
 /**
@@ -83,7 +85,7 @@ export class CharacterLog {
     this.redoStack = [];
     // The new operation is the latest by clock, so the state is the one just worked out: no replay of the whole
     // log on the next read (a long session's log made every tap replay hundreds of operations).
-    this.cache = { character: result.character, history: [...before.history, { op, notes: result.notes }] };
+    this.cache = { character: result.character, history: [...before.history, { op, notes: result.notes, prompts: result.prompts }] };
     this.keep(this.ops.length, result.character);
     this.lastPrompts = result.prompts;
     return result.notes;
@@ -118,7 +120,7 @@ export class CharacterLog {
       // It was the latest when it was undone, and nothing was recorded since (recording clears redo).
       if (before) {
         const r = applyOperation(before.character, op, this.reg);
-        this.cache = { character: r.character, history: [...before.history, { op, notes: r.notes }] };
+        this.cache = { character: r.character, history: [...before.history, { op, notes: r.notes, prompts: r.prompts }] };
         this.keep(this.ops.length, r.character);
       } else this.invalidate();
     }
@@ -156,7 +158,7 @@ export class CharacterLog {
     for (const op of this.ops) {
       const result = applyOperation(character, op, this.reg);
       character = result.character;
-      history.push({ op, notes: result.notes });
+      history.push({ op, notes: result.notes, prompts: result.prompts });
       this.keep(history.length, character);
     }
     this.cache = { character, history };

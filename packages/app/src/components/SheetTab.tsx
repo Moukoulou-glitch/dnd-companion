@@ -313,13 +313,13 @@ export function SheetTab({
         <p className="note">For what your DM or table gives you beyond the rules. The app asks how you got it and keeps the reason with it.</p>
       </section>
 
-      {gifts.some((g) => g.background) && onGift && (
+      {gifts.some((g) => g.background) && (
         <section>
           <h2>Background extras</h2>
           <div className="group">
             {gifts.filter((g) => g.background).map((g) => (
               <label key={g.id} className="row check">
-                <input type="checkbox" checked={g.have} onChange={() => onGift(g.id, !g.have)} />
+                {onGift && <input type="checkbox" checked={g.have} onChange={() => onGift(g.id, !g.have)} />}
                 <div className="row-main">
                   <div className="row-title">{g.name}</div>
                   <div className="row-sub">{g.summary}</div>
@@ -327,17 +327,17 @@ export function SheetTab({
               </label>
             ))}
           </div>
-          <p className="note">Extra features and specialties your table adds to a background. Ticked: this character has it, shown with its background's features.</p>
+          <p className="note">{onGift ? "Extra features and specialties your table adds to a background. Ticked: this character has it, shown with its background's features." : "Given to you by your DM, shown with your background's features."}</p>
         </section>
       )}
 
-      {gifts.some((g) => !g.background) && onGift && (
+      {gifts.some((g) => !g.background) && (
         <section>
           <h2>Campaign gifts</h2>
           <div className="group">
             {gifts.filter((g) => !g.background).map((g) => (
               <label key={g.id} className="row check">
-                <input type="checkbox" checked={g.have} onChange={() => onGift(g.id, !g.have)} />
+                {onGift && <input type="checkbox" checked={g.have} onChange={() => onGift(g.id, !g.have)} />}
                 <div className="row-main">
                   <div className="row-title">{g.name}</div>
                   <div className="row-sub">{g.summary}</div>
@@ -345,7 +345,7 @@ export function SheetTab({
               </label>
             ))}
           </div>
-          <p className="note">Your campaign's own boons and items of power. Ticked: this character has it, with its uses on Play and Actions.</p>
+          <p className="note">{onGift ? "Your campaign's own boons and items of power. Ticked: this character has it, with its uses on Play and Actions." : "Given to you by your DM, with its uses on Play and Actions."}</p>
         </section>
       )}
 

@@ -175,11 +175,11 @@ export class Cloud {
   }
 
   /** Asks to my characters and from them not dealt with yet on that side (a save to make, an attack to answer). */
-  async asks(): Promise<{ asks: PartyAsk[]; now: number } | "offline" | "signed-out"> {
+  async asks(): Promise<{ asks: PartyAsk[]; now: number; versions?: Record<string, number> } | "offline" | "signed-out"> {
     const res = await this.call("/api/asks");
     if (res === "offline" || res === "signed-out") return res;
     if (res === "not-cloud" || !res.ok) return "offline";
-    return (await res.json()) as { asks: PartyAsk[]; now: number };
+    return (await res.json()) as { asks: PartyAsk[]; now: number; versions?: Record<string, number> };
   }
 
   /** Asks a party member to roll (a save) or to answer an attack (a reaction): 20 seconds. */

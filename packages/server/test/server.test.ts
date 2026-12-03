@@ -571,3 +571,33 @@ describe("29q: a helper's 12 seconds (29u) start when their prompt appears", () 
     expect((await callAt(t0 + 1000, "POST", `/api/asks/${save1.id}/start`, "kostas@gmail.com", { side: "target" })).status).toBe(400);
   });
 });
+
+describe("29v: gifts are the DM's; versions with the asks", () => {
+  const gift = (id: string, on = true) => ({ id, at: "5", author: "player", type: "setExtraFeature", payload: { feature: "feature:test-gift", on } });
+  it("a player's save can't add a campaign gift or background extra; the DM's can, and it comes back unchanged", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    expect((await save("eleni@gmail.com", "e1")).status).toBe(201);
+    const withOps = (ops: unknown[]) => ({ id: "e1", snapshot: { id: "e1", name: "Hero" }, ops });
+    const mine = await call("PUT", "/api/characters/e1", "eleni@gmail.com", { data: withOps([gift("g1")]), name: "Hero", baseVersion: 1 });
+    expect(mine.status).toBe(403);
+    expect(mine.data.error).toMatch(/Only your DM/);
+    // Taking one off isn't giving.
+    expect((await call("PUT", "/api/characters/e1", "eleni@gmail.com", { data: withOps([gift("g0", false)]), name: "Hero", baseVersion: 1 })).status).toBe(200);
+    expect((await call("PUT", "/api/characters/e1", ADMIN, { data: withOps([gift("g0", false), gift("g2")]), name: "Hero", baseVersion: 2 })).status).toBe(200);
+    // The player's next save carries the DM's gift: fine.
+    expect((await call("PUT", "/api/characters/e1", "eleni@gmail.com", { data: withOps([gift("g0", false), gift("g2"), { id: "d", at: "6", author: "player", type: "damage", payload: { amount: 1 } }]), name: "Hero", baseVersion: 3 })).status).toBe(200);
+  });
+  it("the asks list carries the versions of my characters and my party's only (the DM: all)", async () => {
+    for (const p of ["eleni", "kostas", "maria"]) await call("PUT", `/api/admin/players/${p}@gmail.com`, ADMIN, {});
+    for (const [p, c] of [["eleni", "e1"], ["kostas", "k1"], ["maria", "m1"]]) await save(`${p}@gmail.com`, c!);
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/m1/tags", ADMIN, { campaign: "Άλλη" });
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.versions).toEqual({ e1: 1, k1: 1 });
+    expect((await call("GET", "/api/asks", ADMIN)).data.versions).toEqual({ e1: 1, k1: 1, m1: 1 });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    // A party member's change moves the version: my other devices see it on their next poll.
+    await call("POST", "/api/party/e1", "kostas@gmail.com", { from: "k1", ops: [{ id: "p1", at: "3", author: "x", type: "damage", payload: { amount: 2 } }] });
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.versions).toEqual({ e1: 2, k1: 1 });
+  });
+});

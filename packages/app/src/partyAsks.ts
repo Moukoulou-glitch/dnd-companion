@@ -579,6 +579,8 @@ export interface PartyAsks {
   /** A helper's prompt has appeared: their seconds start now. */
   start: (id: string) => Promise<Ask | string>;
   refresh: () => Promise<void>;
+  /** The server's version of each of my characters and my party's (as of the last fetch). */
+  versions: Record<string, number>;
 }
 
 /**
@@ -588,6 +590,7 @@ export interface PartyAsks {
 export function usePartyAsks(on: boolean): PartyAsks {
   const [asks, setAsks] = useState<Ask[]>([]);
   const [skew, setSkew] = useState(0);
+  const [versions, setVersions] = useState<Record<string, number>>({});
   const busy = useRef(false);
   const refresh = useCallback(async () => {
     if (!on || busy.current) return;
@@ -600,6 +603,8 @@ export function usePartyAsks(on: boolean): PartyAsks {
         setAsks((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
         const sk = r.now - Date.now();
         setSkew((was) => (Math.abs(was - sk) < 250 ? was : sk));
+        const v = r.versions ?? {};
+        setVersions((was) => (JSON.stringify(was) === JSON.stringify(v) ? was : v));
       }
     } finally {
       busy.current = false;
@@ -648,7 +653,7 @@ export function usePartyAsks(on: boolean): PartyAsks {
     merge(r.ask as Ask);
     return r.ask as Ask;
   }, []);
-  return { asks, skew, create, answer, seen, move, start, refresh };
+  return { asks, skew, create, answer, seen, move, start, refresh, versions };
 }
 
 /** The ask with one more move, as it will stand once the move is made. */
