@@ -533,7 +533,9 @@ export function ItemPanel({
           {def.use.permanent
             ? "Study it"
             : def.category !== "consumable"
-              ? "Use it"
+              ? def.use.heal
+                ? `Use or give: ${def.use.heal.dice}${def.use.heal.bonus ? ` + ${def.use.heal.bonus}` : ""} hit points`
+                : "Use it"
               : def.use.heal
                 ? `Drink or give: ${def.use.heal.dice}${def.use.heal.bonus ? ` + ${def.use.heal.bonus}` : ""} hit points`
                 : def.use.effect || def.use.damage

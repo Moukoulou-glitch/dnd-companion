@@ -1464,6 +1464,35 @@
     },
     {
       "kind": "item",
+      "id": "item:keoghtoms-ointment",
+      "name": "Keoghtom's Ointment",
+      "summary": "A small jar of ointment; each dose (an action, swallowed or rubbed on, on you or someone else) restores 2d8 + 2 hit points, ends the poisoned condition and cures any disease. The quantity is the doses left (a new jar holds 1d4 + 1).",
+      "source": {
+        "pack": "table-2014",
+        "book": "DMG",
+        "page": 179
+      },
+      "category": "wondrous",
+      "weight": 0.5,
+      "magic": {
+        "rarity": "uncommon"
+      },
+      "use": {
+        "economy": "action",
+        "heal": {
+          "dice": "2d8",
+          "bonus": 2
+        },
+        "removes": [
+          "condition:poisoned"
+        ],
+        "curesDisease": true,
+        "consumed": true,
+        "note": "One dose, swallowed or applied to the skin: an action, on you or another creature."
+      }
+    },
+    {
+      "kind": "item",
       "id": "item:potion-of-vitality",
       "name": "Potion of Vitality",
       "summary": "Ends exhaustion, disease and poison; for 24 hours each Hit Die you spend heals its maximum.",
@@ -1484,7 +1513,8 @@
         "removes": [
           "condition:exhaustion",
           "condition:poisoned"
-        ]
+        ],
+        "curesDisease": true
       }
     },
     {

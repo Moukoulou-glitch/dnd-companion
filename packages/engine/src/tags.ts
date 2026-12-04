@@ -113,6 +113,11 @@ export const TOGGLE_REMINDERS: Record<string, string[]> = {
   "hide-in-plain-sight": ["+10 to Stealth while you stay pressed against the surface.", "Moving, or taking an action or a reaction, ends it: camouflage again (1 minute)."],
   "ever-living-near": ["Your familiar is within 100 ft: healing dice you roll for yourself count as their maximum (Hit Dice, potions, your own spells)."],
   "empty-body": ["Invisible for 1 minute: attack rolls against you have disadvantage, and yours have advantage.", "Resistance to all damage except force."],
+  "manifest-mind": [
+    "Your spellbook's mind hovers as a Tiny spectral object (dim light, 10 ft); it sees with darkvision 60 ft and hears, for you.",
+    "Cast a wizard spell through it as if from its space (Cast through Manifest Mind); move it 30 ft as a bonus action.",
+    "It ends if it's more than 300 ft from you, or when you dismiss it: tap the switch.",
+  ],
   "twilight-sanctuary": [
     "A 30-ft sphere of twilight around you for 1 minute.",
     "When a creature of your choice (you too) ends its turn inside, pick one: it gains 1d6 + {cleric} temporary hit points, or one charm or fright on it ends.",

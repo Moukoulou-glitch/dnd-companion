@@ -1406,6 +1406,9 @@
             "id": "manifest-mind",
             "name": "Manifest Mind",
             "economy": "bonus",
+            "toggles": [
+              "manifest-mind"
+            ],
             "note": "Summon or move the spectral mind (within 300 ft of you, or it vanishes)."
           },
           {

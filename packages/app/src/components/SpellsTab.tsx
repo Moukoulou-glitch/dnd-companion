@@ -332,6 +332,7 @@ export function SpellPanel({
   companions,
   initialCast,
   onPrepare,
+  onOpenStored,
   onRollAttack,
   onRollDamage,
   readying,
@@ -361,11 +362,15 @@ export function SpellPanel({
   /** Opens already cast at this level (after a turn warning was confirmed). */
   initialCast?: number | undefined;
   onPrepare: (prepared: boolean) => void;
+  /** Stored in an object (Thinking Stone): opens that object in Items, to give it to someone. */
+  onOpenStored?: () => void;
   onRollAttack: (level: number) => void;
   /** alt: the spell's other dice (Toll the Dead on a hurt target). */
   onRollDamage: (level: number, alt?: boolean) => void;
 }) {
   const [cast, setCast] = useState<number | null>(initialCast ?? null);
+  // Cast from a scroll or an object: it's gone, so there's no casting it again from here.
+  const [usedUp, setUsedUp] = useState(false);
   const [onMe, setOnMe] = useState(selfDefault ?? (hasSelfEffect && /self/i.test(sp.range)));
   const [onComps, setOnComps] = useState<string[]>([]);
   // A slot level with none left, tapped: the warning, and casting anyway only when the player says so.
@@ -431,6 +436,7 @@ export function SpellPanel({
   const doCast = (level: number, using: "slot" | "pact" | "free" | "ritual" | "fast-ritual" | "none" | "extra" | "scroll" | "points" | "charges", chargeOption?: number) => {
     // Stored in an object (Thinking Stone): no effect on anyone now.
     onCast(level, using, sp.stores ? false : casterSide ? true : onMe, times.length > 1 ? time : undefined, casterSide || sp.stores ? [] : onComps, chargeOption);
+    setUsedUp(using === "scroll");
     setCast(level);
   };
 
@@ -615,7 +621,7 @@ export function SpellPanel({
                 className={`big${sp.cast.extra.perLong !== undefined && sp.cast.extra.sinceLong >= sp.cast.extra.perLong ? " damage" : sp.cast.slotLevels.length ? "" : " primary"}`}
                 onClick={() => doCast(sp.level, "extra")}
               >
-                Without a slot
+                {sp.stores ? "Store it in an object" : "Without a slot"}
                 <span className="sub">
                   {sp.cast.extra.perLong !== undefined ? `${Math.max(0, sp.cast.extra.perLong - sp.cast.extra.sinceLong)} of ${sp.cast.extra.perLong} left this long rest` : sp.cast.extra.tag}
                 </span>
@@ -668,6 +674,11 @@ export function SpellPanel({
         <>
           <p className="pass">{sp.name} is stored in an object.</p>
           <p className="note">Its effect comes when someone uses the object: it's in Items, and under "Stored in objects" on the Thinking Stone spells tab. Whoever holds it can use it once you've shown them how (1 minute).</p>
+          {onOpenStored && (
+            <button className="big primary wide" onClick={onOpenStored}>
+              Open the object: give it to someone
+            </button>
+          )}
           <button className="link" onClick={() => setCast(null)}>
             Store it again
           </button>
@@ -683,7 +694,7 @@ export function SpellPanel({
                 Roll attack
               </button>
             )}
-            {(sp.damage || sp.heal) && !sp.attack && !sp.damage?.alt && (
+            {(sp.damage || sp.heal) && !sp.attack && !sp.damage?.alt && !(casterSide && casterDamage) && (
               <button className="big primary" onClick={() => onRollDamage(cast)}>
                 {sp.heal ? "Roll healing" : "Roll damage"}
                 {sp.darts && <span className="sub">{sp.darts.dice} once, for all {sp.darts.byLevel[cast || sp.level]} {sp.darts.what}</span>}
@@ -702,9 +713,13 @@ export function SpellPanel({
               </>
             )}
           </div>
-          <button className="link" onClick={() => setCast(null)}>
-            Cast it again
-          </button>
+          {usedUp ? (
+            <p className="note">{sp.cast.scroll?.stored ? "The object is used up." : "The scroll is used up."}</p>
+          ) : (
+            <button className="link" onClick={() => setCast(null)}>
+              Cast it again
+            </button>
+          )}
         </>
       )}
 

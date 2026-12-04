@@ -387,7 +387,7 @@ export function formFx(c: Character | undefined): { form: string; look: string }
  * Loops while a state lasts (22k), by slot: Twilight Sanctuary's sphere (with the shroud from 17th level),
  * Steps of Night's flight, and exhaustion (heavier with each level).
  */
-export const STATE_LOOP_KEYS = ["twilight", "steps", "exhaustion", "invisible", "gale", "aleriasa"] as const;
+export const STATE_LOOP_KEYS = ["twilight", "steps", "exhaustion", "invisible", "gale", "aleriasa", "mind"] as const;
 
 /** Aleriasa while it's active (not suppressed): its own exhaustion level, from the sheet's effects. */
 export function aleriasaLevel(effects: { id: string; suppressed?: boolean; exhaustion?: number }[] | undefined): number | undefined {
@@ -413,6 +413,8 @@ export function stateLoops(c: Character | undefined, effects?: { id: string; sup
   // The Whistle of the Ashen Gale's whispering wind.
   if (c.effects?.some((e) => e.effect === "effect:whistle-ashen-gale")) out.gale = "sfx-st sfx-ongoing-gale";
   // Aleriasa: a bleeding heart that weakens, and worse with each of its exhaustion levels; blindness at 5.
+  // Manifest Mind (Order of Scribes): the spellbook's spectral mind, hovering at the edge while it's out.
+  if (c.toggles?.includes("manifest-mind")) out.mind = "sfx-st sfx-ongoing-mind";
   const al = aleriasaLevel(effects);
   if (al !== undefined) out.aleriasa = `sfx-st sfx-ongoing-aler sfx-aler-${al}`;
   return out;

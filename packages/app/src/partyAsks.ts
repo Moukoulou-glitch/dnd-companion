@@ -301,20 +301,39 @@ export function attackAnswer(a: Ask, extra: Partial<AskAnswer> = {}): AskAnswer 
 
 /** What a sheet can use in an exchange (only what applies decides whether a window opens). */
 export interface SheetLike {
-  spells: { id: string; name: string; level: number; castingTime: string; ready: string; cast: { slotLevels: number[]; pact?: { level: number; remaining: number }; free?: { remaining: number; level?: number }; atWill?: boolean }; list: { id: string } }[];
+  spells: { id: string; name: string; level: number; castingTime: string; ready: string; stores?: boolean; cast: { slotLevels: number[]; pact?: { level: number; remaining: number }; free?: { remaining: number; level?: number; name?: string }; atWill?: boolean; scroll?: { level: number; stored?: boolean; onList?: boolean; from?: string } }; list: { id: string } }[];
   spellSlots: { level: number; total: number; used: number }[];
   actions: { id: string; name: string; economy: string; cost?: { remaining: number; amount: number } }[];
   resources: { id: string; name: string; remaining: number; die?: string; pool?: { values: number[] } }[];
 }
-/** The levels a spell can be cast at now (slots left, a pact slot, a free use; cantrips and at-will: their own level). */
-export function castLevels(sheet: SheetLike, id: string): { level: number; using: "slot" | "pact" | "none" | "free" }[] {
-  const sp = sheet.spells.find((x) => x.id === id && x.ready !== "not prepared");
-  if (!sp) return [];
-  if (sp.level === 0 || sp.cast.atWill) return [{ level: sp.level, using: "none" }];
-  const out: { level: number; using: "slot" | "pact" | "none" | "free" }[] = [];
-  if (sp.cast.free && sp.cast.free.remaining > 0) out.push({ level: sp.cast.free.level ?? sp.level, using: "free" });
-  for (const sl of sheet.spellSlots) if (sl.level >= sp.level && sl.total - sl.used > 0 && sp.cast.slotLevels.includes(sl.level)) out.push({ level: sl.level, using: "slot" });
-  if (sp.cast.pact && sp.cast.pact.remaining > 0) out.push({ level: sp.cast.pact.level, using: "pact" });
+/** One way to cast a spell now: at this level, with this (the spell list or object it comes from: `list`). */
+export interface CastWay {
+  level: number;
+  using: "slot" | "pact" | "none" | "free" | "scroll";
+  /** The list it's cast from: the class's, or the object's or scroll's own (Thinking Stone: Shield). */
+  list: string;
+  label: string;
+}
+/**
+ * The ways a spell can be cast now: a free use, slots left (each level), a pact slot; cantrips and at-will at their
+ * own level; then each object or scroll holding it (a Thinking Stone object, a spell scroll you can read).
+ * A list that only stores the spell in an object (Thinking Stone's own) isn't a way to cast it now.
+ */
+export function castLevels(sheet: SheetLike, id: string): CastWay[] {
+  const all = sheet.spells.filter((x) => x.id === id);
+  const sp = all.find((x) => x.ready !== "not prepared" && !x.stores && !x.cast.scroll);
+  const out: CastWay[] = [];
+  if (sp) {
+    const list = sp.list.id;
+    if (sp.level === 0 || sp.cast.atWill) out.push({ level: sp.level, using: "none", list, label: "Cast" });
+    else {
+      if (sp.cast.free && sp.cast.free.remaining > 0) out.push({ level: sp.cast.free.level ?? sp.level, using: "free", list, label: sp.cast.free.name ?? "Free" });
+      for (const sl of sheet.spellSlots) if (sl.level >= sp.level && sl.total - sl.used > 0 && sp.cast.slotLevels.includes(sl.level)) out.push({ level: sl.level, using: "slot", list, label: `Level ${sl.level} slot` });
+      if (sp.cast.pact && sp.cast.pact.remaining > 0) out.push({ level: sp.cast.pact.level, using: "pact", list, label: `Pact slot (level ${sp.cast.pact.level})` });
+    }
+  }
+  for (const x of all)
+    if (x.cast.scroll && (x.cast.scroll.stored || x.cast.scroll.onList)) out.push({ level: x.cast.scroll.level, using: "scroll", list: x.list.id, label: x.cast.scroll.from ?? (x.cast.scroll.stored ? "From the Thinking Stone object" : "From the scroll") });
   return out;
 }
 const hasAction = (sheet: SheetLike, id: string) => sheet.actions.some((x) => x.id === id && (!x.cost || x.cost.remaining >= x.cost.amount));
@@ -387,8 +406,12 @@ export function damageOptions(sheet: SheetLike, d: { parts: { amount: number; ty
     if (d.melee && hasAction(sheet, "sun-shield")) out.push("sun-shield");
   }
   for (const id of ON_DAMAGE_OTHER) if (hasAction(sheet, id)) out.push(id);
+  // Absorb Elements: against acid, cold, fire, lightning or thunder, from a slot or an object holding it.
+  if (d.parts.some((p) => p.type && ELEMENTS.includes(p.type)) && castLevels(sheet, "spell:absorb-elements").length) out.push("absorb-elements");
   return out;
 }
+/** The damage types Absorb Elements answers. */
+export const ELEMENTS = ["acid", "cold", "fire", "lightning", "thunder"];
 
 /** Damage after reactions: resistance-like halvings (on their types, or all), then amounts off the total, none below 0. */
 export function damageAfter(parts: { amount: number; type?: string }[], cut: { halve?: string[] | "all"; off?: number; none?: boolean }): { amount: number; type?: string }[] {

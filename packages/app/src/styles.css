@@ -5825,3 +5825,23 @@ html.calm .name-image, html.calm .name-blur .name-real {
 .help-roll input[type="number"] { width: 6em; font-size: 1.3rem; text-align: center; }
 .help-rolled { font-size: 1.25rem; text-align: center; margin: 6px 0; }
 .help-rolled strong { font-size: 1.8rem; color: var(--accent, inherit); }
+
+/* Manifest Mind (Order of Scribes): the spellbook's spectral mind, a Tiny ghostly tome hovering in the top-right corner, its
+   pages breathing pale light; glyphs circle it, and now and then an eye opens on it (it sees and hears for you). */
+.sfx-ongoing-mind::before { top: 0; right: 0; width: 140px; height: 90px; background: radial-gradient(ellipse 70px 45px at 100% 0%, rgba(150, 170, 255, 0.2), transparent 75%); animation: st-pulse 4.5s ease-in-out infinite; }
+.sfx-ongoing-mind > span:nth-child(1) { display: block; right: 16px; top: 8px; width: 38px; height: 32px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 34'%3E%3Cpath d='M20 8 C14 4 7 4 2 6 V30 C7 28 14 28 20 32 Z' fill='rgba(200,212,255,0.22)' stroke='rgba(225,232,255,0.85)' stroke-width='1'/%3E%3Cpath d='M20 8 C26 4 33 4 38 6 V30 C33 28 26 28 20 32 Z' fill='rgba(200,212,255,0.22)' stroke='rgba(225,232,255,0.85)' stroke-width='1'/%3E%3Cpath d='M20 8 V32' stroke='rgba(240,244,255,0.9)' stroke-width='0.8'/%3E%3Cpath d='M6 12 H16 M6 16 H15 M6 20 H16 M24 12 H34 M25 16 H34 M24 20 H33' stroke='rgba(170,190,255,0.75)' stroke-width='0.7'/%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(0 0 6px rgba(150, 170, 255, 0.8)); opacity: 0.9; animation: mind-hover 5s ease-in-out infinite; }
+@keyframes mind-hover { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(4px) rotate(3deg); } }
+/* The eye: opens on its pages now and then, looks around, and closes. */
+.sfx-ongoing-mind > span:nth-child(1)::after { content: ""; position: absolute; left: 13px; top: 9px; width: 12px; height: 8px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #eef2ff 0 1.6px, rgba(90, 110, 255, 1) 2.2px 3.4px, rgba(235, 240, 255, 0.95) 3.8px); box-shadow: 0 0 8px rgba(150, 170, 255, 0.95); transform: scaleY(0); animation: mind-eye 8s ease-in-out infinite; }
+@keyframes mind-eye { 0%, 62%, 92%, 100% { transform: translateX(0) scaleY(0); } 66%, 74% { transform: translateX(0) scaleY(1); } 80% { transform: translateX(-2px) scaleY(1); } 88% { transform: translateX(2px) scaleY(1); } }
+/* Glyphs circling it, on a flat orbit (wider than tall) so they stay in the corner. */
+.sfx-ongoing-mind > span:nth-child(n + 2):nth-child(-n + 5) { display: block; right: 33px; top: 24px; width: 4px; height: 4px; margin: -2px; border-radius: 1px; background: rgba(205, 215, 255, 0.9); box-shadow: 0 0 6px rgba(140, 160, 255, 0.9); animation: mind-orbit 9s linear infinite; animation-delay: calc(var(--i) * -2.25s); }
+.sfx-ongoing-mind > span:nth-child(3) { width: 2px; height: 6px; }
+.sfx-ongoing-mind > span:nth-child(5) { border-radius: 50%; }
+@keyframes mind-orbit {
+  0% { transform: translate(26px, 0); opacity: 0.9; }
+  25% { transform: translate(0, 13px); opacity: 0.5; }
+  50% { transform: translate(-26px, 0); opacity: 0.9; }
+  75% { transform: translate(0, -13px); opacity: 0.3; }
+  100% { transform: translate(26px, 0); opacity: 0.9; }
+}

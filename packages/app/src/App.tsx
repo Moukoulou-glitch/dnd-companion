@@ -13,8 +13,8 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
-import { AskPrompt, AskWait, Countdown, DamagePrompt, HelpPrompt, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
+import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -815,6 +815,8 @@ export function App() {
           const diceLeft = sh?.hitDice.filter((h) => h.total - h.used > 0) ?? [];
           const reactionFree = !ch?.combat || (ch.combat.reaction ?? 0) < 1;
           if (sh?.rules.durable && diceLeft.length && reactionFree && amount > 0) return openDurable(amount, type, magical, fromSpell, bound, ranged);
+          // Absorb Elements: elemental damage, and a way to cast it (a slot, or an object holding it).
+          if (sh && type && ELEMENTS.includes(type) && reactionFree && amount > 0 && castLevels(sh, "spell:absorb-elements").length) return openAbsorb(amount, type, magical, fromSpell, bound, ranged);
           takeDamage(amount, type, magical, fromSpell, bound, ranged);
         }}
         onHeal={(amount) => {
@@ -1452,6 +1454,33 @@ export function App() {
   }
 
   /** Damage to the character, then what it leads to: a concentration save, or instant death. */
+  /** Elemental damage you're about to take: Absorb Elements first (its resistance counts on this damage), or take it as it is. */
+  const openAbsorb = (amount: number, type: string, magical?: boolean, fromSpell?: boolean, bound?: boolean, ranged?: boolean) =>
+    open("Absorb Elements?", () => (
+      <>
+        <p className="note">
+          {amount} {type} damage is about to land. Absorb Elements (your reaction) gives you resistance to {type} now, so it counts on this damage, until the start of your next turn; and 1d6 {type} on your first melee hit next turn.
+        </p>
+        <div className="choice-grid">
+          {wayChoices(castLevels(live.current.sheet!, "spell:absorb-elements")).map((w) => (
+            <button
+              key={w.list}
+              className="tag use"
+              onClick={() => {
+                castReaction((t, p, said) => live.current.act(t, p, said ?? "Absorb Elements."), live.current.sheet!, "spell:absorb-elements", w, type);
+                takeDamage(amount, type, magical, fromSpell, bound, ranged);
+              }}
+            >
+              Absorb Elements
+              <small>{w.label}</small>
+            </button>
+          ))}
+        </div>
+        <button className="big wide" onClick={() => takeDamage(amount, type, magical, fromSpell, bound, ranged)}>
+          No: take {amount} {type}
+        </button>
+      </>
+    ));
   const takeDamage = (amount: number, type?: string, magical?: boolean, fromSpell?: boolean, bound?: boolean, ranged?: boolean) => {
     const payload = { amount, ...(type ? { damageType: type } : {}), ...(magical ? { magical: true as const } : {}), ...(fromSpell ? { fromSpell: true as const } : {}), ...(bound ? { bound: true as const } : {}), ...(ranged ? { ranged: true as const } : {}) };
     withZeroHp(payload, (extra) => {
@@ -2920,7 +2949,7 @@ export function App() {
   };
 
   const openItem = (instanceId: string) => {
-    const first = c.inventory.find((i) => i.id === instanceId);
+    const first = (live.current.character ?? c).inventory.find((i) => i.id === instanceId);
     if (!first) return;
     open(first.name ?? itemDef(effReg(), first.item).name, () => {
       const inst = live.current.character?.inventory.find((i) => i.id === instanceId);
@@ -4350,8 +4379,10 @@ export function App() {
           onHeal: (ids, rolled, per) => {
             const id = ids[0] ?? "me";
             const n = per?.[id] ?? rolled;
-            live.current.act("useItem", { instanceId, ...(id !== "me" ? { given: true } : {}) }, id === "me" ? `${name}: drunk.` : id === "other" ? `${name}: given, ${n} hit points to that creature.` : `${name}: given.`);
+            live.current.act("useItem", { instanceId, ...(id !== "me" ? { given: true } : {}) }, id === "me" ? `${name}: ${def.category === "consumable" ? "drunk" : "used"}.` : id === "other" ? `${name}: given, ${n} hit points to that creature.` : `${name}: given.`);
             if (id !== "other") healTarget(id, n, name);
+            const t = allTargets().find((x) => x.id === id);
+            if (t) itemCures(t, use);
             close();
           },
         }}
@@ -4403,12 +4434,7 @@ export function App() {
             else if (t.kind === "companion") live.current.act("damage", { amount: n, damageType: use.damage.type, companion: t.id }, `${name}: ${n} ${use.damage.type} damage to ${t.name}.`);
             else live.current.act("summonHp", { id: t.id.slice(7), damage: n, type: use.damage.type }, `${name}: ${n} ${use.damage.type} damage to ${t.name}.`);
           }
-          for (const gone of use.removes ?? []) {
-            if (t.kind === "me") for (const e of live.current.character?.effects.filter((x) => x.effect === gone) ?? []) live.current.act("removeEffect", { instanceId: e.id }, `${registry.find(gone, "effect")?.name ?? gone} ends.`);
-            else if (t.kind === "party") toParty(t.id, partyEffects(t.id, gone).map((x) => ({ type: "removeEffect" as const, payload: { instanceId: x.id } })), `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
-            else if (t.kind === "companion") live.current.act("companionEffect", { companion: t.id, effect: gone, add: false }, `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
-            else live.current.act("summonEffect", { id: t.id.slice(7), effect: gone, add: false }, `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
-          }
+          itemCures(t, use);
           if (use.effect) {
             const eff = effReg().find(use.effect, "effect");
             const label = `${eff?.name ?? name}${choice ? ` (${choice})` : ""}${hours !== undefined ? `: ${hours} hour${hours === 1 ? "" : "s"}` : ""}`;
@@ -4426,6 +4452,34 @@ export function App() {
     ));
   };
 
+  /**
+   * What an item's use ends on whoever gets it: its effects (Vitality: exhaustion, poisoned), and any disease when it
+   * cures them (Keoghtom's Ointment); a disease ordinary cures only hold back is suppressed instead.
+   */
+  const itemCures = (t: { id: string; kind: string; name: string }, use: { removes?: string[] | undefined; curesDisease?: boolean | undefined }) => {
+    for (const gone of use.removes ?? []) {
+      if (t.kind === "me") for (const e of live.current.character?.effects.filter((x) => x.effect === gone) ?? []) live.current.act("removeEffect", { instanceId: e.id }, `${registry.find(gone, "effect")?.name ?? gone} ends.`);
+      else if (t.kind === "party") toParty(t.id, partyEffects(t.id, gone).map((x) => ({ type: "removeEffect" as const, payload: { instanceId: x.id } })), `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
+      else if (t.kind === "companion") live.current.act("companionEffect", { companion: t.id, effect: gone, add: false }, `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
+      else live.current.act("summonEffect", { id: t.id.slice(7), effect: gone, add: false }, `${registry.find(gone, "effect")?.name ?? gone} ends on ${t.name}.`);
+    }
+    if (!use.curesDisease) return;
+    const isDisease = (e: { effect: string; custom?: { disease?: boolean } | undefined }) => !!e.custom?.disease || !!(registry.find(registry.effectId(e.effect), "effect") as { disease?: boolean } | undefined)?.disease;
+    const nameOf = (e: { effect: string; custom?: { name: string } | undefined }) => e.custom?.name ?? registry.find(registry.effectId(e.effect), "effect")?.name ?? e.effect;
+    if (t.kind === "me") {
+      const ill = live.current.character?.effects.filter(isDisease) ?? [];
+      for (const e of ill) {
+        const sup = (registry.find(registry.effectId(e.effect), "effect") as { resistsCures?: { suppression: string } } | undefined)?.resistsCures?.suppression;
+        const supDef = sup ? registry.find(sup, "effect") : undefined;
+        if (sup) live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: sup, ...(supDef?.minutes ? { minutes: supDef.minutes } : {}) }, `${nameOf(e)} suppressed${supDef?.minutes ? ` for ${Math.round(supDef.minutes / 1440)} days` : ""}: only a stronger cure ends it.`);
+        else live.current.act("removeEffect", { instanceId: e.id }, `${nameOf(e)} cured.`);
+      }
+    } else if (t.kind === "party") {
+      const m = live.current.party.find((p) => `party:${p.id}` === t.id);
+      const ill = (m?.character.effects ?? []).filter(isDisease);
+      if (ill.length) toParty(t.id, ill.map((e) => ({ type: "removeEffect" as const, payload: { instanceId: e.id } })), `${ill.map(nameOf).join(", ")} cured on ${t.name}.`);
+    }
+  };
   /** Who a feature can go to: you, companions, summoned creatures, or someone the app doesn't track. */
   /**
    * The Iron Flask: trap a creature (picked from the app's creatures, or named when it isn't there: a homebrew one),
@@ -5216,6 +5270,15 @@ export function App() {
           casterSide={!!effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.selfOnly}
           casterDamage={!!effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.modifiers.some((m) => m.selector.startsWith("roll.damage"))}
           initialCast={castAt}
+          {...(sp.stores
+            ? {
+                onOpenStored: () => {
+                  // The newest object holding it (the one just stored).
+                  const obj = [...(live.current.character?.inventory ?? [])].reverse().find((i) => i.scroll?.stored && i.scroll.spell === sp.id);
+                  if (obj) openItem(obj.id);
+                },
+              }
+            : {})}
           readying={readying}
           concentrating={live.current.character?.concentration?.spell ?? ""}
           companions={allTargets()
@@ -5667,10 +5730,10 @@ export function App() {
     let type = "fire";
     let spell: { id: string; name: string; level: number } | undefined;
     if (id === "hellish-rebuke") {
-      const sp = sh.spells.find((x) => x.id === "spell:hellish-rebuke");
       const way = castLevels(sh, "spell:hellish-rebuke")[0];
+      const sp = sh.spells.find((x) => x.id === "spell:hellish-rebuke" && x.list.id === way?.list) ?? sh.spells.find((x) => x.id === "spell:hellish-rebuke");
       if (sp && way) {
-        live.current.act("castSpell", { spell: sp.id, list: sp.list.id, level: way.level, using: way.using, selfEffect: false, castingTime: "1 reaction" }, "Hellish Rebuke cast.");
+        live.current.act("castSpell", { spell: sp.id, list: way.list, level: way.level, using: way.using, selfEffect: false, castingTime: "1 reaction" }, "Hellish Rebuke cast.");
         dice = sp.damage?.byLevel[way.level] ?? "2d10";
         dc = sp.save?.dc ?? 8 + sh.proficiencyBonus + sh.abilities.cha.modifier;
         spell = { id: sp.id, name: sp.name, level: way.level };

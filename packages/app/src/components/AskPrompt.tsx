@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
-import { coverOn, HELP_SECONDS, type PartyAura, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, counterable, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
+import { coverOn, HELP_SECONDS, type PartyAura, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, type CastWay, counterable, ELEMENTS, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -24,14 +24,16 @@ export function Countdown({ deadline, skew, label, total = ASK_SECONDS }: { dead
   );
 }
 
-/** Ways to cast a reaction spell now: each slot level that has a slot left, a pact slot, or none needed. */
-function castOptions(sp: SpellResult, sheet: DerivedSheet): { level: number; using: "slot" | "pact" | "none" | "free"; label: string }[] {
-  if (sp.level === 0 || sp.cast.atWill) return [{ level: sp.level, using: "none", label: "Cast" }];
-  const out: { level: number; using: "slot" | "pact" | "none" | "free"; label: string }[] = [];
-  if (sp.cast.free && sp.cast.free.remaining > 0) out.push({ level: sp.cast.free.level ?? sp.level, using: "free", label: `${sp.cast.free.name}` });
-  for (const s of sheet.spellSlots) if (s.level >= sp.level && s.total - s.used > 0 && sp.cast.slotLevels.includes(s.level)) out.push({ level: s.level, using: "slot", label: `Level ${s.level} slot` });
-  if (sp.cast.pact && sp.cast.pact.remaining > 0) out.push({ level: sp.cast.pact.level, using: "pact", label: `Pact slot (level ${sp.cast.pact.level})` });
-  return out;
+/** The ways worth a button: the first from your own casting (a free use or the lowest slot), and each object or scroll. */
+export function wayChoices(ways: CastWay[]): CastWay[] {
+  const own = ways.find((w) => w.using !== "scroll");
+  return [...(own ? [own] : []), ...ways.filter((w) => w.using === "scroll")];
+}
+
+/** Casts a reaction spell the way picked (a slot, or the object holding it): Shield and Absorb Elements go on you. */
+export function castReaction(act: (type: OperationType, payload: unknown, said?: string) => void, sheet: DerivedSheet, id: string, w: CastWay, choice?: string) {
+  const sp = sheet.spells.find((x) => x.id === id && x.list.id === w.list) ?? sheet.spells.find((x) => x.id === id)!;
+  act("castSpell", { spell: sp.id, list: w.list, level: w.level, using: w.using, selfEffect: ["spell:shield", "spell:absorb-elements"].includes(sp.id), castingTime: "1 reaction", ...(choice ? { choice } : {}) }, `${sp.name} cast as a reaction${w.using === "scroll" ? `, ${w.label.toLowerCase()}` : ""}${choice ? `: ${choice}` : ""}.`);
 }
 
 export interface AskRollProps {
@@ -137,16 +139,14 @@ export function AskPrompt({
   const opts = exchangeOptions(sheet, ask, side);
   const target = counterable(ask, side);
   const counterspell = sheet.spells.find((sp) => sp.id === "spell:counterspell");
-  const reactionSpells = sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && sp.ready !== "not prepared" && castOptions(sp, sheet).length > 0 && !["spell:counterspell", "spell:shield"].includes(sp.id));
+  // Reaction spells to cast now (once each, however many lists or objects have it); Absorb Elements comes when damage lands.
+  const reactionSpells = [...new Map(sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && !["spell:counterspell", "spell:shield", "spell:absorb-elements"].includes(sp.id) && castLevels(sheet, sp.id).length > 0).map((sp) => [sp.id, sp])).values()];
   const reactionActions = sheet.actions.filter((a) => a.economy === "reaction" && !a.id.startsWith("common-") && !a.spells?.length && ![...Object.keys(DAMAGE_REDUCE), ...HIT_BACK, ...ON_DAMAGE_OTHER, ...BEFORE_DISADVANTAGE, ...Object.keys(AFTER_AC), ...Object.keys(AFTER_MISS), ...AFTER_MINUS, "sentinel-at-deaths-door", "uncanny-dodge", "cutting-words", "lucky"].includes(a.id) && (!a.cost || a.cost.remaining >= a.cost.amount));
   const preview = st && phase === "after" ? attackState(withMove(ask, "target", pending)) : st;
   const usedNow = pending.used ?? [];
   const addUsed = (u: AskUsed, more: Partial<Move> = {}) => setPending((p) => ({ ...p, ...more, used: [...(p.used ?? []), u] }));
   const isUsed = (id: string) => usedNow.some((u) => u.id === id);
-  const castNow = (id: string, level: number, using: string) => {
-    const sp = sheet.spells.find((x) => x.id === id)!;
-    act("castSpell", { spell: sp.id, list: sp.list.id, level, using, selfEffect: ["spell:shield", "spell:absorb-elements"].includes(sp.id), castingTime: "1 reaction" }, `${sp.name} cast as a reaction.`);
-  };
+  const castNow = (id: string, w: CastWay) => castReaction(act, sheet, id, w);
   const counterDone = (level: number, ok: boolean, check?: number) => {
     if (!target) return;
     const dc = 10 + target.spell.level;
@@ -206,12 +206,12 @@ export function AskPrompt({
         })
       ) : counter?.step === "level" ? (
         <div className="choice-grid">
-          {castOptions(counterspell, sheet).map((o) => (
+          {castLevels(sheet, counterspell.id).map((o) => (
             <button
-              key={`${o.using}-${o.level}`}
+              key={`${o.list}-${o.using}-${o.level}`}
               className="tag use"
               onClick={() => {
-                castNow(counterspell.id, o.level, o.using);
+                castNow(counterspell.id, o);
                 if (o.level >= target.spell.level) counterDone(o.level, true);
                 else setCounter({ step: "check", level: o.level, using: o.using });
               }}
@@ -344,20 +344,21 @@ export function AskPrompt({
                 <div className="choice-grid">{counterBlock}</div>
               ) : (
                 <div className="choice-grid">
-                  {opts.includes("shield") && (
-                    <button
-                      className="tag use"
-                      disabled={isUsed("spell:shield")}
-                      onClick={() => {
-                        const o = castLevels(sheet, "spell:shield")[0]!;
-                        castNow("spell:shield", o.level, o.using);
-                        addUsed({ id: "spell:shield", name: "Shield", said: b.kind === "attack" && b.missile ? "stops the darts" : `AC ${(preview?.ac ?? 0) + 5}` }, { shield: true, spell: { id: "spell:shield", name: "Shield", level: o.level } });
-                      }}
-                    >
-                      Shield
-                      <small>{isUsed("spell:shield") ? "used" : b.kind === "attack" && b.missile ? "stops all the darts" : `+5 AC: ${(preview?.ac ?? 0) + 5}`}</small>
-                    </button>
-                  )}
+                  {opts.includes("shield") &&
+                    wayChoices(castLevels(sheet, "spell:shield")).map((o) => (
+                      <button
+                        key={`shield-${o.list}`}
+                        className="tag use"
+                        disabled={isUsed("spell:shield")}
+                        onClick={() => {
+                          castNow("spell:shield", o);
+                          addUsed({ id: "spell:shield", name: "Shield", said: b.kind === "attack" && b.missile ? "stops the darts" : `AC ${(preview?.ac ?? 0) + 5}` }, { shield: true, spell: { id: "spell:shield", name: "Shield", level: o.level } });
+                        }}
+                      >
+                        Shield
+                        <small>{isUsed("spell:shield") ? "used" : `${b.kind === "attack" && b.missile ? "stops all the darts" : `+5 AC: ${(preview?.ac ?? 0) + 5}`}${o.using === "scroll" ? ` · ${o.label.toLowerCase()}` : ""}`}</small>
+                      </button>
+                    ))}
                   {opts.includes("lucky") && lucky === null && (
                     <button
                       className="tag use"
@@ -449,21 +450,22 @@ export function AskPrompt({
                       <small>{isUsed("uncanny-dodge") ? "used" : "halve the damage"}</small>
                     </button>
                   )}
-                  {reactionSpells.map((sp) => (
-                    <button
-                      key={sp.id}
-                      className="tag use"
-                      disabled={isUsed(sp.id)}
-                      onClick={() => {
-                        const o = castOptions(sp, sheet)[0]!;
-                        castNow(sp.id, o.level, o.using);
-                        addUsed({ id: sp.id, name: sp.name }, { spell: { id: sp.id, name: sp.name, level: o.level } });
-                      }}
-                    >
-                      {sp.name}
-                      <small>{isUsed(sp.id) ? "used" : castOptions(sp, sheet)[0]!.label}</small>
-                    </button>
-                  ))}
+                  {reactionSpells.flatMap((sp) =>
+                    wayChoices(castLevels(sheet, sp.id)).map((o) => (
+                      <button
+                        key={`${sp.id}-${o.list}`}
+                        className="tag use"
+                        disabled={isUsed(sp.id)}
+                        onClick={() => {
+                          castNow(sp.id, o);
+                          addUsed({ id: sp.id, name: sp.name }, { spell: { id: sp.id, name: sp.name, level: o.level } });
+                        }}
+                      >
+                        {sp.name}
+                        <small>{isUsed(sp.id) ? "used" : o.label}</small>
+                      </button>
+                    )),
+                  )}
                   {reactionActions.map((a) => (
                     <button
                       key={a.id}
@@ -686,6 +688,28 @@ export function DamagePrompt({
         <Countdown deadline={deadline} skew={skew} label="Time to react" />
         <div className="choice-grid">
           {opts.map((id) => {
+            // Absorb Elements: resistance to the type before the damage lands (it counts there), from a slot or the object holding it.
+            if (id === "absorb-elements") {
+              const kinds = typesHere.filter((t) => ELEMENTS.includes(t));
+              return wayChoices(castLevels(sheet, id)).flatMap((w) =>
+                (picking === `${id}:${w.list}` || kinds.length === 1 ? kinds : [""]).map((t) => (
+                  <button
+                    key={`${id}-${w.list}-${t}`}
+                    className="tag use"
+                    disabled={isUsed(id)}
+                    onClick={() => {
+                      if (!t) return setPicking(`${id}:${w.list}`);
+                      castReaction(act, sheet, id, w, t);
+                      setUsed((u) => [...u, { id, name: "Absorb Elements", said: `resistance to ${t}` }]);
+                      setPicking(null);
+                    }}
+                  >
+                    Absorb Elements{t && kinds.length > 1 ? `: ${t}` : ""}
+                    <small>{isUsed(id) ? "used" : `${t ? `resistance to ${t}` : "pick the type"} · ${w.label.toLowerCase()}`}</small>
+                  </button>
+                )),
+              );
+            }
             const ax = sheet.actions.find((a) => a.id === id);
             const name = ax?.name ?? (id === "hellish-rebuke" ? "Hellish Rebuke" : id);
             const r = DAMAGE_REDUCE[id];

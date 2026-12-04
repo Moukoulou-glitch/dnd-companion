@@ -368,6 +368,8 @@ export const ItemDef = z
         hours: z.string().optional(),
         /** Effects it ends on the drinker (Vitality: exhaustion and poisoned). */
         removes: z.array(DefId).optional(),
+        /** It cures any disease (Keoghtom's Ointment, Vitality): every disease on them ends (one only held back by ordinary cures is suppressed). */
+        curesDisease: z.boolean().optional(),
         /** Drinking it changes your form (Dragon's Majesty): the creatures whose names match `match`; the form lasts as long as `effect`. */
         transform: z.object({ match: z.string(), label: z.string() }).strict().optional(),
         consumed: z.boolean().default(true),
