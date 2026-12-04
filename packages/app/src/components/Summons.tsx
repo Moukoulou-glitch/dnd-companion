@@ -31,7 +31,10 @@ export function SummonPicker({ reg, summon, slot, caster, onSummon, countOverrid
   const t = opts.tiers[tier];
   const limit = countOverride ?? (t ? t.count : opts.count ?? 1);
   const maxCr = t?.maxCr ?? opts.maxCr ?? (def.crBySlot ? slot : Infinity);
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  // What each counts toward the number (Animate Objects: a Huge object counts as eight).
+  const weight = (id: string) => def?.weights?.[id] ?? 1;
+  const total = Object.entries(counts).reduce((a, [id, n]) => a + n * weight(id), 0);
+  const howMany = Object.values(counts).reduce((a, b) => a + b, 0);
   const list = opts.creatures.filter((d) => d.cr <= maxCr || counts[d.id]).filter((d) => d.name.toLowerCase().includes(q.trim().toLowerCase()));
   const set = (d: CreatureDef, n: number) => setCounts({ ...counts, [d.id]: Math.max(0, n) });
   // A spirit (Summon Beast): pick its variant, built at this level with your spell attack and DC.
@@ -71,11 +74,12 @@ export function SummonPicker({ reg, summon, slot, caster, onSummon, countOverrid
         </div>
       )}
       <p className="note">
-        {total} of {limit} chosen{maxCr !== Infinity ? `, CR ${crText(maxCr)} or lower` : ""}.
+        {def.weights ? `${total} of ${limit} counted (${howMany} ${howMany === 1 ? "creature" : "creatures"})` : `${total} of ${limit} chosen`}
+        {maxCr !== Infinity ? `, CR ${crText(maxCr)} or lower` : ""}.
       </p>
       {total > limit && (
         <p className="over-banner" role="alert">
-          {total} creatures: the spell gives {limit} here. Fine if your DM agrees.
+          {def.weights ? `They count as ${total}` : `${total} creatures`}: the spell gives {limit} here. Fine if your DM agrees.
         </p>
       )}
       {opts.creatures.length > 12 && <input className="search" type="search" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />}
@@ -85,7 +89,7 @@ export function SummonPicker({ reg, summon, slot, caster, onSummon, countOverrid
             <div className="row-main">
               <div className="row-title">{d.name}</div>
               <div className="row-sub">
-                CR {crText(d.cr)} · AC {d.ac} · {d.hp} HP
+                CR {crText(d.cr)} · AC {d.ac} · {d.hp} HP{weight(d.id) > 1 ? ` · counts as ${weight(d.id)}` : ""}
               </div>
             </div>
             <div className="stepper">
@@ -113,7 +117,7 @@ export function SummonPicker({ reg, summon, slot, caster, onSummon, countOverrid
           )
         }
       >
-        Summon {total || ""}
+        Summon {howMany || ""}
       </button>
     </>
   );

@@ -1793,6 +1793,11 @@
         "8": 16,
         "9": 18
       },
+      "weights": {
+        "creature:animated-object-medium": 2,
+        "creature:animated-object-large": 4,
+        "creature:animated-object-huge": 8
+      },
       "initiative": "yours",
       "concentration": true,
       "note": "Up to 10 objects at 5th level (2 more for each level above): a Medium object counts as two, a Large as four, a Huge as eight. Bonus action: command any you control within 500 ft (one command for several). They act on your turn."

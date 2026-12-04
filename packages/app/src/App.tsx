@@ -240,10 +240,25 @@ export function App() {
   // Panels stack: a condition opened from inside another panel goes back to it when closed.
   const [panels, setPanels] = useState<{ title: string; body: ReactNode | (() => ReactNode) }[]>([]);
   const panel = panels.at(-1) ?? null;
-  const open = useCallback((title: string, body: ReactNode | (() => ReactNode)) => setPanels([{ title, body }]), []);
+  // A step opened from inside a panel (an item's use, a summoned creature's hit points): it goes on top, with a
+  // back button to the panel it came from. Anything else opened replaces what's shown.
+  const stepping = useRef(false);
+  const open = useCallback((title: string, body: ReactNode | (() => ReactNode)) => {
+    const onTop = stepping.current;
+    setPanels((p) => (onTop && p.length ? [...p, { title, body }] : [{ title, body }]));
+  }, []);
   const push = useCallback((title: string, body: ReactNode | (() => ReactNode)) => setPanels((p) => [...p, { title, body }]), []);
   const close = useCallback(() => setPanels([]), []);
   const back = useCallback(() => setPanels((p) => p.slice(0, -1)), []);
+  /** Opens what `go` opens as a step on top of the panel shown now (with a back button to it). */
+  const sub = (go: () => void) => {
+    stepping.current = true;
+    try {
+      go();
+    } finally {
+      stepping.current = false;
+    }
+  };
 
   // Flourishes: a golden glow when Channel Divinity is used, veins of blood when Rage starts.
   const [rageAt, setRageAt] = useState(0);
@@ -1738,6 +1753,8 @@ export function App() {
       reaction?: boolean;
       /** A roll for a companion or a summoned creature: your own after-the-roll options (Precision Attack, Focused Aim) aren't offered. */
       notMine?: boolean;
+      /** A summoned creature's or companion's roll: its attacks can be against party members too, in its own name. */
+      by?: { name: string; summon?: string; companion?: string };
       /** An ability check of yours (a tool's), for after-roll options on checks (Magical Guidance). */
       check?: boolean;
       /** A save of yours that isn't one of the six (a death saving throw), for after-roll options on saves. */
@@ -1795,7 +1812,7 @@ export function App() {
         {...(attack && !opts.damageOnly ? { ...(opts.notMine ? {} : { afterRoll: afterRollFor() }), onDone: opts.back ? opts.back.to : close } : {})}
         {...(() => {
           // Against a party member: the roll is read against their AC (their player can react) and the damage goes to their sheet.
-          const v = attack && !healing && !opts.notMine ? vsFor(attack) : undefined;
+          const v = attack && !healing && (!opts.notMine || opts.by) ? vsFor(opts.by ? { ...attack, name: `${opts.by.name}'s ${attack.name}` } : attack, undefined, opts.by) : undefined;
           return v ? { vsTargets: v } : {};
         })()}
         {...(isMySave ? { afterRoll: afterRollFor(), saveRoll: true } : {})}
@@ -2220,6 +2237,7 @@ export function App() {
     const name = m ? m.name ?? registry.find(m.creature, "creature")?.name ?? "it" : "it";
     return {
       notMine: true,
+      by: { name, summon: id },
       back: { label: `Back to ${name}`, to: () => openSummonMember(id) },
       onOptionsUsed: (labels: string[]) => {
         const cur = live.current.character?.summons.find((x) => x.id === id);
@@ -2243,7 +2261,7 @@ export function App() {
           reg={registry}
           act={live.current.act}
           inCombat={!!cur.combat}
-          openHp={() => openSummonHp(id, true)}
+          openHp={() => sub(() => openSummonHp(id, true))}
           onTraitRoll={(title, dice, type) => openTraitRoll(title, dice, type, summonRollOpts(id))}
           onCheck={(title, base) => openRoll(title, base, undefined, summonRollOpts(id))}
           onRollInitiative={() => {
@@ -2254,7 +2272,7 @@ export function App() {
             });
           }}
           onAddEffect={() =>
-            open(`Effect on ${m.name ?? registry.find(m.creature, "creature")?.name ?? "it"}`, () => (
+            push(`Effect on ${m.name ?? registry.find(m.creature, "creature")?.name ?? "it"}`, () => (
               <AddEffectPanel
                 registry={registry}
                 act={live.current.act}
@@ -2418,7 +2436,7 @@ export function App() {
   const openSummonGroup = (group: string) =>
     open("Summoned", () =>
       live.current.character ? (
-        <SummonGroupPanel character={live.current.character} reg={registry} group={group} act={live.current.act} openRoll={openRoll} openHp={openSummonHp} rollInitiative={rollSummonInit} openMember={openSummonMember} />
+        <SummonGroupPanel character={live.current.character} reg={registry} group={group} act={live.current.act} openRoll={openRoll} openHp={(id: string) => sub(() => openSummonHp(id))} rollInitiative={rollSummonInit} openMember={openSummonMember} />
       ) : null,
     );
 
@@ -2965,7 +2983,7 @@ export function App() {
           inst={inst}
           def={itemDef(effReg(), inst.item)}
           bases={(itemDef(effReg(), inst.item).baseFrom ?? []).map((id) => ({ id, name: effReg().find(id, "item")?.name ?? id }))}
-          {...(custom ? { custom, onEditCustom: () => openCustomItem(custom.id, () => openItem(inst.id)) } : {})}
+          {...(custom ? { custom, onEditCustom: () => sub(() => openCustomItem(custom.id, () => back())) } : {})}
           act={live.current.act}
           close={close}
           spells={spells}
@@ -2979,11 +2997,11 @@ export function App() {
             const sc = [...(live.current.sheet?.spellcasting ?? [])].sort((a, b) => b.saveDc.total - a.saveDc.total)[0];
             return sc ? { mine: { dc: sc.saveDc.total, attack: sc.attack.total, name: live.current.character?.name ?? "" } } : {};
           })()}
-          {...(scrollSpell ? { onRead: () => openSpell(scrollSpell) } : {})}
-          {...(copyable(inst) ? { onCopy: () => openCopyScroll(inst.id) } : {})}
-          onCustomSpell={() => openCustomSpell(undefined, () => openItem(inst.id))}
+          {...(scrollSpell ? { onRead: () => sub(() => openSpell(scrollSpell)) } : {})}
+          {...(copyable(inst) ? { onCopy: () => sub(() => openCopyScroll(inst.id)) } : {})}
+          onCustomSpell={() => sub(() => openCustomSpell(undefined, () => back()))}
           {...(inSession().length ? { giveTo: { mates: inSession().map((m) => ({ id: m.id, name: m.character.name })), onGive: (to: string, n: number) => void giveItem(inst.id, to, n) } } : {})}
-          {...(itemDef(effReg(), inst.item).use ? { onUse: () => openItemUse(inst.id) } : {})}
+          {...(itemDef(effReg(), inst.item).use ? { onUse: () => sub(() => openItemUse(inst.id)) } : {})}
         />
       );
     });
@@ -3660,6 +3678,7 @@ export function App() {
           openRoll={(t, b, a, uses) =>
             openRoll(t, b, a, {
               notMine: true,
+              by: { name: comp.name, companion: id },
               back: { label: `Back to ${comp.name}`, to: () => openCompanion(id) },
               // An attack roll uses its Attack action (one of its attacks); a roll of its own (Infused Strikes) the part of its turn it says.
               ...(uses
@@ -3672,11 +3691,11 @@ export function App() {
                   : {}),
             })
           }
-          openHp={() => openCompanionHp(id)}
+          openHp={() => sub(() => openCompanionHp(id))}
           onBack={() => openCompanion(id)}
           onClose={close}
           onAddEffect={() =>
-            open(`Effect on ${comp.name}`, () => (
+            push(`Effect on ${comp.name}`, () => (
               <AddEffectPanel
                 registry={registry}
                 act={live.current.act}
@@ -5275,7 +5294,7 @@ export function App() {
                 onOpenStored: () => {
                   // The newest object holding it (the one just stored).
                   const obj = [...(live.current.character?.inventory ?? [])].reverse().find((i) => i.scroll?.stored && i.scroll.spell === sp.id);
-                  if (obj) openItem(obj.id);
+                  if (obj) sub(() => openItem(obj.id));
                 },
               }
             : {})}
@@ -5696,12 +5715,15 @@ export function App() {
   }
 
   /** A melee hit on this party member: what their magic does back to you (Armor of Agathys, Fire Shield, the Tale of the Avenger), taken here. */
-  function takeReturns(m: { character: { name: string; hp: { temp: number } }; sheet: DerivedSheet }): string {
+  function takeReturns(m: { character: { name: string; hp: { temp: number } }; sheet: DerivedSheet }, by?: { name: string; summon?: string; companion?: string }): string {
     let said = "";
     for (const r of passiveReturns(m.sheet, m.character.hp.temp)) {
       const amount = r.amount ?? rollAmount({ dice: [r.dice!], flat: 0 }).total;
-      const text = `${m.character.name}'s ${r.name}: you take ${amount} ${r.type} damage.`;
-      live.current.act("damage", { amount, damageType: r.type, magical: true }, text);
+      // The one that hit takes it: you, or your summoned creature or companion.
+      const text = `${m.character.name}'s ${r.name}: ${by ? by.name : "you"} take${by ? "s" : ""} ${amount} ${r.type} damage.`;
+      if (by?.summon) live.current.act("summonHp", { id: by.summon, damage: amount, type: r.type }, text);
+      else if (by?.companion) live.current.act("damage", { amount, damageType: r.type, magical: true, companion: by.companion }, text);
+      else live.current.act("damage", { amount, damageType: r.type, magical: true }, text);
       said += ` ${text}`;
     }
     return said;
@@ -5774,7 +5796,7 @@ export function App() {
   }
 
   /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
-  function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }) {
+  function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
     const ch = live.current.character;
     const mates = ch ? inSession() : [];
     if (!ch || !mates.length) return undefined;
@@ -5802,7 +5824,7 @@ export function App() {
         const clean = parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
         const melee = attack.mode === "melee";
         // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): you take it, by itself.
-        const back = m && melee ? takeReturns(m) : "";
+        const back = m && melee ? takeReturns(m, by) : "";
         void (async () => {
         // Someone nearby can step in first (Interception, Projected Ward, Aura of the Guardian): the first one counts.
         let parts2 = clean;

@@ -777,6 +777,8 @@ export const SummonDef = z
     /** How many by slot level ("3": 1, "4": 3...); `multiplier` scales tier counts (Conjure Animals at 5th: ×2). */
     count: z.record(z.string(), z.number().int().min(1)).optional(),
     multiplier: z.record(z.string(), z.number().int().min(1)).optional(),
+    /** How much one of a creature counts toward the number (Animate Objects: a Medium object counts as two, a Huge as eight); 1 if not listed. */
+    weights: z.record(DefId, z.number().int().min(1)).optional(),
     /** Its own initiative (a familiar), one shared roll for the group (conjured animals), or yours. */
     initiative: z.enum(["own", "shared", "yours"]).default("shared"),
     /** Gone when your concentration ends. */

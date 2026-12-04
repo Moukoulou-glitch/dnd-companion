@@ -2254,7 +2254,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       }
       if (sp.concentration) {
         if (c.concentration && c.concentration.spell !== sp.id) endConcentration(c, notes, `Casting ${sp.name}.`);
-        else if (c.concentration) c.effects = c.effects.filter((e) => !e.concentration);
+        // The same spell again is a new casting: the first one ends, with what it summoned (a second Animate Objects).
+        else if (c.concentration) endConcentration(c, notes, `Casting ${sp.name} again.`);
         c.concentration = { spell: sp.id, name: sp.name, level };
         if (sp.timer?.rounds) c.concentration.rounds = sp.timer.rounds;
         if (sp.timer?.minutes) c.concentration.minutes = sp.timer.minutes;
