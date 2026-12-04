@@ -5845,3 +5845,25 @@ html.calm .name-image, html.calm .name-blur .name-real {
   75% { transform: translate(0, -13px); opacity: 0.3; }
   100% { transform: translate(26px, 0); opacity: 0.9; }
 }
+
+/* End of combat: the fight in three numbers, then the details. */
+.fight-summary section { margin-top: 14px; }
+.fight-summary .sub-head { margin-bottom: 4px; }
+.fight-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
+.fight-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 6px; border-radius: var(--radius-m); border: 1px solid var(--line); background: var(--panel-raised); text-align: center; animation: fight-in 0.45s ease-out both; }
+.fight-tile:nth-child(2) { animation-delay: 0.08s; }
+.fight-tile:nth-child(3) { animation-delay: 0.16s; }
+.fight-num { font-size: 1.9rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.fight-label { font-size: 0.8rem; color: var(--muted); }
+.fight-tile.dealt { border-color: var(--gold); background: var(--gold-soft); }
+.fight-tile.dealt .fight-num { color: var(--gold); }
+.fight-tile.taken { border-color: var(--hp); background: var(--hp-soft); }
+.fight-tile.taken .fight-num { color: var(--hp); }
+.fight-tile.healed { border-color: var(--good); background: var(--good-soft); }
+.fight-tile.healed .fight-num { color: var(--good); }
+@keyframes fight-in { from { opacity: 0; transform: translateY(6px) scale(0.96); } to { opacity: 1; transform: none; } }
+.fight-list { margin: 4px 0 0; padding-left: 18px; line-height: 1.5; }
+.fight-new { font-size: 0.75rem; color: var(--teal); border: 1px solid var(--teal); border-radius: 999px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
+.fight-old { color: var(--muted); }
+.fight-summary > .big.primary { margin-top: 18px; }
+@media (prefers-reduced-motion: reduce) { .fight-tile { animation: none; } }

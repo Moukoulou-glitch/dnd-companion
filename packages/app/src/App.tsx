@@ -13,6 +13,8 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
+import { combatSummary } from "./combatSummary";
+import { CombatSummaryPanel } from "./components/CombatSummary";
 import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
 import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
@@ -318,18 +320,22 @@ export function App() {
     };
   }, []);
 
-  // A fight over with ammunition shot: offer to pick half of it up.
+  // A fight over: what it came to (damage dealt and taken, healing, spells, what was spent, what's still on you), with
+  // picking up ammunition shot in it when there is some.
+  const partyHeals = useRef<{ name: string; amount: number; at: number }[]>([]);
   useEffect(() => {
     const h = (e: Event) => {
       const d = (e as CustomEvent<{ type: string; after: Character }>).detail;
-      if (d.type !== "endCombat" || !Object.values(d.after.ammoSpent ?? {}).some((n) => n > 0)) return;
-      setTimeout(
-        () =>
-          open("Ammunition", () =>
-            live.current.character ? <AmmoRecover character={live.current.character} registry={registry} act={live.current.act} done={close} /> : null,
-          ),
-        0,
-      );
+      if (d.type !== "endCombat") return;
+      const ammo = Object.values(d.after.ammoSpent ?? {}).some((n) => n > 0);
+      const openAmmo = () => live.current.character ? <AmmoRecover character={live.current.character} registry={registry} act={live.current.act} done={close} /> : null;
+      setTimeout(() => {
+        const cur = live.current;
+        const sum = cur.character && cur.sheet ? combatSummary(cur.history, cur.rolls, cur.character, cur.sheet, registry, partyHeals.current) : undefined;
+        partyHeals.current = [];
+        if (!sum) return ammo ? open("Ammunition", openAmmo) : undefined;
+        open("The fight is over", () => <CombatSummaryPanel summary={sum} {...(ammo ? { onAmmo: () => push("Ammunition", openAmmo) } : {})} onClose={close} />);
+      }, 0);
     };
     window.addEventListener("dnd-op", h);
     return () => window.removeEventListener("dnd-op", h);
@@ -5428,6 +5434,9 @@ export function App() {
   function toParty(target: string, ops: { type: OperationType; payload: unknown }[], said?: string) {
     const ch = live.current.character;
     if (!ch) return;
+    // Healing a party member: kept for the end-of-combat summary.
+    const healed = ops.filter((o) => o.type === "heal").reduce((n, o) => n + ((o.payload as { amount?: number }).amount ?? 0), 0);
+    if (healed && ch.combat) partyHeals.current.push({ name: live.current.party.find((p) => `party:${p.id}` === target || p.id === target)?.character.name ?? "a party member", amount: healed, at: Date.now() });
     void live.current.partySend(ch.id, target.replace(/^party:/, ""), ops).then((err) => {
       live.current.setToast({ id: Date.now(), text: err ? `Not sent to your party member: ${err}` : said ?? "Sent.", canUndo: false });
     });

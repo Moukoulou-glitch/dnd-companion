@@ -8,6 +8,19 @@ export interface HistoryEntry {
   notes: string[];
   /** What it asks of the player (a concentration save, instant death), wherever it was recorded. */
   prompts?: Prompt[];
+  /** Hit points before and after, when the change moved them (current or temporary): for the end-of-combat summary. */
+  hp?: { before: number; after: number; tempBefore: number; tempAfter: number };
+}
+
+/** The hit points a change moved, if it did. */
+function hpMoved(a: Character, b: Character): HistoryEntry["hp"] {
+  if (a.hp.current === b.hp.current && a.hp.temp === b.hp.temp) return undefined;
+  return { before: a.hp.current, after: b.hp.current, tempBefore: a.hp.temp, tempAfter: b.hp.temp };
+}
+/** One history entry: the change, its notes, what it asks, and the hit points it moved. */
+function entry(op: Operation, r: { notes: string[]; prompts: Prompt[]; character: Character }, before: Character): HistoryEntry {
+  const hp = hpMoved(before, r.character);
+  return { op, notes: r.notes, prompts: r.prompts, ...(hp ? { hp } : {}) };
 }
 
 /**
@@ -85,7 +98,7 @@ export class CharacterLog {
     this.redoStack = [];
     // The new operation is the latest by clock, so the state is the one just worked out: no replay of the whole
     // log on the next read (a long session's log made every tap replay hundreds of operations).
-    this.cache = { character: result.character, history: [...before.history, { op, notes: result.notes, prompts: result.prompts }] };
+    this.cache = { character: result.character, history: [...before.history, entry(op, result, before.character)] };
     this.keep(this.ops.length, result.character);
     this.lastPrompts = result.prompts;
     return result.notes;
@@ -120,7 +133,7 @@ export class CharacterLog {
       // It was the latest when it was undone, and nothing was recorded since (recording clears redo).
       if (before) {
         const r = applyOperation(before.character, op, this.reg);
-        this.cache = { character: r.character, history: [...before.history, { op, notes: r.notes, prompts: r.prompts }] };
+        this.cache = { character: r.character, history: [...before.history, entry(op, r, before.character)] };
         this.keep(this.ops.length, r.character);
       } else this.invalidate();
     }
@@ -157,8 +170,8 @@ export class CharacterLog {
     this.checkpoints = [character];
     for (const op of this.ops) {
       const result = applyOperation(character, op, this.reg);
+      history.push(entry(op, result, character));
       character = result.character;
-      history.push({ op, notes: result.notes, prompts: result.prompts });
       this.keep(history.length, character);
     }
     this.cache = { character, history };
