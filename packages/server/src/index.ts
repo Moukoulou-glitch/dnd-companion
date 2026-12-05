@@ -94,6 +94,15 @@ async function clocksTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_clocks (name TEXT PRIMARY KEY, clock TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
 }
 /** Campaigns the DM has put in session: only then can its characters target each other. */
+/** Campaigns with friendly fire off: their players can't attack each other or force saves on each other. */
+async function peacefulTable(env: Env): Promise<void> {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_peaceful (name TEXT PRIMARY KEY, since INTEGER NOT NULL)").run();
+}
+async function peacefulCampaigns(env: Env): Promise<Set<string>> {
+  await peacefulTable(env);
+  return new Set(((await env.DB.prepare("SELECT name FROM campaign_peaceful").all<{ name: string }>()).results ?? []).map((r) => r.name));
+}
+const NO_FRIENDLY_FIRE = "Friendly fire is off in this campaign: no attacks or harmful spells on another player's character. Your DM can turn it on.";
 async function activeTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_active (name TEXT PRIMARY KEY, since INTEGER NOT NULL)").run();
 }
@@ -359,13 +368,14 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     // The DM sees every campaign: any character they open has its party.
     const mine = u.admin ? rows : rows.filter((r) => r.owner === u.email);
     const active = await activeCampaigns(env);
+    const peaceful = await peacefulCampaigns(env);
     const party = [];
     for (const r of rows) {
       if (!u.admin && r.owner === u.email) continue;
       const camp = campaignOf(r.tags);
       const with_ = mine.filter((m) => m.id !== r.id && camp && campaignOf(m.tags) === camp).map((m) => m.id);
       if (!with_.length) continue;
-      party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data), active: !!camp && active.has(camp) });
+      party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data), active: !!camp && active.has(camp), friendlyFire: !camp || !peaceful.has(camp) });
     }
     return json({ party });
   }
@@ -435,6 +445,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
+    // Friendly fire off: a player's attack or forced save on another player's character is refused (the DM's aren't).
+    if ((kind === "attack" || kind === "save") && !u.admin && (await peacefulCampaigns(env)).has(camp)) return fail(403, NO_FRIENDLY_FIRE, { code: "no-friendly-fire" });
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     // A helper's moment to step in is short (12 seconds from when their prompt appears), so the attack isn't held up;
@@ -810,8 +822,9 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         byName.set(r.name, e);
       }
       const active = await activeCampaigns(env);
+      const peaceful = await peacefulCampaigns(env);
       for (const n of active) if (!byName.has(n)) byName.set(n, { name: n, characters: [] });
-      return json({ campaigns: [...byName.values()].map((c) => ({ ...c, active: active.has(c.name) })).sort((a, b) => a.name.localeCompare(b.name)) });
+      return json({ campaigns: [...byName.values()].map((c) => ({ ...c, active: active.has(c.name), friendlyFire: !peaceful.has(c.name) })).sort((a, b) => a.name.localeCompare(b.name)) });
     }
     // A campaign in session (or not): its characters can target each other only while it is.
     const ca = /^\/api\/admin\/campaigns\/([^/]+)\/active$/.exec(path);
@@ -824,6 +837,18 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (body.value.active === true) await env.DB.prepare("INSERT OR REPLACE INTO campaign_active (name, since) VALUES (?, ?)").bind(name, now).run();
       else await env.DB.prepare("DELETE FROM campaign_active WHERE name = ?").bind(name).run();
       return json({ name, active: body.value.active === true });
+    }
+    // Friendly fire on (the default) or off: off, players can only help each other (heal, buff), not harm.
+    const ff = /^\/api\/admin\/campaigns\/([^/]+)\/friendly-fire$/.exec(path);
+    if (ff && req.method === "PUT") {
+      const name = decodeURIComponent(ff[1]!).trim().slice(0, 200);
+      if (!name) return fail(400, "Which campaign?");
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      await peacefulTable(env);
+      if (body.value.on === false) await env.DB.prepare("INSERT OR REPLACE INTO campaign_peaceful (name, since) VALUES (?, ?)").bind(name, now).run();
+      else await env.DB.prepare("DELETE FROM campaign_peaceful WHERE name = ?").bind(name).run();
+      return json({ name, friendlyFire: body.value.on !== false });
     }
     const cc = /^\/api\/admin\/campaigns\/([^/]+)$/.exec(path);
     if (cc) {

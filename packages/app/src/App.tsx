@@ -2932,7 +2932,7 @@ export function App() {
               );
             const followUp = () => {
                   // A feature that makes a creature save (Abjure Enemy, a Breath Weapon): which party members must, if any.
-                  if (featureSave(current) && inSession().length && !(target ?? "").startsWith("party:")) return openFeatureSaves(current, rolled);
+                  if (featureSave(current) && harmable().length && !(target ?? "").startsWith("party:")) return openFeatureSaves(current, rolled);
                   // Hound of Ill Omen: straight to the companion it brought out.
                   if (current.summons) return openCompanion(current.summons.companion);
                   // Theros' Heammer Wisps: the summon's picker.
@@ -4914,7 +4914,7 @@ export function App() {
           // Magic Missile: darts at party members; each one's Shield can stop theirs.
           if (sp.darts) {
             const ch = live.current.character;
-            const mates = ch ? inSession() : [];
+            const mates = ch ? harmable() : [];
             if (!ch || !mates.length) return {};
             const castAt = sp.level === 0 ? 0 : level;
             return {
@@ -4931,7 +4931,7 @@ export function App() {
             return v ? { vsTargets: v } : {};
           }
           const ch = live.current.character;
-          const mates = ch ? inSession() : [];
+          const mates = ch ? harmable() : [];
           if (!sp.save || !mates.length) return {};
           const save = sp.save;
           return {
@@ -5348,7 +5348,7 @@ export function App() {
                 openWish();
               }
               // A spell with a save and no damage roll (Command, Zone of Truth): which party members must save.
-              if (sp.save && !sp.damage && !selfEffect && !sp.stores && inSession().length && !onComps.some((x) => x.startsWith("party:"))) {
+              if (sp.save && !sp.damage && !selfEffect && !sp.stores && harmable().length && !onComps.some((x) => x.startsWith("party:"))) {
                 transformed = true;
                 openSaveTargets(sp, level, choice);
               }
@@ -5454,6 +5454,8 @@ export function App() {
             // A party member at 0 HP is unconscious, not gone: still a target (Shield of Faith on a fallen friend).
             // The dead aren't.
             .filter((t) => t.kind !== "me" && (t.hp > 0 || (t.kind === "party" && (live.current.party.find((p) => `party:${p.id}` === t.id)?.character.deathSaves.failures ?? 0) < 3)))
+            // Friendly fire off: a harmful spell (an attack or a save) can't go on another player's character.
+            .filter((t) => t.kind !== "party" || !(sp.save || sp.attack) || harmable().some((p) => `party:${p.id}` === t.id))
             .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
           targetCount={(level) => spellTargetCount(sp, level)}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
@@ -5569,6 +5571,14 @@ export function App() {
     const ch = live.current.character;
     return ch ? live.current.party.filter((p) => p.with.includes(ch.id) && p.active) : [];
   }
+  /**
+   * Party members in session who can be harmed: friendly fire on in their campaign (the DM can turn it off: then
+   * attacks, damage spells and forced saves can't pick them; healing and buffs still can). The DM's own are exempt.
+   */
+  function harmable() {
+    const isDm = live.current.account.kind === "cloud" && !!live.current.account.me?.admin;
+    return inSession().filter((p) => isDm || p.friendlyFire);
+  }
   /** You, your companions and summoned creatures, and the rest of this character's party. */
   function allTargets() {
     const ch = live.current.character!;
@@ -5611,7 +5621,7 @@ export function App() {
       <SaveTargets
         spell={sp.name}
         save={`DC ${save.dc} ${ABILITY_NAMES[save.ability]} saving throw`}
-        mates={inSession().map((m) => ({ id: m.id, name: m.character.name }))}
+        mates={harmable().map((m) => ({ id: m.id, name: m.character.name }))}
         {...(spellTargetCount(sp, level) !== undefined ? { max: spellTargetCount(sp, level)! } : {})}
         onNone={() => openSpell(sp, level)}
         onAsk={(ids) =>
@@ -5685,7 +5695,7 @@ export function App() {
         spell={a.name}
         save={`DC ${guess} ${ABILITY_NAMES[fs.ability]} saving throw`}
         dc={{ value: guess, note: fs.dc ? "From the feature." : "The app's guess (your best DC): set it to the feature's." }}
-        mates={inSession().map((m) => ({ id: m.id, name: m.character.name }))}
+        mates={harmable().map((m) => ({ id: m.id, name: m.character.name }))}
         {...(targetCountFromText("", [a.note ?? ""])?.max !== undefined ? { max: targetCountFromText("", [a.note ?? ""])!.max } : {})}
         onNone={close}
         onAsk={(ids, dc) =>
@@ -5951,7 +5961,7 @@ export function App() {
   /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
   function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
     const ch = live.current.character;
-    const mates = ch ? inSession() : [];
+    const mates = ch ? harmable() : [];
     if (!ch || !mates.length) return undefined;
     /** Shocking Grasp: advantage against a party member in metal armor, from what they wear. */
     const metalFor = (t: DerivedSheet): { options?: Record<string, boolean>; note?: string } => {

@@ -369,7 +369,7 @@ export function useCharacters() {
     let changed = r.length !== partyCache.current.size;
     const keep = new Map<string, { key: string; mate: PartyMate }>();
     for (const m of r) {
-      const key = `${m.version}|${m.name}|${m.with.join(",")}|${m.active !== false}`;
+      const key = `${m.version}|${m.name}|${m.with.join(",")}|${m.active !== false}|${m.friendlyFire !== false}`;
       const was = partyCache.current.get(m.id);
       if (was && was.key === key) {
         out.push(was.mate);
@@ -379,7 +379,7 @@ export function useCharacters() {
       changed = true;
       try {
         stubMissing(referencesOf(m.data.snapshot, m.data.ops));
-        const one = mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character, m.active !== false);
+        const one = mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character, m.active !== false, m.friendlyFire !== false);
         out.push(one);
         keep.set(m.id, { key, mate: one });
       } catch {
@@ -407,7 +407,7 @@ export function useCharacters() {
     const r = await cloud.current.partySend(targetId, fromId, [...l.operations]);
     if ("error" in r) return r.error;
     // Our copy shows it at once; the next sync brings theirs.
-    setParty((ps) => ps.map((p) => (p.id === targetId ? mate(p.id, p.name, p.with, l.character, p.active) : p)));
+    setParty((ps) => ps.map((p) => (p.id === targetId ? mate(p.id, p.name, p.with, l.character, p.active, p.friendlyFire) : p)));
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [party]);
@@ -962,10 +962,12 @@ export interface PartyMate {
   target: FriendlyTarget;
   /** Their campaign is in session (the DM started it): only then can they be targeted. */
   active: boolean;
+  /** Friendly fire in their campaign: off, they can be helped (healed, buffed) but not attacked or made to save. */
+  friendlyFire: boolean;
 }
-function mate(id: string, name: string, withIds: string[], character: Character, active: boolean): PartyMate {
+function mate(id: string, name: string, withIds: string[], character: Character, active: boolean, friendlyFire = true): PartyMate {
   const sheet = derive(character, registry);
-  return { id, name, with: withIds, character, sheet, target: partyTarget(id, character, sheet, registry), active };
+  return { id, name, with: withIds, character, sheet, target: partyTarget(id, character, sheet, registry), active, friendlyFire };
 }
 
 export function download(name: string, data: unknown) {

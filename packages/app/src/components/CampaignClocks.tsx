@@ -89,6 +89,26 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
                     <div className="row-sub">Only in session can these characters heal, attack, give effects to or ask saves of each other.</div>
                   </div>
                 </label>
+                <label className="row check ff-switch">
+                  <input
+                    type="checkbox"
+                    checked={cp.friendlyFire !== false}
+                    disabled={busy}
+                    onChange={async () => {
+                      setBusy(true);
+                      const r = await api.setFriendlyFire(cp.name, cp.friendlyFire === false);
+                      setBusy(false);
+                      if ("error" in r) return setMsg({ text: r.error, bad: true });
+                      setMsg({ text: r.friendlyFire ? `Friendly fire on in ${cp.name}: players can attack each other and make each other save.` : `Friendly fire off in ${cp.name}: players can heal and buff each other, but not attack or harm each other.` });
+                      await load();
+                      onChanged?.();
+                    }}
+                  />
+                  <div className="row-main">
+                    <div className="row-title">{cp.friendlyFire !== false ? "Friendly fire on" : "Friendly fire off"}</div>
+                    <div className="row-sub">{cp.friendlyFire !== false ? "Players can attack each other and use harmful spells and features on each other." : "Players can heal, buff and give items to each other, but not attack them or make them save against harm."}</div>
+                  </div>
+                </label>
                 {ck && d ? (
                   <>
                     <div className="world-day">

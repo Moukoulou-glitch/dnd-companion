@@ -280,6 +280,8 @@ export interface PartyMember {
   data: CloudData;
   /** Their campaign is in session (older servers don't say: taken as yes). */
   active?: boolean;
+  /** Friendly fire in their campaign: off, they can be helped but not attacked or made to save (older servers: on). */
+  friendlyFire?: boolean;
 }
 
 /** A save or an attack one party member's character puts to another's, with its answer once there is one. */
@@ -372,6 +374,8 @@ export interface AdminCampaign {
   updatedAt?: number;
   /** In session: its characters can target each other. */
   active?: boolean;
+  /** Friendly fire (off: players only help each other). */
+  friendlyFire?: boolean;
 }
 
 export interface AdminPlayer {
@@ -438,6 +442,7 @@ export class AdminApi {
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
   removeClock = (name: string) => this.call<{ removed: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "DELETE" });
   /** Puts a campaign in session (its characters can target each other) or out of it. */
+  setFriendlyFire = (name: string, on: boolean) => this.call<{ name: string; friendlyFire: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}/friendly-fire`, { method: "PUT", body: JSON.stringify({ on }) });
   setActive = (name: string, active: boolean) => this.call<{ name: string; active: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}/active`, { method: "PUT", body: JSON.stringify({ active }) });
   setTags = (id: string, tags: Partial<Record<TagKind, string>>) => this.call<{ id: string; tags: Partial<Record<TagKind, string>> }>(`/api/admin/characters/${encodeURIComponent(id)}/tags`, { method: "PUT", body: JSON.stringify(tags) });
 }

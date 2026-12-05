@@ -601,3 +601,35 @@ describe("29v: gifts are the DM's; versions with the asks", () => {
     expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.versions).toEqual({ e1: 2, k1: 1 });
   });
 });
+
+describe("29af: friendly fire", () => {
+  it("on by default; off, a player's attack or save on another player is refused, help still goes, the DM is exempt", async () => {
+    for (const p of ["eleni", "kostas"]) await call("PUT", `/api/admin/players/${p}@gmail.com`, ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    for (const c of ["e1", "k1"]) await call("PUT", `/api/admin/characters/${c}/tags`, ADMIN, { campaign: "Έρω" });
+    const camp = encodeURIComponent("Έρω");
+    await call("PUT", `/api/admin/campaigns/${camp}/active`, ADMIN, { active: true });
+    expect((await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns.find((c: { name: string }) => c.name === "Έρω").friendlyFire).toBe(true);
+    expect((await call("GET", "/api/party", "eleni@gmail.com")).data.party[0].friendlyFire).toBe(true);
+    const body = { kind: "save", what: "Sacred Flame", ability: "dex", dc: 13 };
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body })).status).toBe(201);
+    // Off.
+    expect((await call("PUT", `/api/admin/campaigns/${camp}/friendly-fire`, "eleni@gmail.com", { on: false })).status).toBe(403);
+    expect((await call("PUT", `/api/admin/campaigns/${camp}/friendly-fire`, ADMIN, { on: false })).data).toEqual({ name: "Έρω", friendlyFire: false });
+    expect((await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns.find((c: { name: string }) => c.name === "Έρω").friendlyFire).toBe(false);
+    expect((await call("GET", "/api/party", "eleni@gmail.com")).data.party[0].friendlyFire).toBe(false);
+    const refused = await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body });
+    expect(refused.status).toBe(403);
+    expect(refused.data.code).toBe("no-friendly-fire");
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "attack", body: { kind: "attack", what: "Mace", total: 15 } })).status).toBe(403);
+    // A helper's moment (Aura of the Guardian) and healing sent still go.
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "help", body: { kind: "help", forName: "Hero", options: [] } })).status).toBe(201);
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [{ id: "h1", at: "5", type: "heal", payload: { amount: 5 } }] })).status).toBe(200);
+    // The DM's own characters aren't held back.
+    expect((await call("POST", "/api/asks", ADMIN, { from: "e1", target: "k1", kind: "save", body })).status).toBe(201);
+    // On again.
+    await call("PUT", `/api/admin/campaigns/${camp}/friendly-fire`, ADMIN, { on: true });
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body })).status).toBe(201);
+  });
+});
