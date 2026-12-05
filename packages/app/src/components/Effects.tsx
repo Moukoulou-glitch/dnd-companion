@@ -166,7 +166,7 @@ export function EffectChips({
 }
 
 /** One active effect: what it does, what to remember, its rounds or level, and Remove. */
-export function EffectPanel({ e, act, close, onRelease, onTurn }: { e: EffectResult; act: Act; close: () => void; onRelease?: () => void; onTurn?: () => void }) {
+export function EffectPanel({ e, act, close, onRelease, onTurn, written }: { e: EffectResult; act: Act; close: () => void; onRelease?: () => void; onTurn?: () => void; /** A spell put in writing (Glyph of Warding): its lines as rows, no exhaustion. */ written?: boolean }) {
   return (
     <>
       {e.turn && onTurn && (
@@ -222,10 +222,30 @@ export function EffectPanel({ e, act, close, onRelease, onTurn }: { e: EffectRes
         </div>
       )}
       {e.untilRest && <p className="note">Ends at your next {e.untilRest === "short" ? "rest (short or long)" : "long rest"}.</p>}
-      {e.summary && (
-        <p style={{ whiteSpace: "pre-line" }}>
-          <RichText text={e.summary} />
-        </p>
+      {e.summary && written ? (
+        <div className="written-lines">
+          {e.summary.split("\n").filter(Boolean).map((l, i) => {
+            const m = /^([^:]{2,40}): (.+)$/.exec(l);
+            return (
+              <div key={i} className="written-line">
+                {m ? (
+                  <>
+                    <b>{m[1]}</b>
+                    {m[2]}
+                  </>
+                ) : (
+                  l
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        e.summary && (
+          <p style={{ whiteSpace: "pre-line" }}>
+            <RichText text={e.summary} />
+          </p>
+        )
       )}
       {e.changes && e.changes.length > 0 && (
         <ul className="plain-list">
@@ -350,7 +370,7 @@ export function EffectPanel({ e, act, close, onRelease, onTurn }: { e: EffectRes
             </div>
           </div>
         )}
-        {((e.id === "custom" && !/^Your spell/.test(e.from ?? "")) || e.exhaustion !== undefined) && (
+        {((e.id === "custom" && !written && !/^Your spell/.test(e.from ?? "")) || e.exhaustion !== undefined) && (
           <NumberStep
             label="Exhaustion levels"
             sub="Added to any you already have"

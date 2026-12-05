@@ -4393,7 +4393,7 @@ export function App() {
               <span className="sub">{attackAction.economy === "bonus" ? "your bonus action" : attackAction.economy}: roll the attack and damage</span>
             </button>
           )}
-          <EffectPanel e={current} act={live.current.act} close={close} {...(release ? { onRelease: release } : {})} {...(current.turn ? { onTurn: () => openTurnEffects(current.turn!.when, [current.instanceId]) } : {})} />
+          <EffectPanel e={current} act={live.current.act} close={close} {...(ins ? { written: true } : {})} {...(release ? { onRelease: release } : {})} {...(current.turn ? { onTurn: () => openTurnEffects(current.turn!.when, [current.instanceId]) } : {})} />
         </>
       );
     });
@@ -5123,7 +5123,7 @@ export function App() {
     const r = inscribeFor.current;
     inscribeFor.current = null;
     if (!r) return;
-    live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: "custom", custom: { name: r.name, modifiers: [], text: r.text.slice(0, 2000) }, ...(r.minutes ? { minutes: r.minutes } : {}), ...(r.inscribed ? { inscribed: r.inscribed } : {}) }, `${r.name}: on its tag.`);
+    live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: "custom", custom: { name: r.name, modifiers: [], text: r.text.slice(0, 2000) }, ...(r.minutes ? { minutes: r.minutes } : {}), inscribed: r.inscribed ?? {} }, `${r.name}: on its tag.`);
     // Contingency: the contingent spell is cast with it, with its own slot.
     if (r.spendSlot) live.current.act("spendSlot", { level: r.spendSlot }, `Level ${r.spendSlot} slot spent for the contingent spell.`);
   };

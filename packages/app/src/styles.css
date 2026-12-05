@@ -5867,3 +5867,54 @@ html.calm .name-image, html.calm .name-blur .name-real {
 .fight-old { color: var(--muted); }
 .fight-summary > .big.primary { margin-top: 18px; }
 @media (prefers-reduced-motion: reduce) { .fight-tile { animation: none; } }
+
+/* Spells put in writing (Glyph of Warding, Symbol, Illusory Script…): a sigil on top, then numbered steps. */
+.inscribe { --rune: #a98bf0; --rune-soft: rgba(169, 139, 240, 0.16); }
+.inscribe[data-hue="acid"] { --rune: #8fd14f; --rune-soft: rgba(143, 209, 79, 0.16); }
+.inscribe[data-hue="cold"] { --rune: #7fd3f0; --rune-soft: rgba(127, 211, 240, 0.16); }
+.inscribe[data-hue="fire"] { --rune: #f08a3c; --rune-soft: rgba(240, 138, 60, 0.18); }
+.inscribe[data-hue="lightning"] { --rune: #f2d94e; --rune-soft: rgba(242, 217, 78, 0.16); }
+.inscribe[data-hue="thunder"] { --rune: #8f9cf5; --rune-soft: rgba(143, 156, 245, 0.18); }
+.inscribe[data-hue="necrotic"] { --rune: #9fd6a0; --rune-soft: rgba(159, 214, 160, 0.14); }
+.inscribe-hero { display: flex; align-items: center; gap: 14px; padding: 14px; margin-bottom: 12px; border: 1px solid var(--rune); border-radius: var(--radius-l); background: radial-gradient(circle at 15% 50%, var(--rune-soft), transparent 70%), var(--panel-raised); transition: border-color 0.3s; }
+.inscribe-sigil { flex: none; width: 72px; height: 72px; fill: none; stroke: var(--rune); stroke-width: 2; filter: drop-shadow(0 0 6px var(--rune)); transition: stroke 0.3s, filter 0.3s; }
+.inscribe-sigil .thin { stroke-width: 0.8; stroke-dasharray: 3 4; opacity: 0.8; }
+.inscribe-sigil .spin { fill: var(--rune); stroke: none; transform-origin: 50px 50px; animation: sigil-spin 24s linear infinite; }
+.inscribe-sigil .mark { stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; animation: sigil-glow 3.2s ease-in-out infinite; }
+@keyframes sigil-spin { to { transform: rotate(360deg); } }
+@keyframes sigil-glow { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+.inscribe-hero-title { font-size: 1.15rem; font-weight: 800; color: var(--rune); text-transform: none; }
+.inscribe-hero-sub { font-size: 0.85rem; color: var(--muted); }
+.inscribe-holds { margin-top: 4px; font-weight: 700; color: var(--rune); }
+.inscribe-step { padding: 12px 14px 4px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel-raised); }
+.inscribe-step > header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.inscribe-num { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--rune); color: var(--rune); font-weight: 800; font-size: 0.9rem; background: var(--rune-soft); }
+.inscribe-title { font-weight: 800; }
+.inscribe-sub { font-size: 0.8rem; color: var(--muted); }
+.inscribe .field textarea.search { width: 100%; resize: vertical; min-height: 64px; font: inherit; line-height: 1.35; }
+.inscribe .field input.search { width: 100%; }
+.inscribe-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.inscribe-option { display: flex; flex-direction: column; gap: 4px; padding: 12px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel); transition: border-color 0.2s, background 0.2s, box-shadow 0.2s; }
+.inscribe-option[aria-pressed="true"] { border-color: var(--rune); background: var(--rune-soft); box-shadow: 0 0 0 1px var(--rune) inset, 0 0 14px -4px var(--rune); }
+.inscribe-option-title { font-weight: 800; }
+.inscribe-option-sub { font-size: 0.8rem; color: var(--muted); line-height: 1.3; }
+.rune-types { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.rune-type { --c: var(--muted); padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); text-transform: capitalize; font-weight: 700; color: var(--c); background: var(--panel); }
+.rune-type::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); vertical-align: 1px; }
+.rune-type.t-acid { --c: #8fd14f; }
+.rune-type.t-cold { --c: #7fd3f0; }
+.rune-type.t-fire { --c: #f08a3c; }
+.rune-type.t-lightning { --c: #f2d94e; }
+.rune-type.t-thunder { --c: #8f9cf5; }
+.rune-type[aria-checked="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--text); }
+.inscribe-spells { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.inscribe-spell { display: flex; flex-direction: column; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel); text-align: left; font-weight: 700; }
+.inscribe-spell small { font-weight: 400; color: var(--muted); }
+.inscribe-spell[aria-pressed="true"] { border-color: var(--rune); background: var(--rune-soft); }
+.inscribe .choice-grid .tag[aria-pressed="true"] { border-color: var(--rune); background: var(--rune-soft); }
+.inscribe > .big { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .inscribe-sigil .spin, .inscribe-sigil .mark { animation: none; } }
+/* A written spell's card: each "Label: text" line as a row. */
+.written-lines { display: grid; gap: 6px; margin: 4px 0 12px; }
+.written-line { padding: 8px 12px; border-radius: var(--radius-s); background: var(--panel-raised); border-left: 3px solid var(--conc, var(--teal)); }
+.written-line b { display: block; font-size: 0.78rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }

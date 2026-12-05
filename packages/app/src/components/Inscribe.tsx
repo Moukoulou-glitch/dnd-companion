@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 /** Spells whose casting puts something in writing (a message, a trigger, a stored spell): asked for when cast. */
 export const INSCRIBE: Record<string, { kind: "script" | "glyph" | "symbol" | "contingency" | "mouth" | "alarm" | "illusion"; minutes?: number }> = {
@@ -68,20 +68,37 @@ export function InscribePanel({
   const [pickLevel, setPickLevel] = useState<number>(0);
   const [symbol, setSymbol] = useState("Death");
   const field = (label: string, value: string, set: (v: string) => void, hint?: string, long = false) => (
-    <label className="inscribe-field">
-      <span className="sub-head">{label}</span>
-      {long ? <textarea rows={4} value={value} onChange={(e) => set(e.target.value)} placeholder={hint} /> : <input value={value} onChange={(e) => set(e.target.value)} placeholder={hint} />}
+    <label className="field">
+      <span>{label}</span>
+      {long ? <textarea className="search" rows={3} value={value} onChange={(e) => set(e.target.value)} placeholder={hint} /> : <input className="search" value={value} onChange={(e) => set(e.target.value)} placeholder={hint} />}
     </label>
   );
   const seg = (options: { id: string; label: string }[], value: string, set: (v: string) => void) => (
-    <div className="seg" role="radiogroup">
+    <div className="segmented small" role="radiogroup">
       {options.map((o) => (
-        <button key={o.id} role="radio" aria-checked={value === o.id} className={value === o.id ? "on" : ""} onClick={() => set(o.id)}>
+        <button key={o.id} role="radio" aria-checked={value === o.id} onClick={() => set(o.id)}>
           {o.label}
         </button>
       ))}
     </div>
   );
+  // A numbered step of the form.
+  let n = 0;
+  const step = (title: string, body: ReactNode, sub?: string) => {
+    n += 1;
+    return (
+      <section className="inscribe-step">
+        <header>
+          <span className="inscribe-num">{n}</span>
+          <div>
+            <div className="inscribe-title">{title}</div>
+            {sub && <div className="inscribe-sub">{sub}</div>}
+          </div>
+        </header>
+        {body}
+      </section>
+    );
+  };
   const maxStore = kind === "glyph" ? level : 5;
   const storable = spells.filter((s) => s.level >= 1 && s.level <= maxStore && (kind !== "contingency" || /^1 action/i.test(s.castingTime)));
   const chosen = storable.find((s) => `${s.id}|${s.list}` === pick);
@@ -132,135 +149,177 @@ export function InscribePanel({
       break;
   }
 
+  const why = !ready ? (kind === "glyph" || kind === "symbol" || kind === "contingency" ? (!b.trim() ? "Say what sets it off" : "Pick the spell") : !a.trim() ? "Write it first" : "Say when it goes off") : "";
+  const runeDice = `${5 + Math.max(0, level - 3)}d8`;
+  const sy = SYMBOLS.find((x) => x.name === symbol)!;
+  const holds = kind === "glyph" ? (mode === "runes" ? `${runeDice} ${runeType}` : chosen ? `${chosen.name}, level ${pickLevel}` : "a spell") : kind === "symbol" ? sy.name : "";
+  const hue = kind === "glyph" && mode === "runes" ? runeType : kind === "symbol" ? "necrotic" : "arcane";
   return (
-    <div className="inscribe">
+    <div className={`inscribe kind-${kind}`} data-hue={hue}>
+      {(kind === "glyph" || kind === "symbol") && (
+        <div className="inscribe-hero">
+          <svg className="inscribe-sigil" viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="44" />
+            <circle cx="50" cy="50" r="34" className="thin" />
+            <g className="spin">
+              {Array.from({ length: 8 }, (_, i) => (
+                <path key={i} d="M50 9 l3 6 h-6 z" transform={`rotate(${i * 45} 50 50)`} />
+              ))}
+            </g>
+            <path className="mark" d={kind === "symbol" ? "M50 24 L72 64 H28 Z M50 38 V54 M50 60 v2" : "M50 26 L66 50 L50 74 L34 50 Z M34 50 H66 M50 26 V74"} />
+          </svg>
+          <div>
+            <div className="inscribe-hero-title">{holds ? `Holds: ${holds}` : spellName}</div>
+            <div className="inscribe-hero-sub">
+              Level {level} slot · save DC {dc} · finding it: Investigation DC {dc}
+            </div>
+          </div>
+        </div>
+      )}
       {kind === "script" && (
         <>
-          {field("Your message", a, setA, "What you write", true)}
-          {field("Who can read it", b, setB, "You, and the creatures you name")}
-          <p className="sub-head">To everyone else</p>
-          {seg(
-            [
-              { id: "unintelligible", label: "Unreadable script" },
-              { id: "other", label: "A different message" },
-            ],
-            mode,
-            setMode,
-          )}
-          {mode === "other" && (
+          {step("Your message", <>{field("What you write", a, setA, "Only those you name read it as written", true)}{field("Who can read it", b, setB, "You, and the creatures you name")}</>)}
+          {step(
+            "What everyone else sees",
             <>
-              {field("The message they see", c, setC, "In another hand and language", true)}
-              {field("In which language (one you know)", d, setD, "e.g. Elvish")}
-            </>
+              {seg(
+                [
+                  { id: "unintelligible", label: "Unreadable script" },
+                  { id: "other", label: "A different message" },
+                ],
+                mode,
+                setMode,
+              )}
+              {mode === "other" && (
+                <>
+                  {field("The message they see", c, setC, "In another hand and language", true)}
+                  {field("In which language", d, setD, "One you know, e.g. Elvish")}
+                </>
+              )}
+            </>,
+            "Truesight reads the real message",
           )}
         </>
       )}
       {(kind === "glyph" || kind === "symbol") && (
         <>
-          {field("Where", a, setA, kind === "glyph" ? "A surface (up to 10 ft across) or a closable object" : "A surface (up to 10 ft across) or a closable object")}
-          {field("It goes off when", b, setB, "Touched, stepped on, opened, approached within 10 ft, read…", true)}
-          {field("It doesn't go off for", c, setC, "Those who say a password, your allies, a kind of creature…")}
-        </>
-      )}
-      {kind === "glyph" && (
-        <>
-          <p className="sub-head">What it holds</p>
-          {seg(
-            [
-              { id: "runes", label: "Explosive runes" },
-              { id: "spell", label: "A spell" },
-            ],
-            mode,
-            setMode,
-          )}
-          {mode === "runes" ? (
+          {step("Where", field("The surface or object", a, setA, "A floor, a wall, a book, a chest (up to 10 ft across)"), "Moved more than 10 ft, an object breaks it")}
+          {step(
+            "What sets it off",
             <>
-              <p className="note">
-                {runesDice} damage to each creature within 20 ft, Dexterity save DC {dc} for half.
-              </p>
-              {seg(RUNE_TYPES.map((t) => ({ id: t, label: t })), runeType, setRuneType)}
-            </>
-          ) : null}
+              {field("It goes off when", b, setB, "Touched, stepped on, opened, approached within 10 ft, read…", true)}
+              {field("It doesn't go off for", c, setC, "Those who say a password, your allies, a kind of creature…")}
+            </>,
+          )}
         </>
       )}
-      {kind === "symbol" && (
-        <>
-          <p className="sub-head">Which symbol</p>
-          <div className="choice-grid">
-            {SYMBOLS.map((sy) => (
-              <button key={sy.name} className={`tag use${symbol === sy.name ? " on" : ""}`} aria-pressed={symbol === sy.name} onClick={() => setSymbol(sy.name)}>
-                {sy.name}
-                <small>{sy.ability} save</small>
+      {kind === "glyph" &&
+        step(
+          "What it holds",
+          <>
+            <div className="inscribe-options">
+              <button className="inscribe-option" aria-pressed={mode === "runes"} onClick={() => setMode("runes")}>
+                <span className="inscribe-option-title">Explosive runes</span>
+                <span className="inscribe-option-sub">{runeDice} to each creature within 20 ft, Dexterity save for half</span>
               </button>
-            ))}
-          </div>
-          <p className="note">On a failed save: {SYMBOLS.find((x) => x.name === symbol)!.text}</p>
-        </>
-      )}
-      {((kind === "glyph" && mode === "spell") || kind === "contingency") && (
-        <>
-          <p className="sub-head">{kind === "glyph" ? `The spell (level ${maxStore} or lower, one that targets a creature or an area)` : "The spell (5th level or lower, cast in 1 action, that can target you)"}</p>
-          {storable.length ? (
-            <select
-              value={pick}
-              onChange={(e) => {
-                setPick(e.target.value);
-                const s = storable.find((x) => `${x.id}|${x.list}` === e.target.value);
-                setPickLevel(s?.level ?? 0);
-              }}
-            >
-              <option value="">Pick a prepared spell</option>
-              {storable.map((s) => (
-                <option key={`${s.id}|${s.list}`} value={`${s.id}|${s.list}`}>
-                  {s.name} (level {s.level})
-                </option>
+              <button className="inscribe-option" aria-pressed={mode === "spell"} onClick={() => setMode("spell")}>
+                <span className="inscribe-option-title">A spell</span>
+                <span className="inscribe-option-sub">One you have prepared, up to level {level}, aimed at whoever sets it off</span>
+              </button>
+            </div>
+            {mode === "runes" && (
+              <div className="rune-types" role="radiogroup" aria-label="Damage type">
+                {RUNE_TYPES.map((t) => (
+                  <button key={t} role="radio" aria-checked={runeType === t} className={`rune-type t-${t}`} onClick={() => setRuneType(t)}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>,
+        )}
+      {kind === "symbol" &&
+        step(
+          "Which symbol",
+          <>
+            <div className="choice-grid">
+              {SYMBOLS.map((x) => (
+                <button key={x.name} className="tag use" aria-pressed={symbol === x.name} onClick={() => setSymbol(x.name)}>
+                  {x.name}
+                  <small>{x.ability} save</small>
+                </button>
               ))}
-            </select>
-          ) : (
-            <p className="warn">No prepared spell fits.</p>
-          )}
-          {chosen && levels.length > 1 && (
-            <>
-              <p className="sub-head">At level</p>
-              {seg(levels.map((l) => ({ id: String(l), label: String(l) })), String(pickLevel), (v) => setPickLevel(Number(v)))}
-            </>
-          )}
-          {kind === "glyph" && <p className="note">Only the glyph's slot is spent: the stored spell has no effect until the glyph goes off.</p>}
-          {kind === "contingency" && pickLevel > 0 && <p className="note">The contingent spell's slot (level {pickLevel}) is spent too, now.</p>}
-        </>
-      )}
-      {kind === "contingency" && field("It takes effect when", b, setB, "e.g. when I fall more than 20 ft; when I drop to 0 hit points", true)}
+            </div>
+            <p className="note">On a failed save: {sy.text}</p>
+          </>,
+        )}
+      {((kind === "glyph" && mode === "spell") || kind === "contingency") &&
+        step(
+          kind === "glyph" ? "The stored spell" : "The contingent spell",
+          <>
+            {storable.length ? (
+              <div className="inscribe-spells">
+                {storable.map((x) => (
+                  <button
+                    key={`${x.id}|${x.list}`}
+                    className="inscribe-spell"
+                    aria-pressed={pick === `${x.id}|${x.list}`}
+                    onClick={() => {
+                      setPick(`${x.id}|${x.list}`);
+                      setPickLevel(x.level);
+                    }}
+                  >
+                    <span>{x.name}</span>
+                    <small>level {x.level}</small>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="warn">No prepared spell fits.</p>
+            )}
+            {chosen && levels.length > 1 && (
+              <>
+                <p className="inscribe-sub">At level</p>
+                {seg(levels.map((l) => ({ id: String(l), label: String(l) })), String(pickLevel), (v) => setPickLevel(Number(v)))}
+              </>
+            )}
+            <p className="note">{kind === "glyph" ? "It must target one creature or an area. Only the glyph's slot is spent: the spell does nothing until the glyph goes off." : pickLevel > 0 ? `Its own slot (level ${pickLevel}) is spent too, now.` : "5th level or lower, cast in 1 action, one that can target you."}</p>
+          </>,
+          kind === "glyph" ? `Level ${level} or lower` : "5th level or lower, 1 action",
+        )}
+      {kind === "contingency" && step("It takes effect when", field("The condition", b, setB, "e.g. when I fall more than 20 ft; when I drop to 0 hit points", true))}
       {kind === "mouth" && (
         <>
-          {field("On what", c, setC, "An object, not a creature")}
-          {field("The message (up to 25 words)", a, setA, "What it says", true)}
-          {field("It speaks when", b, setB, "What it sees or hears within 30 ft", true)}
-          {a.trim().split(/\s+/).filter(Boolean).length > 25 && <p className="warn">That's more than 25 words.</p>}
+          {step("On what", field("An object (not a creature)", c, setC, "A door, a statue, a ring…"))}
+          {step("The message", <>{field("Up to 25 words", a, setA, "What it says", true)}{a.trim().split(/\s+/).filter(Boolean).length > 25 && <p className="warn">That's more than 25 words.</p>}</>)}
+          {step("It speaks when", field("What it sees or hears within 30 ft", b, setB, "Someone opens the door…", true))}
         </>
       )}
       {kind === "alarm" && (
         <>
-          {field("Warding", a, setA, "A door, a window, an area up to a 20-ft cube")}
-          {field("Doesn't set it off", b, setB, "The creatures you name")}
-          {seg(
-            [
-              { id: "audible", label: "Audible" },
-              { id: "mental", label: "Mental" },
-            ],
-            mode,
-            setMode,
+          {step("What it guards", <>{field("A door, a window, an area up to a 20-ft cube", a, setA)}{field("Who doesn't set it off", b, setB, "The creatures you name")}</>)}
+          {step(
+            "How it warns you",
+            seg(
+              [
+                { id: "audible", label: "Audible (60 ft)" },
+                { id: "mental", label: "Mental (1 mile)" },
+              ],
+              mode,
+              setMode,
+            ),
           )}
         </>
       )}
       {kind === "illusion" && (
         <>
-          {field("Where", c, setC, "Up to a 30-ft cube within 120 ft")}
-          {field("The illusion", a, setA, "What it shows and the sounds it makes", true)}
-          {field("It plays when", b, setB, "What it sees or hears within 120 ft", true)}
+          {step("Where", field("Up to a 30-ft cube within 120 ft", c, setC))}
+          {step("The illusion", field("What it shows and sounds like", a, setA, "Up to 5 minutes", true))}
+          {step("It plays when", field("What it sees or hears within 120 ft", b, setB, "Someone crosses the threshold…", true))}
         </>
       )}
       <button className="big primary wide" disabled={!ready} onClick={() => onDone(result)}>
-        {ready ? `Cast ${spellName}` : "Fill in what it needs"}
+        {ready ? `Cast ${spellName}` : why}
       </button>
       <button className="big wide" onClick={onCancel}>
         Cancel
