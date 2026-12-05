@@ -140,6 +140,18 @@ export const EffectInstance = z
     untilTurnStart: z.boolean().optional(),
     /** Taken outside combat: it ends when you end your turn (there's no next turn to wait for). */
     outOfCombat: z.boolean().optional(),
+    /** What a spell put in writing holds (Glyph of Warding, Symbol, Contingency): set off from its tag. */
+    inscribed: z
+      .object({
+        /** The spell held in it (Glyph of Warding's spell glyph, Contingency), at the level it goes off. */
+        spell: z.object({ spell: z.string(), list: z.string(), level: z.number().int().min(0).max(9) }).strict().optional(),
+        /** Glyph of Warding's explosive runes: damage type, the glyph's slot level, the save DC. */
+        runes: z.object({ type: z.string(), level: z.number().int().min(1).max(9), dc: z.number().int() }).strict().optional(),
+        /** Symbol: which one, and the save DC. */
+        symbol: z.object({ name: z.string(), dc: z.number().int() }).strict().optional(),
+      })
+      .strict()
+      .optional(),
     /** A spell held with the Ready action, released with your reaction. */
     readied: z.object({ spell: z.string(), list: z.string(), level: z.number().int().min(0).max(9) }).strict().optional(),
     /** For leveled effects (Exhaustion). */

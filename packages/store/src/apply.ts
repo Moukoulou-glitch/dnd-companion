@@ -1546,6 +1546,19 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         notes.push(`Unknown feature "${op.payload.action}".`);
         break;
       }
+      // A use that ends its own effect (Booming Blade's thunder when the target moves): the tag goes, and
+      // concentration on that spell with it.
+      if (a.endsSource && a.effectInstanceId) {
+        const inst = c.effects.find((e) => e.id === a.effectInstanceId);
+        if (inst) {
+          const spell = inst.effect.replace(/^effect:/, "spell:");
+          if (inst.concentration && c.concentration?.spell === spell) endConcentration(c, notes, `${effectName(inst)} ends.`);
+          else {
+            removeEffects([inst]);
+            notes.push(`${effectName(inst)} ends.`);
+          }
+        }
+      }
       // A pick past what it allows (the Moonblade's bonus): not done.
       if (a.choose && a.choiceToggles && op.payload.choice && !(op.payload.choice in a.choiceToggles) && Object.keys(a.choiceToggles).length) {
         notes.push(`${a.name}: ${op.payload.choice} is more than it allows (${a.choose.options.join(", ")}). Nothing changed.`);
@@ -2365,6 +2378,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       const entry: Character["effects"][number] = { id: instanceId, effect };
       if (custom) entry.custom = custom;
       if (op.payload.timedBy) entry.timedBy = op.payload.timedBy;
+      if (op.payload.inscribed) entry.inscribed = op.payload.inscribed;
       const minutes = op.payload.minutes ?? (rounds === undefined ? def?.minutes : undefined);
       const r = rounds ?? (minutes === undefined ? def?.rounds : undefined);
       if (r !== undefined) entry.rounds = r;

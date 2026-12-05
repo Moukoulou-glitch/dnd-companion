@@ -15,6 +15,7 @@ import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
 import { combatSummary, summaryNote } from "./combatSummary";
 import { CombatSummaryPanel } from "./components/CombatSummary";
+import { INSCRIBE, InscribePanel, SYMBOLS, type Inscribed } from "./components/Inscribe";
 import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
 import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
@@ -210,6 +211,7 @@ export function App() {
   /** Companions the spell being cast also goes on (picked on the spell's panel), used when it's cast. */
   const castOnCompanions = useRef<string[]>([]);
   /** Revivify, Spare the Dying: the party member it's cast on, sent once it's cast. */
+  const inscribeFor = useRef<Inscribed | null>(null);
   const reviveFor = useRef<{ target: string; name: string } | null>(null);
   /** How the spell was last cast (Awakened Spellbook changes a damage type only when a slot was spent). */
   const lastCastUsing = useRef<{ spell: string; using: string } | null>(null);
@@ -4327,8 +4329,58 @@ export function App() {
       const attackAction = live.current.sheet?.actions.find((x) => x.rollsSpell && x.effectInstanceId === current.instanceId);
       // Its other uses (Booming Blade: the target moved; Green-Flame Blade: the flame leaps): rolled from the tag too.
       const uses = (live.current.sheet?.actions ?? []).filter((x) => !x.rollsSpell && x.effectInstanceId === current.instanceId);
+      // What a written spell holds: set it off from here (Glyph of Warding, Symbol, Contingency).
+      const ins = live.current.character?.effects.find((x) => x.id === current.instanceId)?.inscribed;
+      const heldSpell = ins?.spell ? live.current.sheet?.spells.find((x) => x.id === ins.spell!.spell && x.list.id === ins.spell!.list) ?? live.current.sheet?.spells.find((x) => x.id === ins.spell!.spell) : undefined;
+      const symbolDef = ins?.symbol ? SYMBOLS.find((x) => x.name === ins.symbol!.name) : undefined;
       return (
         <>
+          {ins?.spell && (
+            <button
+              className="big primary wide"
+              style={{ marginBottom: 10 }}
+              onClick={() => {
+                live.current.act("removeEffect", { instanceId: current.instanceId }, `${current.name}: it goes off, and the spell ends.`);
+                if (heldSpell) openSpell(heldSpell, ins.spell!.level);
+                else close();
+              }}
+            >
+              It goes off: {heldSpell?.name ?? "the stored spell"}
+              <span className="sub">level {ins.spell.level}, no slot spent now; then this tag goes</span>
+            </button>
+          )}
+          {ins?.runes && (
+            <button
+              className="big primary wide"
+              style={{ marginBottom: 10 }}
+              onClick={() => {
+                live.current.act("removeEffect", { instanceId: current.instanceId }, `${current.name}: the runes explode, and the spell ends.`);
+                openTraitRoll(`Glyph of Warding: ${ins.runes!.type}`, `${5 + Math.max(0, ins.runes!.level - 3)}d8`, ins.runes!.type, { notes: [`Each creature within 20 ft of the glyph: Dexterity save DC ${ins.runes!.dc}, half damage on a success.`] });
+              }}
+            >
+              It goes off: explosive runes
+              <span className="sub">
+                roll {5 + Math.max(0, ins.runes.level - 3)}d8 {ins.runes.type}, Dexterity save DC {ins.runes.dc} for half; then this tag goes
+              </span>
+            </button>
+          )}
+          {ins?.symbol && symbolDef && (
+            <button
+              className="big primary wide"
+              style={{ marginBottom: 10 }}
+              onClick={() => {
+                // Once it goes off: 10 minutes of dim light, targeting whoever is in it, then it ends.
+                live.current.act("updateEffect", { instanceId: current.instanceId, minutes: 10, rounds: null }, `${current.name} goes off: ${symbolDef.ability} save DC ${ins.symbol!.dc} for each creature in the 60-ft sphere (and those entering it or ending their turn there) for 10 minutes.`);
+                if (symbolDef.damage) openTraitRoll(`Symbol: ${symbolDef.name}`, symbolDef.damage, "necrotic", { notes: [`${symbolDef.ability} save DC ${ins.symbol!.dc}: half on a success.`] });
+                else close();
+              }}
+            >
+              It goes off: {symbolDef.name}
+              <span className="sub">
+                {symbolDef.ability} save DC {ins.symbol.dc}; {symbolDef.damage ? `roll ${symbolDef.damage} necrotic` : symbolDef.text}
+              </span>
+            </button>
+          )}
           {uses.map((u) => (
             <button key={u.id} className="big primary wide" style={{ marginBottom: 10 }} onClick={() => sub(() => openFeature(u))}>
               {u.name}
@@ -4921,6 +4973,29 @@ export function App() {
           ]}
         />
       ));
+    // A spell that puts something in writing (Illusory Script's message, Glyph of Warding's trigger and what it holds):
+    // written first, then cast; it goes on you as a tag with all of it.
+    if (INSCRIBE[sp.id] && !readying && !targetAsked) {
+      const sh = live.current.sheet!;
+      const dc = sh.spellcasting.find((x) => x.id === sp.list.id)?.saveDc.total ?? sh.spellcasting[0]?.saveDc.total ?? 10;
+      const store = sh.spells
+        .filter((x) => x.level >= 1 && x.id !== sp.id && x.ready !== "not prepared" && !x.stores && !x.cast.scroll && x.cast.slotLevels.length)
+        .map((x) => ({ id: x.id, list: x.list.id, name: x.name, level: x.level, castingTime: x.castingTime, minLevel: x.level, maxLevel: Math.max(...x.cast.slotLevels) }));
+      return open(sp.name, () => (
+        <InscribePanel
+          spellId={sp.id}
+          spellName={sp.name}
+          level={level}
+          dc={dc}
+          spells={store}
+          onDone={(r) => {
+            inscribeFor.current = r;
+            castFlow(sp, level, using, selfEffect, readying, castingTime, true);
+          }}
+          onCancel={() => openSpell(sp)}
+        />
+      ));
+    }
     // Bringing someone back (Revivify on the dead, Spare the Dying on the dying): who, among the party in session.
     const rv = REVIVE[sp.id];
     if (rv && !readying && !targetAsked && inSession().length) {
@@ -5043,8 +5118,18 @@ export function App() {
     ));
   };
 
+  /** What was written for the spell (Glyph of Warding, Illusory Script): its tag on you, with all of it on the card. */
+  const sendInscribed = () => {
+    const r = inscribeFor.current;
+    inscribeFor.current = null;
+    if (!r) return;
+    live.current.act("addEffect", { instanceId: crypto.randomUUID(), effect: "custom", custom: { name: r.name, modifiers: [], text: r.text.slice(0, 2000) }, ...(r.minutes ? { minutes: r.minutes } : {}), ...(r.inscribed ? { inscribed: r.inscribed } : {}) }, `${r.name}: on its tag.`);
+    // Contingency: the contingent spell is cast with it, with its own slot.
+    if (r.spendSlot) live.current.act("spendSlot", { level: r.spendSlot }, `Level ${r.spendSlot} slot spent for the contingent spell.`);
+  };
   /** Revivify and the rest: what it does, on the party member picked for it. */
   const sendRevive = (sp: SpellResult) => {
+    sendInscribed();
     const t = reviveFor.current;
     reviveFor.current = null;
     const rv = REVIVE[sp.id];
@@ -5097,7 +5182,10 @@ export function App() {
             sendRevive(sp);
             close();
           }}
-          onCancel={() => openSpell(sp)}
+          onCancel={() => {
+            inscribeFor.current = null;
+            openSpell(sp);
+          }}
         />
       ));
     }

@@ -223,7 +223,7 @@ export function EffectPanel({ e, act, close, onRelease, onTurn }: { e: EffectRes
       )}
       {e.untilRest && <p className="note">Ends at your next {e.untilRest === "short" ? "rest (short or long)" : "long rest"}.</p>}
       {e.summary && (
-        <p>
+        <p style={{ whiteSpace: "pre-line" }}>
           <RichText text={e.summary} />
         </p>
       )}

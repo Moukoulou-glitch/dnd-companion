@@ -4574,6 +4574,7 @@
       "actions": [
         {
           "id": "booming-blade-moved",
+          "endsSource": true,
           "name": "Booming Blade: the target moved",
           "economy": "free",
           "roll": {
@@ -4616,6 +4617,7 @@
       "actions": [
         {
           "id": "green-flame-blade-leap",
+          "endsSource": true,
           "name": "Green-Flame Blade: the flame leaps",
           "economy": "free",
           "roll": {
@@ -4795,6 +4797,7 @@
       "actions": [
         {
           "id": "holy-weapon-burst",
+          "endsSource": true,
           "name": "Holy Weapon: burst",
           "economy": "bonus",
           "roll": {
@@ -4958,13 +4961,14 @@
         },
         {
           "id": "lightning-arrow-burst",
+          "endsSource": true,
           "name": "Lightning Arrow: the burst",
           "economy": "free",
           "roll": {
             "dice": "slotLevel-1d8",
             "label": "lightning damage to each creature within 10 ft of the target (Dexterity save: half)"
           },
-          "note": "Hit or miss. Then the spell ends (end its tag)."
+          "note": "Hit or miss. Then the spell ends: its tag goes once this is rolled."
         }
       ],
       "rounds": 10,
@@ -5511,6 +5515,7 @@
       "actions": [
         {
           "id": "conjure-barrage-roll",
+          "endsSource": true,
           "name": "Conjure Barrage: the barrage",
           "economy": "free",
           "roll": {
@@ -5548,6 +5553,7 @@
       "actions": [
         {
           "id": "conjure-volley-roll",
+          "endsSource": true,
           "name": "Conjure Volley: the volley",
           "economy": "free",
           "roll": {

@@ -263,6 +263,8 @@ export interface ActionResult {
   restores?: { resource: string; amount: number; or?: string[] };
   restoresPactSlots?: boolean | number;
   holdsRoll?: boolean;
+  /** Using it ends the effect it comes from (and concentration on that spell). */
+  endsSource?: boolean;
   /** Opens the falling panel (the common Fall action). */
   fall?: boolean;
   releases?: string[];
@@ -2405,6 +2407,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       }
       if (a.selfEffect) entry.selfEffect = a.selfEffect;
       if (a.holdsRoll) entry.holdsRoll = true;
+      if (a.endsSource) entry.endsSource = true;
       if (a.fall) entry.fall = true;
       if (a.releases) entry.releases = a.releases;
       if (a.endsEffects) entry.endsEffects = a.endsEffects;

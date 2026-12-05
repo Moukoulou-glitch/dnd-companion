@@ -482,6 +482,8 @@ export const ActionDef = z
      * action kept before (Tales from Beyond: the tale you hold). `releases`: actions whose kept tags this one ends (bestowing the tale).
      */
     holdsRoll: z.boolean().optional(),
+    /** Using it ends the effect that gives it (Booming Blade: the target moved, then the spell ends), and your concentration on that spell. */
+    endsSource: z.boolean().optional(),
     releases: z.array(z.string()).optional(),
     /** Effects it ends, on you and on companions and summoned creatures ("other:spirit-tale-*": a prefix): a new tale ends the last one's. */
     endsEffects: z.array(z.string()).optional(),

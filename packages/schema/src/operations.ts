@@ -305,6 +305,18 @@ export const OPERATION_PAYLOADS = {
       from: z.string().optional(),
       /** Its time is kept by the caster's concentration (a party member's Bless): it doesn't count down here. */
       timedBy: z.string().max(120).optional(),
+      /** What a spell put in writing holds (Glyph of Warding's stored spell or runes, Symbol, Contingency). */
+      inscribed: z
+        .object({
+          /** The spell held in it (Glyph of Warding's spell glyph, Contingency), at the level it goes off. */
+          spell: z.object({ spell: z.string(), list: z.string(), level: z.number().int().min(0).max(9) }).strict().optional(),
+          /** Glyph of Warding's explosive runes: damage type, the glyph's slot level, the save DC. */
+          runes: z.object({ type: z.string(), level: z.number().int().min(1).max(9), dc: z.number().int() }).strict().optional(),
+          /** Symbol: which one, and the save DC. */
+          symbol: z.object({ name: z.string(), dc: z.number().int() }).strict().optional(),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   removeEffect: z.object({ instanceId: z.string() }).strict(),
