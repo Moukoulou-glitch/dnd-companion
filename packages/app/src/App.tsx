@@ -13,7 +13,7 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
-import { combatSummary } from "./combatSummary";
+import { combatSummary, summaryNote } from "./combatSummary";
 import { CombatSummaryPanel } from "./components/CombatSummary";
 import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
 import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
@@ -334,6 +334,10 @@ export function App() {
         const sum = cur.character && cur.sheet ? combatSummary(cur.history, cur.rolls, cur.character, cur.sheet, registry, partyHeals.current) : undefined;
         partyHeals.current = [];
         if (!sum) return ammo ? open("Ammunition", openAmmo) : undefined;
+        // Kept in the Backstory notes too (red), with the session and the in-world date when they're set.
+        const note = summaryNote(sum);
+        const st = cur.character!.story;
+        cur.act("addNote", { ...note, category: "red", pinned: false, ...(st.session !== undefined ? { session: st.session } : {}), ...(st.calendar ? { gameDate: formatWorld(st.calendar.minutes, st.calendar.kind, st.calendar.custom), gameMinutes: st.calendar.minutes } : {}) }, "The fight's summary is saved in your notes (Backstory).");
         open("The fight is over", () => <CombatSummaryPanel summary={sum} {...(ammo ? { onAmmo: () => push("Ammunition", openAmmo) } : {})} onClose={close} />);
       }, 0);
     };
@@ -1735,6 +1739,39 @@ export function App() {
     }
   };
 
+  /** A spell whose casting makes a melee weapon attack with extra damage on it (Booming Blade, Green-Flame Blade). */
+  const bladeSpell = (spellId: string) => !!registry.find(spellId.replace(/^spell:/, "effect:"), "effect")?.modifiers.some((m) => (m as { spellAttack?: string }).spellAttack === spellId);
+  /** The melee weapons it can be made with: real weapons (and a conjured one: Shadow Blade), not unarmed strikes. */
+  const bladeWeapons = () => (live.current.sheet?.attacks ?? []).filter((a) => a.mode === "melee" && !a.offHand && (!!a.itemInstanceId || a.attackId === "attack:shadow-blade"));
+  /**
+   * The weapon attack made as part of casting such a spell: not the Attack action (no Extra Attack, nothing spent:
+   * the casting was the action); the spell's extra damage is ticked on it, and offered on no other attack.
+   */
+  const openSpellWeaponAttack = (a: WeaponAttack, spellId: string, spellName: string) => {
+    const labels = [...a.attack.suggestions, ...a.damage.bonus.suggestions].filter((sg) => sg.spellAttack === spellId).map((sg) => sg.label);
+    const onDamageOptions = (used: string[]) => {
+      const once = used.filter((l) => a.damage.bonus.suggestions.some((sg) => sg.label === l && sg.oncePerTurn));
+      if (once.length && live.current.character?.combat) live.current.act("markOnce", { labels: once }, `${once.join(", ")} used this turn.`);
+      for (const l of used) {
+        const f = live.current.sheet?.actions.find((x) => x.name === l && x.cost && x.economy === "free");
+        if (f) live.current.act("useAction", { action: f.id }, `${f.name}: ${f.cost!.amount} ${f.cost!.name.toLowerCase()} spent.`);
+      }
+    };
+    openRoll(`${spellName}: ${a.name}`, a.attack, a, {
+      spellAttack: spellId,
+      notes: [`Part of casting ${spellName}: not the Attack action, so no Extra Attack with it. Its extra damage goes on this attack only.`],
+      optionInfo: () => ({ ...optionInfoFor(a), ...Object.fromEntries(labels.map((l) => [l, { preselect: true }])) }),
+      onDamageOptions,
+    });
+  };
+
+  /** A weapon attack's options without those only for a spell's own attack (Booming Blade), unless it's that spell's attack. */
+  const spellAttackOnly = (a: WeaponAttack, spell?: string): WeaponAttack => {
+    const keep = (sg: { spellAttack?: string }) => !sg.spellAttack || sg.spellAttack === spell;
+    if (![...a.attack.suggestions, ...a.damage.bonus.suggestions].some((sg) => !keep(sg))) return a;
+    return { ...a, attack: { ...a.attack, suggestions: a.attack.suggestions.filter(keep) }, damage: { ...a.damage, bonus: { ...a.damage.bonus, suggestions: a.damage.bonus.suggestions.filter(keep) } } };
+  };
+
   const openRoll = (
     title: string,
     base: ComposerBase,
@@ -1757,6 +1794,8 @@ export function App() {
       onOptionsUsed?: (labels: string[]) => void;
       /** Made as a reaction (Riposte, Brace start ticked). */
       reaction?: boolean;
+      /** The weapon attack made as part of casting this spell (Booming Blade): its extra damage is offered (and ticked) here only. */
+      spellAttack?: string;
       /** A roll for a companion or a summoned creature: your own after-the-roll options (Precision Attack, Focused Aim) aren't offered. */
       notMine?: boolean;
       /** A summoned creature's or companion's roll: its attacks can be against party members too, in its own name. */
@@ -1788,7 +1827,7 @@ export function App() {
     const isMyCheck = !attack && !opts.notMine && !!live.current.sheet && !isMySave && (!!opts.check || Object.values(live.current.sheet.skills).includes(base as never));
     return open(title, () => {
       // The attack as the sheet has it now (a smite used on the first hit of Extra Attack is gone from the next).
-      const atk = attack ? liveAttack(live.current.sheet, attack) : undefined;
+      const atk = attack ? spellAttackOnly(liveAttack(live.current.sheet, attack), opts.spellAttack) : undefined;
       const rollBase0 = attack && atk && base === attack.attack ? atk.attack : base;
       // Party members' auras you may be inside (Aura of Protection, Holy Aura): offered on your saves.
       // On your attack roll: Zealous Presence, Emboldening Bond.
@@ -4286,8 +4325,16 @@ export function App() {
         : undefined;
       // Its spell's attack (Spiritual Weapon): straight from the tag.
       const attackAction = live.current.sheet?.actions.find((x) => x.rollsSpell && x.effectInstanceId === current.instanceId);
+      // Its other uses (Booming Blade: the target moved; Green-Flame Blade: the flame leaps): rolled from the tag too.
+      const uses = (live.current.sheet?.actions ?? []).filter((x) => !x.rollsSpell && x.effectInstanceId === current.instanceId);
       return (
         <>
+          {uses.map((u) => (
+            <button key={u.id} className="big primary wide" style={{ marginBottom: 10 }} onClick={() => sub(() => openFeature(u))}>
+              {u.name}
+              <span className="sub">{u.roll ? `roll ${[...u.roll.dice, ...(u.roll.flat ? [String(u.roll.flat)] : [])].join(" + ")}${u.roll.label ? `: ${u.roll.label}` : ""}` : u.note ?? "use it"}</span>
+            </button>
+          ))}
           {attackAction && (
             <button className="big primary wide" style={{ marginBottom: 10 }} onClick={() => rollEffectSpell(attackAction)}>
               {attackAction.name}
@@ -5295,6 +5342,15 @@ export function App() {
           casterSide={!!effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.selfOnly}
           casterDamage={!!effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.modifiers.some((m) => m.selector.startsWith("roll.damage"))}
           initialCast={castAt}
+          {...(bladeSpell(sp.id)
+            ? {
+                weaponAttacks: bladeWeapons().map((a) => ({ key: a.attackId + (a.itemInstanceId ?? ""), name: a.name, detail: `${a.attack.total >= 0 ? "+" : ""}${a.attack.total} to hit · ${a.damage.dice}${a.damage.bonus.total ? ` + ${a.damage.bonus.total}` : ""} ${a.damage.type}` })),
+                onWeaponAttack: (key: string) => {
+                  const a = bladeWeapons().find((x) => x.attackId + (x.itemInstanceId ?? "") === key);
+                  if (a) openSpellWeaponAttack(a, sp.id, sp.name);
+                },
+              }
+            : {})}
           {...(sp.stores
             ? {
                 onOpenStored: () => {

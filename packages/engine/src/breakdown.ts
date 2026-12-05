@@ -33,6 +33,8 @@ export interface Suggestion {
   apply: { flat: number; dice: string[]; damageType?: string; mode?: "advantage" | "disadvantage"; weaponDice?: string; critAt?: number; rerollAtOrBelow?: number; minD20?: number; maximize?: boolean; tripleAdvantage?: string; diceBySlot?: Record<number, string[]>; sumD20?: number };
   /** Once per turn (Sneak Attack). */
   oncePerTurn?: boolean;
+  /** Only on the attack made by casting this spell (Booming Blade's spell id). */
+  spellAttack?: string;
   /** Only with the weapon in one hand, or in two (Dueling, Great Weapon Fighting). */
   hands?: "one" | "two";
   /** Ticking it spends this when the roll is made (a superiority die). */

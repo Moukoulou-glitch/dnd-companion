@@ -1225,6 +1225,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
         // "{spelldc}", and "{dc:con}" for 8 + proficiency + that ability (a rune's save).
         if (mod.when?.text) s.reason = mod.when.text.replace(/\{spelldc\}/g, spellDcText).replace(/\{dc:(str|dex|con|int|wis|cha)\}/g, (_, ab: Ability) => `DC ${8 + pb + mods[ab]}`);
         if (mod.oncePerTurn) s.oncePerTurn = true;
+        if (mod.spellAttack) s.spellAttack = mod.spellAttack;
         if (mod.when?.hands) s.hands = mod.when.hands;
         if (mod.spends) s.spends = mod.spends;
         if (mod.forTypes) s.forTypes = mod.forTypes;

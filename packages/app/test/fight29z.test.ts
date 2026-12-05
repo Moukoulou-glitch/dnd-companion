@@ -56,3 +56,17 @@ describe("29z: the end-of-combat summary", () => {
     expect(combatSummary(l.history, [], l.character, derive(l.character, reg), reg)).toBeUndefined();
   });
 });
+
+import { summaryNote } from "../src/combatSummary";
+describe("29aa: the summary as a note", () => {
+  it("has the numbers and what was spent, in plain lines", () => {
+    const n = summaryNote({ rounds: 3, minutes: 12, dealt: { total: 40, byType: { fire: 28, slashing: 12 }, rolls: [{ title: "Fireball", total: 28 }] }, attacks: { made: 2, crits: 1, ones: 0 }, saves: 1, taken: { total: 15, temp: 5, hits: 2, biggest: 10, lowest: 20, down: false }, healed: { self: 8, tempGained: 5, rolled: 8, companions: 0, party: [{ name: "Lyra", amount: 6 }] }, spells: [{ name: "Fireball", level: 3, how: "slot", count: 1 }], used: [{ label: "Action Surge", count: 1 }], items: [{ label: "Potion of Healing", count: 2 }], ammo: [], summoned: [], still: [{ name: "Poisoned", fromFight: true }] });
+    expect(n.title).toBe("Fight: 40 damage rolled, 15 taken");
+    expect(n.body).toMatch(/3 turns of yours · 12 min at the table · 2 attack rolls \(1 critical\) · 1 save/);
+    expect(n.body).toMatch(/Damage rolled: 40 \(28 fire, 12 slashing\); biggest Fireball \(28\)/);
+    expect(n.body).toMatch(/Healing: 8 on you, 5 temporary HP gained, 6 on Lyra/);
+    expect(n.body).toMatch(/Spells: Fireball \(3rd\)/);
+    expect(n.body).toMatch(/Used: Action Surge, Potion of Healing ×2/);
+    expect(n.body).toMatch(/Still on you from the fight: Poisoned/);
+  });
+});

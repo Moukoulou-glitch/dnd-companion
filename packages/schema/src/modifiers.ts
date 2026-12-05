@@ -175,6 +175,8 @@ export const Modifier = z
     damageTypeFromChoice: z.boolean().optional(),
     /** Usable once per turn (Sneak Attack): the roll warns if it was already used this turn. */
     oncePerTurn: z.boolean().optional(),
+    /** Only on the weapon attack made as part of casting its spell (Booming Blade): never offered on your other attacks. */
+    spellAttack: z.string().optional(),
     /** grantSpeed (fly): it can hover. */
     hover: z.boolean().optional(),
     /** grantSense: feet added instead when you already have the sense from something else. */

@@ -808,6 +808,66 @@
           "9": "4d12"
         }
       }
+    },
+    {
+      "kind": "spell",
+      "id": "spell:booming-blade",
+      "name": "Booming Blade",
+      "summary": "A melee weapon attack as part of the casting; on a hit the target is wrapped in thunder until your next turn and takes thunder damage if it willingly moves 5 ft or more (extra thunder dice on the hit from 5th level). Placeholder: replace with the imported spell.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCoE",
+        "page": 106
+      },
+      "level": 0,
+      "school": "Evocation",
+      "castingTime": "1 action",
+      "range": "Self (5-foot radius)",
+      "components": [
+        "S",
+        "M"
+      ],
+      "duration": "1 round",
+      "concentration": false,
+      "ritual": false,
+      "classes": [
+        "artificer",
+        "sorcerer",
+        "warlock",
+        "wizard"
+      ],
+      "text": [],
+      "higherLevels": []
+    },
+    {
+      "kind": "spell",
+      "id": "spell:green-flame-blade",
+      "name": "Green-Flame Blade",
+      "summary": "A melee weapon attack as part of the casting; on a hit green fire leaps to a second creature within 5 ft of the target (extra fire dice on the hit from 5th level). Placeholder: replace with the imported spell.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCoE",
+        "page": 107
+      },
+      "level": 0,
+      "school": "Evocation",
+      "castingTime": "1 action",
+      "range": "Self (5-foot radius)",
+      "components": [
+        "S",
+        "M"
+      ],
+      "duration": "Instantaneous",
+      "concentration": false,
+      "ritual": false,
+      "classes": [
+        "artificer",
+        "sorcerer",
+        "warlock",
+        "wizard"
+      ],
+      "text": [],
+      "higherLevels": []
     }
   ]
 }

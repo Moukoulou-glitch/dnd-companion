@@ -333,6 +333,8 @@ export function SpellPanel({
   initialCast,
   onPrepare,
   onOpenStored,
+  weaponAttacks,
+  onWeaponAttack,
   onRollAttack,
   onRollDamage,
   readying,
@@ -364,6 +366,9 @@ export function SpellPanel({
   onPrepare: (prepared: boolean) => void;
   /** Stored in an object (Thinking Stone): opens that object in Items, to give it to someone. */
   onOpenStored?: () => void;
+  /** A spell whose casting makes a weapon attack (Booming Blade): the weapons to make it with, once cast. */
+  weaponAttacks?: { key: string; name: string; detail: string }[];
+  onWeaponAttack?: (key: string) => void;
   onRollAttack: (level: number) => void;
   /** alt: the spell's other dice (Toll the Dead on a hurt target). */
   onRollDamage: (level: number, alt?: boolean) => void;
@@ -371,6 +376,8 @@ export function SpellPanel({
   const [cast, setCast] = useState<number | null>(initialCast ?? null);
   // Cast from a scroll or an object: it's gone, so there's no casting it again from here.
   const [usedUp, setUsedUp] = useState(false);
+  // The weapon its attack was made with (Booming Blade): one attack per casting.
+  const [attacked, setAttacked] = useState<string | null>(null);
   const [onMe, setOnMe] = useState(selfDefault ?? (hasSelfEffect && /self/i.test(sp.range)));
   const [onComps, setOnComps] = useState<string[]>([]);
   // A slot level with none left, tapped: the warning, and casting anyway only when the player says so.
@@ -486,7 +493,7 @@ export function SpellPanel({
             </p>
           )}
           {sp.stores && <p className="note">Casting it stores it in an object (Thinking Stone). Nothing takes effect now: the effect and any dice come when someone uses the object.</p>}
-          {casterSide && !readying && !sp.stores && <p className="note">Its tag goes on you to track it{casterDamage ? ": the extra damage is offered on your attacks" : ""}.</p>}
+          {casterSide && !readying && !sp.stores && <p className="note">Its tag goes on you to track it{weaponAttacks ? ": once it's cast, pick the weapon for its attack" : casterDamage ? ": the extra damage is offered on your attacks" : ""}.</p>}
           {hasSelfEffect && !casterSide && !readying && !sp.stores && (
             <label className="row check" style={{ padding: "8px 0" }}>
               <input type="checkbox" checked={onMe} onChange={() => pickMe(!onMe)} />
@@ -713,10 +720,36 @@ export function SpellPanel({
               </>
             )}
           </div>
+          {weaponAttacks && onWeaponAttack && (
+            <div className="weapon-pick">
+              <p className="sub-head">{attacked ? `Attack made with ${attacked}.` : "Make its attack with:"}</p>
+              {!attacked && weaponAttacks.length === 0 && <p className="warn">No melee weapon on your sheet: the attack needs one.</p>}
+              {!attacked &&
+                weaponAttacks.map((w) => (
+                  <button
+                    key={w.key}
+                    className="big wide"
+                    onClick={() => {
+                      setAttacked(w.name);
+                      onWeaponAttack(w.key);
+                    }}
+                  >
+                    {w.name}
+                    <span className="sub">{w.detail}</span>
+                  </button>
+                ))}
+            </div>
+          )}
           {usedUp ? (
             <p className="note">{sp.cast.scroll?.stored ? "The object is used up." : "The scroll is used up."}</p>
           ) : (
-            <button className="link" onClick={() => setCast(null)}>
+            <button
+              className="link"
+              onClick={() => {
+                setCast(null);
+                setAttacked(null);
+              }}
+            >
               Cast it again
             </button>
           )}

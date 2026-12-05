@@ -199,3 +199,26 @@ export function combatSummary(history: readonly HistoryEntry[], rolls: readonly 
     ...(ds ? { deathSaves: ds } : {}),
   };
 }
+
+const ordinal = (n: number) => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`);
+const x = (n: number) => (n > 1 ? ` ×${n}` : "");
+
+/** The summary as a note's text (Backstory notes): the same parts as the panel, in plain lines. */
+export function summaryNote(s: CombatSummary): { title: string; body: string } {
+  const lines: string[] = [];
+  const top = [s.rounds ? `${s.rounds} ${s.rounds === 1 ? "turn" : "turns"} of yours` : "", s.minutes ? `${s.minutes} min at the table` : "", s.attacks.made ? `${s.attacks.made} attack ${s.attacks.made === 1 ? "roll" : "rolls"}${s.attacks.crits ? ` (${s.attacks.crits} critical)` : ""}${s.attacks.ones ? `, ${s.attacks.ones} natural 1${s.attacks.ones === 1 ? "" : "s"}` : ""}` : "", s.saves ? `${s.saves} ${s.saves === 1 ? "save" : "saves"}` : ""].filter(Boolean);
+  if (top.length) lines.push(top.join(" · "));
+  const types = Object.entries(s.dealt.byType).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  lines.push("", `Damage rolled: ${s.dealt.total}${types.length > 1 ? ` (${types.map(([t, n]) => `${n} ${t}`).join(", ")})` : ""}${s.dealt.rolls[0] ? `; biggest ${s.dealt.rolls[0].title} (${s.dealt.rolls[0].total})` : ""}`);
+  lines.push(`Damage taken: ${s.taken.total ? `${s.taken.total} in ${s.taken.hits} ${s.taken.hits === 1 ? "hit" : "hits"}${s.taken.temp ? ` (${s.taken.temp} off temporary HP)` : ""}; biggest ${s.taken.biggest}; lowest ${s.taken.lowest} HP${s.taken.down ? "; went down to 0" : ""}` : "none"}`);
+  const heal = [s.healed.self ? `${s.healed.self} on you` : "", s.healed.tempGained ? `${s.healed.tempGained} temporary HP gained` : "", ...s.healed.party.map((p) => `${p.amount} on ${p.name}`), s.healed.companions ? `${s.healed.companions} on companions` : ""].filter(Boolean);
+  lines.push(`Healing: ${heal.length ? heal.join(", ") : "none"}`);
+  if (s.spells.length) lines.push("", `Spells: ${s.spells.map((sp) => `${sp.name}${sp.level > 0 ? ` (${ordinal(sp.level)}${sp.how && sp.how !== "slot" ? `, ${sp.how}` : ""})` : ""}${x(sp.count)}`).join(", ")}`);
+  const used = [...s.used.map((u) => `${u.label}${x(u.count)}`), ...s.items.map((u) => `${u.label}${x(u.count)}`), ...s.ammo.map((u) => `${u.label}: ${u.count} shot`)];
+  if (used.length) lines.push(`Used: ${used.join(", ")}`);
+  if (s.summoned.length) lines.push(`Summoned: ${s.summoned.join(", ")}`);
+  const still = [...(s.concentration ? [`concentrating on ${s.concentration.name}${s.concentration.left ? ` (${s.concentration.left})` : ""}`] : []), ...s.still.filter((e) => e.fromFight).map((e) => `${e.name}${e.left ? ` (${e.left})` : ""}`)];
+  if (still.length) lines.push(`Still on you from the fight: ${still.join(", ")}`);
+  if (s.deathSaves) lines.push(`Death saves: ${s.deathSaves.successes} successes, ${s.deathSaves.failures} failures`);
+  return { title: `Fight: ${s.dealt.total} damage rolled, ${s.taken.total} taken`, body: lines.join("\n") };
+}

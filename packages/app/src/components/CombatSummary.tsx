@@ -169,6 +169,7 @@ export function CombatSummaryPanel({ summary: s, onAmmo, onClose }: { summary: C
         )}
       </section>
 
+      <p className="note">Saved in your notes too (Backstory, red).</p>
       <button className="big primary wide" onClick={onClose}>
         Done
       </button>

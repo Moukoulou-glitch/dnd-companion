@@ -2414,6 +2414,7 @@
           "value": "1d6",
           "mode": "suggested",
           "label": "Absorb Elements (stored energy)",
+          "oncePerTurn": true,
           "when": {
             "text": "first melee hit on your next turn"
           },
@@ -4560,13 +4561,14 @@
           "mode": "suggested",
           "damageType": "thunder",
           "label": "Booming Blade",
+          "spellAttack": "spell:booming-blade",
           "when": {
             "text": "the spell's attack: the target is sheathed in booming energy until your next turn starts (from 5th level, extra thunder dice on the hit)"
           }
         }
       ],
       "reminders": [
-        "Make the melee weapon attack from Actions: it's part of casting the spell, not the Attack action (no Extra Attack with it).",
+        "The melee weapon attack is made as you cast it (pick the weapon there): part of casting the spell, not the Attack action (no Extra Attack with it).",
         "If the target willingly moves 5 ft or more before your next turn starts: Booming Blade: the target moved."
       ],
       "actions": [
@@ -4602,13 +4604,14 @@
           "mode": "suggested",
           "damageType": "fire",
           "label": "Green-Flame Blade",
+          "spellAttack": "spell:green-flame-blade",
           "when": {
             "text": "the spell's attack: on a hit the flame leaps to another creature within 5 ft of the target (from 5th level, extra fire dice on the hit)"
           }
         }
       ],
       "reminders": [
-        "Make the melee weapon attack from Actions: it's part of casting the spell, not the Attack action (no Extra Attack with it)."
+        "The melee weapon attack is made as you cast it (pick the weapon there): part of casting the spell, not the Attack action (no Extra Attack with it)."
       ],
       "actions": [
         {
