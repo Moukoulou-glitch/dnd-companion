@@ -134,7 +134,7 @@ function Glance({ c, sheet, rolls, act, onSave, onSkill }: { c: Character; sheet
       </div>
       <div className="glance-row">
         <span className="identity-label">Saving throws</span>
-        <div className="glance-buttons">
+        <div className="glance-buttons glance-saves">
           {ABILITIES.map((ab) => (
             <button key={ab} className={`glance-roll${sheet.saves[ab].proficient ? " prof" : ""}`} onClick={() => onSave(ab)} aria-label={`Roll a ${ABILITY_NAMES[ab]} saving throw, ${sign(sheet.saves[ab].total)}`}>
               <small>{SHORT[ab]}</small>

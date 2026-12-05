@@ -208,6 +208,8 @@ function Options({
   /** Options ticked on the attack roll that carry on to this one. */
   carried?: string[];
 }) {
+  // Long explanations opened with More.
+  const [openReasons, setOpenReasons] = useState<string[]>([]);
   // One option of a group per roll (one maneuver per attack): ticking one unticks the others.
   const toggle = (label: string) => {
     const group = base.suggestions.find((x) => x.label === label)?.group;
@@ -241,11 +243,33 @@ function Options({
               </div>
             ))}
             {base.suggestions.map((s) => (
-              <label className="row check" key={s.label}>
+              <label className={`row check opt-row${choices.enabled.includes(s.label) ? " on" : ""}`} key={s.label}>
                 <input type="checkbox" checked={choices.enabled.includes(s.label)} onChange={() => toggle(s.label)} />
                 <div className="row-main">
-                  <div className="row-title">{s.label}</div>
-                  {s.reason && <div className="row-sub">{s.reason}</div>}
+                  {/* The name with what it does beside it; a long explanation folds to two lines (tap More). */}
+                  <div className="opt-head">
+                    <span className="row-title">{s.label}</span>
+                    <span className="opt-effect">{s.effect}</span>
+                  </div>
+                  {s.reason &&
+                    (s.reason.length > 90 ? (
+                      <div className={`row-sub opt-reason${openReasons.includes(s.label) ? " open" : ""}`}>
+                        <span>{s.reason}</span>
+                        <button
+                          type="button"
+                          className="link opt-more"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setOpenReasons((o) => (o.includes(s.label) ? o.filter((x) => x !== s.label) : [...o, s.label]));
+                          }}
+                        >
+                          {openReasons.includes(s.label) ? "Less" : "More"}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="row-sub">{s.reason}</div>
+                    ))}
                   {s.apply.sumD20 && choices.enabled.includes(s.label) && composeD20(base, choices).d20Mode === "normal" && <div className="row-sub warn">No advantage or disadvantage on this roll: Adama does nothing and isn't spent.</div>}
                   {s.spends && resourceNow(s.spends.resource) && (
                     <div className="row-sub">
@@ -256,7 +280,6 @@ function Options({
                   {/* The maneuver used on the roll carrying on to its damage (Feinting Attack) is the same one, not a second. */}
                   {s.group && usedGroups.includes(s.group) && !carried.includes(s.label) && <div className="row-sub danger-text">Already used one on this attack's roll: one {s.group} per attack.</div>}
                 </div>
-                <b>{s.effect}</b>
               </label>
             ))}
           </div>
@@ -951,9 +974,9 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
         {attack && !healing && vsTargets && vsTargets.targets.length > 0 && (
           <div className="vs-targets">
             <p className="sub-head small">Against</p>
-            <div className="choice-grid">
+            <div className="vs-grid">
               <button
-                className="tag"
+                className="vs-card untracked"
                 aria-pressed={vs === null}
                 disabled={!!lock?.askId && !lockView?.stop && !lockView?.canRoll}
                 onClick={() => {
@@ -961,12 +984,13 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   setLock(null);
                 }}
               >
-                Someone the app doesn't track
+                <span className="vs-name">Someone else</span>
+                <span className="vs-sub">not in the app</span>
               </button>
               {vsTargets.targets.map((t) => (
                 <button
                   key={t.id}
-                  className="tag"
+                  className="vs-card"
                   aria-pressed={vs === t.id}
                   disabled={!!lock?.askId && lock.target !== t.id && !lockView?.stop && !lockView?.canRoll}
                   onClick={() => {
@@ -980,7 +1004,11 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                     void vsTargets.lock(t.id).then((askId) => setLock((l) => (l?.target === t.id ? { target: t.id, ...(askId ? { askId } : {}), pending: false } : l)));
                   }}
                 >
-                  {t.name} · AC {t.ac}
+                  <span className="vs-name">{t.name}</span>
+                  <span className="vs-ac" aria-label={`AC ${t.ac}`}>
+                    <small>AC</small>
+                    {t.ac}
+                  </span>
                 </button>
               ))}
             </div>
