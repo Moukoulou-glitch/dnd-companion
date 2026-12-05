@@ -6428,6 +6428,7 @@ export function App() {
           </button>
         </div>
 
+        <div className="status-strip">
         <EffectChips onCondition={showCondition} effects={sheet.effects.filter((e) => {
           // Rage and Form of Dread show as switches instead; Dodge has no switch, so it shows here.
           const inst = c.effects.find((x) => x.id === e.instanceId);
@@ -6465,6 +6466,7 @@ export function App() {
             ))}
           </div>
         )}
+        </div>
       </header>
 
       {(tab === "sheet" || (tab === "play" && openChoices > 0)) && (

@@ -153,6 +153,21 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
   return (
     <main className="backstory">
       <input className="search" type="search" placeholder="Search your story and notes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search your story and notes" />
+      {/* The page is long: straight to a part of it (the notes, with the fights' summaries, are at the bottom). */}
+      {!needle && (
+        <nav className="jump-chips" aria-label="Go to">
+          {[
+            ["bs-world", "In the world"],
+            ["bs-who", "Who you are"],
+            ["bs-story", "Backstory"],
+            ["bs-notes", `Notes${c.notes.length ? ` (${c.notes.length})` : ""}`],
+          ].map(([id, label]) => (
+            <button key={id} className="chip" onClick={() => document.getElementById(id!)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
       {needle && (
         <section>
           <h2>Found</h2>
@@ -175,7 +190,7 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
 
       {!needle && (
         <>
-          <section>
+          <section id="bs-who">
             <h2>Who you are</h2>
             {PARTS.map((p) => (
               <label className="story-field" key={p.key}>
@@ -186,7 +201,7 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
             ))}
           </section>
 
-          <section>
+          <section id="bs-story">
             <h2>Backstory</h2>
             {story.backstory.trim() && !editStory ? (
               <>
@@ -213,7 +228,7 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
         </>
       )}
 
-      <section>
+      <section id="bs-notes">
         <h2>Notes</h2>
         <div className="group">
           <NumberStep label="Session" sub="New notes go to this session" value={story.session} min={0} max={9999} onChange={(n) => act("setStory", { session: n }, `Session ${n}.`)} />
@@ -435,7 +450,7 @@ function WorldTime({ c, act }: { c: Character; act: Act }) {
   const perDay = hoursPerDay(cal.kind, cal.custom) * 60;
   const add = (m: number, label: string) => act("setCalendar", { add: m }, `${label}: ${formatWorld(Math.max(0, cal.minutes + m), cal.kind, cal.custom)}.`);
   return (
-    <section className="world-time">
+    <section className="world-time" id="bs-world">
       <h2>In the world</h2>
       <div className="world-date">
         <div className="world-day">

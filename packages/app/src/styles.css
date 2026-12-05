@@ -5918,3 +5918,30 @@ html.calm .name-image, html.calm .name-blur .name-real {
 .written-lines { display: grid; gap: 6px; margin: 4px 0 12px; }
 .written-line { padding: 8px 12px; border-radius: var(--radius-s); background: var(--panel-raised); border-left: 3px solid var(--conc, var(--teal)); }
 .written-line b { display: block; font-size: 0.78rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+
+/* UI pass (29ad). */
+/* The name and class stay readable over a subclass crest (the Scribes' gears). */
+.who { position: relative; z-index: 3; }
+.who-name, .who-class { text-shadow: 0 1px 2px var(--bg), 0 0 6px var(--bg); }
+/* Effects, always-on features and states: one strip that wraps, instead of a line each. */
+.status-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.status-strip > .switches { display: contents; }
+/* Filters and views with more than fit: a row of pills that scrolls, each as wide as its words. */
+.segmented.scrolly { display: flex; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.segmented.scrolly::-webkit-scrollbar { display: none; }
+.segmented.scrolly button { flex: none; padding: 0 14px; white-space: nowrap; }
+.segmented.scrolly button:last-child { margin-right: 28px; }
+/* The hit point pad's damage types (and other scrolling type rows): a fade says there's more to the right. */
+.types:not(.wrap) { -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent); mask-image: linear-gradient(90deg, #000 86%, transparent); padding-right: 28px; }
+/* Quick jumps on a long page (Backstory). */
+.jump-chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 10px 0 2px; position: static; }
+.jump-chips .chip { flex: none; }
+.backstory section[id] { scroll-margin-top: 170px; }
+/* Tick-boxes and radios in the app's colour everywhere (not the browser's blue). */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--teal); }
+/* Fold-out boxes (Messages, DM, Admin, Book text): the title centred in its box, with a chevron that turns. */
+summary.big { display: flex; align-items: center; gap: 10px; padding: 0 16px; list-style: none; cursor: pointer; }
+summary.big::-webkit-details-marker { display: none; }
+summary.big::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.2s; margin-right: 2px; }
+details[open] > summary.big::before { transform: rotate(45deg); }
+details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }

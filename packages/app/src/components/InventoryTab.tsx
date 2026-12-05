@@ -844,7 +844,7 @@ export function InventoryTab({
           </button>
         </h2>
         <input className="search" type="search" placeholder="Search your items" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search your items" />
-        <div className="segmented small item-filter" role="radiogroup" aria-label="Show">
+        <div className="segmented small item-filter scrolly" role="radiogroup" aria-label="Show">
           {ITEM_FILTERS.map(([k, label]) => (
             <button key={k} role="radio" aria-checked={show === k} onClick={() => setShow(k)}>
               {label}

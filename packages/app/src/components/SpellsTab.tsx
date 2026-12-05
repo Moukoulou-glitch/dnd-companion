@@ -200,7 +200,7 @@ export function SpellsTab({
       </section>
 
       {views.length > 1 && (
-        <div className={`segmented small${views.length > 2 ? " three" : ""}`} role="radiogroup" aria-label="Show">
+        <div className={`segmented small${views.length > 2 ? " three" : ""}${views.length > 3 ? " scrolly" : ""}`} role="radiogroup" aria-label="Show">
           {views.map((v) => (
             <button key={v.id} role="radio" aria-checked={current === v.id} onClick={() => setView(v.id)}>
               {v.label}

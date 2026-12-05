@@ -53,7 +53,7 @@ export function FeatureRow({ a, openFeature }: { a: ActionResult; openFeature: (
             DC {a.dc.value} {shortSave(a.dc.save)}
           </span>
         )}
-        <span className="tag">{a.source}</span>
+        {a.source && a.source.toLowerCase() !== a.name.toLowerCase() && <span className="tag">{a.source}</span>}
       </span>
       <span className={`tag${none ? " fail" : " adv"}`}>{none ? "none left" : "use"}</span>
     </button>
