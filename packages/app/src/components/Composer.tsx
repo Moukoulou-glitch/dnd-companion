@@ -133,6 +133,11 @@ interface Props {
   /** Magic Missile on party members: how many darts each takes; Shield on theirs stops them. */
   askMissile?: { targets: { id: string; name: string }[]; onFire: (darts: Record<string, number>, each: number, total: number) => void };
   /** A save-based spell's damage on party members: they're asked to save, and what lands follows their roll. */
+  /**
+   * You, your companions and your summoned creatures in the area (Glyph of Warding's runes, a Fireball): each one's
+   * save is yours to roll; tap how it went and the damage (half on a success, when `half`) goes on their sheet.
+   */
+  localDamage?: { targets: { id: string; name: string }[]; label: string; half: boolean; onApply: (id: string, parts: { amount: number; type?: string }[], saved: boolean) => void };
   askSave?: { targets: { id: string; name: string }[]; label: string; /** How many it can take (Toll the Dead: 1). */ max?: number; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
 }
 
@@ -574,7 +579,7 @@ export interface AfterRollResult {
   pick?: { question: string; faces: { label: string; value: number }[]; kept: number; detail: (chosen: number) => string };
 }
 
-export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets, askSave, askMissile }: Props) {
+export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets, askSave, askMissile, localDamage }: Props) {
   /** The party member the attack is against (none: someone the app doesn't track), and whether reach and sight were confirmed. */
   const [vs, setVs] = useState<string | null>(null);
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
@@ -590,6 +595,8 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(null);
   const [askPick, setAskPick] = useState<string[]>([]);
   const [askSent, setAskSent] = useState<string | null>(null);
+  // Local targets already given this roll's damage: their id, with the roll's id and how the save went.
+  const [localSent, setLocalSent] = useState<Record<string, { rec: string; saved: boolean }>>({});
   const [dartsTo, setDartsTo] = useState<Record<string, number>>({});
   /** A failed save against a DC, waiting: something could still change it (Favored by the Gods), or the player accepts it. */
   const [checkHeld, setCheckHeld] = useState(false);
@@ -1566,6 +1573,42 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   {askSent === stage.record.id ? "Fired" : `Fire ${given} dart${given === 1 ? "" : "s"} (${given * dt.each} force damage)`}
                 </button>
               )}
+            </div>
+          );
+        })()}
+        {!healing && localDamage && localDamage.targets.length > 0 && (() => {
+          const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
+          const whole = (byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }]).map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
+          const halfParts = whole.map((p) => ({ ...p, amount: Math.floor(p.amount / 2) }));
+          const halfTotal = halfParts.reduce((n, p) => n + p.amount, 0);
+          return (
+            <div className="vs-targets local-damage">
+              <p className="sub-head small">In the area: you and your creatures ({localDamage.label})</p>
+              {localDamage.targets.map((t) => {
+                const sent = localSent[t.id]?.rec === stage.record.id ? localSent[t.id] : undefined;
+                const give = (saved: boolean) => {
+                  localDamage.onApply(t.id, saved ? (localDamage.half ? halfParts : []) : whole, saved);
+                  setLocalSent((m) => ({ ...m, [t.id]: { rec: stage.record.id, saved } }));
+                };
+                return (
+                  <div key={t.id} className="row local-row">
+                    <div className="row-main">
+                      <div className="row-title">{t.name}</div>
+                      {sent && <div className="row-sub">{sent.saved ? (localDamage.half ? `Saved: ${halfTotal} damage` : "Saved: no damage") : `Failed: ${stage.record.total} damage`}</div>}
+                    </div>
+                    {!sent && (
+                      <>
+                        <button className="chip damage" onClick={() => give(false)}>
+                          Failed · {stage.record.total}
+                        </button>
+                        <button className="chip" onClick={() => give(true)}>
+                          Saved · {localDamage.half ? halfTotal : 0}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           );
         })()}

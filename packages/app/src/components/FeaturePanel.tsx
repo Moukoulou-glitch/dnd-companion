@@ -39,7 +39,10 @@ export function FeaturePanel({
   defaultTarget,
   curable,
   onCure,
+  damageRoll,
 }: {
+  /** Its damage is rolled in the roll window (Booming Blade: the target moved): the use is recorded here, then the window opens. */
+  damageRoll?: boolean;
   /** What a cure could end on each target ("me", a companion's id, "summon:<id>"): its poisons and diseases. */
   curable?: (target: string) => { key: string; name: string }[];
   /** Cure instead of heal (Lay on Hands): the effects picked on the target, and how many more the app doesn't track. */
@@ -75,6 +78,8 @@ export function FeaturePanel({
   checks?: { skill: string; name: string; bonus: string }[];
 }) {
   const amount = a.tempHp ?? a.heal ?? a.roll;
+  // Damage rolled in the roll window, unless Destructive Wrath makes it the maximum here.
+  const windowRoll = !!damageRoll && !!a.roll && !a.tempHp && !a.heal;
   // Your own dice or the app's: the character's setting, changeable for this roll.
   const [physical, setPhysical] = useState(mine);
   const [entry, setEntry] = useState("");
@@ -166,6 +171,7 @@ export function FeaturePanel({
     }
     // Healing typed in (Keeper of Souls: the creature's Hit Dice), not rolled.
     if (a.healEntered) return useWith(Number(entry), free, undefined, undefined, undefined, me);
+    if (windowRoll) return useWith(undefined, free, undefined, undefined, undefined, me);
     if (beacon && physical) return useWith(maxOfAmount, free, undefined, undefined, undefined, me);
     if (physical) return useWith(Number(entry) + amount.flat, free, undefined, undefined, undefined, me);
     // The app rolls for this character: 3D dice when they're on (in the feature's own look: Second Wind's), else the app's roll.
@@ -319,8 +325,9 @@ export function FeaturePanel({
               </div>
             </label>
           )}
-          {!beacon && !a.healEntered && !maxOn && amount.dice.length > 0 && <WhoRolls physical={physical} onChange={setPhysical} />}
-          {physical && !beacon && !a.healEntered && !maxOn && amount.dice.length > 0 && (
+          {!beacon && !a.healEntered && !maxOn && !windowRoll && amount.dice.length > 0 && <WhoRolls physical={physical} onChange={setPhysical} />}
+          {windowRoll && !maxOn && <p className="note">The roll window opens next: roll {amount.dice.join(" + ")}{amount.flat ? ` ${amount.flat > 0 ? "+" : "−"} ${Math.abs(amount.flat)}` : ""} there and see the total.</p>}
+          {physical && !beacon && !a.healEntered && !maxOn && !windowRoll && amount.dice.length > 0 && (
             <label className="entry">
               <span>{times > 1 ? `Roll ${amount.dice.join(" + ")} ${times} times and type the one you keep` : `Roll ${amount.dice.join(" + ")} and type the dice total`}</span>
               <input inputMode="numeric" pattern="[0-9]*" value={entry} onChange={(e) => setEntry(e.target.value.replace(/\D/g, "").slice(0, 3))} />
@@ -459,8 +466,8 @@ export function FeaturePanel({
           </button>
         </>
       ) : (
-      <button className={`big wide ${none ? "damage" : "primary"}${beacon ? " beacon" : ""}`} disabled={throwing || (!!a.healEntered && !Number(entry)) || (!!amount && physical && !beacon && !maxOn && amount.dice.length > 0 && !entry)} onClick={() => void useNow()}>
-        {throwing ? "Throwing…" : none ? `Use ${a.name} anyway` : a.roll && !physical ? `Roll and use ${a.name}` : `Use ${a.name}`}
+      <button className={`big wide ${none ? "damage" : "primary"}${beacon ? " beacon" : ""}`} disabled={throwing || (!!a.healEntered && !Number(entry)) || (!!amount && physical && !beacon && !maxOn && !windowRoll && amount.dice.length > 0 && !entry)} onClick={() => void useNow()}>
+        {throwing ? "Throwing…" : none ? `Use ${a.name} anyway` : windowRoll && !maxOn ? `Use ${a.name}: roll the damage` : a.roll && !physical ? `Roll and use ${a.name}` : `Use ${a.name}`}
       </button>
       )}
       {onJustSpend && (
@@ -470,7 +477,7 @@ export function FeaturePanel({
         </button>
       )}
       {!a.common && (a.cost || a.economy !== "free") && (a.toggles.length > 0 || a.duration) && (
-        <button className="link" disabled={throwing || (!!amount && physical && amount.dice.length > 0 && !entry)} onClick={() => void useNow(true)}>
+        <button className="link" disabled={throwing || (!!amount && physical && !windowRoll && amount.dice.length > 0 && !entry)} onClick={() => void useNow(true)}>
           Just activate: switch it on without spending anything
         </button>
       )}

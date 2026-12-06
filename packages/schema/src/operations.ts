@@ -401,6 +401,11 @@ export const OPERATION_PAYLOADS = {
       consumeComponent: z.boolean().optional(),
       /** A ritual at its normal casting time (Awakened Spellbook): spends that once-per-long-rest use. */
       fastRitual: z.boolean().optional(),
+      /**
+       * Set off by what held it (Glyph of Warding, Contingency), with `using: "none"`: the slot and the components were
+       * spent when it was stored; no turn is spent, and a concentration spell lasts its duration without it.
+       */
+      released: z.string().max(80).optional(),
     })
     .strict(),
   endConcentration: z.object({}).strict(),

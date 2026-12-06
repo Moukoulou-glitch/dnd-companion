@@ -2112,8 +2112,10 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         break;
       }
       // Its free cast without concentration (Unbridled Seasons: Beacon of Hope).
-      const sp = using === "free" && found.cast.free?.noConcentration && found.concentration ? { ...found, concentration: false } : found;
-      if (sp !== found) notes.push(`${sp.name}: no concentration this time.`);
+      const released = op.payload.released;
+      const sp = (released || (using === "free" && found.cast.free?.noConcentration)) && found.concentration ? { ...found, concentration: false } : found;
+      if (released) notes.push(`${found.name} goes off from ${released}: no slot spent now${found.concentration ? ", and no concentration: it lasts its full duration" : ""}.`);
+      else if (sp !== found) notes.push(`${sp.name}: no concentration this time.`);
       if (using === "slot") {
         const total = sheet.spellSlots.find((x) => x.level === level)?.total ?? 0;
         const used = c.slotsUsed[String(level)] ?? 0;
@@ -2208,10 +2210,10 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
           break;
         }
       }
-      if (sp.ready === "not prepared") notes.push(`${sp.name} isn't prepared today.`);
+      if (sp.ready === "not prepared" && !released) notes.push(`${sp.name} isn't prepared today.`);
       // A costly or consumed material component (PHB p. 203): the focus or pouch can't stand in for it.
-      // A scroll needs no material components.
-      const need = using === "scroll" ? undefined : materialNeed(sp.material);
+      // A scroll needs no material components; nor does a spell going off from a glyph (they were spent when it was stored).
+      const need = using === "scroll" || released ? undefined : materialNeed(sp.material);
       if (need) {
         const have = componentCount(c.components[sp.id]);
         if (!have) notes.push(`You don't have the material component (${sp.material}). Cast anyway: your DM decides.`);
@@ -2274,7 +2276,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         if (sp.timer?.minutes) c.concentration.minutes = sp.timer.minutes;
       }
       // A ritual's 10 minutes are done before it's cast; one at its normal time (Awakened Spellbook) takes that time's action.
-      const economy = using === "ritual" && !op.payload.fastRitual ? "free" : castingEconomy(op.payload.castingTime ?? sp.castingTime);
+      // Set off by a trigger (Glyph of Warding): no part of your turn.
+      const economy = released || (using === "ritual" && !op.payload.fastRitual) ? "free" : castingEconomy(op.payload.castingTime ?? sp.castingTime);
       spendTurn(economy, (cb) => {
         if (economy === "bonus") cb.bonusSpell = true;
         if (economy === "action" && sp.level > 0) cb.leveledActionSpell = true;

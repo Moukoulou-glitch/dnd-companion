@@ -340,7 +340,13 @@ export function SpellPanel({
   readying,
   bookChecks,
   concentrating,
+  released,
 }: {
+  /**
+   * Going off from what held it (Glyph of Warding: no slot, no concentration) or released with your reaction (a
+   * readied spell, already cast): one button at its level, with who it lands on picked as for a cast.
+   */
+  released?: { from: string; level: number; readied?: boolean };
   /** The spell your concentration is on now (a free cast without concentration leaves it as it was). */
   concentrating?: string | undefined;
   /** A wizard's spell: "Copy into the spellbook" and "Prepared today", in place of the plain tick-box. */
@@ -494,7 +500,7 @@ export function SpellPanel({
           )}
           {sp.stores && <p className="note">Casting it stores it in an object (Thinking Stone). Nothing takes effect now: the effect and any dice come when someone uses the object.</p>}
           {casterSide && !readying && !sp.stores && <p className="note">Its tag goes on you to track it{weaponAttacks ? ": once it's cast, pick the weapon for its attack" : casterDamage ? ": the extra damage is offered on your attacks" : ""}.</p>}
-          {hasSelfEffect && !casterSide && !readying && !sp.stores && (
+          {hasSelfEffect && !casterSide && !readying && !sp.stores && !released?.readied && (
             <label className="row check" style={{ padding: "8px 0" }}>
               <input type="checkbox" checked={onMe} onChange={() => pickMe(!onMe)} />
               <div className="row-main">
@@ -542,7 +548,7 @@ export function SpellPanel({
                 ))}
             </div>
           )}
-          {sp.level > 0 && sp.cast.slotLevels.length > 0 && firstWithSlots === undefined && !sp.cast.pact && !sp.cast.atWill && (
+          {!released && sp.level > 0 && sp.cast.slotLevels.length > 0 && firstWithSlots === undefined && !sp.cast.pact && !sp.cast.atWill && (
             <p className="warn" role="alert">
               No spell slots left that can cast {sp.name} ({ordinal(sp.level)} level or higher). Casting it with a slot goes beyond the rules; a long rest brings them back.
             </p>
@@ -569,6 +575,21 @@ export function SpellPanel({
               </div>
             </div>
           )}
+          {released ? (
+            <>
+              <p className="note reminder">
+                {released.readied
+                  ? `Released with your reaction: it was cast when you readied it (the slot is spent${sp.concentration ? ", and your concentration holds it" : ""}). Pick who it lands on.`
+                  : `Going off from ${released.from} at ${ordinal(released.level)} level: no slot spent now${sp.concentration ? ", and no concentration (it lasts its full duration)" : ""}. If it has a target, it's the creature that set it off; an area centres on that creature. Pick who it lands on.`}
+              </p>
+              <div className="cast-options">
+                <button className="big primary" onClick={() => doCast(released.level, "none")}>
+                  It goes off
+                  <span className="sub">{sp.level > 0 ? `${ordinal(released.level)} level · ` : ""}then roll its dice</span>
+                </button>
+              </div>
+            </>
+          ) : (
           <div className="cast-options">
             {sp.level === 0 && (
               <button className="big primary" onClick={() => doCast(0, "none")}>
@@ -657,7 +678,8 @@ export function SpellPanel({
               </button>
             )}
           </div>
-          {sp.cast.extra && sp.cast.extra.perLong === undefined && (
+          )}
+          {!released && sp.cast.extra && sp.cast.extra.perLong === undefined && (
             <p className="note">
               Cast without a slot {sp.cast.extra.sinceShort} {sp.cast.extra.sinceShort === 1 ? "time" : "times"} since your last short rest, {sp.cast.extra.sinceLong} since your last long rest.
               {sp.cast.slotLevels.length ? " Or spend a slot: your call." : ""}
@@ -673,7 +695,7 @@ export function SpellPanel({
               {sp.cast.scroll.onList ? "" : " It isn't on your class's spell list: the scroll is unintelligible to you unless your DM says otherwise."}
             </p>
           )}
-          {sp.level > 0 && sp.cast.slotLevels.length === 0 && !sp.cast.pact && !sp.cast.free && !sp.cast.points && !sp.cast.charges && !sp.ritual && !sp.cast.extra && !sp.cast.scroll && (
+          {!released && sp.level > 0 && sp.cast.slotLevels.length === 0 && !sp.cast.pact && !sp.cast.free && !sp.cast.points && !sp.cast.charges && !sp.ritual && !sp.cast.extra && !sp.cast.scroll && (
             <p className="note">No slots of this level. Use your feature or ask your DM.</p>
           )}
         </>

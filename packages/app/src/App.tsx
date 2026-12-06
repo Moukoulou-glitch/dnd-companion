@@ -13,6 +13,7 @@ import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
 import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./components/Composer";
+import { featureDamage } from "./featureDamage";
 import { combatSummary, summaryNote } from "./combatSummary";
 import { CombatSummaryPanel } from "./components/CombatSummary";
 import { INSCRIBE, InscribePanel, SYMBOLS, type Inscribed } from "./components/Inscribe";
@@ -105,6 +106,25 @@ import { DiePick } from "./components/DiePick";
 const LAPSA_ITEM = "item:battleaxe-of-regina-lapsa";
 import { vibrateFor, type HpState } from "./vibrate";
 
+/** Damage in an area of yours with a save (Glyph of Warding's runes, a Breath Weapon): what, which save, half or none. */
+/**
+ * A spell set off by what held it: Glyph of Warding or Contingency (`from`: no slot, no turn, no concentration), or a
+ * readied spell released with your reaction (`readied`: already cast, its concentration held as usual). Who it lands on
+ * is picked as for a cast.
+ */
+interface Release {
+  from: string;
+  level: number;
+  readied?: boolean;
+}
+interface AreaSave {
+  what: string;
+  ability: Ability;
+  dc: number;
+  half: boolean;
+  magical?: boolean;
+  spell?: { id: string; name: string; level: number };
+}
 type Tab = "play" | "actions" | "spells" | "sheet" | "inventory" | "story";
 
 interface GrowingArea {
@@ -174,6 +194,8 @@ function BackupNote() {
 const WAR_CASTER_TIME = "1 reaction (War Caster)";
 
 /** Smites with nothing lasting after the hit: their concentration ends with it. */
+/** A Symbol's save, as the glyph names it ("Constitution"). */
+const symbolAbility = (name: string) => (Object.entries(ABILITY_NAMES).find(([, v]) => v === name)?.[0] ?? "con") as Ability;
 const ENDS_ON_HIT = new Set(["spell:thunderous-smite"]);
 
 
@@ -212,6 +234,8 @@ export function App() {
   const castOnCompanions = useRef<string[]>([]);
   /** Revivify, Spare the Dying: the party member it's cast on, sent once it's cast. */
   const inscribeFor = useRef<Inscribed | null>(null);
+  // A stored spell going off now (Glyph of Warding, Contingency, a readied spell released): what held it, for the cast that follows.
+  const releaseFor = useRef<Release | null>(null);
   const reviveFor = useRef<{ target: string; name: string } | null>(null);
   /** How the spell was last cast (Awakened Spellbook changes a damage type only when a slot was spent). */
   const lastCastUsing = useRef<{ spell: string; using: string } | null>(null);
@@ -1808,6 +1832,8 @@ export function App() {
       mySave?: boolean;
       /** Against `dc`: decided (after any after-roll change, or "Accept the failure"); the roll as it stands then. */
       onDecided?: (passed: boolean, r: RollRecord) => void;
+      /** Damage in an area with a save (Glyph of Warding's runes): who is in it, party members and your own creatures. */
+      areaSave?: AreaSave;
     } = {},
   ) => {
     // Each roll is a fresh composer: the next one (a strike after Hand of Healing) never inherits the last one's dice.
@@ -1888,6 +1914,7 @@ export function App() {
         base={rollBase}
         {...(opts.header ? { header: opts.header() } : {})}
         {...(opts.damageOnly ? { damageOnly: true } : {})}
+        {...(opts.areaSave ? areaSaveProps(opts.areaSave) : {})}
         {...(atk
           ? (() => {
               // Crusader's Mantle on a party member near you: its radiant die offered on your weapon's damage.
@@ -2220,7 +2247,8 @@ export function App() {
   /** Dice a creature's trait deals on its own (Heated Body: 1d10 fire). */
   const openTraitRoll = (title: string, dice: string, type?: string, extra: Parameters<typeof openRoll>[3] = {}) => {
     const empty = { total: 0, parts: [], dice: [], advantage: [], disadvantage: [], suggestions: [] };
-    const m = /^(\d+d\d+)([+-]\d+)?$/.exec(dice);
+    // Its dice, and a flat number after them (several dice too: "2d8+1d6+3").
+    const m = /^(.+?)([+-]\d+)?$/.exec(dice.replace(/\s+/g, ""));
     const a: WeaponAttack = {
       attackId: `trait:${title}`,
       name: title,
@@ -2792,6 +2820,7 @@ export function App() {
       return (
         <FeaturePanel
           a={current}
+          {...(!onUseOverride && featureDamage(current, current.roll?.types?.[0]) ? { damageRoll: true } : {})}
           {...(forWhom ? { defaultTarget: forWhom } : {})}
           beaconIds={[
             ...allTargets().filter((t) => t.effects.includes(BEACON_EFFECT)).map((t) => t.id),
@@ -2876,7 +2905,11 @@ export function App() {
               ...(spend ? { amount: spend.amount, healSelf: spend.healSelf } : {}),
               ...(onMe !== undefined ? { onMe } : {}),
             };
-            const label = spend
+            // Damage rolled in the roll window (Booming Blade: the target moved): the use now, the dice there.
+            const fd = rolled === undefined && !free && !spend && !onUseOverride ? featureDamage(current, choice ?? current.roll?.types?.[0]) : undefined;
+            const label = fd
+              ? `${a.name}: ${fd.dice} ${fd.type} damage to roll.`
+              : spend
               ? a.spendAmount?.tempHp
                 ? `${a.name}.`
                 : `${a.name}: ${spend.amount} ${spend.healSelf ? "hit points to yourself" : "points spent"}.`
@@ -2931,6 +2964,16 @@ export function App() {
                 },
               );
             const followUp = () => {
+                  // Its damage in the roll window: the total shows there, the dice in the damage type's look; with a save,
+                  // who was in the area (party members asked, your own creatures tapped).
+                  if (fd) {
+                    const fs = featureSave(current);
+                    const what = current.roll!.label.replace(/^\w/, (x) => x.toUpperCase());
+                    return openTraitRoll(current.name, fd.dice, fd.type, {
+                      notes: [`${what}.`],
+                      ...(fs ? { areaSave: { what: current.name, ability: fs.ability, dc: featureDc(fs), half: fs.half } } : {}),
+                    });
+                  }
                   // A feature that makes a creature save (Abjure Enemy, a Breath Weapon): which party members must, if any.
                   if (featureSave(current) && harmable().length && !(target ?? "").startsWith("party:")) return openFeatureSaves(current, rolled);
                   // Hound of Ill Omen: straight to the companion it brought out.
@@ -4321,7 +4364,8 @@ export function App() {
               live.current.act("releaseReadied", { instanceId: current.instanceId }, current.release!.spell ? `${current.name.replace("Ready: ", "")} released.` : `${current.name}: done.`);
               const r = current.release!.spell;
               const sp = r && live.current.sheet?.spells.find((x) => x.id === r.id && x.list.id === r.list);
-              if (sp) openSpell(sp, r.level);
+              // Who it lands on (a party member, your creatures), as for a cast: it was cast when readied.
+              if (sp) openSpell(sp, undefined, false, false, { from: "your reaction", level: r.level, readied: true });
               else close();
             })
         : undefined;
@@ -4333,6 +4377,8 @@ export function App() {
       const ins = live.current.character?.effects.find((x) => x.id === current.instanceId)?.inscribed;
       const heldSpell = ins?.spell ? live.current.sheet?.spells.find((x) => x.id === ins.spell!.spell && x.list.id === ins.spell!.list) ?? live.current.sheet?.spells.find((x) => x.id === ins.spell!.spell) : undefined;
       const symbolDef = ins?.symbol ? SYMBOLS.find((x) => x.name === ins.symbol!.name) : undefined;
+      // The spell that wrote it ("Glyph of Warding: Fireball" → Glyph of Warding).
+      const holder = current.name.split(":")[0]!.trim();
       return (
         <>
           {ins?.spell && (
@@ -4341,12 +4387,14 @@ export function App() {
               style={{ marginBottom: 10 }}
               onClick={() => {
                 live.current.act("removeEffect", { instanceId: current.instanceId }, `${current.name}: it goes off, and the spell ends.`);
-                if (heldSpell) openSpell(heldSpell, ins.spell!.level);
+                endSpellTimer(holder);
+                // Who it lands on (the creature that set it off, party members in its area), with no slot: then its dice.
+                if (heldSpell) openSpell(heldSpell, undefined, false, false, { from: holder, level: ins.spell!.level });
                 else close();
               }}
             >
               It goes off: {heldSpell?.name ?? "the stored spell"}
-              <span className="sub">level {ins.spell.level}, no slot spent now; then this tag goes</span>
+              <span className="sub">level {ins.spell.level}, no slot spent now: pick who it lands on; then this tag goes</span>
             </button>
           )}
           {ins?.runes && (
@@ -4355,7 +4403,11 @@ export function App() {
               style={{ marginBottom: 10 }}
               onClick={() => {
                 live.current.act("removeEffect", { instanceId: current.instanceId }, `${current.name}: the runes explode, and the spell ends.`);
-                openTraitRoll(`Glyph of Warding: ${ins.runes!.type}`, `${5 + Math.max(0, ins.runes!.level - 3)}d8`, ins.runes!.type, { notes: [`Each creature within 20 ft of the glyph: Dexterity save DC ${ins.runes!.dc}, half damage on a success.`] });
+                endSpellTimer(holder);
+                openTraitRoll("Glyph of Warding: explosive runes", `${5 + Math.max(0, ins.runes!.level - 3)}d8`, ins.runes!.type, {
+                  notes: [`Each creature within 20 ft of the glyph: Dexterity save DC ${ins.runes!.dc}, half damage on a success. After the roll, pick who was in the area.`],
+                  areaSave: { what: "Glyph of Warding", ability: "dex", dc: ins.runes!.dc, half: true, magical: true, spell: { id: "spell:glyph-of-warding", name: "Glyph of Warding", level: ins.runes!.level } },
+                });
               }}
             >
               It goes off: explosive runes
@@ -4371,7 +4423,13 @@ export function App() {
               onClick={() => {
                 // Once it goes off: 10 minutes of dim light, targeting whoever is in it, then it ends.
                 live.current.act("updateEffect", { instanceId: current.instanceId, minutes: 10, rounds: null }, `${current.name} goes off: ${symbolDef.ability} save DC ${ins.symbol!.dc} for each creature in the 60-ft sphere (and those entering it or ending their turn there) for 10 minutes.`);
-                if (symbolDef.damage) openTraitRoll(`Symbol: ${symbolDef.name}`, symbolDef.damage, "necrotic", { notes: [`${symbolDef.ability} save DC ${ins.symbol!.dc}: half on a success.`] });
+                if (symbolDef.damage)
+                  openTraitRoll(`Symbol: ${symbolDef.name}`, symbolDef.damage, "necrotic", {
+                    notes: [`${symbolDef.ability} save DC ${ins.symbol!.dc}: half on a success. After the roll, pick who was in the sphere.`],
+                    areaSave: { what: `Symbol (${symbolDef.name})`, ability: symbolAbility(symbolDef.ability), dc: ins.symbol!.dc, half: true, magical: true, spell: { id: "spell:symbol", name: "Symbol", level: 7 } },
+                  });
+                // Its other kinds (Fear, Sleep, Stunning): party members in the sphere are asked to save; a failure puts it on them.
+                else if (harmable().length) openSymbolSaves(symbolDef, ins.symbol!.dc);
                 else close();
               }}
             >
@@ -4932,9 +4990,17 @@ export function App() {
           }
           const ch = live.current.character;
           const mates = ch ? harmable() : [];
-          if (!sp.save || !mates.length) return {};
+          if (!sp.save) return {};
           const save = sp.save;
+          // You and your own creatures in the area (a Fireball over your wolf): their saves tapped, the damage on their sheets.
+          // (Not for a spell of one target, Sacred Flame's: that one is aimed, not caught.)
+          const local = spellTargetCount(sp, castAt) === 1 ? [] : localTargets();
+          const localDamage = local.length
+            ? { localDamage: { targets: local, label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}${save.onSuccess === "half" ? ", half on a success" : ""}`, half: save.onSuccess === "half", onApply: (id: string, parts: { amount: number; type?: string }[]) => damageLocal(id, parts, sp.name, true) } }
+            : {};
+          if (!mates.length) return localDamage;
           return {
+            ...localDamage,
             askSave: {
               targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
               ...(spellTargetCount(sp, castAt) !== undefined ? { max: spellTargetCount(sp, castAt)! } : {}),
@@ -4957,6 +5023,9 @@ export function App() {
    * "Are you sure?", and the spell sheet comes back showing it was cast.
    */
   const castFlow = (sp: SpellResult, level: number, using: "slot" | "pact" | "free" | "ritual" | "none" | "extra" | "scroll" | "points" | "charges", selfEffect: boolean, readying = false, castingTime?: string, targetAsked = false) => {
+    // Going off from a glyph: it lasts its duration without your concentration; nothing is written or timed now.
+    const rel = releaseFor.current;
+    if (rel && !rel.readied && sp.concentration) sp = { ...sp, concentration: false };
     // A spell that changes a creature's form: Shapechange is always you; Polymorph and True Polymorph ask who, every time.
     const transform = readying ? undefined : effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.transform;
     // Shapechange is always you; so is the Transmutation wizard's Shapechanger (Polymorph on yourself, once per short rest).
@@ -4975,7 +5044,7 @@ export function App() {
       ));
     // A spell that puts something in writing (Illusory Script's message, Glyph of Warding's trigger and what it holds):
     // written first, then cast; it goes on you as a tag with all of it.
-    if (INSCRIBE[sp.id] && !readying && !targetAsked) {
+    if (INSCRIBE[sp.id] && !readying && !targetAsked && !rel) {
       const sh = live.current.sheet!;
       const dc = sh.spellcasting.find((x) => x.id === sp.list.id)?.saveDc.total ?? sh.spellcasting[0]?.saveDc.total ?? 10;
       const store = sh.spells
@@ -5023,7 +5092,7 @@ export function App() {
     const eff = selfEffect || castOnCompanions.current.length ? effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect") : undefined;
     // A scroll needs no material components.
     const go = (choice?: string) =>
-      using === "scroll" ? castFlowAfterComponent(sp, level, using, selfEffect, readying, false, choice, castingTime) : withComponent(sp, (consume) => castFlowAfterComponent(sp, level, using, selfEffect, readying, consume, choice, castingTime));
+      using === "scroll" || rel ? castFlowAfterComponent(sp, level, using, selfEffect, readying, false, choice, castingTime) : withComponent(sp, (consume) => castFlowAfterComponent(sp, level, using, selfEffect, readying, consume, choice, castingTime));
     // A scroll above the level you can cast: your spellcasting ability check first (DC 10 + the spell's level).
     const check = using === "scroll" ? sp.cast.scroll?.check : undefined;
     if (check && !scrollChecked.current) {
@@ -5161,7 +5230,9 @@ export function App() {
       );
     let transformed = false;
     // A ritual (+10 minutes) or a casting of minutes or hours takes its time: started now, cast when it's done.
-    const minutes = castingMinutes(castingTime ?? sp.castingTime, using === "ritual" && !fast);
+    const rel = releaseFor.current;
+    if (rel && !rel.readied && sp.concentration) sp = { ...sp, concentration: false };
+    const minutes = rel ? 0 : castingMinutes(castingTime ?? sp.castingTime, using === "ritual" && !fast);
     if (minutes >= 1) {
       const payload = { spell: sp.id, list: sp.list.id, level, using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}) };
       const name = `${sp.name}${using === "ritual" ? (fast ? " (ritual, Awakened Spellbook)" : " (ritual)") : ""}`;
@@ -5194,14 +5265,18 @@ export function App() {
         "cast",
         () =>
           guard(
-            { name: sp.name, economy: using === "ritual" && !fast ? "free" : castingEconomy(castingTime ?? sp.castingTime), spell: { level: sp.level, concentration: sp.concentration } },
+            { name: sp.name, economy: rel || (using === "ritual" && !fast) ? "free" : castingEconomy(castingTime ?? sp.castingTime), spell: { level: sp.level, concentration: sp.concentration } },
             () => {
               castSeq.current += 1;
-              live.current.act(
-                "castSpell",
-                { spell: sp.id, list: sp.list.id, level, using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}), ...(using === "charges" && chargeOptionRef.current !== undefined ? { chargeOption: chargeOptionRef.current } : {}) },
-                `${sp.name} cast${castingTime ? ` (${castingTime})` : ""}${choice ? `: ${ABILITY_NAMES[choice as keyof typeof ABILITY_NAMES] ?? choice}` : ""}.`,
-              );
+              releaseFor.current = null;
+              // Released with your reaction: already cast (and released) when it was readied; only who it lands on now.
+              if (rel?.readied) live.current.setToast({ id: Date.now(), text: `${sp.name}: released.`, canUndo: false });
+              else
+                live.current.act(
+                  "castSpell",
+                  { spell: sp.id, list: sp.list.id, level, using: rel ? "none" : using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}), ...(using === "charges" && chargeOptionRef.current !== undefined ? { chargeOption: chargeOptionRef.current } : {}), ...(rel ? { released: rel.from } : {}) },
+                  rel ? `${sp.name}: it goes off.` : `${sp.name} cast${castingTime ? ` (${castingTime})` : ""}${choice ? `: ${ABILITY_NAMES[choice as keyof typeof ABILITY_NAMES] ?? choice}` : ""}.`,
+                );
               sendRevive(sp);
               if (!sp.stores) flashForSpell(sp.id, level);
               // Lasting a day or more: a note in the Backstory with the day it ends.
@@ -5358,7 +5433,13 @@ export function App() {
                 openSending();
               }
             },
-            { cancelled: () => openSpell(sp), done: () => (transformed ? undefined : openSpell(sp, level)) },
+            {
+              cancelled: () => {
+                releaseFor.current = null;
+                openSpell(sp);
+              },
+              done: () => (transformed ? undefined : openSpell(sp, level)),
+            },
           ),
         () => (transformed ? undefined : openSpell(sp, level)),
       );
@@ -5412,7 +5493,8 @@ export function App() {
   };
 
   /** asReaction: cast with your reaction instead of its casting time (War Caster's opportunity-attack spell). */
-  const openSpell = (first: SpellResult, castAt?: number, readying = false, asReaction = false) =>
+  /** release: going off from what held it (Glyph of Warding, a readied spell): who it lands on, with no slot. */
+  const openSpell = (first: SpellResult, castAt?: number, readying = false, asReaction = false, release?: Release) =>
     open(first.name, () => {
       const sp = live.current.sheet?.spells.find((x) => x.id === first.id && x.list.id === first.list.id) ?? first;
       const roller = (level: number, damageOnly: boolean, alt = false) => rollSpell(sp, level, damageOnly, false, alt);
@@ -5430,6 +5512,7 @@ export function App() {
           casterSide={!!effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.selfOnly}
           casterDamage={!!effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect")?.modifiers.some((m) => m.selector.startsWith("roll.damage"))}
           initialCast={castAt}
+          {...(release ? { released: release } : {})}
           {...(bladeSpell(sp.id)
             ? {
                 weaponAttacks: bladeWeapons().map((a) => ({ key: a.attackId + (a.itemInstanceId ?? ""), name: a.name, detail: `${a.attack.total >= 0 ? "+" : ""}${a.attack.total} to hit · ${a.damage.dice}${a.damage.bonus.total ? ` + ${a.damage.bonus.total}` : ""} ${a.damage.type}` })),
@@ -5460,6 +5543,7 @@ export function App() {
           targetCount={(level) => spellTargetCount(sp, level)}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
             castOnCompanions.current = onCompanions ?? [];
+            releaseFor.current = release ?? null;
             chargeOptionRef.current = using === "charges" ? chargeOption : undefined;
             lastCastUsing.current = { spell: sp.id, using };
             // Awakened Spellbook's ritual at its normal time: a ritual (no slot) that spends that use.
@@ -5579,6 +5663,50 @@ export function App() {
     const isDm = live.current.account.kind === "cloud" && !!live.current.account.me?.admin;
     return inSession().filter((p) => isDm || p.friendlyFire);
   }
+  /** You, your companions and the creatures you summoned that still stand: who can be caught in your own area of effect. */
+  function localTargets() {
+    return allTargets()
+      .filter((t) => t.kind !== "party" && (t.kind === "me" || t.hp > 0))
+      .map((t) => ({ id: t.id, name: t.kind === "me" ? `${t.name} (you)` : t.name }));
+  }
+  /** Damage on you, a companion or a summoned creature, from your own spell or feature (Glyph of Warding's runes). */
+  function damageLocal(id: string, parts: { amount: number; type?: string }[], what: string, magical: boolean) {
+    const t = allTargets().find((x) => x.id === id);
+    if (!t) return;
+    for (const p of parts.filter((x) => x.amount > 0)) {
+      const said = `${what}: ${p.amount}${p.type ? ` ${p.type}` : ""} damage to ${t.kind === "me" ? "you" : t.name}.`;
+      if (t.kind === "me") {
+        const prompts = live.current.act("damage", { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true, fromSpell: true } : {}) }, said) as { kind: string; reason?: string }[];
+        const dead = prompts.find((x) => x.kind === "dead");
+        if (dead) return openDead(dead.reason ?? "");
+      } else if (t.kind === "companion") live.current.act("damage", { amount: p.amount, companion: t.id, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}) }, said);
+      else if (t.kind === "summon") live.current.act("summonHp", { id: t.id.replace(/^summon:/, ""), damage: p.amount, ...(p.type ? { type: p.type } : {}), ...(magical ? { magical: true } : {}) }, said);
+    }
+    if (!parts.some((x) => x.amount > 0)) live.current.setToast({ id: Date.now(), text: `${what}: ${t.kind === "me" ? "you take" : `${t.name} takes`} no damage.`, canUndo: false });
+  }
+  /**
+   * A save for half (or none) by each creature in an area of yours (Glyph of Warding's runes, Symbol, a Breath
+   * Weapon): party members are asked (they roll their own save, their reactions come up); you and your creatures
+   * are tapped, failed or saved, and the damage goes on their sheet.
+   */
+  function areaSaveProps(as: AreaSave) {
+    const mates = harmable();
+    const label = `DC ${as.dc} ${ABILITY_NAMES[as.ability]}${as.half ? ", half on a success" : ""}`;
+    const local = localTargets();
+    return {
+      ...(mates.length
+        ? {
+            askSave: {
+              targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+              label,
+              onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
+                void askSaves(ids, { what: as.what, ability: as.ability, dc: as.dc, damage: parts, onSuccess: as.half ? ("half" as const) : ("none" as const), ...(as.magical ? { magical: true } : {}), ...(as.spell ? { spell: as.spell } : {}) }, `${as.what}: the saves`),
+            },
+          }
+        : {}),
+      ...(local.length ? { localDamage: { targets: local, label, half: as.half, onApply: (id: string, parts: { amount: number; type?: string }[]) => damageLocal(id, parts, as.what, !!as.magical) } } : {}),
+    };
+  }
   /** You, your companions and summoned creatures, and the rest of this character's party. */
   function allTargets() {
     const ch = live.current.character!;
@@ -5682,12 +5810,48 @@ export function App() {
     const type = /\b(acid|cold|fire|force|lightning|necrotic|poison|psychic|radiant|thunder|bludgeoning|piercing|slashing) damage/.exec(a.note)?.[1];
     return { ability, ...(a.dc ? { dc: a.dc.value } : fromFormula !== undefined ? { dc: fromFormula } : dcText ? { dc: Number(dcText[1]) } : {}), half: /half/i.test(a.note), ...(type ? { type } : {}) };
   }
+  /** A feature's save DC: its own, or the app's guess (your best spell save DC, else 8 + proficiency + your best modifier). */
+  function featureDc(fs: { dc?: number }) {
+    const sh = live.current.sheet!;
+    const best = [...sh.spellcasting].sort((x, y) => y.saveDc.total - x.saveDc.total)[0]?.saveDc.total;
+    return fs.dc ?? best ?? 8 + sh.proficiencyBonus + Math.max(...Object.values(sh.abilities).map((x) => x.modifier));
+  }
+  /** A written spell gone off: its "until dispelled" timer tag goes too (one of them, if there are several alike). */
+  function endSpellTimer(name: string) {
+    const t = live.current.character?.effects.find((e) => e.id.endsWith("-timer") && (e.custom?.name === name || e.custom?.name === `${name} (on another creature)`));
+    if (t) live.current.act("removeEffect", { instanceId: t.id }, `${name}: its timer ends.`);
+  }
+  /** Symbol gone off (not Death): which party members in the sphere save, and on a failure what it does to them. */
+  function openSymbolSaves(sy: { name: string; ability: string; text: string }, dc: number) {
+    const ch = live.current.character!;
+    const ability = symbolAbility(sy.ability);
+    open(`Symbol: ${sy.name}`, () => (
+      <SaveTargets
+        spell={`Symbol (${sy.name})`}
+        save={`DC ${dc} ${sy.ability} saving throw`}
+        mates={harmable().map((m) => ({ id: m.id, name: m.character.name }))}
+        onNone={close}
+        onAsk={(ids) =>
+          void askSaves(
+            ids,
+            {
+              what: `Symbol (${sy.name})`,
+              ability,
+              dc,
+              spell: { id: "spell:symbol", name: "Symbol", level: 7 },
+              magical: true,
+              effect: { instanceId: crypto.randomUUID(), effect: "custom", name: `Symbol: ${sy.name}`, from: `${ch.name}'s Symbol`, custom: { name: `Symbol: ${sy.name}`, text: `On a failed ${sy.ability} save: ${sy.text}` }, rounds: 10 },
+            },
+            `Symbol (${sy.name}): the saves`,
+          )
+        }
+      />
+    ));
+  }
   /** After such a feature: who in the party must save, at what DC (prefilled; yours to change), and what a failure does. */
   function openFeatureSaves(a: ActionResult, rolled?: number) {
     const fs = featureSave(a)!;
-    const sh = live.current.sheet!;
-    const best = [...sh.spellcasting].sort((x, y) => y.saveDc.total - x.saveDc.total)[0]?.saveDc.total;
-    const guess = fs.dc ?? best ?? 8 + sh.proficiencyBonus + Math.max(...Object.values(sh.abilities).map((x) => x.modifier));
+    const guess = featureDc(fs);
     const damaging = rolled !== undefined && !!a.roll && (!!a.roll.types?.length || /damage/i.test(a.roll.label) || !!fs.type);
     const ch = live.current.character!;
     open(a.name, () => (
