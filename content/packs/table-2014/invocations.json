@@ -458,8 +458,9 @@
             "economy": "reaction",
             "roll": {
               "dice": "pb",
-              "label": "psychic damage, and a 10-ft push"
-            }
+              "label": "psychic damage to the attacker, and it's pushed up to 10 ft away from the talisman's wearer"
+            },
+            "note": "The talisman's wearer is hit by an attacker within 30 ft of you that you can see. When someone else wears it, the app asks you when they're hit."
           }
         ]
       }
@@ -618,6 +619,18 @@
             "max": "pb",
             "reset": "long",
             "die": "d4"
+          }
+        ],
+        "actions": [
+          {
+            "id": "talisman-ceremony",
+            "name": "Receive a talisman",
+            "economy": "free",
+            "pactItem": {
+              "kind": "talisman",
+              "item": "item:pact-talisman"
+            },
+            "note": "The patron's ceremony takes an hour, during a short or long rest: the new talisman is around your neck, and the old one turns to ash."
           }
         ]
       }

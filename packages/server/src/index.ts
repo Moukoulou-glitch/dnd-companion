@@ -245,6 +245,11 @@ const MAX_SENDING = 1000;
 
 /** What one party member may do to another's character (spells' effects, damage, healing, a given item, a form). */
 const PARTY_OPS = new Set(["addEffect", "removeEffect", "updateEffect", "damage", "heal", "setTempHp", "addItem", "transform", "stabilize", "revive"]);
+/**
+ * A warlock's talisman uses, spent by whoever wears the talisman (Pact of the Talisman, Protection and Bond of the
+ * Talisman): the only resources another party member may spend on a character.
+ */
+const PARTY_SPENDS = new Set(["pact-of-the-talisman", "protection-of-the-talisman", "bond-of-the-talisman"]);
 /** Allowed only on an item the same send gives (its charges used, its state, a player's own item's definition). */
 const GIFT_OPS = new Set(["setItem", "useCharge", "setCustomItem"]);
 /** Operations that carry a player's private writing: left out of what the rest of the party gets. */
@@ -410,7 +415,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const ops = [];
     for (const o of raw) {
       const op = o as { id?: unknown; at?: unknown; type?: unknown; payload?: unknown };
-      if (typeof op.id !== "string" || op.id.length > 100 || typeof op.at !== "string" || op.at.length > 60 || !(PARTY_OPS.has(String(op.type)) || (GIFT_OPS.has(String(op.type)) && given.has(String((op.payload as { instanceId?: unknown } | undefined)?.instanceId)))) || !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload))
+      if (typeof op.id !== "string" || op.id.length > 100 || typeof op.at !== "string" || op.at.length > 60 || !(PARTY_OPS.has(String(op.type)) || (GIFT_OPS.has(String(op.type)) && given.has(String((op.payload as { instanceId?: unknown } | undefined)?.instanceId))) || (op.type === "spendResource" && PARTY_SPENDS.has(String((op.payload as { resource?: unknown } | undefined)?.resource)))) || !op.payload || typeof op.payload !== "object" || Array.isArray(op.payload))
         return fail(400, "That change can't be sent to another character.");
       // Who it came from is the server's to say.
       ops.push({ id: op.id, characterId: target.id, at: op.at, author: `party:${from.name}`, type: op.type, payload: op.payload });

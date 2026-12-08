@@ -633,3 +633,19 @@ describe("29af: friendly fire", () => {
     expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body })).status).toBe(201);
   });
 });
+
+describe("29ai: a talisman's uses, spent by its wearer", () => {
+  it("another party member may spend a warlock's talisman uses; no other resource of theirs", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const spend = (id: string, resource: string) => ({ id, at: "1", type: "spendResource", payload: { resource, amount: 1 } });
+    for (const [i, r] of [["t1", "pact-of-the-talisman"], ["t2", "protection-of-the-talisman"], ["t3", "bond-of-the-talisman"]] as const)
+      expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [spend(i, r)] })).status).toBe(200);
+    expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [spend("t4", "rage")] })).status).toBe(400);
+  });
+});

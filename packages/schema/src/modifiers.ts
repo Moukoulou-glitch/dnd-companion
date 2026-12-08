@@ -472,6 +472,12 @@ export const ActionDef = z
     everyDays: z.number().int().min(1).optional(),
     /** Its use stays spent for as many long rests as its roll (Limited Wish: 1d4). */
     restsAway: z.boolean().optional(),
+    /**
+     * Gives you your pact item (Pact of the Talisman: the talisman; Pact of the Tome: the Book of Shadows; Pact of the
+     * Blade: the weapon picked from `choose`), worn or held. The one it gave you before, if you still carry it, is gone
+     * (the talisman to ash, the book destroyed, the weapon vanishes).
+     */
+    pactItem: z.object({ kind: z.enum(["talisman", "tome", "blade"]), item: DefId.optional() }).strict().optional(),
     /** Using it destroys its item (an elemental gem broken, a bead of force thrown): one fewer in the inventory. */
     consumesItem: z.boolean().optional(),
     /** Only a roll at or under this starts the wait (Divine Intervention: your cleric level). */

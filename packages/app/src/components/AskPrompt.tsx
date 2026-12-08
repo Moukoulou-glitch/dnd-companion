@@ -906,8 +906,11 @@ export function HelpPrompt({
     if (Date.now() + skew < ask.deadline - 3000) await new Promise((res) => setTimeout(res, 1200));
     reduceWith(r0.id, r0.name, r);
   };
-  const head =
-    b.stage === "before"
+  // Rebuke of the Talisman: asked on its own, after the hit.
+  const rebuke = b.options.length === 1 && b.options[0] === "rebuke-of-the-talisman";
+  const head = rebuke
+    ? `${b.forName}, wearing your talisman, was hit${b.by ? ` by ${b.by}` : ""}${b.what && b.what !== "an attack" ? `'s ${b.what}` : ""}${total ? `: ${total} damage` : ""}.`
+    : b.stage === "before"
       ? `${ask.fromName} is about to attack ${b.forName} with ${b.what}.`
       : b.stage === "after"
         ? `${ask.fromName}'s ${b.what} hits ${b.forName}: ${b.crit ? "a critical hit" : `${b.total} against AC ${b.ac}`}.`
@@ -933,6 +936,10 @@ export function HelpPrompt({
       // Rolled in the prompt, where it can be seen: your own dice typed in, or the app's (thrown in 3D when on).
       setRolling({ id, name, roll: ax?.roll ?? { dice: [], flat: 0 } });
       return;
+    } else if (h.how === "rebuke") {
+      const pb = sheet.proficiencyBonus;
+      u = { id, name, said: `${pb} psychic damage to the attacker, pushed up to 10 ft away` };
+      ops = [op("useAction", { action: id, rolled: pb }, `${name}: ${pb} psychic damage to ${b.by ?? "the attacker"}, pushed up to 10 ft away.`)];
     } else if (h.how === "absorb") {
       // The ward's hit points take it, as far as they go (the action spends one; the rest here).
       const ward = sheet.resources.find((r) => r.id === "arcane-ward");
@@ -952,7 +959,7 @@ export function HelpPrompt({
           {hp ? ` · ${hp}` : ""}
         </p>
         <h3 className="ask-head">{head}</h3>
-        <p className="note">You can step in with a reaction. Everyone who can is asked; the first one counts.</p>
+        <p className="note">{rebuke ? "Your reaction, if the attacker is within 30 ft of you and you can see it: it takes psychic damage and is pushed." : "You can step in with a reaction. Everyone who can is asked; the first one counts."}</p>
         <Countdown deadline={ask.deadline} skew={skew} label="Time to step in" total={HELP_SECONDS} />
         {rolling && (() => {
           const dice = [...rolling.roll.dice, ...(rolling.roll.flat ? [String(rolling.roll.flat)] : [])].join(" + ");

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CalendarDef, CustomAction, CustomCompanion, CustomItem, CustomSpell, Extra, ExtraTag } from "./character.js";
+import { CalendarDef, CustomAction, CustomCompanion, CustomItem, CustomSpell, Extra, ExtraTag, PactItem } from "./character.js";
 import { DefId } from "./core.js";
 import { Modifier } from "./modifiers.js";
 
@@ -280,6 +280,8 @@ export const OPERATION_PAYLOADS = {
       base: z.string().nullable().optional(),
       /** The parts picked on it (Necklace of Prayer Beads' beads); null clears them. */
       picks: z.array(z.string()).nullable().optional(),
+      /** A warlock's pact item and whose it is (given with it; a magic weapon bound by the 1-hour ritual); null: no longer one. */
+      pact: PactItem.nullable().optional(),
       /** The spells it holds (Ring of Spell Storing); null empties it. */
       storedSpells: z
         .array(z.object({ id: z.string(), spell: z.string(), level: z.number().int().min(1).max(9), dc: z.number().int().min(1).max(40).optional(), attack: z.number().int().min(-5).max(30).optional(), by: z.string().max(80).optional() }).strict())

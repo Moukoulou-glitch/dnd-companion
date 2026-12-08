@@ -756,7 +756,7 @@ export function passiveReturns(
 
 
 /** Reactions another party member can use for the one attacked: when, from how far, and what they do. */
-export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]; feet: number; how: "disadvantage" | "ac-pb" | "ac-cha" | "nocrit" | "minus-die" | "reduce-roll" | "absorb" | "take" | "take-half"; melee?: boolean }> = {
+export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]; feet: number; how: "disadvantage" | "ac-pb" | "ac-cha" | "nocrit" | "minus-die" | "reduce-roll" | "absorb" | "take" | "take-half" | "rebuke"; melee?: boolean }> = {
   protection: { stages: ["before"], feet: 5, how: "disadvantage" },
   "glorious-defense": { stages: ["after"], feet: 10, how: "ac-cha" },
   "gift-protective-wings": { stages: ["after"], feet: 5, how: "ac-pb" },
@@ -768,6 +768,9 @@ export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]
   "projected-ward": { stages: ["damage"], feet: 30, how: "absorb" },
   "aura-of-the-guardian": { stages: ["damage"], feet: 10, how: "take" },
   "protective-bond": { stages: ["damage"], feet: 60, how: "take-half" },
+  // Asked on its own (never among the others: it changes nothing about the damage), of the warlock whose talisman
+  // the one hit wears.
+  "rebuke-of-the-talisman": { stages: [], feet: 30, how: "rebuke" },
 };
 
 /** What a party member could use for someone attacked, at this stage (Sentinel at Death's Door only on a critical hit). */

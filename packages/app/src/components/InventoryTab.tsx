@@ -454,7 +454,10 @@ export function ItemPanel({
   resources = [],
   holderPresent = true,
   giveTo,
+  pact,
 }: {
+  /** A warlock's pact item: whose it is, and what can be done with it here (Bond of the Talisman's teleport, a pact weapon's ritual). */
+  pact?: { note: string; actions: { label: string; sub?: string; onClick: () => void }[] };
   /** Party members in session: the item (or some of a stack) moves to one of them. */
   giveTo?: { mates: { id: string; name: string }[]; onGive: (id: string, quantity: number) => void };
   /** The companion an item's stored spell needs (Master's Amulet: your shield guardian) is there. */
@@ -528,6 +531,17 @@ export function ItemPanel({
         </details>
       )}
       {inst.name && inst.name !== def.name && <p className="row-sub">{def.name}</p>}
+      {pact && (
+        <section className="pact-item">
+          {pact.note && <p className="note gold-text">{pact.note}</p>}
+          {pact.actions.map((x) => (
+            <button key={x.label} className="big wide" style={{ marginBottom: 8 }} onClick={x.onClick}>
+              {x.label}
+              {x.sub && <span className="sub">{x.sub}</span>}
+            </button>
+          ))}
+        </section>
+      )}
       {def.use && onUse && (
         <button className="big primary wide" style={{ marginBottom: 10 }} disabled={inst.quantity < 1} onClick={onUse}>
           {def.use.permanent

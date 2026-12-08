@@ -45,6 +45,10 @@ export const StoredSpell = z
   .strict();
 export type StoredSpell = z.infer<typeof StoredSpell>;
 
+/** A warlock's pact item: which pact, and the warlock it belongs to (their character id and name). */
+export const PactItem = z.object({ kind: z.enum(["talisman", "tome", "blade"]), owner: z.string().max(100), ownerName: z.string().max(80) }).strict();
+export type PactItem = z.infer<typeof PactItem>;
+
 export const ItemInstance = z
   .object({
     id: z.string(),
@@ -88,6 +92,11 @@ export const ItemInstance = z
     picks: z.array(z.string()).optional(),
     /** Spells cast into it (Ring of Spell Storing): the slot level, and the caster's DC and attack bonus. */
     storedSpells: z.array(StoredSpell).optional(),
+    /**
+     * A warlock's pact item (Pact of the Talisman's talisman, Pact of the Tome's Book of Shadows, Pact of the Blade's
+     * weapon) and whose it is: the owner's uses and features go with it, whoever carries it.
+     */
+    pact: PactItem.optional(),
   })
   .strict();
 export type ItemInstance = z.infer<typeof ItemInstance>;

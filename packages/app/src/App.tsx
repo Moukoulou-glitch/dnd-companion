@@ -788,9 +788,16 @@ export function App() {
    * "Use anyway". It never blocks. `back` reopens the panel the warning
    * replaced: cancelled, or after going ahead.
    */
-  const guard = (intent: TurnIntent, proceed: () => void, back?: { cancelled?: () => void; done?: () => void }): boolean => {
+  const guard = (intent: TurnIntent, proceed0: () => void, back?: { cancelled?: () => void; done?: () => void }): boolean => {
     const cur = live.current;
     const warnings = cur.character && cur.sheet ? turnWarnings(cur.character, cur.sheet, intent) : [];
+    // Witch Bolt: in combat, your action for anything but its beam ends the spell (PHB p. 289).
+    const bolt = witchBoltEnds(intent);
+    if (bolt) warnings.push(`Witch Bolt ends if you use your action for anything else: ${intent.name} ends it.`);
+    const proceed = () => {
+      proceed0();
+      if (bolt) endWitchBolt(bolt);
+    };
     if (!warnings.length) {
       proceed();
       return true;
@@ -822,6 +829,17 @@ export function App() {
     ));
     return false;
   };
+  /** Witch Bolt on you (your casting, in combat) that this action would end: the effect, when it would. */
+  function witchBoltEnds(intent: TurnIntent) {
+    const ch = live.current.character;
+    if (!ch?.combat || intent.economy !== "action" || intent.actionId === "witch-bolt-again" || intent.name === "Witch Bolt") return undefined;
+    return ch.effects.find((e) => e.effect === "effect:witch-bolt");
+  }
+  function endWitchBolt(e: Character["effects"][number]) {
+    const cur = live.current;
+    if (cur.character?.concentration?.spell === "spell:witch-bolt") cur.act("endConcentration", {}, "Witch Bolt ends: your action went to something else.");
+    if (cur.character?.effects.some((x) => x.id === e.id)) cur.act("removeEffect", { instanceId: e.id }, "Witch Bolt ends: your action went to something else.");
+  }
   const hpNow = Math.min(c.hp.current, sheet.hpMax.total);
   const grey = greyLevel(c);
   const openChoices = buildItems(c, registry).filter((i) => !i.done).length;
@@ -849,7 +867,14 @@ export function App() {
         rangedToggle={!!live.current.sheet?.defenses.resist.includes("ranged")}
         magicalAll={!!(live.current.sheet?.defenses.resist.includes("nonmagical") || live.current.sheet?.defenses.immune.includes("nonmagical"))}
         {...(live.current.sheet?.actions.some((a) => a.id === "uncanny-dodge") ? { halveWith: "Uncanny Dodge" } : {})}
+        {...(() => {
+          // Wearing another warlock's talisman, with Rebuke of the Talisman: an attack's hit asks them for their reaction.
+          const ch = live.current.character;
+          const w = ch ? rebukerFor(ch) : undefined;
+          return w ? { hitToggle: `an attack hit me (ask ${w.character.name}: Rebuke of the Talisman)` } : {};
+        })()}
         onDamage={(amountIn, type, src) => {
+          if (src?.hit && live.current.character) askRebuke(live.current.character, undefined, "an attack", amountIn);
           // Uncanny Dodge: an attack you can see, halved, for your reaction.
           let amount = amountIn;
           if (src?.halved) {
@@ -2116,26 +2141,31 @@ export function App() {
       });
       out.push(insp("any"), insp("check"));
     }
-    // Pact of the Talisman: the wearer adds a d4 to a failed ability check; Protection of the Talisman: to a failed
-    // save (proficiency bonus times per long rest each). Offered to the warlock, as the usual wearer.
-    for (const [res, on, label, what] of [
-      ["pact-of-the-talisman", "check", "Talisman +1d4", "a failed check"],
-      ["protection-of-the-talisman", "save", "Protection of the Talisman +1d4", "a failed save"],
-    ] as const) {
-      const pool = sh.resources.find((r) => r.id === res);
-      if (!pool) continue;
-      out.push({
-        label,
-        group: label,
-        on,
-        sub: pool.remaining > 0 ? `${what} · ${pool.remaining} left · while wearing the talisman` : "no use left until a long rest",
-        warn: pool.remaining <= 0,
-        run: async () => {
-          const r = await rollOrThrow("1d4", true, undefined, { source: label.replace(" +1d4", "") });
-          live.current.act("spendResource", { resource: res, amount: 1 }, `${label.replace(" +1d4", "")}: +${r.total}.`);
-          return { value: r.total, detail: `d4 [${r.total}]` };
-        },
-      });
+    // Pact of the Talisman: the talisman's wearer adds a d4 to a failed ability check; Protection of the Talisman: to a
+    // failed save. The uses are its warlock's (proficiency bonus per long rest): yours, or spent on the warlock's sheet
+    // when you wear another's talisman. A talisman warlock with no talisman in their Items (before 29ai) still gets them.
+    for (const t of wornTalismans()) {
+      for (const [res, on, base, what] of [
+        ["pact-of-the-talisman", "check", "Talisman", "a failed check"],
+        ["protection-of-the-talisman", "save", "Protection of the Talisman", "a failed save"],
+      ] as const) {
+        const pool = t.resources.find((r) => r.id === res);
+        if (!pool) continue;
+        const label = `${base}${t.mine ? "" : ` (${t.ownerName}'s)`} +1d4`;
+        out.push({
+          label,
+          group: label,
+          on,
+          sub: pool.remaining > 0 ? `${what} · ${pool.remaining} left${t.mine ? "" : ` of ${t.ownerName}'s`}${t.legacy ? " · while wearing the talisman (add it in Items: Receive a talisman, on Play)" : ""}` : "no use left until its warlock's long rest",
+          warn: pool.remaining <= 0,
+          run: async () => {
+            const r = await rollOrThrow("1d4", true, undefined, { source: base });
+            if (t.mine) live.current.act("spendResource", { resource: res, amount: 1 }, `${base}: +${r.total}.`);
+            else toParty(`party:${t.owner}`, [{ type: "spendResource", payload: { resource: res, amount: 1 } }], `${base}: +${r.total}, one of ${t.ownerName}'s uses spent.`);
+            return { value: r.total, detail: `d4 [${r.total}]` };
+          },
+        });
+      }
     }
     // Arcane Deflection (War Magic 2): +4 to a save you failed, for your reaction; only cantrips until the end of your next turn.
     if (sh.actions.some((a) => a.id === "arcane-deflection")) {
@@ -3097,6 +3127,7 @@ export function App() {
           onCustomSpell={() => sub(() => openCustomSpell(undefined, () => back()))}
           {...(inSession().length ? { giveTo: { mates: inSession().map((m) => ({ id: m.id, name: m.character.name })), onGive: (to: string, n: number) => void giveItem(inst.id, to, n) } } : {})}
           {...(itemDef(effReg(), inst.item).use ? { onUse: () => sub(() => openItemUse(inst.id)) } : {})}
+          {...(pactFor(inst) ? { pact: pactFor(inst)! } : {})}
         />
       );
     });
@@ -5786,6 +5817,8 @@ export function App() {
       ...(inst.base ? { base: inst.base } : {}),
       ...(inst.picks?.length ? { picks: inst.picks } : {}),
       ...(inst.storedSpells?.length ? { storedSpells: inst.storedSpells } : {}),
+      // A warlock's pact item stays theirs (the talisman's uses, a pact weapon's bond).
+      ...(inst.pact ? { pact: inst.pact } : {}),
     };
     if (Object.keys(state).length) ops.push({ type: "setItem", payload: { instanceId: id, ...state } });
     if (inst.chargesUsed) ops.push({ type: "useCharge", payload: { instanceId: id, amount: inst.chargesUsed } });
@@ -5846,6 +5879,122 @@ export function App() {
       properties: [],
     };
     openRoll(a.name, at.roll, weapon, { notes: [`${at.kind === "melee" ? "Melee" : "Ranged"} spell attack. Damage: ${r.dice.join(" + ")}${r.flat ? ` + ${r.flat}` : ""} ${r.label}.`] });
+  }
+  /** The warlock whose talisman this character wears, in session, with Rebuke of the Talisman (not the wearer themselves). */
+  function rebukerFor(wearer: Character) {
+    const t = wearer.inventory.find((i) => i.pact?.kind === "talisman" && i.equipped && i.pact.owner !== wearer.id);
+    if (!t) return undefined;
+    return inSession().find((p) => p.id === t.pact!.owner && p.sheet.actions.some((a) => a.id === "rebuke-of-the-talisman"));
+  }
+  /**
+   * Rebuke of the Talisman: the one wearing a warlock's talisman was hit by an attack; that warlock is asked for
+   * their reaction (psychic damage to the attacker and a push). Asked on its own: the damage isn't held for it.
+   */
+  function askRebuke(wearer: Character, by: string | undefined, what: string, total: number) {
+    const w = rebukerFor(wearer);
+    const ch = live.current.character;
+    if (!w || !ch) return;
+    void asksLive.current.create(ch.id, w.id, { kind: "help", group: crypto.randomUUID(), stage: "damage", forId: wearer.id, forName: wearer.name, options: ["rebuke-of-the-talisman"], what, parts: [{ amount: total }], ...(by ? { by } : {}) }).then((r) => {
+      if (typeof r !== "string") live.current.setToast({ id: Date.now(), text: `${w.character.name} is asked: Rebuke of the Talisman.`, canUndo: false });
+    });
+  }
+  /**
+   * A warlock's pact item in your Items: whose it is, and what you can do with it here. Bond of the Talisman: the
+   * wearer of another's talisman teleports to that warlock (an action, from the warlock's uses). Pact of the Blade:
+   * bind a magic weapon by the 1-hour ritual, break the bond, or dismiss a pact weapon.
+   */
+  function pactFor(inst: Character["inventory"][number]): { note: string; actions: { label: string; sub?: string; onClick: () => void }[] } | undefined {
+    const ch = live.current.character;
+    const sh = live.current.sheet;
+    if (!ch || !sh) return undefined;
+    const def = effReg().find(inst.item, "item");
+    const mine = inst.pact?.owner === ch.id;
+    const actions: { label: string; sub?: string; onClick: () => void }[] = [];
+    const bladeWarlock = sh.actions.some((a) => a.id === "pact-weapon");
+    if (!inst.pact) {
+      // Pact of the Blade's ritual: a magic weapon you hold becomes your pact weapon (not an artifact or a sentient one).
+      if (bladeWarlock && def?.weapon && def.magic)
+        actions.push({
+          label: "Make it my pact weapon",
+          sub: "the 1-hour ritual (a short rest will do); not for an artifact or a sentient weapon",
+          onClick: () => {
+            live.current.act("setItem", { instanceId: inst.id, pact: { kind: "blade", owner: ch.id, ownerName: ch.name } }, `${displayItemName(inst)} is your pact weapon now.`);
+            close();
+          },
+        });
+      return actions.length ? { note: "", actions } : undefined;
+    }
+    const k = inst.pact.kind;
+    const what = k === "talisman" ? "talisman" : k === "tome" ? "Book of Shadows" : "pact weapon";
+    const note = mine
+      ? k === "talisman"
+        ? inst.equipped
+          ? "Your talisman, around your neck. Give it to a party member and they add its d4 from your uses."
+          : "Your talisman, not worn: wear it (equip), or give it to a party member."
+        : k === "tome"
+          ? "Your Book of Shadows: while it's on you, you cast its cantrips at will."
+          : `Your pact weapon: you're proficient with it, and it counts as magical.${def?.magic ? " Bound by the ritual: it comes back when you create your pact weapon." : ""}`
+      : `${inst.pact.ownerName}'s ${what}.${k === "talisman" ? (inst.equipped ? ` You add its d4 to a failed check from ${inst.pact.ownerName}'s uses.` : " Wear it (equip) to use it.") : ""}`;
+    if (k === "talisman" && !mine && inst.equipped) {
+      const owner = live.current.party.find((p) => p.id === inst.pact!.owner);
+      const bond = owner?.sheet.resources.find((r) => r.id === "bond-of-the-talisman");
+      if (owner && bond)
+        actions.push({
+          label: `Teleport to ${owner.character.name}`,
+          sub: `Bond of the Talisman: an action, to the unoccupied space closest to them · ${bond.remaining} of ${bond.max} of their uses left`,
+          onClick: () =>
+            guard({ name: "Bond of the Talisman", economy: "action" }, () => {
+              if (bond.remaining <= 0) live.current.setToast({ id: Date.now(), text: `${owner.character.name} has no Bond of the Talisman use left: used anyway.`, canUndo: false });
+              toParty(`party:${owner.id}`, [{ type: "spendResource", payload: { resource: "bond-of-the-talisman", amount: 1 } }], `Bond of the Talisman: you teleport to ${owner.character.name} (one of their uses).`);
+              if (live.current.character?.combat) live.current.act("useEconomy", { kind: "action", amount: 1 }, "Action: Bond of the Talisman.");
+              close();
+            }),
+        });
+    }
+    if (k === "blade" && mine) {
+      if (def?.magic)
+        actions.push({
+          label: "Break the bond",
+          sub: "the 1-hour ritual: it's an ordinary magic weapon again",
+          onClick: () => {
+            live.current.act("setItem", { instanceId: inst.id, pact: null }, `${displayItemName(inst)} is no longer your pact weapon.`);
+            close();
+          },
+        });
+      else
+        actions.push({
+          label: "Dismiss it",
+          sub: "no action: it vanishes (it also goes if it's more than 5 ft from you for a minute)",
+          onClick: () => {
+            live.current.act("removeItem", { instanceId: inst.id }, `${displayItemName(inst)} dismissed.`);
+            close();
+          },
+        });
+    }
+    return { note, actions };
+  }
+  const displayItemName = (inst: Character["inventory"][number]) => inst.name ?? effReg().find(inst.item, "item")?.name ?? "The item";
+  /**
+   * The talismans you wear (Pact of the Talisman) and their warlocks' uses: your own (`mine`), or a party member's
+   * (their sheet as last synced). A talisman warlock with no talisman in their Items at all counts as wearing it (`legacy`).
+   */
+  function wornTalismans(): { owner: string; ownerName: string; mine: boolean; legacy?: boolean; resources: DerivedSheet["resources"] }[] {
+    const ch = live.current.character;
+    const sh = live.current.sheet;
+    if (!ch || !sh) return [];
+    const out: { owner: string; ownerName: string; mine: boolean; legacy?: boolean; resources: DerivedSheet["resources"] }[] = [];
+    for (const i of ch.inventory) {
+      if (i.pact?.kind !== "talisman" || !i.equipped || out.some((x) => x.owner === i.pact!.owner)) continue;
+      if (i.pact.owner === ch.id) out.push({ owner: ch.id, ownerName: ch.name, mine: true, resources: sh.resources });
+      else {
+        const m = live.current.party.find((p) => p.id === i.pact!.owner);
+        if (m) out.push({ owner: m.id, ownerName: m.character.name, mine: false, resources: m.sheet.resources });
+      }
+    }
+    const given = live.current.party.some((p) => p.character.inventory.some((i) => i.pact?.kind === "talisman" && i.pact.owner === ch.id));
+    if (sh.resources.some((r) => r.id === "pact-of-the-talisman") && !given && !ch.inventory.some((i) => i.pact?.kind === "talisman" && i.pact.owner === ch.id) && !out.some((x) => x.mine))
+      out.push({ owner: ch.id, ownerName: ch.name, mine: true, legacy: true, resources: sh.resources });
+    return out;
   }
   /** A written spell gone off: its "until dispelled" timer tag goes too (one of them, if there are several alike). */
   function endSpellTimer(name: string) {
@@ -6175,7 +6324,8 @@ export function App() {
         const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
         const def = inst ? registry.find(inst.item, "item") : undefined;
         const isSpell = !!spell || attack.attackId.startsWith("spell:");
-        const magical = isSpell || !!(def as { magic?: unknown } | undefined)?.magic;
+        // A pact weapon counts as magical (Pact of the Blade).
+        const magical = isSpell || !!(def as { magic?: unknown } | undefined)?.magic || inst?.pact?.kind === "blade";
         const m = mates.find((x) => x.id === id);
         // A ranged weapon attack (thrown too: Deflect Missiles); a melee attack, a weapon's or a spell's (Shocking Grasp, Inflict Wounds).
         const ranged = !isSpell && attack.mode !== "melee";
@@ -6183,6 +6333,8 @@ export function App() {
         const melee = attack.mode === "melee";
         // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): you take it, by itself.
         const back = m && melee ? takeReturns(m, by) : "";
+        // Wearing a warlock's talisman: that warlock may rebuke you (Rebuke of the Talisman), unless it's theirs you attack with.
+        if (m && rebukerFor(m.character)?.id !== live.current.character?.id) askRebuke(m.character, by?.name ?? live.current.character?.name, attack.name, clean.reduce((n, p) => n + p.amount, 0));
         void (async () => {
         // Someone nearby can step in first (Interception, Projected Ward, Aura of the Guardian): the first one counts.
         let parts2 = clean;

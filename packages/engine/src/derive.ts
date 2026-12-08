@@ -277,6 +277,8 @@ export interface ActionResult {
   /** Spent for as many long rests as its roll (Limited Wish: 1d4). */
   restsAway?: boolean;
   consumesItem?: boolean;
+  /** Gives you your pact item (the talisman, the Book of Shadows, the pact weapon picked). */
+  pactItem?: { kind: "talisman" | "tome" | "blade"; item?: string };
   everyDaysIfRollAtMost?: number;
   endsConditions?: string[];
   endsAllConditions?: boolean;
@@ -1567,6 +1569,9 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   const elvenAccuracy = sources.some((s) => s.id === "feat:elven-accuracy");
   const hexWarrior = sources.some((s) => s.id === "feature:hexblade-hex-warrior");
   const pactBlade = sources.some((s) => s.id === "feature:pact-of-the-blade");
+  // Pact of the Tome: its cantrips need the Book of Shadows on you (warned, never blocked).
+  if (sources.some((s) => s.id === "feature:pact-of-the-tome") && !c.inventory.some((i) => i.pact?.kind === "tome" && i.pact.owner === c.id))
+    warnings.push("Pact of the Tome: your Book of Shadows isn't in your Items, and its cantrips need it on you. Receive a Book of Shadows (on Play) for it to be there.");
   // Attacks: every weapon carried (switching weapons needs no edit), plus attacks features grant.
   const attacks: WeaponAttack[] = [];
   // Martial Arts' die at this level (1d4, 1d6 from 5th…), for monk weapons; and whether a shield is on.
@@ -1780,9 +1785,11 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       if (w.properties.includes(p)) continue;
       w = { ...w, properties: [...w.properties, p], ...(p === "thrown" && !w.range ? { range: [20, 60] as [number, number] } : {}) };
     }
-    const proficient = profs.weapon.has(w.category) || profs.weapon.has(w.group);
+    // Your pact weapon (Pact of the Blade): proficient with it while you wield it; someone else's is just a weapon.
+    const pactWeapon = inst.pact?.kind === "blade" && inst.pact.owner === c.id && pactBlade;
+    const proficient = profs.weapon.has(w.category) || profs.weapon.has(w.group) || pactWeapon;
     if (!proficient) warnings.push(`${itemName}: not proficient, so no proficiency bonus on attacks.`);
-    const o: Parameters<typeof buildAttacks>[1] = { attackId: def.id, name: itemName, proficient, itemInstanceId: inst.id, action: "attack" };
+    const o: Parameters<typeof buildAttacks>[1] = { attackId: def.id, name: pactWeapon && !itemName.includes("pact") ? `${itemName} (pact weapon)` : itemName, proficient, itemInstanceId: inst.id, action: "attack" };
     if (def.magic?.bonus) o.magicBonus = def.magic.bonus;
     buildAttacks(w, o);
     // Every one-handed melee weapon can be the off-hand weapon of two-weapon fighting (bonus action).
@@ -2425,7 +2432,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       }
       if (s.effectInstanceId) entry.effectInstanceId = s.effectInstanceId;
       if (a.duration) entry.duration = a.duration;
-      else if (!a.untilTurnStart && !NO_TIMER.has(a.id)) {
+      else if (!a.untilTurnStart && !NO_TIMER.has(a.id) && !a.pactItem) {
         // "for 1 minute", "Lasts 8 hours": a timer tag when it's used, read from the note (or the feature's summary when it has one action).
         const single = (s.grant.actions ?? []).length === 1;
         const summary = single && reg.has(s.id) ? (reg.find(s.id, "feature") ?? reg.find(s.id, "feat"))?.summary : undefined;
@@ -2437,6 +2444,12 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       if (a.restoresPactSlots) entry.restoresPactSlots = a.restoresPactSlots;
       if (a.restsAway) entry.restsAway = true;
       if (a.consumesItem) entry.consumesItem = true;
+      if (a.pactItem) {
+        entry.pactItem = a.pactItem;
+        // Pact of the Blade: the weapon's form, any simple or martial melee weapon.
+        if (a.pactItem.kind === "blade")
+          entry.choose = { label: "Which melee weapon?", options: reg.list("item").filter((d) => d.weapon?.kind === "melee" && !d.magic).map((d) => d.name).filter((n, i, all) => all.indexOf(n) === i).sort() };
+      }
       if (a.everyDays) {
         entry.everyDays = a.everyDays;
         if (a.everyDaysIfRollAtMost !== undefined) entry.everyDaysIfRollAtMost = evalFlat(a.everyDaysIfRollAtMost, ctxFor(s));

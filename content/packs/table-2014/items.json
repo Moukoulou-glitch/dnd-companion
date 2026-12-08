@@ -10229,6 +10229,31 @@
           }
         ]
       }
+    },
+    {
+      "kind": "item",
+      "id": "item:pact-talisman",
+      "name": "Warlock's Talisman",
+      "summary": "The amulet a Pact of the Talisman warlock receives from their patron. Its wearer adds a d4 to a failed ability check, from the warlock's uses (proficiency bonus per long rest); the warlock's talisman invocations work through whoever wears it. It turns to ash when the warlock dies, or when they receive a new one.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCE",
+        "page": 71
+      },
+      "category": "wondrous",
+      "weight": 0
+    },
+    {
+      "kind": "item",
+      "id": "item:book-of-shadows",
+      "name": "Book of Shadows",
+      "summary": "The grimoire a Pact of the Tome warlock receives from their patron: while it's on them, they cast its three cantrips at will. A new one, by a 1-hour ceremony during a rest, destroys the old; it turns to ash when the warlock dies.",
+      "source": {
+        "pack": "srd-5.1",
+        "book": "SRD 5.1"
+      },
+      "category": "wondrous",
+      "weight": 0
     }
   ]
 }

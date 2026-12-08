@@ -17,11 +17,14 @@ export function HpPad({
   rangedToggle = false,
   magicalAll = false,
   halveWith,
+  hitToggle,
   below,
 }: {
+  /** Ask whether an attack hit you, for someone's reaction to it (Rebuke of the Talisman: "ask Never"). */
+  hitToggle?: string;
   /** A feature that halves an attack's damage with your reaction (Uncanny Dodge): a switch for it. */
   halveWith?: string;
-  onDamage: (amount: number, type?: string, src?: { magical?: boolean; silvered?: boolean; adamantine?: boolean; spell?: boolean; bound?: boolean; ranged?: boolean; halved?: boolean }) => void;
+  onDamage: (amount: number, type?: string, src?: { magical?: boolean; silvered?: boolean; adamantine?: boolean; spell?: boolean; bound?: boolean; ranged?: boolean; halved?: boolean; hit?: boolean }) => void;
   /** Ask whether any damage was magical (resistance to nonmagical damage of every type: Armor of Invulnerability). */
   magicalAll?: boolean;
   /** Ask whether the damage came from a ranged weapon attack (resistance to it: Tattoo of Guardian Winds). */
@@ -45,6 +48,7 @@ export function HpPad({
   const [spell, setSpell] = useState(false);
   const [ranged, setRanged] = useState(false);
   const [halved, setHalved] = useState(false);
+  const [hit, setHit] = useState(false);
   // It follows you: within 60 ft unless you say otherwise.
   const [bound, setBound] = useState(true);
   const physical = type === "slashing" || type === "piercing" || type === "bludgeoning";
@@ -86,6 +90,13 @@ export function HpPad({
           </button>
         </div>
       )}
+      {hitToggle && (
+        <div className="types" role="group" aria-label="An attack hit">
+          <button className="switch" aria-pressed={hit} onClick={() => setHit(!hit)}>
+            {hitToggle}
+          </button>
+        </div>
+      )}
       {rangedToggle && (
         <div className="types" role="group" aria-label="From a ranged weapon attack">
           <button className="switch" aria-pressed={ranged} onClick={() => setRanged(!ranged)}>
@@ -124,7 +135,7 @@ export function HpPad({
         </button>
       </div>
       <div className="pad-actions">
-        <button className="big damage" disabled={!amount} onClick={() => onDamage(amount, type, { ...(physical || (magicalAll && src.magical) ? src : {}), ...(spell ? { spell: true } : {}), ...(boundTo ? { bound } : {}), ...(rangedToggle && ranged ? { ranged: true } : {}), ...(halveWith && halved ? { halved: true } : {}) })}>
+        <button className="big damage" disabled={!amount} onClick={() => onDamage(amount, type, { ...(physical || (magicalAll && src.magical) ? src : {}), ...(spell ? { spell: true } : {}), ...(boundTo ? { bound } : {}), ...(rangedToggle && ranged ? { ranged: true } : {}), ...(halveWith && halved ? { halved: true } : {}), ...(hitToggle && hit ? { hit: true } : {}) })}>
           Damage
         </button>
         <button className="big heal" disabled={!amount} onClick={() => onHeal(amount)}>

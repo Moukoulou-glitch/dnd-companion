@@ -1759,6 +1759,30 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
           notes.push(`${inst.name ?? reg.find(inst.item, "item")?.name ?? "The item"} is used up${left > 0 ? `: ${left} left` : ""}.`);
         }
       }
+      // Your pact item (the talisman, the Book of Shadows, the pact weapon): the one it gave you before goes, if you
+      // still carry it; the new one is worn or in hand. A magic weapon bound by the ritual appears instead of a new one.
+      if (a.pactItem) {
+        const k = a.pactItem.kind;
+        const mine = (i: Character["inventory"][number]) => i.pact?.kind === k && i.pact.owner === c.id;
+        const bound = k === "blade" ? c.inventory.find((i) => mine(i) && !!reg.find(i.item, "item")?.magic) : undefined;
+        const pickedWeapon = k === "blade" ? reg.list("item").find((d) => d.weapon?.kind === "melee" && !d.magic && d.name === op.payload.choice)?.id : undefined;
+        if (bound) {
+          bound.equipped = true;
+          notes.push(`${bound.name ?? reg.find(bound.item, "item")?.name}, your bound pact weapon, appears in your hand.`);
+        } else {
+          const itemId = k === "blade" ? pickedWeapon : a.pactItem.item;
+          if (!itemId) notes.push(k === "blade" ? "No melee weapon picked: add it in Items." : `${a.name}: no item to give.`);
+          else {
+            const old = c.inventory.filter(mine);
+            if (old.length) {
+              c.inventory = c.inventory.filter((i) => !mine(i));
+              notes.push(k === "talisman" ? "Your old talisman turns to ash." : k === "tome" ? "Your old Book of Shadows is destroyed." : "Your last pact weapon vanishes.");
+            }
+            c.inventory.push({ id: `${op.id}-pact`, item: itemId, quantity: 1, equipped: k !== "tome", attuned: false, pact: { kind: k, owner: c.id, ownerName: c.name } });
+            notes.push(k === "talisman" ? "Your talisman is around your neck: give it to someone in Items." : k === "tome" ? "Your Book of Shadows is in your Items." : `Your pact weapon (${op.payload.choice}) is in your hand.`);
+          }
+        }
+      }
       // The pick names a slot (Song of Defense: "3rd (15)"; Drake's Breath for a slot): that slot is spent.
       if (a.choiceSpendsSlot && !free) {
         const lvl = Number(/^(\d)/.exec(op.payload.choice ?? "")?.[1]);
@@ -2011,7 +2035,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
     }
 
     case "setItem": {
-      const { instanceId, quantity, equipped, attuned, name, scroll, base, picks, storedSpells, amount, holds } = op.payload;
+      const { instanceId, quantity, equipped, attuned, name, scroll, base, picks, storedSpells, amount, holds, pact } = op.payload;
       const inst = c.inventory.find((i) => i.id === instanceId);
       if (!inst) {
         notes.push("That item is no longer in the inventory.");
@@ -2030,6 +2054,18 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
           if (other !== inst && other.equipped && cursed(other) && reg.get(other.item, "item").category === def.category)
             notes.push(`${other.name ?? reg.get(other.item, "item").name} is cursed: you can't take it off until the curse is lifted. Done anyway, beyond the rules.`);
       if (quantity !== undefined) inst.quantity = quantity;
+      // A warlock's pact item and whose it is (given with it; a magic weapon bound as the pact weapon by its ritual).
+      if (pact === null) delete inst.pact;
+      else if (pact) {
+        // Pact of the Blade's ritual: one bound weapon at a time; binding another breaks the old bond.
+        if (pact.kind === "blade" && pact.owner === c.id)
+          for (const other of c.inventory)
+            if (other !== inst && other.pact?.kind === "blade" && other.pact.owner === c.id) {
+              delete other.pact;
+              notes.push(`${other.name ?? reg.find(other.item, "item")?.name ?? "The old weapon"} is no longer your pact weapon.`);
+            }
+        inst.pact = { ...pact };
+      }
       // One creature at a time (Iron Flask): a second replaces the first, with a warning.
       if (holds === null) delete inst.holds;
       else if (holds) {
