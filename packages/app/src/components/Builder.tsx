@@ -18,6 +18,7 @@ import {
   copyCost,
   derive,
   itemsForTag,
+  withCustom,
   type BuildItem,
   type ContentRegistry,
   type DerivedSheet,
@@ -616,7 +617,7 @@ function pickedText(item: BuildItem, reg: ContentRegistry): string {
 /** Everything left to choose (and what's chosen), each opening its own picker. */
 export function BuildPanel({
   get,
-  reg,
+  reg: baseReg,
   push,
   act,
   back,
@@ -638,6 +639,8 @@ export function BuildPanel({
 }) {
   const character = get();
   if (!character) return null;
+  // Your own spells by name among the picks (a homebrew spell for Fey Touched).
+  const reg = withCustom(baseReg, character);
   const items = buildItems(character, reg);
   const open = items.filter((i) => !i.done);
   const done = items.filter((i) => i.done);
@@ -706,8 +709,10 @@ const noteKey = (item: BuildItem) => (item.kind === "spells" ? `spells|${item.cl
  * The editor for one checklist item. It finds the item again by key on every
  * render, so it always shows the character as it is now.
  */
-function ItemEditor({ itemKey, get, reg, act, back }: { itemKey: string; get: () => Character | undefined; reg: ContentRegistry; act: Act; back: () => void }) {
+function ItemEditor({ itemKey, get, reg: baseReg, act, back }: { itemKey: string; get: () => Character | undefined; reg: ContentRegistry; act: Act; back: () => void }) {
   const c = get();
+  // Your own spells among the options (a homebrew spell for Fey Touched).
+  const reg = c ? withCustom(baseReg, c) : baseReg;
   const item = c ? buildItems(c, reg).find((i) => i.key === itemKey) : undefined;
   if (!c || !item) return <p className="note">Nothing to choose here any more.</p>;
   if (item.kind === "choice") return <ChoiceEditor item={item} c={c} reg={reg} act={act} back={back} {...(c.extraNotes[noteKey(item)] ? { note: c.extraNotes[noteKey(item)]! } : {})} />;

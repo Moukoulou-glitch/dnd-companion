@@ -326,7 +326,13 @@ export function FeaturePanel({
             </label>
           )}
           {!beacon && !a.healEntered && !maxOn && !windowRoll && amount.dice.length > 0 && <WhoRolls physical={physical} onChange={setPhysical} />}
-          {windowRoll && !maxOn && <p className="note">The roll window opens next: roll {amount.dice.join(" + ")}{amount.flat ? ` ${amount.flat > 0 ? "+" : "−"} ${Math.abs(amount.flat)}` : ""} there and see the total.</p>}
+          {windowRoll && !maxOn && (
+            <p className="note">
+              {a.attack
+                ? `The roll window opens next: a ${a.attack.kind} spell attack (${a.attack.roll.total >= 0 ? "+" : ""}${a.attack.roll.total}), then ${amount.dice.join(" + ")}${amount.flat ? ` ${amount.flat > 0 ? "+" : "−"} ${Math.abs(amount.flat)}` : ""} ${a.attack.damageType} damage on a hit.`
+                : `The roll window opens next: roll ${amount.dice.join(" + ")}${amount.flat ? ` ${amount.flat > 0 ? "+" : "−"} ${Math.abs(amount.flat)}` : ""} there and see the total.`}
+            </p>
+          )}
           {physical && !beacon && !a.healEntered && !maxOn && !windowRoll && amount.dice.length > 0 && (
             <label className="entry">
               <span>{times > 1 ? `Roll ${amount.dice.join(" + ")} ${times} times and type the one you keep` : `Roll ${amount.dice.join(" + ")} and type the dice total`}</span>
@@ -467,7 +473,7 @@ export function FeaturePanel({
         </>
       ) : (
       <button className={`big wide ${none ? "damage" : "primary"}${beacon ? " beacon" : ""}`} disabled={throwing || (!!a.healEntered && !Number(entry)) || (!!amount && physical && !beacon && !maxOn && !windowRoll && amount.dice.length > 0 && !entry)} onClick={() => void useNow()}>
-        {throwing ? "Throwing…" : none ? `Use ${a.name} anyway` : windowRoll && !maxOn ? `Use ${a.name}: roll the damage` : a.roll && !physical ? `Roll and use ${a.name}` : `Use ${a.name}`}
+        {throwing ? "Throwing…" : none ? `Use ${a.name} anyway` : windowRoll && !maxOn ? `Use ${a.name}: roll the ${a.attack ? "attack" : "damage"}` : a.roll && !physical ? `Roll and use ${a.name}` : `Use ${a.name}`}
       </button>
       )}
       {onJustSpend && (

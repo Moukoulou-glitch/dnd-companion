@@ -1066,27 +1066,20 @@
             "cost": {
               "resource": "tentacle-of-the-deeps"
             },
-            "toggles": [
-              "tentacle-of-the-deeps"
-            ],
+            "selfEffect": "effect:tentacle-of-the-deeps",
             "duration": {
               "rounds": 10
             },
+            "attack": {
+              "kind": "melee",
+              "list": "warlock",
+              "damageType": "cold"
+            },
             "roll": {
               "dice": "scale.dmg",
-              "label": "Cold damage on a hit; target's speed -10 ft until your next turn"
+              "label": "cold damage on a hit, and the target's speed drops by 10 ft until the start of your next turn"
             },
-            "note": "Summon the tentacle for 1 minute and attack with it (melee spell attack against a creature within 10 ft of it)."
-          },
-          {
-            "id": "tentacle-attack",
-            "name": "Tentacle Attack",
-            "economy": "bonus",
-            "roll": {
-              "dice": "scale.dmg",
-              "label": "Cold damage on a hit; target's speed -10 ft until your next turn"
-            },
-            "note": "Move the tentacle up to 30 ft and repeat the melee spell attack."
+            "note": "The tentacle appears at a point you can see within 60 ft for 1 minute (a new one ends the last), and makes a melee spell attack against a creature within 10 ft of it. Its tag holds the later attacks."
           }
         ]
       }

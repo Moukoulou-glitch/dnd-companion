@@ -1143,9 +1143,14 @@
             "id": "starry-form-archer",
             "name": "Luminous Arrow (Archer)",
             "economy": "bonus",
+            "attack": {
+              "kind": "ranged",
+              "list": "druid",
+              "damageType": "radiant"
+            },
             "roll": {
               "dice": "scale.die + mod.wis",
-              "label": "radiant damage"
+              "label": "radiant damage on a hit"
             },
             "note": "Ranged spell attack, 60 ft: radiant damage on a hit."
           },

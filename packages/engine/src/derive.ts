@@ -1,5 +1,5 @@
 import { expandedFromSources, onClassList } from "./expanded.js";
-import { maxSpellLevel } from "./build.js";
+import { maxSpellLevel, spellPicks } from "./build.js";
 import {
   ABILITIES,
   ABILITY_NAMES,
@@ -256,6 +256,8 @@ export interface ActionResult {
   selfEffect?: string;
   /** Rolls this spell's attack and damage (Spiritual Weapon), at the level of the effect it comes from. */
   rollsSpell?: string;
+  /** The spell attack it makes (Tentacle of the Deeps): its roll is the damage on a hit. */
+  attack?: { kind: "melee" | "ranged"; damageType: string; list: string; ability: Ability; roll: RollBreakdown };
   /** The effect it comes from, when it does (Spiritual Weapon's effect). */
   effectInstanceId?: string;
   notAfterMoving?: boolean;
@@ -1986,11 +1988,13 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
         // Cast with the feature's own spellcasting, or the one the choice names (Mystic Arcanum: warlock).
         const listOf = ch.list ?? ownList;
         if (!listOf) continue;
-        if (ch.resource && !(s.choices[ch.id] ?? []).length) {
+        // The picks, or your own spell put on this list when none is picked (Fey Touched: a homebrew spell).
+        const picks = (s.choices[ch.id] ?? []).length ? s.choices[ch.id]! : spellPicks(c, reg, s.id, ch as never, listOf);
+        if (ch.resource && !picks.length) {
           const res = resources.find((r) => r.id === ch.resource);
           if (res) res.spellMissing = { why: "pick", feature: s.label };
         }
-        for (const id of s.choices[ch.id] ?? []) {
+        for (const id of picks) {
           const def = reg.has(id) ? reg.get(id, "spell") : undefined;
           // Spell Mastery, Signature Spells: chosen from the spells in your spellbook.
           if (ch.spellbook && !c.spells.some((i) => i.list === listOf && i.spell === id && !i.notInBook))
@@ -2412,6 +2416,13 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       if (a.releases) entry.releases = a.releases;
       if (a.endsEffects) entry.endsEffects = a.endsEffects;
       if (a.rollsSpell) entry.rollsSpell = a.rollsSpell;
+      if (a.attack) {
+        // Its list's spell attack, or your best when you don't cast from that list.
+        const best = [...casters].sort((x, y) => mods[y.ability] - mods[x.ability])[0];
+        const sc = casters.find((x) => x.id === a.attack!.list) ?? best;
+        const base = sc ? [pbPart(), castingPart(sc), ...statAdds(["stat.spell.attack", `stat.spell.attack.${sc.id}`])] : [pbPart()];
+        entry.attack = { kind: a.attack.kind, damageType: a.attack.damageType, list: sc?.id ?? a.attack.list, ability: sc?.ability ?? "cha", roll: roll([`roll.attack.spell.${a.attack.kind}`], base) };
+      }
       if (s.effectInstanceId) entry.effectInstanceId = s.effectInstanceId;
       if (a.duration) entry.duration = a.duration;
       else if (!a.untilTurnStart && !NO_TIMER.has(a.id)) {

@@ -94,13 +94,61 @@ export function DieEntry({ sides, onDone, label, theme }: { sides: number; onDon
   );
 }
 
-/** Spending a die from a pool (Psionic Energy): roll it, or just spend it. */
-export function SpendDiePanel({ r, onRolled, onJustSpend }: { r: ResourceResult; onRolled: (n: number) => void; onJustSpend: () => void }) {
+/**
+ * Spending a die from a pool (Psionic Energy, a Talisman's d4): roll it, or just spend it. With the app rolling (your
+ * dice setting) it's one button; then the result stays on screen until Done.
+ */
+export function SpendDiePanel({ r, physical = true, onRolled, onJustSpend, onClose }: { r: ResourceResult; physical?: boolean; onRolled: (n: number) => void; onJustSpend: () => void; onClose: () => void }) {
   const sides = Number(/d(\d+)/.exec(r.die ?? "")?.[1] ?? 6);
+  const theme = { source: r.name, keys: [`resource:${r.id}`] };
+  const [rolled, setRolled] = useState<{ n: number; mine: boolean } | null>(null);
+  const [own, setOwn] = useState(physical);
+  const [rolling, setRolling] = useState(false);
+  const done = (n: number, mine: boolean) => {
+    onRolled(n);
+    setRolled({ n, mine });
+  };
+  // "Talisman (d4 to a failed check)" names its die already; "Psionic Energy" doesn't.
+  const what = new RegExp(`\\b${r.die}\\b`, "i").test(r.name) ? `the ${r.die}` : `your ${r.name.replace(/ dice$/i, "")} die (${r.die})`;
+  if (rolled)
+    return (
+      <>
+        <div className="result">
+          <b>{rolled.n}</b>
+          <small>
+            {r.die} · {rolled.mine ? "from your dice" : "rolled by the app"}
+          </small>
+        </div>
+        <p className="note">
+          {r.remaining - 1} of {r.max} left.
+        </p>
+        <button className="big primary wide" onClick={onClose}>
+          Done
+        </button>
+      </>
+    );
   return (
     <>
-      <p className="sub-head">Roll your {r.name.replace(/ dice$/i, "")} die ({r.die})</p>
-      <DieEntry sides={sides} onDone={onRolled} theme={{ source: r.name, keys: [`resource:${r.id}`] }} />
+      {own && <p className="sub-head">Roll {what}</p>}
+      {own ? (
+        <DieEntry sides={sides} onDone={(n) => done(n, true)} theme={theme} />
+      ) : (
+        <>
+          <button
+            className="big primary wide"
+            disabled={rolling}
+            onClick={() => {
+              setRolling(true);
+              void facesOrRoll(1, sides, true, theme).then(([v]) => done(v ?? rollDie(sides), false));
+            }}
+          >
+            {rolling ? "Rolling…" : `Roll the ${r.die}`}
+          </button>
+          <button className="link" onClick={() => setOwn(true)}>
+            I'm rolling my own die
+          </button>
+        </>
+      )}
       <button className="link" onClick={onJustSpend}>
         Just spend it, no roll
       </button>

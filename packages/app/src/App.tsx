@@ -1726,7 +1726,7 @@ export function App() {
       if (r.time && !castingTime.toLowerCase().includes(r.time.toLowerCase())) continue;
       const a = sh?.actions.find((x) => x.id === r.offers);
       if (!a || (a.cost && a.cost.remaining < a.cost.amount)) continue;
-      open(`Use ${a.name}?`, () => (
+      open(a.name, () => (
         <Confirm question={`Use ${a.name}?`} detail={`${r.from}: ${r.text}`} no="Not now" yes={`Use ${a.name}`} onNo={close} onYes={() => openFeature(a)} />
       ));
       return true;
@@ -2820,7 +2820,7 @@ export function App() {
       return (
         <FeaturePanel
           a={current}
-          {...(!onUseOverride && featureDamage(current, current.roll?.types?.[0]) ? { damageRoll: true } : {})}
+          {...(!onUseOverride && (current.attack || featureDamage(current, current.roll?.types?.[0])) ? { damageRoll: true } : {})}
           {...(forWhom ? { defaultTarget: forWhom } : {})}
           beaconIds={[
             ...allTargets().filter((t) => t.effects.includes(BEACON_EFFECT)).map((t) => t.id),
@@ -2907,7 +2907,11 @@ export function App() {
             };
             // Damage rolled in the roll window (Booming Blade: the target moved): the use now, the dice there.
             const fd = rolled === undefined && !free && !spend && !onUseOverride ? featureDamage(current, choice ?? current.roll?.types?.[0]) : undefined;
-            const label = fd
+            // A spell attack it makes (Tentacle of the Deeps): the use now, the attack and its damage in the roll window.
+            const fa = rolled === undefined && !free && !spend && !onUseOverride && current.attack && current.roll ? current : undefined;
+            const label = fa
+              ? `${a.name} used: its attack next.`
+              : fd
               ? `${a.name}: ${fd.dice} ${fd.type} damage to roll.`
               : spend
               ? a.spendAmount?.tempHp
@@ -2966,6 +2970,7 @@ export function App() {
             const followUp = () => {
                   // Its damage in the roll window: the total shows there, the dice in the damage type's look; with a save,
                   // who was in the area (party members asked, your own creatures tapped).
+                  if (fa) return openFeatureAttack(fa);
                   if (fd) {
                     const fs = featureSave(current);
                     const what = current.roll!.label.replace(/^\w/, (x) => x.toUpperCase());
@@ -3109,7 +3114,7 @@ export function App() {
     };
     if (!ending.length) return go();
     const names = ending.map((e) => e.name).join(", ");
-    open(`${names} ends?`, () => (
+    open(names, () => (
       <Confirm
         question={`Does ${names} end?`}
         detail={`${names} ends for a target that ${kind === "attack" ? "attacks" : "casts a spell"}. You still have it for this ${kind === "attack" ? "attack" : "spell"}.`}
@@ -3567,7 +3572,7 @@ export function App() {
           </>
         ));
       if (!r.die)
-        return open(`Use ${r.name}?`, () => (
+        return open(r.name, () => (
           <Confirm
             question={`Use ${r.name}?`}
             detail={`${r.remaining} of ${r.max} left. One use is spent.`}
@@ -3583,10 +3588,9 @@ export function App() {
       open(r.name, () => (
         <SpendDiePanel
           r={r}
-          onRolled={(n) => {
-            live.current.act("spendResource", { resource: r.id }, `${r.name}: rolled ${n}.`);
-            close();
-          }}
+          physical={live.current.character?.settings.physicalDice ?? true}
+          onRolled={(n) => live.current.act("spendResource", { resource: r.id }, `${r.name}: rolled ${n}.`)}
+          onClose={close}
           onJustSpend={() => {
             live.current.act("spendResource", { resource: r.id }, `${r.name} used.`);
             close();
@@ -4335,7 +4339,7 @@ export function App() {
   };
 
   const confirmDelete = () =>
-    open(`Delete ${c.name}?`, () => (
+    open(c.name, () => (
       <Confirm
         question={`Delete ${c.name}?`}
         detail={s.account.kind === "cloud" ? "Their file is downloaded first (import it to bring them back), then they're deleted from your account for good." : "They move to Deleted characters, with everything they had, and you can restore them from there."}
@@ -5815,6 +5819,33 @@ export function App() {
     const sh = live.current.sheet!;
     const best = [...sh.spellcasting].sort((x, y) => y.saveDc.total - x.saveDc.total)[0]?.saveDc.total;
     return fs.dc ?? best ?? 8 + sh.proficiencyBonus + Math.max(...Object.values(sh.abilities).map((x) => x.modifier));
+  }
+  /**
+   * A feature's spell attack (Tentacle of the Deeps, Starry Form's Luminous Arrow): the attack roll with your spell
+   * attack bonus, then its damage on a hit, in the roll window; a party member can be the target (their AC, their reactions).
+   */
+  function openFeatureAttack(a: ActionResult) {
+    const at = a.attack!;
+    const r = a.roll!;
+    const empty = { total: 0, parts: [], dice: [], advantage: [], disadvantage: [], suggestions: [] };
+    const weapon: WeaponAttack = {
+      attackId: `feature:${a.id}`,
+      name: a.name,
+      mode: at.kind,
+      action: a.economy === "bonus" ? "bonus" : "attack",
+      ability: at.ability,
+      proficient: true,
+      attack: at.roll,
+      damage: {
+        dice: r.dice.join("+") || "0",
+        type: at.damageType,
+        bonus: r.flat ? { ...empty, total: r.flat, parts: [{ label: "Bonus", value: r.flat }] } : empty,
+        onCrit: [],
+        critExtraDice: [],
+      },
+      properties: [],
+    };
+    openRoll(a.name, at.roll, weapon, { notes: [`${at.kind === "melee" ? "Melee" : "Ranged"} spell attack. Damage: ${r.dice.join(" + ")}${r.flat ? ` + ${r.flat}` : ""} ${r.label}.`] });
   }
   /** A written spell gone off: its "until dispelled" timer tag goes too (one of them, if there are several alike). */
   function endSpellTimer(name: string) {

@@ -1,5 +1,6 @@
 import { activeFeatures } from "./sources.js";
 import { expandedSpellLists, onClassList } from "./expanded.js";
+import { withCustom } from "./custom.js";
 import { ABILITIES, ABILITY_NAMES, Character, SKILL_NAMES, SKILLS, type Ability, type ChoiceDef, type ClassDef, type ItemDef, type Skill } from "@dnd/schema";
 import type { ContentRegistry } from "./registry.js";
 import { collectSources } from "./sources.js";
@@ -167,6 +168,8 @@ function countOf(c: Character, reg: ContentRegistry, ch: ChoiceDef): number {
  * learn. Each item says whether it's done, so the builder can show both.
  */
 export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
+  // Your own spells and items too (a homebrew spell picked for Fey Touched).
+  reg = withCustom(reg, c);
   const out: BuildItem[] = [];
   const seen = new Set<string>();
   // Feats and the features they bring (Magic Initiate's class pick) keep their numbers.
@@ -199,7 +202,9 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
         if (!need) continue;
       }
       // A background's own skills count as picked until the player picks others.
-      const picked = c.choices[s.id]?.[ch.id] ?? ch.defaults ?? [];
+      const picked0 = c.choices[s.id]?.[ch.id] ?? ch.defaults ?? [];
+      // Fey Touched: your own spell put on its list counts as its pick.
+      const picked = !picked0.length && ch.kind === "spell" ? spellPicks(c, reg, s.id, ch, ch.list ?? s.grant.spellcasting?.id) : picked0;
       // "No skill" / "No language" leaves the rest empty on purpose: nothing left to choose.
       const real = picked.filter((v) => v !== NO_PICK).length;
       const strict = !ch.open && (fromFeats.has(s.id) || !OVER_OK.has(ch.kind));
@@ -280,6 +285,26 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
   return out;
 }
 
+/**
+ * A feature's spell picks (Fey Touched's 1st-level spell): the ones chosen, or, while none is, your own (homebrew)
+ * spells you put on its spell list at the level it asks for (up to its count): those count as the pick.
+ */
+export function spellPicks(c: Character, reg: ContentRegistry, sourceId: string, ch: { id: string; kind: string; count: number; spells?: { level?: number; minLevel?: number; maxLevel?: number } }, list?: string): string[] {
+  const chosen = c.choices[sourceId]?.[ch.id] ?? [];
+  if (chosen.length || !list || ch.kind !== "spell") return chosen;
+  const min = ch.spells?.level ?? ch.spells?.minLevel ?? 0;
+  const max = ch.spells?.level ?? ch.spells?.maxLevel ?? 9;
+  return c.spells
+    .filter((i) => i.list === list && i.spell.startsWith("spell:custom-"))
+    .map((i) => i.spell)
+    .filter((id, n, all) => all.indexOf(id) === n)
+    .filter((id) => {
+      const d = reg.find(id, "spell");
+      return !!d && d.level >= min && d.level <= max;
+    })
+    .slice(0, ch.count);
+}
+
 /** What a choice can be: skills, abilities, languages, tools, options, features or spells. */
 export function choiceOptions(ch: ChoiceDef, reg: ContentRegistry, slotMax?: number): ChoiceOption[] {
   const opts = optionsOf(ch, reg, slotMax);
@@ -339,7 +364,21 @@ function optionsOf(ch: ChoiceDef, reg: ContentRegistry, slotMax?: number): Choic
       }
       const lvl = ch.spells?.level;
       const max = Math.min(ch.spells?.maxLevel ?? 9, ch.spells?.upToSlots && slotMax !== undefined ? slotMax : 9);
-      const opts = spellOptions(reg, ch.spells?.classes, lvl ?? ch.spells?.minLevel ?? 0, lvl ?? max, ch.spells?.schools, ch.spells?.ritual);
+      const opts0 = spellOptions(reg, ch.spells?.classes, lvl ?? ch.spells?.minLevel ?? 0, lvl ?? max, ch.spells?.schools, ch.spells?.ritual);
+      // Your own (homebrew) spells of the right level: offered too, with what of the rules they don't meet (warn, never block).
+      const own = reg
+        .list("spell")
+        .filter((d) => d.id.startsWith("spell:custom-") && d.level >= (lvl ?? ch.spells?.minLevel ?? 0) && d.level <= (lvl ?? max) && !opts0.some((o) => o.value === d.id))
+        .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
+        .map((d) => {
+          const off = [
+            ...(ch.spells?.schools && !ch.spells.schools.includes(d.school.toLowerCase()) ? [`not ${ch.spells.schools.join(" or ")}`] : []),
+            ...(ch.spells?.classes ? [`not on the ${ch.spells.classes.map((x) => x.replace(/^class:/, "")).join(" or ")} list`] : []),
+            ...(ch.spells?.ritual && !d.ritual ? ["not a ritual"] : []),
+          ];
+          return { value: d.id, label: d.name, detail: `${d.level === 0 ? "Cantrip" : `Level ${d.level}`}, ${d.school.toLowerCase()} · your own spell${off.length ? ` (${off.join(", ")}: your DM's call)` : ""}` };
+        });
+      const opts = [...opts0, ...own];
       // 1 action, bonus action or reaction, and no concentration (Thinking Stone).
       if (!ch.spells?.quick) return opts;
       return opts.filter((o) => {

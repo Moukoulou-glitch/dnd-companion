@@ -434,7 +434,8 @@
             "id": "protection-of-the-talisman",
             "name": "Protection of the Talisman",
             "max": "pb",
-            "reset": "long"
+            "reset": "long",
+            "die": "d4"
           }
         ]
       }
@@ -615,7 +616,8 @@
             "id": "pact-of-the-talisman",
             "name": "Talisman (d4 to a failed check)",
             "max": "pb",
-            "reset": "long"
+            "reset": "long",
+            "die": "d4"
           }
         ]
       }

@@ -8341,6 +8341,53 @@
       "reminders": [
         "Each long rest takes 1 off the penalty."
       ]
+    },
+    {
+      "kind": "effect",
+      "id": "effect:tentacle-of-the-deeps",
+      "name": "Tentacle of the Deeps",
+      "category": "other",
+      "summary": "Your spectral tentacle, 10 feet long, for 1 minute: as a bonus action, move it up to 30 feet and make its melee spell attack again.",
+      "source": {
+        "pack": "table-2014",
+        "book": "TCoE",
+        "page": 73
+      },
+      "modifiers": [],
+      "rounds": 10,
+      "selfOnly": true,
+      "scaling": {
+        "dmg": {
+          "class": "class:warlock",
+          "table": [
+            [
+              1,
+              "1d8"
+            ],
+            [
+              10,
+              "2d8"
+            ]
+          ]
+        }
+      },
+      "actions": [
+        {
+          "id": "tentacle-attack",
+          "name": "Tentacle Attack",
+          "economy": "bonus",
+          "attack": {
+            "kind": "melee",
+            "list": "warlock",
+            "damageType": "cold"
+          },
+          "roll": {
+            "dice": "scale.dmg",
+            "label": "cold damage on a hit, and the target's speed drops by 10 ft until the start of your next turn"
+          },
+          "note": "Move the tentacle up to 30 ft and make its melee spell attack against a creature within 10 ft of it."
+        }
+      ]
     }
   ]
 }

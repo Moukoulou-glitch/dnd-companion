@@ -392,6 +392,8 @@ export const EffectDef = z
     ...base,
     kind: z.literal("effect"),
     category: z.enum(["condition", "spell", "other"]),
+    /** Values that grow with level, for its actions' dice (Tentacle of the Deeps' tentacle: 1d8, 2d8 at warlock 10th). */
+    scaling: z.record(z.string(), Scaling).optional(),
     modifiers: z.array(Modifier).default([]),
     /** Default duration in rounds (1 minute = 10); leave out for "until removed". */
     rounds: z.number().int().min(1).optional(),

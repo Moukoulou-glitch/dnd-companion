@@ -447,6 +447,11 @@ export const ActionDef = z
       .optional(),
     /** Rolls this spell's attack and damage, at the level the effect was cast with (Spiritual Weapon's later attacks). */
     rollsSpell: DefId.optional(),
+    /**
+     * It makes a spell attack (Tentacle of the Deeps: melee; Starry Form's Luminous Arrow: ranged) with the spell
+     * attack bonus of `list` (your best one if you don't cast from it): its `roll` is the damage on a hit, of `damageType`.
+     */
+    attack: z.object({ kind: z.enum(["melee", "ranged"]), list: z.string(), damageType: DamageType }).strict().optional(),
     /** An effect it puts on you, with the pick from `choose` as the effect's choice and `duration` as its time (Chromatic Infusion: the damage type). */
     selfEffect: DefId.optional(),
     /**
