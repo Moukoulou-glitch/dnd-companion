@@ -1,3 +1,4 @@
+import type { Encounter } from "../cloud";
 import { useState, type ReactNode } from "react";
 import { NumberStep } from "./Adjust";
 import { HitDiceRow } from "./HitDice";
@@ -326,6 +327,8 @@ export function PlayTab({
   rolls,
   openRollHistory,
   onStartCombat,
+  dmRuns,
+  encounter,
   openMove,
   openCompanion,
   openCompanionBuilder,
@@ -368,6 +371,9 @@ export function PlayTab({
   rolls: RollRecord[];
   openRollHistory: () => void;
   onStartCombat: () => void;
+  /** C1: the DM starts combat in this campaign; the DM's combat this character is in. */
+  dmRuns?: boolean;
+  encounter?: Encounter;
   openMove: () => void;
   openCompanion: (id: string) => void;
   /** The Companion Builder: a companion of your own. */
@@ -451,7 +457,7 @@ export function PlayTab({
         </section>
       )}
 
-      <CombatCard reg={reg} character={character} sheet={sheet} act={act} onStartCombat={onStartCombat} openMove={openMove} onInitiative={onInitiative} onLimited={openLimited} onMenu={onEconomyMenu} spendReaction={spendReaction} />
+      <CombatCard reg={reg} character={character} sheet={sheet} act={act} onStartCombat={onStartCombat} {...(dmRuns ? { dmRuns } : {})} {...(encounter ? { encounter } : {})} openMove={openMove} onInitiative={onInitiative} onLimited={openLimited} onMenu={onEconomyMenu} spendReaction={spendReaction} />
 
       <ShapeCard sheet={sheet} onOpen={openShape} onTransform={openTransform} />
       <SummonsCard character={character} reg={reg} onOpen={openSummonGroup} />

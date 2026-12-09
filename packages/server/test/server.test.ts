@@ -661,3 +661,50 @@ describe("29aj: a message's language", () => {
     expect(ms.map((m: { body: string; language?: string }) => [m.body, m.language])).toEqual([["The dragon wakes", "Draconic"], ["Plain", undefined], ["Drow words", "Undercommon"]]);
   });
 });
+
+describe("C1: the DM's combat", () => {
+  const setup = async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+  };
+  it("only the DM starts it, and only for a campaign in session", async () => {
+    await setup();
+    expect((await call("POST", "/api/admin/combat", "eleni@gmail.com", { campaign: "Έρω" })).status).toBe(403);
+    expect((await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).status).toBe(403);
+    expect((await call("GET", "/api/combat", "eleni@gmail.com")).data).toEqual({ encounters: [], session: [] });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.session).toEqual(["e1"]);
+    const e = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data;
+    expect(e.order.map((x: { characterId: string; init: null }) => [x.characterId, x.init])).toEqual([["e1", null], ["k1", null]]);
+    expect((await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).status).toBe(409);
+  });
+  it("players send their initiatives (their own characters only); the order follows; turns move on", async () => {
+    await setup();
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    expect((await call("POST", `/api/combat/${id}`, "eleni@gmail.com", { action: "init", characterId: "k1", init: 20 })).status).toBe(403);
+    await call("POST", `/api/combat/${id}`, "eleni@gmail.com", { action: "init", characterId: "e1", init: 12, dex: 2 });
+    await call("POST", `/api/combat/${id}`, "kostas@gmail.com", { action: "init", characterId: "k1", init: 17, dex: 1 });
+    const seen = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0];
+    expect(seen.order.map((x: { name: string; init: number; mine: boolean; owner?: string }) => [x.init, x.mine, x.owner])).toEqual([[17, false, undefined], [12, true, undefined]]);
+    let e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" })).data;
+    expect([e.round, e.turn]).toEqual([1, "pc:k1"]);
+    // Eleni can't end Kostas's turn; Kostas ending his moves it to Eleni; hers ends the round.
+    expect((await call("POST", `/api/combat/${id}`, "eleni@gmail.com", { action: "end-turn", characterId: "e1" })).data).toEqual({ ok: false });
+    await call("POST", `/api/combat/${id}`, "kostas@gmail.com", { action: "end-turn", characterId: "k1" });
+    await call("POST", `/api/combat/${id}`, "eleni@gmail.com", { action: "end-turn", characterId: "e1" });
+    e = (await call("GET", "/api/admin/combat", ADMIN)).data.encounters[0];
+    expect([e.round, e.turn]).toEqual([2, "pc:k1"]);
+    e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "prev" })).data;
+    expect([e.round, e.turn]).toEqual([1, "pc:e1"]);
+    // The DM sets an initiative; then ends the combat for everyone.
+    e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "init", key: "pc:e1", init: 25 })).data;
+    expect(e.order[0].characterId).toBe("e1");
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "end" })).data).toEqual({ ended: true });
+    expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters).toEqual([]);
+  });
+});

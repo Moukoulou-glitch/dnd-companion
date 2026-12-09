@@ -344,6 +344,28 @@ export interface Thread {
   latest?: Message;
 }
 
+/** C1: a combat the DM runs: its turn order (highest initiative first), round and whose turn (an entry's key). */
+export interface EncounterEntry {
+  key: string;
+  kind: "pc";
+  characterId: string;
+  name: string;
+  init: number | null;
+  /** The DM's view: the player's account; a player's: whether it's one of theirs. */
+  owner?: string;
+  mine?: boolean;
+  dex?: number | null;
+}
+export interface Encounter {
+  id: string;
+  campaign: string;
+  round: number;
+  turn: string | null;
+  startedAt: number;
+  seq: number;
+  order: EncounterEntry[];
+}
+
 /** A player's messages with the DM. */
 export class MessagesApi {
   constructor(private readonly fetchFn: FetchFn = (i, init) => fetch(i, init)) {}
@@ -361,6 +383,10 @@ export class MessagesApi {
     return body;
   }
   list = () => this.call<{ messages: Message[] }>("/api/messages");
+  /** C1: my characters' combats, and which of my characters are in a campaign in session. */
+  combats = () => this.call<{ encounters: Encounter[]; session: string[] }>("/api/combat");
+  combatInit = (id: string, characterId: string, init: number, dex: number) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "init", characterId, init, dex }) });
+  combatEndTurn = (id: string, characterId: string) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "end-turn", characterId }) });
   send = (body: string, language?: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body, ...(language ? { language } : {}) }) });
   markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });
   sendings = () => this.call<{ sendings: DmSending[] }>("/api/sendings");
@@ -439,6 +465,10 @@ export class AdminApi {
   seenAnswer = (id: string) => this.call<{ seen: boolean }>(`/api/admin/sendings/${encodeURIComponent(id)}`, { method: "POST", body: "{}" });
   thread = (player: string) => this.call<{ messages: Message[] }>(`/api/admin/messages/${encodeURIComponent(player)}`);
   readThread = (player: string) => this.call<{ read: boolean }>(`/api/admin/messages/${encodeURIComponent(player)}`, { method: "POST", body: "{}" });
+  /** C1: the DM's combats, and the campaigns in session (to start one). */
+  combats = () => this.call<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] }>("/api/admin/combat");
+  startCombat = (campaign: string) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign }) });
+  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init", extra: { key?: string; init?: number | null } = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
   sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string, language?: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body, ...(language ? { language } : {}) }) });
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });

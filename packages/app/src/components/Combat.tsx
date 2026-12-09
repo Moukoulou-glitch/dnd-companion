@@ -8,6 +8,7 @@ import { damageText } from "./ActionsTab";
 import { BreakdownLines } from "./Sheet";
 import { SwipeButton } from "./Swipe";
 import { useEffect, useState, type ReactNode } from "react";
+import type { Encounter } from "../cloud";
 import { useLongPress } from "../longPress";
 import { TurnTracker, type TurnKind } from "./TurnTracker";
 
@@ -25,6 +26,24 @@ function Pill({ used, onTap, onMenu, label, children, className = "pill" }: { us
 
 type Act = (type: OperationType, payload: unknown, label: string) => unknown;
 
+/** The DM's turn order (C1): everyone in the fight, highest initiative first, whose turn now; you marked. */
+function PartyOrder({ encounter, me }: { encounter: Encounter; me: string }) {
+  return (
+    <div className="party-order" aria-label="The DM's turn order">
+      <small>
+        {encounter.turn ? `Round ${encounter.round}` : "Rolling initiative"} · {encounter.campaign}
+      </small>
+      <ol>
+        {encounter.order.map((x) => (
+          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me ? " me" : ""}`}>
+            <b>{x.init ?? "?"}</b> {x.name}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /** The combat strip at the top of the Play tab: round, what's used this turn, start and end of turn. */
 export function CombatCard({
   character,
@@ -37,7 +56,13 @@ export function CombatCard({
   onMenu,
   spendReaction,
   reg,
+  dmRuns,
+  encounter,
 }: {
+  /** In a campaign in session the DM starts the combat (C1): no Start combat of your own. */
+  dmRuns?: boolean;
+  /** The DM's combat you're in: its turn order and whose turn. */
+  encounter?: Encounter;
   /** For the names and turn rules of summoned creatures in the turn order. */
   reg?: ContentRegistry;
   character: Character;
@@ -55,6 +80,14 @@ export function CombatCard({
 }) {
   const cb = character.combat;
   if (!cb) {
+    if (encounter)
+      return (
+        <button className="big wide primary" onClick={onStartCombat}>
+          ⚔ Join the DM's combat
+          <span className="sub">Roll initiative for {encounter.campaign}</span>
+        </button>
+      );
+    if (dmRuns) return <p className="note dm-runs">⚔ Your DM starts combat in this campaign: when they do, you'll be asked for your initiative.</p>;
     return (
       <button className="big wide" onClick={onStartCombat}>
         Start combat
@@ -88,6 +121,7 @@ export function CombatCard({
           <b>{cb.initiative ?? "?"}</b>
         </button>
       </div>
+      {encounter && <PartyOrder encounter={encounter} me={character.id} />}
       <TurnOrder character={character} sheet={sheet} {...(reg ? { reg } : {})} />
       <div className="pills">
         <Pill

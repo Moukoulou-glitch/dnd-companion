@@ -89,6 +89,8 @@ import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
 import { readerOf, reading, type Reader } from "./languages";
+import { encounterApi, joinedKey, useEncounters } from "./encounter";
+import { DmCombat } from "./components/DmCombat";
 import { DmSend } from "./components/DmSend";
 import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
@@ -238,6 +240,73 @@ export function App() {
   const inbox = useInbox(s.account.kind === "cloud" && s.account.online && !s.account.signedOut, isDm);
   // Panels opened earlier read the latest state through this ref, never a stale copy.
   const live = useRef(s);
+  // C1: the DM's combats. The selected character joins the one it's in (surprised? initiative), sends its
+  // initiative, follows the DM's turn order (its turn starts and ends with it), and ends with it.
+  const encs = useEncounters(s.account.kind === "cloud" && s.account.online && !s.account.signedOut);
+  const joinCombat = useRef<(() => void) | undefined>(undefined);
+  const lastTurn = useRef<Record<string, string>>({});
+  const sentInit = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const ch = s.character;
+    const sh = s.sheet;
+    if (!ch || !sh || !encs.loaded) return;
+    const e = encs.encounters.find((x) => x.order.some((o) => o.characterId === ch.id));
+    let joined: string | null = null;
+    try {
+      joined = localStorage.getItem(joinedKey(ch.id));
+    } catch {
+      /* fine */
+    }
+    if (!e) {
+      // The DM ended the combat this character joined: theirs ends too (its summary follows).
+      if (joined) {
+        try {
+          localStorage.removeItem(joinedKey(ch.id));
+        } catch {
+          /* fine */
+        }
+        if (ch.combat) s.act("endCombat", {}, "The DM ended the combat.");
+      }
+      return;
+    }
+    const entry = e.order.find((o) => o.characterId === ch.id)!;
+    if (joined !== e.id) {
+      try {
+        localStorage.setItem(joinedKey(ch.id), e.id);
+      } catch {
+        /* fine */
+      }
+      if (!ch.combat) joinCombat.current?.();
+    }
+    // Initiative rolled on this phone, not on the DM's page yet: sent (once for each value).
+    const init = ch.combat?.initiative;
+    const sentKey = `${e.id}:${init}`;
+    if (init !== undefined && entry.init !== init && sentInit.current[ch.id] !== sentKey) {
+      sentInit.current[ch.id] = sentKey;
+      void encounterApi.combatInit(e.id, ch.id, init, sh.abilities.dex.modifier).then(() => encs.refresh());
+    }
+    // The turn: the DM's order leads.
+    const now = `${e.round}:${e.turn ?? ""}`;
+    const was = lastTurn.current[`${ch.id}|${e.id}`];
+    lastTurn.current[`${ch.id}|${e.id}`] = now;
+    if (was !== now && ch.combat) {
+      const mine = e.turn === entry.key;
+      if (mine && !ch.combat.myTurn) s.act("startTurn", {}, "Your turn (the DM's turn order).");
+      else if (!mine && ch.combat.myTurn && was !== undefined) s.act("endTurn", {}, "Turn ended: the DM moved on.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [encs.encounters, encs.loaded, s.character?.id, s.character?.combat?.initiative, !!s.character?.combat, s.character?.combat?.myTurn]);
+  // Ending your turn in the DM's combat moves it on to the next in the order.
+  useEffect(() => {
+    const h = (ev: Event) => {
+      const d = (ev as CustomEvent<{ type: string; after: Character }>).detail;
+      if (d.type !== "endTurn") return;
+      const e = encs.encounters.find((x) => x.turn === `pc:${d.after.id}`);
+      if (e) void encounterApi.combatEndTurn(e.id, d.after.id).then(() => encs.refresh());
+    };
+    window.addEventListener("dnd-op", h);
+    return () => window.removeEventListener("dnd-op", h);
+  }, [encs]);
   /** Companions the spell being cast also goes on (picked on the spell's panel), used when it's cast. */
   const castOnCompanions = useRef<string[]>([]);
   /** Revivify, Spare the Dying: the party member it's cast on, sent once it's cast. */
@@ -3417,6 +3486,10 @@ export function App() {
     ));
   };
 
+  joinCombat.current = () => {
+    live.current.setToast({ id: Date.now(), text: "⚔ Your DM started combat: roll initiative.", canUndo: false });
+    startCombat();
+  };
   const beginCombat = (surprised: boolean) => {
     s.act("startCombat", surprised ? { surprised: true } : {}, surprised ? "Combat started: you're surprised." : "Combat started.");
     // The app rolls the dice: companions and summoned creatures with their own initiative roll now too.
@@ -6521,6 +6594,11 @@ export function App() {
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
         {isDm && (
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Combat", () => <DmCombat />)}>
+            ⚔ Combat
+          </button>
+        )}
+        {isDm && (
           <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Send to players", () => <DmSend send={live.current.dmSend} />)}>
             DM: send spells, effects, damage
           </button>
@@ -6872,6 +6950,11 @@ export function App() {
           openSave={(ab) => openRoll(`${ABILITY_NAMES[ab]} saving throw`, sheet.saves[ab])}
           openSkill={openSkill}
           onStartCombat={startCombat}
+          {...(encs.session.includes(c.id) ? { dmRuns: true } : {})}
+          {...(() => {
+            const e = encs.encounters.find((x) => x.order.some((o) => o.characterId === c.id));
+            return e ? { encounter: e } : {};
+          })()}
           prompts={prompts}
           onInitiative={rollInitiative}
           openDeathSave={openDeathSave}
@@ -7212,6 +7295,8 @@ function Welcome({
   restore: (id: string) => Promise<void>;
   purge: (id: string) => Promise<void>;
 }) {
+  // The DM's Combat page polls only while it's open.
+  const [combatOpen, setCombatOpen] = useState(false);
   const [making, setMaking] = useState(false);
   /** The send panel reads the characters and campaigns afresh each time it's opened. */
   const [sendKey, setSendKey] = useState(0);
@@ -7232,6 +7317,12 @@ function Welcome({
               <summary className="big">Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}</summary>
               {/* Read again when something new arrives. */}
               {account.me.admin ? <DmMessages key={inbox.threads.map((t) => `${t.player}:${t.count}`).join("|")} onChange={() => void inbox.refresh()} /> : <PlayerMessages key={inbox.messages.length} readers={readers} onChange={() => void inbox.refresh()} />}
+            </details>
+          )}
+          {account.kind === "cloud" && account.me.admin && (
+            <details style={{ marginTop: 8 }} onToggle={(e) => setCombatOpen((e.currentTarget as HTMLDetailsElement).open)}>
+              <summary className="big">⚔ Combat</summary>
+              {combatOpen && <DmCombat />}
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (

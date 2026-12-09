@@ -182,6 +182,65 @@ const campaignOf = (tags: string | null | undefined): string | undefined => {
     return undefined;
   }
 };
+/**
+ * C1: the DM's combats, one per campaign in session. Each entry is a character of the campaign (monsters come in C2):
+ * its initiative (rolled on the player's phone, or set by the DM), its Dexterity modifier for ties. The turn is the
+ * key of the entry acting, none before the DM begins; `seq` grows with every change, for the apps polling it.
+ */
+const encountersReady = new WeakSet<object>();
+async function encountersTable(env: Env): Promise<void> {
+  if (encountersReady.has(env.DB)) return;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS encounters (id TEXT PRIMARY KEY, campaign TEXT NOT NULL UNIQUE, round INTEGER NOT NULL, turn TEXT, entries TEXT NOT NULL, started_at INTEGER NOT NULL, seq INTEGER NOT NULL)",
+  ).run();
+  encountersReady.add(env.DB);
+}
+interface CombatEntry {
+  key: string;
+  kind: "pc";
+  characterId: string;
+  name: string;
+  owner: string;
+  init: number | null;
+  dex: number | null;
+}
+interface EncounterRow {
+  id: string;
+  campaign: string;
+  round: number;
+  turn: string | null;
+  entries: string;
+  started_at: number;
+  seq: number;
+}
+/** The turn order: highest initiative first, then the higher Dexterity, then by name; those not rolled yet last. */
+function combatOrder(entries: CombatEntry[]): CombatEntry[] {
+  return [...entries].sort((a, b) => (b.init ?? -999) - (a.init ?? -999) || (b.dex ?? -99) - (a.dex ?? -99) || a.name.localeCompare(b.name));
+}
+/** The next (or previous) turn: past the last one, a new round (before the first, the round before). */
+function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round: number } {
+  const order = combatOrder(JSON.parse(row.entries) as CombatEntry[]);
+  if (!order.length) return { turn: null, round: row.round };
+  const i = row.turn ? order.findIndex((e) => e.key === row.turn) : -1;
+  if (i < 0) return { turn: order[0]!.key, round: row.round };
+  const j = i + dir;
+  if (j >= order.length) return { turn: order[0]!.key, round: row.round + 1 };
+  if (j < 0) return row.round > 1 ? { turn: order[order.length - 1]!.key, round: row.round - 1 } : { turn: order[0]!.key, round: 1 };
+  return { turn: order[j]!.key, round: row.round };
+}
+/** A combat for the DM: everything; for a player: names, initiatives and whose turn (owners only as "mine"). */
+function encounterOut(row: EncounterRow, viewer?: string) {
+  const order = combatOrder(JSON.parse(row.entries) as CombatEntry[]);
+  return {
+    id: row.id,
+    campaign: row.campaign,
+    round: row.round,
+    turn: row.turn,
+    startedAt: row.started_at,
+    seq: row.seq,
+    order: order.map((e) => (viewer === undefined ? e : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer })),
+  };
+}
 interface Clock {
   kind: "normal" | "mithiologio" | "custom";
   custom?: unknown;
@@ -664,9 +723,103 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     return fail(405, "Not allowed.");
   }
 
+  // C1: the combats my characters are in, and which of my characters are in a campaign in session (their own
+  // Start combat gives way to the DM's there).
+  if (path === "/api/combat" && req.method === "GET") {
+    await tagsTable(env);
+    await encountersTable(env);
+    const mine = ((await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; tags: string }>()).results ?? []).map((r) => ({ id: r.id, camp: campaignOf(r.tags) }));
+    const active = await activeCampaigns(env);
+    const camps = new Set(mine.flatMap((m) => (m.camp && active.has(m.camp) ? [m.camp] : [])));
+    const rows = ((await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? []).filter((r) => camps.has(r.campaign));
+    return json({ encounters: rows.map((r) => encounterOut(r, u.email)), session: mine.filter((m) => m.camp && active.has(m.camp)).map((m) => m.id) });
+  }
+  const cb = /^\/api\/combat\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+  if (cb && req.method === "POST") {
+    const body = await readBody(req);
+    if (!body.ok) return body.res;
+    await encountersTable(env);
+    const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(cb[1]!).first<EncounterRow>();
+    if (!row) return fail(404, "That combat is over.");
+    const entries = JSON.parse(row.entries) as CombatEntry[];
+    const cid = String(body.value.characterId ?? "");
+    const e = entries.find((x) => x.kind === "pc" && x.characterId === cid);
+    if (!e || (e.owner !== u.email && !u.admin)) return fail(403, "That character isn't yours, or isn't in this combat.");
+    if (body.value.action === "init") {
+      const init = Number(body.value.init);
+      if (!Number.isInteger(init) || init < -20 || init > 99) return fail(400, "That initiative isn't a whole number.");
+      e.init = init;
+      const dex = Number(body.value.dex);
+      if (Number.isInteger(dex) && dex >= -10 && dex <= 20) e.dex = dex;
+      await env.DB.prepare("UPDATE encounters SET entries = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), row.id).run();
+      return json({ ok: true });
+    }
+    // Ending my turn moves the combat on (only while it is my turn).
+    if (body.value.action === "end-turn") {
+      if (row.turn !== e.key) return json({ ok: false });
+      const next = stepTurn(row, 1);
+      await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, seq = seq + 1 WHERE id = ? AND seq = ?").bind(next.turn, next.round, row.id, row.seq).run();
+      return json({ ok: true });
+    }
+    return fail(400, "Not something a combat does.");
+  }
+
   // The admin's page.
   if (path.startsWith("/api/admin/")) {
     if (!u.admin) return fail(403, "Only the admin can do that.");
+    // C1: the DM's combats: every one, and the campaigns in session with their characters (to start one).
+    if (path === "/api/admin/combat" && req.method === "GET") {
+      await tagsTable(env);
+      await encountersTable(env);
+      const active = await activeCampaigns(env);
+      const chars = (await env.DB.prepare("SELECT c.id, c.name, c.owner, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; name: string; owner: string; tags: string }>()).results ?? [];
+      const campaigns = [...active].sort().map((name) => ({ name, characters: chars.filter((c) => campaignOf(c.tags) === name).map((c) => ({ id: c.id, name: c.name, owner: c.owner })) }));
+      const rows = (await env.DB.prepare("SELECT * FROM encounters ORDER BY started_at").all<EncounterRow>()).results ?? [];
+      return json({ encounters: rows.map((r) => encounterOut(r)), campaigns });
+    }
+    if (path === "/api/admin/combat" && req.method === "POST") {
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      await tagsTable(env);
+      await encountersTable(env);
+      const campaign = typeof body.value.campaign === "string" ? body.value.campaign.trim() : "";
+      if (!campaign || !(await activeCampaigns(env)).has(campaign)) return fail(403, "Start the campaign's session first.", { code: "not-in-session" });
+      if (await env.DB.prepare("SELECT id FROM encounters WHERE campaign = ?").bind(campaign).first()) return fail(409, "That campaign is already in combat.");
+      const chars = ((await env.DB.prepare("SELECT c.id, c.name, c.owner, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; name: string; owner: string; tags: string }>()).results ?? []).filter((c) => campaignOf(c.tags) === campaign);
+      const entries: CombatEntry[] = chars.map((c) => ({ key: `pc:${c.id}`, kind: "pc", characterId: c.id, name: c.name, owner: c.owner, init: null, dex: null }));
+      const id = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO encounters (id, campaign, round, turn, entries, started_at, seq) VALUES (?, ?, 1, NULL, ?, ?, 1)").bind(id, campaign, JSON.stringify(entries), now).run();
+      const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(id).first<EncounterRow>();
+      return json(encounterOut(row!), 201);
+    }
+    const ac = /^\/api\/admin\/combat\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+    if (ac && req.method === "POST") {
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      await encountersTable(env);
+      const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(ac[1]!).first<EncounterRow>();
+      if (!row) return fail(404, "That combat is over.");
+      const action = body.value.action;
+      if (action === "end") {
+        await env.DB.prepare("DELETE FROM encounters WHERE id = ?").bind(row.id).run();
+        return json({ ended: true });
+      }
+      if (action === "next" || action === "prev" || action === "begin") {
+        const next = action === "begin" ? stepTurn({ ...row, turn: null }, 1) : stepTurn(row, action === "next" ? 1 : -1);
+        await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, seq = seq + 1 WHERE id = ?").bind(next.turn, action === "begin" ? 1 : next.round, row.id).run();
+      } else if (action === "init") {
+        const entries = JSON.parse(row.entries) as CombatEntry[];
+        const e = entries.find((x) => x.key === body.value.key);
+        if (!e) return fail(404, "Not in this combat.");
+        const v = body.value.init;
+        if (v === null) e.init = null;
+        else if (Number.isInteger(Number(v)) && Number(v) >= -20 && Number(v) <= 99) e.init = Number(v);
+        else return fail(400, "That initiative isn't a whole number.");
+        await env.DB.prepare("UPDATE encounters SET entries = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), row.id).run();
+      } else return fail(400, "Not something a combat does.");
+      const after = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(row.id).first<EncounterRow>();
+      return json(encounterOut(after!));
+    }
 
     if (path === "/api/admin/players" && req.method === "GET") {
       const players = await env.DB.prepare("SELECT email, char_limit, added_at FROM players ORDER BY email").all<{ email: string; char_limit: number; added_at: number }>();
