@@ -6006,3 +6006,37 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .party-order li.me { border-color: var(--teal); }
 .party-order li.now { background: var(--gold-soft); border-color: var(--gold); }
 .dm-runs { text-align: center; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; }
+
+/* C2: monsters on the DM's page; foes on a player's turn order (only how hurt they are). */
+.enc-monster { background: none; border: 0; color: inherit; text-align: left; padding: 0; cursor: pointer; display: flex; flex-direction: column; gap: 2px; font: inherit; }
+.enc-monster em { color: var(--danger, #e0645a); font-style: normal; font-size: 0.8rem; }
+.enc-hp { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-top: 2px; }
+.enc-hp i { display: block; height: 100%; background: linear-gradient(90deg, #c0392b, #e0645a); }
+.add-monsters, .monster-view { display: flex; flex-direction: column; gap: 8px; }
+.add-monsters .group .row-sub { text-transform: none; }
+.stepper-row { display: flex; align-items: center; justify-content: space-between; }
+.stepper { display: flex; align-items: center; gap: 12px; }
+.stepper button { width: 2.4rem; height: 2.4rem; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-raised); color: var(--text); font-size: 1.2rem; }
+.form-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.form-field input, .form-field textarea { margin: 0; color: var(--text); }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.monster-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.monster-stats { display: flex; gap: 8px; }
+.monster-stats span { display: flex; flex-direction: column; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-raised); min-width: 3.4rem; }
+.monster-stats b { font-size: 1.3rem; }
+.monster-stats small { color: var(--muted); font-size: 0.7rem; }
+.monster-stats .down b { color: var(--danger, #e0645a); }
+.hp-quick { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 6px; }
+.hp-quick input { margin: 0; }
+.hp-quick .big { padding: 8px 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips .chip.on { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
+.chips .chip.immune { opacity: 0.55; }
+.ability-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 6px 0; }
+.ability-row span { display: flex; flex-direction: column; align-items: center; padding: 4px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-raised); }
+.ability-row small { color: var(--muted); font-size: 0.68rem; }
+.stat-text { white-space: pre-wrap; }
+.party-order li.foe { border-color: rgba(224, 100, 90, 0.5); }
+.party-order li.foe em { font-style: normal; color: var(--muted); font-size: 0.75rem; }
+.party-order li.health-bloodied em { color: #e0a05a; }
+.party-order li.health-near-death em, .party-order li.health-down em { color: #e0645a; }

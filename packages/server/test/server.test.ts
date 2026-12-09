@@ -708,3 +708,42 @@ describe("C1: the DM's combat", () => {
     expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters).toEqual([]);
   });
 });
+
+describe("C2: monsters in the DM's combat", () => {
+  it("the DM adds them; players see only their names, initiatives and how hurt they are; at 0 HP they lose their turn", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "No hp" }] })).status).toBe(400);
+    let e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [
+      { name: "Goblin 1", creature: "creature:goblin", ac: 15, hp: 7, dex: 2, init: 18, initNote: "d20 16 + 2" },
+      { name: "Goblin 2", creature: "creature:goblin", ac: 15, hp: 7, dex: 2, init: 18 },
+    ] })).data;
+    await call("POST", `/api/combat/${id}`, "eleni@gmail.com", { action: "init", characterId: "e1", init: 10 });
+    const g1 = e.order.find((x: { name: string }) => x.name === "Goblin 1");
+    expect(g1).toMatchObject({ kind: "monster", ac: 15, hp: 7, maxHp: 7, initNote: "d20 16 + 2" });
+    e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: g1.key, hp: 3, conditions: ["prone"], recharge: ["Fire Breath (Recharge 5–6)"] })).data;
+    expect(e.order.find((x: { key: string }) => x.key === g1.key)).toMatchObject({ hp: 3, conditions: ["prone"], recharge: ["Fire Breath (Recharge 5–6)"] });
+    const seen = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order;
+    expect(seen.map((x: object) => x)).toEqual([
+      { key: g1.key, kind: "monster", name: "Goblin 1", init: 18, health: "bloodied" },
+      expect.objectContaining({ kind: "monster", name: "Goblin 2", health: "unhurt" }),
+      expect.objectContaining({ kind: "pc", characterId: "e1", mine: true }),
+    ]);
+    expect(JSON.stringify(seen)).not.toMatch(/"ac"|"hp"|prone|Fire Breath/);
+    // Goblin 2 down: the turn goes from Goblin 1 to Eleni.
+    const g2 = e.order.find((x: { name: string }) => x.name === "Goblin 2");
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: g2.key, hp: 0 });
+    e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" })).data;
+    expect(e.turn).toBe(g1.key);
+    e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).data;
+    expect(e.turn).toBe("pc:e1");
+    expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order[1].health).toBe("down");
+    // Taken out on its turn: the turn moves on.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" });
+    e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "remove", key: g1.key })).data;
+    expect([e.turn, e.order.length]).toEqual(["pc:e1", 2]);
+  });
+});

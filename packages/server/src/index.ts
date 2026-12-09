@@ -197,12 +197,61 @@ async function encountersTable(env: Env): Promise<void> {
 }
 interface CombatEntry {
   key: string;
-  kind: "pc";
-  characterId: string;
+  kind: "pc" | "monster";
+  /** A character (kind pc) and its player. */
+  characterId?: string;
+  owner?: string;
   name: string;
-  owner: string;
   init: number | null;
   dex: number | null;
+  // C2: a monster: its creature (the DM's bestiary id, when from one), AC, hit points, conditions, used recharge
+  // actions, the group it was added with, how its initiative was rolled; or the DM's own creature's text.
+  creature?: string;
+  ac?: number;
+  hp?: number;
+  maxHp?: number;
+  temp?: number;
+  conditions?: string[];
+  recharge?: string[];
+  group?: string;
+  initNote?: string;
+  custom?: { text?: string; cr?: number };
+}
+/** A monster as players see it: how hurt, never its numbers. */
+function healthState(e: CombatEntry): string {
+  const hp = e.hp ?? 0;
+  const max = Math.max(1, e.maxHp ?? 1);
+  if (hp <= 0) return "down";
+  if (hp >= max) return "unhurt";
+  if (hp <= max / 4) return "near death";
+  if (hp <= max / 2) return "bloodied";
+  return "hurt";
+}
+const short = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : undefined);
+const int = (v: unknown, lo: number, hi: number) => (Number.isInteger(Number(v)) && v !== null && v !== "" && Number(v) >= lo && Number(v) <= hi ? Number(v) : undefined);
+/** A monster the DM adds, checked: its name, numbers within reason, the text of their own creature. */
+function monsterIn(v: Record<string, unknown>, group: string): CombatEntry | undefined {
+  const name = short(v.name, 60);
+  const maxHp = int(v.hp, 1, 5000);
+  if (!name || maxHp === undefined) return undefined;
+  const init = int(v.init, -20, 99);
+  const custom = v.custom && typeof v.custom === "object" ? (v.custom as Record<string, unknown>) : undefined;
+  return {
+    key: `m:${crypto.randomUUID()}`,
+    kind: "monster",
+    name,
+    init: init ?? null,
+    dex: int(v.dex, -10, 20) ?? null,
+    ...(short(v.creature, 120) ? { creature: short(v.creature, 120)! } : {}),
+    ac: int(v.ac, 0, 50) ?? 10,
+    hp: maxHp,
+    maxHp,
+    conditions: [],
+    recharge: [],
+    group,
+    ...(short(v.initNote, 60) ? { initNote: short(v.initNote, 60)! } : {}),
+    ...(custom ? { custom: { ...(short(custom.text, 4000) ? { text: short(custom.text, 4000)! } : {}), ...(int(Number(custom.cr) * 8, 0, 240) !== undefined ? { cr: Number(custom.cr) } : {}) } } : {}),
+  };
 }
 interface EncounterRow {
   id: string;
@@ -219,7 +268,8 @@ function combatOrder(entries: CombatEntry[]): CombatEntry[] {
 }
 /** The next (or previous) turn: past the last one, a new round (before the first, the round before). */
 function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round: number } {
-  const order = combatOrder(JSON.parse(row.entries) as CombatEntry[]);
+  // A monster at 0 hit points has no turn.
+  const order = combatOrder((JSON.parse(row.entries) as CombatEntry[]).filter((e) => e.kind !== "monster" || (e.hp ?? 0) > 0 || e.key === row.turn));
   if (!order.length) return { turn: null, round: row.round };
   const i = row.turn ? order.findIndex((e) => e.key === row.turn) : -1;
   if (i < 0) return { turn: order[0]!.key, round: row.round };
@@ -238,7 +288,13 @@ function encounterOut(row: EncounterRow, viewer?: string) {
     turn: row.turn,
     startedAt: row.started_at,
     seq: row.seq,
-    order: order.map((e) => (viewer === undefined ? e : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer })),
+    order: order.map((e) =>
+      viewer === undefined
+        ? e
+        : e.kind === "monster"
+          ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e) }
+          : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer },
+    ),
   };
 }
 interface Clock {
@@ -816,6 +872,42 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         else if (Number.isInteger(Number(v)) && Number(v) >= -20 && Number(v) <= 99) e.init = Number(v);
         else return fail(400, "That initiative isn't a whole number.");
         await env.DB.prepare("UPDATE encounters SET entries = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), row.id).run();
+      } else if (action === "add" || action === "monster" || action === "remove") {
+        // C2: monsters added (several at once, one group), changed (hit points, conditions, recharges, name,
+        // initiative) or taken out.
+        const entries = JSON.parse(row.entries) as CombatEntry[];
+        if (action === "add") {
+          const list = Array.isArray(body.value.monsters) ? (body.value.monsters as unknown[]).slice(0, 40) : [];
+          const group = crypto.randomUUID().slice(0, 8);
+          const added = list.flatMap((m) => (m && typeof m === "object" ? [monsterIn(m as Record<string, unknown>, group)] : [])).filter((m): m is CombatEntry => !!m);
+          if (!added.length) return fail(400, "Each monster needs a name and its hit points.");
+          if (entries.length + added.length > 80) return fail(400, "At most 80 in one combat.");
+          entries.push(...added);
+        } else {
+          const e = entries.find((x) => x.key === body.value.key && x.kind === "monster");
+          if (!e) return fail(404, "That monster isn't in this combat.");
+          if (action === "remove") entries.splice(entries.indexOf(e), 1);
+          else {
+            const p = body.value;
+            const hp = int(p.hp, 0, 5000);
+            if (hp !== undefined) e.hp = Math.min(hp, e.maxHp ?? hp);
+            const maxHp = int(p.maxHp, 1, 5000);
+            if (maxHp !== undefined) e.maxHp = maxHp;
+            const temp = int(p.temp, 0, 5000);
+            if (temp !== undefined) e.temp = temp;
+            if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
+            if (Array.isArray(p.recharge)) e.recharge = (p.recharge as unknown[]).flatMap((c) => (short(c, 80) ? [short(c, 80)!] : [])).slice(0, 20);
+            if (short(p.name, 60)) e.name = short(p.name, 60)!;
+            if (p.init === null) e.init = null;
+            else if (int(p.init, -20, 99) !== undefined) e.init = int(p.init, -20, 99)!;
+            if (short(p.initNote, 60)) e.initNote = short(p.initNote, 60)!;
+          }
+        }
+        // The turn of one taken out moves on first.
+        let turn = row.turn;
+        let round = row.round;
+        if (action === "remove" && turn === body.value.key) ({ turn, round } = stepTurn(row, 1));
+        await env.DB.prepare("UPDATE encounters SET entries = ?, turn = ?, round = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), turn, round, row.id).run();
       } else return fail(400, "Not something a combat does.");
       const after = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(row.id).first<EncounterRow>();
       return json(encounterOut(after!));

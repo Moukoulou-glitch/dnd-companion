@@ -1,7 +1,41 @@
-import { useEffect, useRef, useState } from "react";
-import { AdminApi, type Encounter } from "../cloud";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type CreatureDef, type Skill } from "@dnd/schema";
+import { AdminApi, type Encounter, type EncounterEntry } from "../cloud";
+import { registry } from "../content";
+import { rollOrThrow } from "../dice/quick";
+import { rechargeAt, TextList } from "./Shapes";
 
 const api = new AdminApi();
+const mod = (score: number) => Math.floor((score - 10) / 2);
+const crText = (n: number) => (n === 0.125 ? "1/8" : n === 0.25 ? "1/4" : n === 0.5 ? "1/2" : String(n));
+const d = (sides: number) => (crypto.getRandomValues(new Uint32Array(1))[0]! % sides) + 1;
+const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
+
+/** The DM's own creatures (C2), kept on this device: a name, AC, hit points, Dexterity, CR and their stat block's text. */
+export interface MyCreature {
+  id: string;
+  name: string;
+  ac: number;
+  hp: number;
+  dex: number;
+  cr?: number;
+  text?: string;
+}
+const MINE_KEY = "dnd-dm-creatures";
+function myCreatures(): MyCreature[] {
+  try {
+    return JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]") as MyCreature[];
+  } catch {
+    return [];
+  }
+}
+function saveMyCreatures(list: MyCreature[]) {
+  try {
+    localStorage.setItem(MINE_KEY, JSON.stringify(list));
+  } catch {
+    /* fine */
+  }
+}
 
 /**
  * C1: the DM's Combat page. Only the DM starts a combat, for a campaign in session; the players' apps join it and
@@ -12,8 +46,9 @@ export function DmCombat() {
   const [data, setData] = useState<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] } | null>(null);
   const [err, setErr] = useState("");
   const busy = useRef(false);
-  const load = async () => {
-    if (busy.current) return;
+  const load = async (force = false) => {
+    // A change of the DM's own shows at once, even with a poll under way.
+    if (busy.current && !force) return;
     busy.current = true;
     const r = await api.combats();
     busy.current = false;
@@ -31,16 +66,23 @@ export function DmCombat() {
   const run = async (p: Promise<unknown>) => {
     const r = (await p) as { error?: string };
     if (r && typeof r === "object" && "error" in r && r.error) setErr(r.error);
-    await load();
+    await load(true);
   };
+  const [view, setView] = useState<{ kind: "add"; enc: string } | { kind: "monster"; enc: string; key: string } | null>(null);
   if (!data) return <p className="note">{err || "Loading…"}</p>;
+  const vEnc = view ? data.encounters.find((e) => e.id === view.enc) : undefined;
+  if (view && vEnc) {
+    if (view.kind === "add") return <AddMonsters e={vEnc} back={() => setView(null)} run={run} />;
+    const m = vEnc.order.find((x) => x.key === view.key);
+    if (m) return <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} />;
+  }
   const fighting = new Set(data.encounters.map((e) => e.campaign));
   const idle = data.campaigns.filter((c) => !fighting.has(c.name));
   return (
     <div className="dm-combat">
       {err && <p className="note danger-text">{err}</p>}
       {data.encounters.map((e) => (
-        <EncounterCard key={e.id} e={e} run={run} />
+        <EncounterCard key={e.id} e={e} run={run} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
       ))}
       {idle.length > 0 && (
         <>
@@ -65,7 +107,26 @@ export function DmCombat() {
   );
 }
 
-function EncounterCard({ e, run }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void> }) {
+function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void }) {
+  const [said, setSaid] = useState("");
+  // The turn moves on; a monster whose turn it now is rolls its used recharges (5–6 on a d6 and the like).
+  const next = async (action: "next" | "begin") => {
+    const r = await api.combatDo(e.id, action);
+    if ("error" in r || "ended" in r) return run(Promise.resolve(r));
+    const now = r.order.find((x) => x.key === r.turn);
+    if (now?.kind === "monster" && now.recharge?.length) {
+      const back: string[] = [];
+      const lines = now.recharge.map((name) => {
+        const at = rechargeAt(name) ?? 6;
+        const n = d(6);
+        if (n >= at) back.push(name);
+        return `${name.replace(/\s*\(recharge[^)]*\)/i, "")}: ${n}${n >= at ? ", ready" : ", not yet"}`;
+      });
+      setSaid(`${now.name}'s recharge: ${lines.join("; ")}.`);
+      if (back.length) return run(api.combatDo(e.id, "monster", { key: now.key, recharge: now.recharge.filter((x) => !back.includes(x)) }));
+    } else setSaid("");
+    return run(Promise.resolve(r));
+  };
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const [ending, setEnding] = useState(false);
@@ -113,25 +174,47 @@ function EncounterCard({ e, run }: { e: Encounter; run: (p: Promise<unknown>) =>
                 </button>
               )}
             </span>
-            <span className="enc-name">
-              {x.name}
-              {x.owner && <small>{x.owner}</small>}
-            </span>
+            {x.kind === "monster" ? (
+              <button className="enc-name enc-monster" onClick={() => onMonster(x.key)}>
+                <span>
+                  {x.name}
+                  {(x.hp ?? 0) <= 0 && <em> · down</em>}
+                </span>
+                <small>
+                  AC {x.ac} · HP {x.hp}/{x.maxHp}
+                  {x.temp ? ` +${x.temp}` : ""}
+                  {x.conditions?.length ? ` · ${x.conditions.join(", ")}` : ""}
+                  {x.recharge?.length ? ` · recharging` : ""}
+                </small>
+                <span className="enc-hp" aria-hidden="true">
+                  <i style={{ width: `${Math.max(0, Math.min(100, (100 * (x.hp ?? 0)) / Math.max(1, x.maxHp ?? 1)))}%` }} />
+                </span>
+              </button>
+            ) : (
+              <span className="enc-name">
+                {x.name}
+                {x.owner && <small>{x.owner}</small>}
+              </span>
+            )}
             {x.key === e.turn && <span className="enc-now">now</span>}
           </li>
         ))}
       </ol>
+      {said && <p className="note gold-text">{said}</p>}
+      <button className="big wide" style={{ marginBottom: 8 }} onClick={onAdd}>
+        + Monsters
+      </button>
       {e.turn ? (
         <div className="enc-actions">
           <button className="big" onClick={() => void run(api.combatDo(e.id, "prev"))}>
             ◂ Back
           </button>
-          <button className="big primary" onClick={() => void run(api.combatDo(e.id, "next"))}>
+          <button className="big primary" onClick={() => void next("next")}>
             Next turn ▸
           </button>
         </div>
       ) : (
-        <button className="big primary wide" onClick={() => void run(api.combatDo(e.id, "begin"))}>
+        <button className="big primary wide" onClick={() => void next("begin")}>
           Begin round 1{waiting.length ? ` (${waiting.length} not rolled yet: last in the order)` : ""}
         </button>
       )}
@@ -150,5 +233,316 @@ function EncounterCard({ e, run }: { e: Encounter; run: (p: Promise<unknown>) =>
         </button>
       )}
     </section>
+  );
+}
+
+/** Initiative for monsters being added: d20 + Dexterity, each its own or one for the group, or left for the DM. */
+type InitWay = "each" | "group" | "later";
+
+/** C2: monsters into the combat: from the bestiary (SRD and the book files on this device) or the DM's own. */
+function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p: Promise<unknown>) => Promise<void> }) {
+  const [q, setQ] = useState("");
+  const [pick, setPick] = useState<{ def?: CreatureDef; mine?: MyCreature } | null>(null);
+  const [count, setCount] = useState(1);
+  const [way, setWay] = useState<InitWay>("group");
+  const [rollHp, setRollHp] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [mine, setMine] = useState<MyCreature[]>(() => myCreatures());
+  const all = useMemo(() => registry.list("creature").sort((a, b) => a.name.localeCompare(b.name)), []);
+  const query = q.trim().toLowerCase();
+  const found = query ? all.filter((c) => c.name.toLowerCase().includes(query) || c.type.toLowerCase().includes(query)).slice(0, 40) : [];
+  const mineFound = mine.filter((c) => !query || c.name.toLowerCase().includes(query));
+  if (making)
+    return (
+      <MyCreatureForm
+        back={() => setMaking(false)}
+        save={(c) => {
+          const list = [...mine.filter((x) => x.id !== c.id), c];
+          saveMyCreatures(list);
+          setMine(list);
+          setMaking(false);
+          setPick({ mine: c });
+        }}
+      />
+    );
+  if (pick) {
+    const name = pick.def?.name ?? pick.mine!.name;
+    const dex = pick.def ? mod(pick.def.abilities.dex ?? 10) : pick.mine!.dex;
+    const hpDice = pick.def?.hitDice;
+    const add = async () => {
+      const groupRoll = d(20);
+      const monsters = await Promise.all(
+        Array.from({ length: count }, async (_, i) => {
+          const r = way === "each" ? d(20) : groupRoll;
+          const hp = rollHp && hpDice ? Math.max(1, (await rollOrThrow(hpDice.replace(/\s/g, ""), false)).total) : (pick.def?.hp ?? pick.mine!.hp);
+          return {
+            name: count > 1 ? `${name} ${i + 1}` : name,
+            ...(pick.def ? { creature: pick.def.id } : { custom: { ...(pick.mine!.text ? { text: pick.mine!.text } : {}), ...(pick.mine!.cr !== undefined ? { cr: pick.mine!.cr } : {}) } }),
+            ac: pick.def?.ac ?? pick.mine!.ac,
+            hp,
+            dex,
+            ...(way === "later" ? {} : { init: r + dex, initNote: `d20 ${r} ${dex >= 0 ? "+" : "−"} ${Math.abs(dex)}${way === "group" && count > 1 ? " (the group's)" : ""}` }),
+          };
+        }),
+      );
+      await run(api.combatDo(e.id, "add", { monsters }));
+      back();
+    };
+    return (
+      <div className="add-monsters">
+        <button className="link" onClick={() => setPick(null)}>
+          ‹ Another creature
+        </button>
+        <h3 className="level-head">{name}</h3>
+        <p className="note">
+          AC {pick.def?.ac ?? pick.mine!.ac} · HP {pick.def ? `${pick.def.hp}${hpDice ? ` (${hpDice})` : ""}` : pick.mine!.hp} · Dex {dex >= 0 ? "+" : "−"}
+          {Math.abs(dex)}
+          {pick.def ? ` · CR ${crText(pick.def.cr)}` : pick.mine!.cr !== undefined ? ` · CR ${crText(pick.mine!.cr)}` : ""}
+        </p>
+        <div className="row stepper-row">
+          <span className="row-main">How many</span>
+          <div className="stepper">
+            <button onClick={() => setCount(Math.max(1, count - 1))} aria-label="Fewer">
+              −
+            </button>
+            <b>{count}</b>
+            <button onClick={() => setCount(Math.min(20, count + 1))} aria-label="More">
+              +
+            </button>
+          </div>
+        </div>
+        <p className="sub-head">Initiative</p>
+        <div className="segmented" role="radiogroup" aria-label="Initiative">
+          {(["group", "each", "later"] as const).map((w) => (
+            <button key={w} role="radio" aria-checked={way === w} onClick={() => setWay(w)}>
+              {w === "group" ? "One roll for all" : w === "each" ? "Each its own" : "I'll set it"}
+            </button>
+          ))}
+        </div>
+        {hpDice && (
+          <label className="row check">
+            <input type="checkbox" checked={rollHp} onChange={() => setRollHp(!rollHp)} />
+            <div className="row-main">
+              <div className="row-title">Roll their hit points</div>
+              <div className="row-sub">{hpDice} each, instead of {pick.def!.hp}</div>
+            </div>
+          </label>
+        )}
+        <button className="big primary wide" style={{ marginTop: 12 }} onClick={() => void add()}>
+          Add {count} to the combat
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="add-monsters">
+      <button className="link" onClick={back}>
+        ‹ The combat
+      </button>
+      <input className="search" type="search" placeholder="Search creatures (name or type)" aria-label="Search creatures" value={q} onChange={(ev) => setQ(ev.target.value)} autoFocus />
+      {mineFound.length > 0 && (
+        <>
+          <p className="sub-head">Your own</p>
+          <div className="group">
+            {mineFound.map((c) => (
+              <button key={c.id} className="row" onClick={() => setPick({ mine: c })}>
+                <div className="row-main">
+                  <div className="row-title">{c.name}</div>
+                  <div className="row-sub">
+                    AC {c.ac} · HP {c.hp}
+                    {c.cr !== undefined ? ` · CR ${crText(c.cr)}` : ""}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {query && (
+        <div className="group" style={{ marginTop: 8 }}>
+          {found.length ? (
+            found.map((c) => (
+              <button key={c.id} className="row" onClick={() => setPick({ def: c })}>
+                <div className="row-main">
+                  <div className="row-title">{c.name}</div>
+                  <div className="row-sub">
+                    {c.size} {c.type} · CR {crText(c.cr)} · AC {c.ac} · HP {c.hp}
+                  </div>
+                </div>
+              </button>
+            ))
+          ) : (
+            <p className="note">No creature by that name: the bestiary has the SRD and the book files loaded on this device.</p>
+          )}
+        </div>
+      )}
+      <button className="big wide" style={{ marginTop: 12 }} onClick={() => setMaking(true)}>
+        + A creature of your own
+      </button>
+    </div>
+  );
+}
+
+/** The DM's own creature: its numbers and its stat block's text, kept on this device for the next combat too. */
+function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature) => void }) {
+  const [f, setF] = useState({ name: "", ac: "12", hp: "10", dex: "0", cr: "", text: "" });
+  const n = (v: string) => Math.trunc(Number(v));
+  const ok = f.name.trim() && n(f.hp) > 0 && Number.isFinite(n(f.ac)) && Number.isFinite(n(f.dex));
+  const field = (k: keyof typeof f, label: string, type = "number") => (
+    <label className="form-field">
+      <span>{label}</span>
+      <input className="search" type={type} inputMode={type === "number" ? "numeric" : undefined} value={f[k]} onChange={(ev) => setF({ ...f, [k]: ev.target.value })} />
+    </label>
+  );
+  return (
+    <div className="add-monsters">
+      <button className="link" onClick={back}>
+        ‹ Back
+      </button>
+      {field("name", "Name", "text")}
+      <div className="form-grid">
+        {field("ac", "AC")}
+        {field("hp", "Hit points")}
+        {field("dex", "Dex modifier")}
+        {field("cr", "CR (optional)", "text")}
+      </div>
+      <label className="form-field">
+        <span>Stat block (your own words: traits, actions)</span>
+        <textarea className="search" rows={6} value={f.text} onChange={(ev) => setF({ ...f, text: ev.target.value })} />
+      </label>
+      <button
+        className="big primary wide"
+        disabled={!ok}
+        onClick={() => {
+          const cr = f.cr.trim() ? (f.cr.includes("/") ? Number(f.cr.split("/")[0]) / Number(f.cr.split("/")[1]) : Number(f.cr)) : undefined;
+          save({ id: crypto.randomUUID(), name: f.name.trim(), ac: n(f.ac), hp: n(f.hp), dex: n(f.dex), ...(cr !== undefined && Number.isFinite(cr) ? { cr } : {}), ...(f.text.trim() ? { text: f.text.trim() } : {}) });
+        }}
+      >
+        Save it
+      </button>
+    </div>
+  );
+}
+
+/** C2: one monster: its hit points (damage, healing, temporary), conditions, recharges, and its stat block. */
+function MonsterView({ e, m, back, run }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void> }) {
+  const [amount, setAmount] = useState("");
+  const [rolled, setRolled] = useState("");
+  const def = m.creature ? registry.find(m.creature, "creature") : undefined;
+  const patch = (p: Record<string, unknown>) => run(api.combatDo(e.id, "monster", { key: m.key, ...p }));
+  const n = Math.max(0, Math.trunc(Number(amount)) || 0);
+  const hp = m.hp ?? 0;
+  const temp = m.temp ?? 0;
+  const damage = () => {
+    const fromTemp = Math.min(temp, n);
+    void patch({ temp: temp - fromTemp, hp: Math.max(0, hp - (n - fromTemp)) });
+    setAmount("");
+  };
+  const recharging = m.recharge ?? [];
+  const onRecharge = (name: string, used: boolean) => void patch({ recharge: used ? [...new Set([...recharging, name])] : recharging.filter((x) => x !== name) });
+  const roll = async (name: string, dice: string, type?: string) => {
+    const r = await rollOrThrow(dice.replace(/\s/g, ""), false);
+    setRolled(`${name}: ${r.total}${type ? ` ${type}` : ""} (${dice})`);
+  };
+  const withRecharge = [...(def?.traits ?? []), ...(def?.actions ?? []), ...(def?.bonusActions ?? []), ...(def?.reactions ?? [])].filter((x) => rechargeAt(x.name) !== undefined);
+  return (
+    <div className="monster-view">
+      <button className="link" onClick={back}>
+        ‹ The combat
+      </button>
+      <div className="monster-head">
+        <div>
+          <h3 className="level-head">{m.name}</h3>
+          <p className="note">
+            {def ? `${def.size} ${def.type}${def.alignment ? `, ${def.alignment}` : ""} · CR ${crText(def.cr)}` : m.custom?.cr !== undefined ? `CR ${crText(m.custom.cr)}` : "Your own creature"}
+            {m.initNote ? ` · initiative ${m.init} (${m.initNote})` : m.init !== null ? ` · initiative ${m.init}` : ""}
+          </p>
+        </div>
+        <div className="monster-stats">
+          <span>
+            <b>{m.ac}</b>
+            <small>AC</small>
+          </span>
+          <span className={hp <= 0 ? "down" : ""}>
+            <b>
+              {hp}
+              {temp ? `+${temp}` : ""}
+            </b>
+            <small>/ {m.maxHp} HP</small>
+          </span>
+        </div>
+      </div>
+      <div className="hp-quick">
+        <input className="search" type="number" inputMode="numeric" placeholder="Amount" aria-label="Amount" value={amount} onChange={(ev) => setAmount(ev.target.value)} />
+        <button className="big damage" disabled={!n} onClick={damage}>
+          Damage
+        </button>
+        <button className="big" disabled={!n} onClick={() => (void patch({ hp: Math.min(m.maxHp ?? hp + n, hp + n) }), setAmount(""))}>
+          Heal
+        </button>
+        <button className="big" disabled={!n} onClick={() => (void patch({ temp: Math.max(temp, n) }), setAmount(""))}>
+          Temp
+        </button>
+      </div>
+      <p className="sub-head">Conditions</p>
+      <div className="chips">
+        {CONDITIONS.map((c) => {
+          const on = (m.conditions ?? []).includes(c);
+          const immune = def?.conditionImmune?.some((x) => x.toLowerCase().includes(c));
+          return (
+            <button key={c} className={`chip${on ? " on" : ""}${immune ? " immune" : ""}`} aria-pressed={on} onClick={() => void patch({ conditions: on ? (m.conditions ?? []).filter((x) => x !== c) : [...(m.conditions ?? []), c] })}>
+              {c}
+              {immune ? " (immune)" : ""}
+            </button>
+          );
+        })}
+      </div>
+      {withRecharge.length > 0 && (
+        <div className="chips" style={{ marginTop: 8 }}>
+          {withRecharge
+            .filter((x) => !recharging.includes(x.name))
+            .map((x) => (
+              <button key={x.name} className="chip" onClick={() => onRecharge(x.name, true)}>
+                {x.name.replace(/\s*\(recharge[^)]*\)/i, "")}: used
+              </button>
+            ))}
+        </div>
+      )}
+      {rolled && <p className="note gold-text">{rolled}</p>}
+      {def ? (
+        <div className="stat-block">
+          <p className="note">
+            Speed {[def.speed.walk ? `${def.speed.walk} ft` : "", def.speed.fly ? `fly ${def.speed.fly}` : "", def.speed.swim ? `swim ${def.speed.swim}` : "", def.speed.climb ? `climb ${def.speed.climb}` : "", def.speed.burrow ? `burrow ${def.speed.burrow}` : ""].filter(Boolean).join(", ")}
+          </p>
+          <div className="ability-row">
+            {ABILITIES.map((a) => (
+              <span key={a}>
+                <small>{a.toUpperCase()}</small>
+                <b>{def.abilities[a] ?? 10}</b>
+                <small>{mod(def.abilities[a] ?? 10) >= 0 ? "+" : "−"}{Math.abs(mod(def.abilities[a] ?? 10))}</small>
+              </span>
+            ))}
+          </div>
+          {def.saves && <p className="note">Saves {Object.entries(def.saves).map(([a, v]) => `${ABILITY_NAMES[a as keyof typeof ABILITY_NAMES].slice(0, 3)} ${v >= 0 ? "+" : ""}${v}`).join(", ")}</p>}
+          {def.skills && <p className="note">Skills {Object.entries(def.skills).map(([k, v]) => `${SKILL_NAMES[k as Skill] ?? k} ${v >= 0 ? "+" : ""}${v}`).join(", ")}</p>}
+          {def.resist?.length ? <p className="note">Resistant: {def.resist.join(", ")}</p> : null}
+          {def.immune?.length ? <p className="note">Immune: {def.immune.join(", ")}</p> : null}
+          {def.vulnerable?.length ? <p className="note">Vulnerable: {def.vulnerable.join(", ")}</p> : null}
+          {def.senses && <p className="note">Senses {Object.entries(def.senses).map(([k, v]) => `${k} ${v}`).join(", ")}</p>}
+          {def.languages && <p className="note">Languages {def.languages}</p>}
+          <TextList title="Traits" items={def.traits} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />
+          <TextList title="Actions" items={def.actions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />
+          {def.bonusActions && <TextList title="Bonus actions" items={def.bonusActions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />}
+          {def.reactions && <TextList title="Reactions" items={def.reactions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />}
+        </div>
+      ) : m.custom?.text ? (
+        <p className="note stat-text">{m.custom.text}</p>
+      ) : m.creature ? (
+        <p className="note">Its stat block isn't on this device (a book file that isn't loaded here).</p>
+      ) : null}
+      <button className="link danger-text" style={{ marginTop: 12 }} onClick={() => void run(api.combatDo(e.id, "remove", { key: m.key })).then(back)}>
+        Take {m.name} out of the combat
+      </button>
+    </div>
   );
 }

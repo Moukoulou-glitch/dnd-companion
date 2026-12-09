@@ -35,8 +35,9 @@ function PartyOrder({ encounter, me }: { encounter: Encounter; me: string }) {
       </small>
       <ol>
         {encounter.order.map((x) => (
-          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me ? " me" : ""}`}>
+          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me ? " me" : ""}${x.kind === "monster" ? ` foe health-${(x.health ?? "unhurt").replace(" ", "-")}` : ""}`}>
             <b>{x.init ?? "?"}</b> {x.name}
+            {x.kind === "monster" && x.health && x.health !== "unhurt" && <em> · {x.health}</em>}
           </li>
         ))}
       </ol>

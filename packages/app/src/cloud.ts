@@ -347,10 +347,23 @@ export interface Thread {
 /** C1: a combat the DM runs: its turn order (highest initiative first), round and whose turn (an entry's key). */
 export interface EncounterEntry {
   key: string;
-  kind: "pc";
-  characterId: string;
+  kind: "pc" | "monster";
+  /** A character's id (kind pc). */
+  characterId?: string;
   name: string;
   init: number | null;
+  // C2: a monster. The DM sees its numbers; players only how hurt it is (`health`).
+  creature?: string;
+  ac?: number;
+  hp?: number;
+  maxHp?: number;
+  temp?: number;
+  conditions?: string[];
+  recharge?: string[];
+  group?: string;
+  initNote?: string;
+  custom?: { text?: string; cr?: number };
+  health?: "unhurt" | "hurt" | "bloodied" | "near death" | "down";
   /** The DM's view: the player's account; a player's: whether it's one of theirs. */
   owner?: string;
   mine?: boolean;
@@ -468,7 +481,7 @@ export class AdminApi {
   /** C1: the DM's combats, and the campaigns in session (to start one). */
   combats = () => this.call<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] }>("/api/admin/combat");
   startCombat = (campaign: string) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign }) });
-  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init", extra: { key?: string; init?: number | null } = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
+  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init" | "add" | "monster" | "remove", extra: Record<string, unknown> = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
   sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string, language?: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body, ...(language ? { language } : {}) }) });
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
