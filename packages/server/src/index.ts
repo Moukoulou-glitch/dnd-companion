@@ -566,7 +566,18 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     await asksTable(env);
     const fromId = String(body.value.from ?? "");
     const targetId = String(body.value.target ?? "");
-    const from = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(fromId).first<{ id: string; owner: string; name: string; tags: string | null }>();
+    // C3: the DM's monster in a combat ("m:<id>"): asked by the DM, of a character in that combat's campaign.
+    let from: { id: string; owner: string; name: string; tags: string | null } | null = null;
+    if (fromId.startsWith("m:")) {
+      if (!u.admin) return fail(403, "Only the DM's monsters attack from a combat.");
+      await encountersTable(env);
+      const rows = (await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? [];
+      const enc = rows.find((r) => (JSON.parse(r.entries) as CombatEntry[]).some((x) => x.key === fromId && x.kind === "monster"));
+      const mon = enc ? (JSON.parse(enc.entries) as CombatEntry[]).find((x) => x.key === fromId) : undefined;
+      if (!enc || !mon) return fail(404, "That monster isn't in a combat.");
+      // Its campaign stands for its tags (it fights for that campaign).
+      from = { id: fromId, owner: u.email, name: mon.name, tags: JSON.stringify({ campaign: enc.campaign }) };
+    } else from = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(fromId).first<{ id: string; owner: string; name: string; tags: string | null }>();
     if (!from || (from.owner !== u.email && !u.admin)) return fail(403, "That isn't your character.");
     const target = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(targetId).first<{ id: string; owner: string; name: string; tags: string | null }>();
     const camp = campaignOf(from.tags);
@@ -574,6 +585,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
+    if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "A monster asks for a save or answers to its attack.");
     // Friendly fire off: a player's attack or forced save on another player's character is refused (the DM's aren't).
     if ((kind === "attack" || kind === "save") && !u.admin && (await peacefulCampaigns(env)).has(camp)) return fail(403, NO_FRIENDLY_FIRE, { code: "no-friendly-fire" });
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");

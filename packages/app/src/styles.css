@@ -6040,3 +6040,25 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .party-order li.foe em { font-style: normal; color: var(--muted); font-size: 0.75rem; }
 .party-order li.health-bloodied em { color: #e0a05a; }
 .party-order li.health-near-death em, .party-order li.health-down em { color: #e0645a; }
+
+/* C3: the DM's monster acts on players. */
+.monster-acts { margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-raised); }
+.monster-acts .sub-head:first-child { margin-top: 0; }
+.monster-acts .act-mode { margin: 8px 0; }
+.monster-acts .act-btn { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; text-align: left; }
+.monster-acts .act-btn small { color: var(--muted); font-size: 0.75rem; }
+.monster-acts .own-attack, .monster-acts .row-gap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.monster-acts .own-attack input, .monster-acts .row-gap input { width: 5.5rem; margin: 0; }
+.monster-acts .own-attack input.search, .monster-acts .save-form input.search { width: 100%; }
+.monster-acts .save-form { padding: 8px; margin: 6px 0; }
+.asks-under-way { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.ask-line { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.ask-line.done { border-color: var(--gold); }
+.ask-line small { font-size: 0.78rem; }
+.ask-line .enc-actions { margin: 6px 0 0; }
+.monster-acts .act-btn { align-items: center; min-height: 0; padding: 10px 12px; }
+.monster-acts .row-gap input, .monster-acts .row-gap select, .monster-acts .own-attack input, .monster-acts .own-attack select, .monster-acts .save-form > select {
+  background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; min-height: 40px;
+}
+.monster-acts .row-gap label, .monster-acts .own-attack label { display: inline-flex; align-items: center; gap: 6px; }
+.monster-acts .check { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }

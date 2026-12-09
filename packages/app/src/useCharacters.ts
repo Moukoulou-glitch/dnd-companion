@@ -700,6 +700,21 @@ export function useCharacters() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * C3: a player's character as it stands now, for the DM's monsters (its AC, saves, and what it could react with):
+   * the one open here, or the account's copy.
+   */
+  const dmSheet = useCallback(async (id: string): Promise<DerivedSheet | undefined> => {
+    const open = logs.current.get(id);
+    if (open) return derive(open.character, registry);
+    const r = await cloud.current.get(id);
+    if (typeof r !== "object" || "error" in r) return undefined;
+    stubMissing(referencesOf(r.data.snapshot, r.data.ops));
+    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
+    return derive(l.character, registry);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /** Closes a player's character on the DM's device (what's still unsent goes first). */
   const closePlayers = useCallback(async (id: string) => {
     const m = meta.current.get(id);
@@ -937,7 +952,7 @@ export function useCharacters() {
     [ready, version],
   );
 
-  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, behind, sheetOf, openPlayers, closePlayers, dmSend, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
+  return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, behind, sheetOf, openPlayers, closePlayers, dmSend, dmSheet, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
 }
 
 /**

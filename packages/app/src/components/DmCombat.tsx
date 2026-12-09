@@ -4,6 +4,7 @@ import { AdminApi, type Encounter, type EncounterEntry } from "../cloud";
 import { registry } from "../content";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
+import { MonsterActs, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
 const mod = (score: number) => Math.floor((score - 10) / 2);
@@ -42,7 +43,9 @@ function saveMyCreatures(list: MyCreature[]) {
  * roll initiative, which arrives here in turn order. The DM begins the first round and moves the turn on (a player
  * ending their turn moves it on too); ending the combat ends it on every phone.
  */
-export function DmCombat() {
+export function DmCombat({ tools }: { tools?: DmTools } = {}) {
+  // C3: the monsters' asks of the players, followed while this page is open.
+  const ma = useMonsterAsks(tools);
   const [data, setData] = useState<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] } | null>(null);
   const [err, setErr] = useState("");
   const busy = useRef(false);
@@ -74,7 +77,7 @@ export function DmCombat() {
   if (view && vEnc) {
     if (view.kind === "add") return <AddMonsters e={vEnc} back={() => setView(null)} run={run} />;
     const m = vEnc.order.find((x) => x.key === view.key);
-    if (m) return <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} />;
+    if (m) return <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(tools ? { ma } : {})} />;
   }
   const fighting = new Set(data.encounters.map((e) => e.campaign));
   const idle = data.campaigns.filter((c) => !fighting.has(c.name));
@@ -425,7 +428,7 @@ function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature
 }
 
 /** C2: one monster: its hit points (damage, healing, temporary), conditions, recharges, and its stat block. */
-function MonsterView({ e, m, back, run }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void> }) {
+function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void>; ma?: MonsterAsks }) {
   const [amount, setAmount] = useState("");
   const [rolled, setRolled] = useState("");
   const def = m.creature ? registry.find(m.creature, "creature") : undefined;
@@ -509,6 +512,7 @@ function MonsterView({ e, m, back, run }: { e: Encounter; m: EncounterEntry; bac
         </div>
       )}
       {rolled && <p className="note gold-text">{rolled}</p>}
+      {ma && <MonsterActs e={e} m={m} def={def} ma={ma} />}
       {def ? (
         <div className="stat-block">
           <p className="note">

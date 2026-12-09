@@ -1,0 +1,541 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ABILITIES, ABILITY_NAMES, type Ability, type CreatureDef } from "@dnd/schema";
+import { Cloud, type EncounterEntry, type Encounter } from "../cloud";
+import { ASK_GRACE_MS, attackAnswer, attackDamage, decideNext, describeAnswer, withMove, type Ask, type AskDamage, type AskSave, type Move } from "../partyAsks";
+import {
+  attackBody,
+  attackOutcome,
+  attackStart,
+  autoMove,
+  CONDITION_IDS,
+  conditionInText,
+  damageAsks,
+  damageInText,
+  damageOps,
+  dmStep,
+  rollAttack,
+  rollDice,
+  rollMove,
+  saveInText,
+  saveOps,
+  type Mode,
+  type MonsterAttack,
+  type TargetSheet,
+} from "../monsterAsks";
+
+const api = new Cloud();
+
+/** What the DM's phone gives the combat page: a player's character as it stands, and sending changes to it. */
+export interface DmTools {
+  sheet: (id: string) => Promise<TargetSheet | undefined>;
+  send: (ids: string[], ops: { type: never; payload: Record<string, unknown> }[]) => Promise<{ sent: string[]; failed: string[] }>;
+}
+
+/** What the DM's phone keeps about each of its monsters' asks: the attack behind it (its damage) and how its roll came. */
+interface Kept {
+  attack?: MonsterAttack;
+  mode?: Mode;
+  rollText?: string;
+  damageText?: string;
+  damaged?: boolean;
+  /** Its save's damage (rolled once for every target) and how it came. */
+  saveText?: string;
+}
+const KEPT_KEY = "dnd-dm-monster-asks";
+function readKept(): Record<string, Kept> {
+  try {
+    return JSON.parse(localStorage.getItem(KEPT_KEY) ?? "{}") as Record<string, Kept>;
+  } catch {
+    return {};
+  }
+}
+function writeKept(k: Record<string, Kept>) {
+  try {
+    // The newest 60 only.
+    localStorage.setItem(KEPT_KEY, JSON.stringify(Object.fromEntries(Object.entries(k).slice(-60))));
+  } catch {
+    /* fine */
+  }
+}
+
+/**
+ * C3: the asks from the DM's monsters, polled every 2 seconds while the combat page is open. A player's turn whose
+ * time is up: the DM's app moves for them (rolls the save from their sheet, or no reaction) and puts what it comes to
+ * on their character. An attack whose target answered before the roll (Warding Flare, Portent): rolled now.
+ */
+export function useMonsterAsks(tools: DmTools | undefined) {
+  const [asks, setAsks] = useState<Ask[]>([]);
+  const [skew, setSkew] = useState(0);
+  const [kept, setKept] = useState<Record<string, Kept>>(readKept);
+  const sheets = useRef(new Map<string, TargetSheet>());
+  const busy = useRef(false);
+  const moving = useRef(new Set<string>());
+  /** Cleared by the DM: gone from the list (the server keeps sending one until the player's side has seen it too). */
+  const cleared = useRef(new Set<string>());
+  const keep = useCallback((id: string, k: Kept) => {
+    setKept((was) => {
+      const next = { ...was, [id]: { ...was[id], ...k } };
+      writeKept(next);
+      return next;
+    });
+  }, []);
+  const sheetOf = useCallback(
+    async (id: string, fresh = false) => {
+      if (!fresh && sheets.current.has(id)) return sheets.current.get(id);
+      const sh = await tools?.sheet(id);
+      if (sh) sheets.current.set(id, sh);
+      return sh;
+    },
+    [tools],
+  );
+  const merge = (a: Ask) => setAsks((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
+  const keptRef = useRef(kept);
+  keptRef.current = kept;
+
+  /** A move from the DM's side (its own, or for the player whose time is up); the ops its answer puts on them. */
+  const move = useCallback(
+    async (a: Ask, m: Omit<Move, "side" | "at">, next: "target" | "from" | "done", answer?: unknown) => {
+      const r = await api.moveAsk(a.id, "from", a.seq ?? 0, m, next, answer);
+      if ("error" in r) return undefined;
+      merge(r.ask as Ask);
+      return r.accepted ? (r.ask as Ask) : undefined;
+    },
+    [],
+  );
+  const step = useCallback(
+    async (a: Ask, now: number) => {
+      const what = dmStep(a, now, ASK_GRACE_MS);
+      if (what === "none" || moving.current.has(`${a.id}:${a.seq ?? 0}`)) return;
+      moving.current.add(`${a.id}:${a.seq ?? 0}`);
+      const sheet = await sheetOf(a.targetId);
+      if (what === "roll") {
+        const k = keptRef.current[a.id];
+        if (!k?.attack || !sheet) {
+          await move(a, { kind: "pass", auto: true }, "done", { used: [], hit: false });
+          return;
+        }
+        const before = (a.moves ?? []).filter((m) => m.kind === "before");
+        const portent = before.find((m) => m.portent !== undefined)?.portent;
+        const dis = before.some((m) => m.disadvantage);
+        // Disadvantage from their reaction: with advantage too, the two cancel out.
+        const mode: Mode = dis ? (k.mode === "advantage" ? "normal" : "disadvantage") : (k.mode ?? "normal");
+        const r = rollAttack(k.attack.toHit, mode, Math.random, portent);
+        keep(a.id, { rollText: r.text });
+        const rm = rollMove(r.roll, sheet);
+        // After the roll the player may still answer it (Shield); the DM's own side has nothing more.
+        const after = withMove(a, "from", rm);
+        const next = decideNext(after, { target: sheet });
+        await move(a, rm, next, next === "done" ? attackAnswer(after) : undefined);
+        return;
+      }
+      const auto = autoMove(a, sheet);
+      if (!auto) return;
+      const done = await move(a, auto.move, "done", auto.answer);
+      if (!done || !tools) return;
+      // The DM's app ended it: what it comes to goes on the character from here.
+      const b = done.body;
+      const ans = done.answer as { success?: boolean; evasion?: boolean; taken?: { amount: number; type?: string }[] } | undefined;
+      if (b.kind === "save" && ans?.success !== undefined) {
+        const ops = saveOps(b, ans.success, ans.evasion);
+        if (ops.length) await tools.send([a.targetId], ops as never);
+      }
+      if (b.kind === "damage") {
+        const ops = damageOps(ans?.taken ?? b.parts, !!b.magical);
+        if (ops.length) await tools.send([a.targetId], ops as never);
+      }
+    },
+    [keep, move, sheetOf, tools],
+  );
+  const refresh = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const r = await api.asks();
+      if (typeof r !== "object") return;
+      const mine = (r.asks as Ask[]).filter((a) => a.fromId.startsWith("m:"));
+      setAsks((was) => {
+        // Kept until the DM clears it, though the server stops sending one both sides have seen.
+        const ids = new Set(mine.map((a) => a.id));
+        const next = [...was.filter((a) => !ids.has(a.id)), ...mine].filter((a) => !cleared.current.has(a.id));
+        return JSON.stringify(next) === JSON.stringify(was) ? was : next;
+      });
+      const sk = r.now - Date.now();
+      setSkew(sk);
+      for (const a of mine) void step(a, Date.now() + sk);
+    } finally {
+      busy.current = false;
+    }
+  }, [step]);
+  useEffect(() => {
+    if (!tools) return;
+    void refresh();
+    const every = setInterval(() => document.visibilityState === "visible" && void refresh(), 2000);
+    return () => clearInterval(every);
+  }, [tools, refresh]);
+  const create = useCallback(async (from: string, target: string, body: Ask["body"], moves?: Omit<Move, "side" | "at">[], turn?: "from" | "target") => {
+    const r = await api.ask(from, target, body.kind, body, moves, turn);
+    if ("error" in r) return r.error;
+    merge(r.ask as Ask);
+    return r.ask as Ask;
+  }, []);
+  const clear = useCallback(async (id: string) => {
+    cleared.current.add(id);
+    setAsks((list) => list.filter((a) => a.id !== id));
+    await api.askSeen(id, "from");
+  }, []);
+  /** Changes straight onto a character (damage nobody reacts to): what went wrong, or "". */
+  const send = useCallback(
+    async (id: string, ops: { type: string; payload: Record<string, unknown> }[]) => {
+      if (!tools) return "Only the DM can send.";
+      const r = await tools.send([id], ops as never);
+      return r.failed.length ? `Not sent: ${r.failed.join("; ")}` : "";
+    },
+    [tools],
+  );
+  return { asks, skew, kept, keep, create, move, clear, sheetOf, refresh, send };
+}
+export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
+
+const ABILITY_SHORT = (a: Ability) => ABILITY_NAMES[a].slice(0, 3);
+
+/** The monster's attacks from its stat block (structured), or none for the DM's own (typed below). */
+function attacksOf(def: CreatureDef | undefined): MonsterAttack[] {
+  return (def?.actions ?? [])
+    .filter((x) => x.attack)
+    .map((x) => {
+      const a = x.attack!;
+      // Extra damage in its text ("plus 7 (2d6) poison damage") comes along: the first part is the attack's own.
+      const extra = damageInText(x.text).slice(1);
+      return { name: x.name, kind: a.kind, toHit: a.toHit, dice: a.damage, bonus: a.damageBonus, type: a.damageType, ...(extra.length ? { extra } : {}) };
+    });
+}
+
+/** Saves in its stat block: an action or trait whose text names one (a breath, a gaze, a net). */
+function savesOf(def: CreatureDef | undefined): { name: string; text: string }[] {
+  return [...(def?.traits ?? []), ...(def?.actions ?? []), ...(def?.bonusActions ?? []), ...(def?.reactions ?? [])].filter((x) => saveInText(x.text)).map((x) => ({ name: x.name, text: x.text }));
+}
+
+interface SaveForm {
+  name: string;
+  ability: Ability;
+  dc: string;
+  dice: string;
+  bonus: string;
+  type: string;
+  onSuccess: "half" | "none";
+  condition: string;
+  rounds: string;
+  magical: boolean;
+}
+const blankSave = (): SaveForm => ({ name: "", ability: "dex", dc: "13", dice: "", bonus: "0", type: "", onSuccess: "half", condition: "", rounds: "", magical: false });
+
+/**
+ * C3: the monster acts on the players: an attack against their AC (with their reactions asked), its damage on a hit,
+ * a save with damage and a condition on a failure. What's under way shows below, as the players answer.
+ */
+export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry; def: CreatureDef | undefined; ma: MonsterAsks }) {
+  const pcs = e.order.filter((x) => x.kind === "pc" && x.characterId);
+  const [targets, setTargets] = useState<string[]>([]);
+  const [mode, setMode] = useState<Mode>("normal");
+  const [said, setSaid] = useState("");
+  const [own, setOwn] = useState<{ name: string; toHit: string; dice: string; bonus: string; type: string; kind: "melee" | "ranged" }>({ name: "Attack", toHit: "4", dice: "1d6", bonus: "2", type: "slashing", kind: "melee" });
+  const [save, setSave] = useState<SaveForm | null>(null);
+  const attacks = attacksOf(def);
+  const saves = savesOf(def);
+  const mine = ma.asks.filter((a) => a.fromId === m.key);
+  const now = Date.now() + ma.skew;
+
+  const attack = async (at: MonsterAttack) => {
+    if (!targets.length) return setSaid("Pick who it attacks first.");
+    const lines: string[] = [];
+    for (const id of targets) {
+      const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
+      const sheet = await ma.sheetOf(id, true);
+      if (!sheet) {
+        lines.push(`${name}: their character couldn't be read (no connection?).`);
+        continue;
+      }
+      const body = attackBody(at, sheet);
+      const r = rollAttack(at.toHit, mode);
+      const start = attackStart(body, sheet, r.roll);
+      if (start === "before") {
+        // Something for before the roll: they answer first; the roll comes once they have.
+        const made = await ma.create(m.key, id, body);
+        if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
+        else ma.keep(made.id, { attack: at, mode });
+        continue;
+      }
+      const rm = rollMove(r.roll, sheet);
+      if (start === "after") {
+        const made = await ma.create(m.key, id, body, [rm]);
+        if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
+        else ma.keep(made.id, { attack: at, mode, rollText: r.text });
+        continue;
+      }
+      // Nothing they could use: read against their AC now; they're told how it went.
+      const made = await ma.create(m.key, id, body, [rm], "from");
+      if (typeof made === "string") {
+        lines.push(`${name}: not sent (${made}).`);
+        continue;
+      }
+      ma.keep(made.id, { attack: at, mode, rollText: r.text });
+      await ma.move(made, { kind: "pass" }, "done", attackAnswer(withMove(made, "from", { kind: "pass" })));
+    }
+    setSaid(lines.join(" "));
+  };
+
+  const damage = async (a: Ask) => {
+    const k = ma.kept[a.id];
+    if (!k?.attack) return;
+    const o = attackOutcome(a);
+    // Each part its own type (a bite's piercing, and its poison); a critical hit rolls all their dice twice.
+    const rolls = [{ dice: k.attack.dice, bonus: k.attack.bonus, type: k.attack.type }, ...(k.attack.extra ?? [])].map((p) => ({ ...rollDice(p.dice, p.bonus, o.crit), type: p.type }));
+    let parts = rolls.map((r) => ({ amount: r.amount, ...(r.type ? { type: r.type } : {}) }));
+    const raw = parts.reduce((n, p) => n + p.amount, 0);
+    if (o.halve) parts = attackDamage(parts, true);
+    const total = parts.reduce((n, p) => n + p.amount, 0);
+    const text = `${rolls.map((r) => `${r.text} = ${r.amount}${r.type ? ` ${r.type}` : ""}`).join("; ")}${o.halve ? `; halved: ${total} of ${raw}` : ""}`;
+    ma.keep(a.id, { damageText: text, damaged: true });
+    const sheet = await ma.sheetOf(a.targetId, true);
+    const kind = k.attack.kind;
+    if (sheet && damageAsks(sheet, parts, kind)) {
+      const body: AskDamage = { kind: "damage", what: (a.body as { what: string }).what, parts, ...(kind === "melee" ? { melee: true } : { ranged: true }), ...(o.crit ? { crit: true } : {}) };
+      const made = await ma.create(m.key, a.targetId, body);
+      if (typeof made === "string") return setSaid(`Not sent: ${made}`);
+      ma.keep(made.id, { damageText: text });
+    } else {
+      const r = await ma.send(a.targetId, damageOps(parts));
+      if (r) setSaid(r);
+    }
+    await ma.clear(a.id);
+  };
+
+  const sendSaves = async () => {
+    if (!save) return;
+    if (!targets.length) return setSaid("Pick who makes the save first.");
+    const dc = Math.trunc(Number(save.dc));
+    if (!Number.isFinite(dc) || dc < 1) return setSaid("The DC is a number.");
+    const rolled = save.dice.trim() ? rollDice(save.dice, Math.trunc(Number(save.bonus)) || 0) : undefined;
+    const lines: string[] = [];
+    for (const id of targets) {
+      const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
+      const rounds = Math.trunc(Number(save.rounds));
+      const body: AskSave = {
+        kind: "save",
+        what: save.name.trim() || "its ability",
+        ability: save.ability,
+        dc,
+        ...(rolled && rolled.amount > 0 ? { damage: [{ amount: rolled.amount, ...(save.type ? { type: save.type } : {}) }], onSuccess: save.onSuccess } : { onSuccess: "none" as const }),
+        ...(save.magical ? { magical: true } : {}),
+        ...(save.condition
+          ? { effect: { instanceId: crypto.randomUUID(), effect: `condition:${save.condition}`, name: save.condition[0]!.toUpperCase() + save.condition.slice(1), from: m.name, ...(rounds > 0 ? { rounds } : {}) } }
+          : {}),
+      };
+      const made = await ma.create(m.key, id, body);
+      if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
+      else if (rolled) ma.keep(made.id, { saveText: `${rolled.text} = ${rolled.amount}` });
+    }
+    setSaid(lines.join(" ") || (rolled ? `Damage on a failure: ${rolled.text} = ${rolled.amount}${save.onSuccess === "half" ? ` (half on a success: ${Math.floor(rolled.amount / 2)})` : ""}.` : ""));
+    setSave(null);
+  };
+
+  const fromText = (name: string, text: string) => {
+    const s = saveInText(text)!;
+    const dmg = damageInText(text);
+    setSave({
+      ...blankSave(),
+      name,
+      ability: s.ability,
+      dc: String(s.dc),
+      onSuccess: s.onSuccess,
+      dice: dmg.map((x) => x.dice).join("+"),
+      bonus: String(dmg.reduce((n, x) => n + x.bonus, 0)),
+      type: dmg[0]?.type ?? "",
+      condition: conditionInText(text) ?? "",
+    });
+  };
+
+  return (
+    <div className="monster-acts">
+      <p className="sub-head">{m.name} acts</p>
+      {pcs.length ? (
+        <div className="chips" role="group" aria-label="Targets">
+          {pcs.map((p) => {
+            const on = targets.includes(p.characterId!);
+            return (
+              <button key={p.key} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setTargets(on ? targets.filter((x) => x !== p.characterId) : [...targets, p.characterId!])}>
+                {p.name}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="note">No characters in this combat.</p>
+      )}
+      <div className="segmented act-mode" role="radiogroup" aria-label="Attack roll">
+        {(["disadvantage", "normal", "advantage"] as Mode[]).map((x) => (
+          <button key={x} role="radio" aria-checked={mode === x} onClick={() => setMode(x)}>
+            {x === "normal" ? "Normal" : x === "advantage" ? "Advantage" : "Disadvantage"}
+          </button>
+        ))}
+      </div>
+      {attacks.map((at) => (
+        <button key={at.name} className="big wide act-btn" disabled={!targets.length} onClick={() => void attack(at)}>
+          ⚔ {at.name} <small>{at.toHit >= 0 ? "+" : ""}{at.toHit} · {at.dice}{at.bonus ? `${at.bonus > 0 ? "+" : "−"}${Math.abs(at.bonus)}` : ""} {at.type}</small>
+        </button>
+      ))}
+      {!def && (
+        <div className="own-attack">
+          <input className="search" aria-label="Attack name" value={own.name} onChange={(ev) => setOwn({ ...own, name: ev.target.value })} />
+          <label>
+            To hit <input type="number" inputMode="numeric" aria-label="To hit" value={own.toHit} onChange={(ev) => setOwn({ ...own, toHit: ev.target.value })} />
+          </label>
+          <label>
+            Damage <input aria-label="Damage dice" value={own.dice} onChange={(ev) => setOwn({ ...own, dice: ev.target.value })} />
+          </label>
+          <label>
+            + <input type="number" inputMode="numeric" aria-label="Damage bonus" value={own.bonus} onChange={(ev) => setOwn({ ...own, bonus: ev.target.value })} />
+          </label>
+          <input aria-label="Damage type" value={own.type} onChange={(ev) => setOwn({ ...own, type: ev.target.value })} />
+          <select aria-label="Melee or ranged" value={own.kind} onChange={(ev) => setOwn({ ...own, kind: ev.target.value as "melee" | "ranged" })}>
+            <option value="melee">Melee</option>
+            <option value="ranged">Ranged</option>
+          </select>
+          <button
+            className="big wide act-btn"
+            disabled={!targets.length || !/^\s*\d*d\d+/.test(own.dice)}
+            onClick={() => void attack({ name: own.name.trim() || "Attack", kind: own.kind, toHit: Math.trunc(Number(own.toHit)) || 0, dice: own.dice, bonus: Math.trunc(Number(own.bonus)) || 0, ...(own.type.trim() ? { type: own.type.trim().toLowerCase() } : {}) })}
+          >
+            ⚔ Attack
+          </button>
+        </div>
+      )}
+      {saves.map((s) => (
+        <button key={s.name} className="big wide act-btn" onClick={() => fromText(s.name, s.text)}>
+          ◎ {s.name.replace(/\s*\(recharge[^)]*\)/i, "")} <small>DC {saveInText(s.text)!.dc} {ABILITY_SHORT(saveInText(s.text)!.ability)}</small>
+        </button>
+      ))}
+      {!save && (
+        <button className="link" onClick={() => setSave(blankSave())}>
+          + A save (anything else)
+        </button>
+      )}
+      {save && (
+        <div className="save-form group">
+          <input className="search" placeholder="What (Fire Breath)" aria-label="What" value={save.name} onChange={(ev) => setSave({ ...save, name: ev.target.value })} />
+          <div className="row-gap">
+            <select aria-label="Ability" value={save.ability} onChange={(ev) => setSave({ ...save, ability: ev.target.value as Ability })}>
+              {ABILITIES.map((a) => (
+                <option key={a} value={a}>
+                  {ABILITY_NAMES[a]}
+                </option>
+              ))}
+            </select>
+            <label>
+              DC <input type="number" inputMode="numeric" aria-label="DC" value={save.dc} onChange={(ev) => setSave({ ...save, dc: ev.target.value })} />
+            </label>
+          </div>
+          <div className="row-gap">
+            <label>
+              Damage <input aria-label="Damage dice" placeholder="none" value={save.dice} onChange={(ev) => setSave({ ...save, dice: ev.target.value })} />
+            </label>
+            <label>
+              + <input type="number" inputMode="numeric" aria-label="Damage bonus" value={save.bonus} onChange={(ev) => setSave({ ...save, bonus: ev.target.value })} />
+            </label>
+            <input aria-label="Damage type" placeholder="type" value={save.type} onChange={(ev) => setSave({ ...save, type: ev.target.value })} />
+          </div>
+          <div className="row-gap">
+            <select aria-label="On a success" value={save.onSuccess} onChange={(ev) => setSave({ ...save, onSuccess: ev.target.value as "half" | "none" })}>
+              <option value="half">Half damage on a success</option>
+              <option value="none">No damage on a success</option>
+            </select>
+          </div>
+          <div className="row-gap">
+            <select aria-label="Condition on a failure" value={save.condition} onChange={(ev) => setSave({ ...save, condition: ev.target.value })}>
+              <option value="">No condition</option>
+              {CONDITION_IDS.filter((c) => c !== "exhaustion").map((c) => (
+                <option key={c} value={c}>
+                  {c[0]!.toUpperCase() + c.slice(1)} on a failure
+                </option>
+              ))}
+            </select>
+            {save.condition && (
+              <label>
+                for <input type="number" inputMode="numeric" aria-label="Rounds" placeholder="—" value={save.rounds} onChange={(ev) => setSave({ ...save, rounds: ev.target.value })} /> rounds (empty: until removed)
+              </label>
+            )}
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={save.magical} onChange={(ev) => setSave({ ...save, magical: ev.target.checked })} /> Magical (a spell or a magical effect)
+          </label>
+          <div className="enc-actions">
+            <button className="big" onClick={() => setSave(null)}>
+              Cancel
+            </button>
+            <button className="big primary" disabled={!targets.length} onClick={() => void sendSaves()}>
+              Ask {targets.length > 1 ? `${targets.length} saves` : "the save"}
+            </button>
+          </div>
+        </div>
+      )}
+      {said && <p className="note gold-text">{said}</p>}
+      {mine.length > 0 && (
+        <>
+          <p className="sub-head">Under way</p>
+          <ul className="asks-under-way">
+            {mine.map((a) => (
+              <AskLine key={a.id} a={a} k={ma.kept[a.id]} now={now} onDamage={() => void damage(a)} onClear={() => void ma.clear(a.id)} />
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One of the monster's asks: waiting on the player (and for how long), or how it came out, with the damage to roll on a hit. */
+function AskLine({ a, k, now, onDamage, onClear }: { a: Ask; k: Kept | undefined; now: number; onDamage: () => void; onClear: () => void }) {
+  const b = a.body;
+  const done = !!a.answer || a.turn === "done";
+  const left = Math.max(0, Math.ceil((a.deadline - now) / 1000));
+  const waiting = !done ? ((a.turn ?? "target") === "target" ? `waiting for ${a.targetName} (${left} s)` : "rolling…") : "";
+  let result = "";
+  let hit = false;
+  if (done && b.kind === "attack") {
+    const o = attackOutcome(a);
+    hit = o.hit;
+    const used = (a.moves ?? []).filter((x) => x.side === "target").flatMap((x) => x.used ?? []).map((u) => (u.said ? `${u.name} (${u.said})` : u.name));
+    result = `${o.total} vs AC ${o.ac}: ${o.hit ? (o.crit ? "critical hit" : "hit") : "miss"}${o.halve ? " (damage halved)" : ""}${used.length ? `. ${a.targetName} used ${used.join(", ")}` : ""}`;
+  } else if (done) result = describeAnswer(a, (ab) => ABILITY_NAMES[ab]);
+  const by = a.answeredBy === "from" && (a.answer as { auto?: boolean } | undefined)?.auto ? " (rolled by your app: they didn't answer)" : "";
+  return (
+    <li className={`ask-line${done ? " done" : ""}`}>
+      <div>
+        <b>{a.targetName}</b> · {(b as { what: string }).what}
+      </div>
+      {k?.rollText && b.kind === "attack" && <small className="note">Roll: {k.rollText}</small>}
+      {k?.saveText && <small className="note">Damage on a failure: {k.saveText}</small>}
+      {b.kind === "damage" && k?.damageText && <small className="note">Damage: {k.damageText}</small>}
+      {waiting && <small className="note">{waiting}</small>}
+      {result && (
+        <small className={hit ? "pass" : "note"}>
+          {result}
+          {by}
+        </small>
+      )}
+      {done && (
+        <div className="enc-actions">
+          {b.kind === "attack" && hit && k?.attack && !k.damaged ? (
+            <button className="big primary" onClick={onDamage}>
+              Roll damage
+            </button>
+          ) : null}
+          <button className="big" onClick={onClear}>
+            {b.kind === "attack" && hit && k?.attack && !k.damaged ? "No damage" : "Done"}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+

@@ -710,6 +710,8 @@ export function decideNext(a: Ask, sheets: { target?: SheetLike; from?: SheetLik
     if (!st.rolled) return st.countered && !can("from") ? "done" : "from";
     if (m.kind === "pass") return "done";
     // The attacker answers when it can (Counterspell), or when it now misses (it may raise its roll: Homing Strikes, Precision Attack).
+    // A DM's monster (C3) has nothing to answer with here: it ends once the target has answered.
+    if (a.fromId.startsWith("m:")) return "done";
     return can("from") || (m.kind === "after" && !st.hit) ? "from" : "done";
   }
   if (!st.rolled) {
@@ -862,3 +864,31 @@ export function auraSuggestions(auras: PartyAura[], on: "save" | "damage" | "att
   }
   return out;
 }
+
+/** The damage op's extra rules for a save's damage: the floor always, the cut to the maximum only on a failure. */
+export function saveDamageRules(b: AskSave, success: boolean): { floor?: number; maxHpCut?: NonNullable<AskSave["maxHpCut"]> } {
+  return { ...(b.floor ? { floor: b.floor } : {}), ...(b.maxHpCut && !success ? { maxHpCut: b.maxHpCut } : {}) };
+}
+/** An ask's effect (Hold Person on a failed save) as the addEffect it becomes. */
+export function effectPayload(e: NonNullable<AskSave["effect"]>) {
+  return {
+    instanceId: e.instanceId,
+    effect: e.effect,
+    from: e.from,
+    ...(e.castLevel !== undefined ? { castLevel: e.castLevel } : {}),
+    ...(e.choice ? { choice: e.choice } : {}),
+    ...(e.custom ? { custom: { name: e.custom.name, modifiers: [], ...(e.custom.text ? { text: e.custom.text.slice(0, 2000) } : {}) } } : {}),
+    ...(e.rounds ? { rounds: e.rounds } : e.minutes ? { minutes: e.minutes } : {}),
+    // The caster's concentration keeps its time (their app sets what's left).
+    ...(e.concentration ? { timedBy: e.from } : {}),
+  };
+}
+/** A failed save's effect, and the caster's DC kept on it for its repeat saves. */
+export function effectOps(b: AskSave): { type: "addEffect" | "updateEffect"; payload: Record<string, unknown> }[] {
+  if (!b.effect) return [];
+  return [
+    { type: "addEffect", payload: effectPayload(b.effect) },
+    { type: "updateEffect", payload: { instanceId: b.effect.instanceId, dc: b.dc } },
+  ];
+}
+

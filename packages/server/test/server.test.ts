@@ -437,6 +437,44 @@ describe("29d: campaigns in session", () => {
   });
 });
 
+describe("C3: the DM's monsters ask players", () => {
+  it("only the DM, from a monster in a combat, of a character in its campaign; the player answers; the DM moves for them once the time is up", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Άλλη" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    const e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Goblin 1", creature: "creature:goblin", ac: 15, hp: 7, dex: 2, init: 18 }] })).data;
+    const g = e.order.find((x: { name: string }) => x.name === "Goblin 1").key as string;
+    const attack = { kind: "attack", body: { kind: "attack", what: "Goblin 1's Scimitar", ac: 14, melee: true }, moves: [{ kind: "roll", roll: { total: 16, natural: 12, d20s: [12], crit: false, critAt: 20 } }] };
+    // A player can't ask from a monster; the DM can't from one that isn't in a combat, nor of a character outside its campaign, nor a helper's ask.
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: g, target: "e1", ...attack })).status).toBe(403);
+    expect((await call("POST", "/api/asks", ADMIN, { from: "m:nobody", target: "e1", ...attack })).status).toBe(404);
+    expect((await call("POST", "/api/asks", ADMIN, { from: g, target: "k1", ...attack })).status).toBe(403);
+    expect((await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", kind: "help", body: { kind: "help" } })).status).toBe(400);
+    const made = (await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", ...attack })).data.ask;
+    expect(made).toMatchObject({ fromId: g, fromName: "Goblin 1", targetId: "e1", turn: "target" });
+    // Eleni sees it, with the goblin's name; she answers.
+    const hers = (await call("GET", "/api/asks", "eleni@gmail.com")).data.asks;
+    expect(hers.map((a: { fromName: string }) => a.fromName)).toEqual(["Goblin 1"]);
+    const done = await call("POST", `/api/asks/${made.id}/move`, "eleni@gmail.com", { side: "target", seq: 0, move: { kind: "pass" }, next: "done", answer: { hit: true, ac: 14, used: [] } });
+    expect(done.data).toMatchObject({ accepted: true, ask: { turn: "done", answeredBy: "target", answer: { hit: true } } });
+    // A save she doesn't answer: the DM rolls for her once the time is up.
+    const t0 = Date.now();
+    const sv = (await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", kind: "save", body: { kind: "save", what: "Goblin 1's Net", ability: "str", dc: 11 } })).data.ask;
+    const at = async (ms: number, body: unknown) => {
+      const res = await handle(new Request(`https://app.example/api/asks/${sv.id}/move`, { method: "POST", headers: { "Cf-Access-Jwt-Assertion": token(ADMIN) }, body: JSON.stringify(body) }), env, certs, ms);
+      return { status: res.status, data: (await res.json()) as any };
+    };
+    const move = { side: "from", seq: 0, move: { kind: "save", auto: true }, next: "done", answer: { auto: true, success: false, used: [] } };
+    // (The DM is the admin: both sides are theirs to answer, so it goes at once; the app waits for the time.)
+    expect((await at(t0 + 30_000, move)).data).toMatchObject({ accepted: true, ask: { turn: "done", answeredBy: "from" } });
+    expect((await call("GET", "/api/asks", ADMIN)).data.asks.some((a: { id: string }) => a.id === sv.id)).toBe(true);
+  });
+});
 describe("29e: the exchange", () => {
   const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
     const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);

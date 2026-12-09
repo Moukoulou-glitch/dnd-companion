@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
@@ -18,7 +18,7 @@ import { combatSummary, summaryNote } from "./combatSummary";
 import { CombatSummaryPanel } from "./components/CombatSummary";
 import { INSCRIBE, InscribePanel, SYMBOLS, type Inscribed } from "./components/Inscribe";
 import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, saveDamageRules, effectOps, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -91,6 +91,8 @@ import { DmMessages, PlayerMessages } from "./components/Messages";
 import { readerOf, reading, type Reader } from "./languages";
 import { encounterApi, joinedKey, useEncounters } from "./encounter";
 import { DmCombat } from "./components/DmCombat";
+import type { DmTools } from "./components/MonsterActs";
+import type { TargetSheet } from "./monsterAsks";
 import { DmSend } from "./components/DmSend";
 import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
@@ -611,7 +613,7 @@ export function App() {
   }, [s.party, s.character?.partyLinks, s.character?.concentration?.spell]);
 
   // Saves and attacks between party members: asked here, answered on the target's phone (or rolled by the app).
-  const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && s.party.some((p) => p.active));
+  const pa = usePartyAsks(s.account.kind === "cloud" && s.account.online && !s.account.signedOut && (s.party.some((p) => p.active) || encs.session.length > 0));
   // A party member (or my other device) changed one of the characters here: brought in within seconds.
   const catching = useRef(false);
   useEffect(() => {
@@ -622,6 +624,8 @@ export function App() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.versions]);
+  // C3: what the DM's Combat page uses to act on players' characters (their sheets, and changes sent to them).
+  const dmTools = useMemo<DmTools>(() => ({ sheet: (id) => live.current.dmSheet(id) as Promise<TargetSheet | undefined>, send: (ids, ops) => live.current.dmSend(ids, ops as never) }), []);
   const asksLive = useRef(pa);
   asksLive.current = pa;
   /** Answered asks, kept after the server stops sending them (the roll that waits on one still shows it). */
@@ -855,7 +859,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} readers={liveReaders(s.roster, s.sheetOf)} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} />;
 
   const { character: c, sheet } = s;
 
@@ -6594,7 +6598,7 @@ export function App() {
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
         {isDm && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Combat", () => <DmCombat />)}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Combat", () => <DmCombat tools={dmTools} />)}>
             ⚔ Combat
           </button>
         )}
@@ -7280,8 +7284,10 @@ function Welcome({
   openCharacter,
   inbox,
   dmSend,
+  dmTools,
   readers,
 }: {
+  dmTools: DmTools;
   /** This device's characters, for reading messages in a language. */
   readers: Reader[];
   inbox: Inbox;
@@ -7322,7 +7328,7 @@ function Welcome({
           {account.kind === "cloud" && account.me.admin && (
             <details style={{ marginTop: 8 }} onToggle={(e) => setCombatOpen((e.currentTarget as HTMLDetailsElement).open)}>
               <summary className="big">⚔ Combat</summary>
-              {combatOpen && <DmCombat />}
+              {combatOpen && <DmCombat tools={dmTools} />}
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (
@@ -7659,10 +7665,6 @@ function withCaster(r: Pick<AskSave, "floor" | "maxHpCut"> | undefined, caster?:
   if (!r) return {};
   return { ...r, ...(r.maxHpCut && caster ? { maxHpCut: { ...r.maxHpCut, from: `${caster}'s ${r.maxHpCut.name}` } } : {}) };
 }
-/** The damage op's extra rules for a save's damage: the floor always, the cut to the maximum only on a failure. */
-function saveDamageRules(b: AskSave, success: boolean): { floor?: number; maxHpCut?: NonNullable<AskSave["maxHpCut"]> } {
-  return { ...(b.floor ? { floor: b.floor } : {}), ...(b.maxHpCut && !success ? { maxHpCut: b.maxHpCut } : {}) };
-}
 /**
  * Spells that bring a party member back: from the dead (Revivify: 1 HP; Raise Dead: 1 HP and the −4; Resurrection:
  * all their HP and the −4; True Resurrection, Reincarnate: all of them), or stable at 0 HP (Spare the Dying).
@@ -7682,29 +7684,6 @@ const NOT_ON_OTHERS = new Set(["shard-burden", "common-dodge", "patient-defense"
 
 /** Spells whose effect is named apart from them (the spell's own id would put it on the caster). */
 const SPELL_EFFECT_ALIAS: Record<string, string> = { "spell:bestow-curse": "effect:bestow-cursed" };
-
-/** An ask's effect (Hold Person on a failed save) as the addEffect it becomes. */
-function effectPayload(e: NonNullable<AskSave["effect"]>) {
-  return {
-    instanceId: e.instanceId,
-    effect: e.effect,
-    from: e.from,
-    ...(e.castLevel !== undefined ? { castLevel: e.castLevel } : {}),
-    ...(e.choice ? { choice: e.choice } : {}),
-    ...(e.custom ? { custom: { name: e.custom.name, modifiers: [], ...(e.custom.text ? { text: e.custom.text.slice(0, 2000) } : {}) } } : {}),
-    ...(e.rounds ? { rounds: e.rounds } : e.minutes ? { minutes: e.minutes } : {}),
-    // The caster's concentration keeps its time (their app sets what's left).
-    ...(e.concentration ? { timedBy: e.from } : {}),
-  };
-}
-/** A failed save's effect, and the caster's DC kept on it for its repeat saves. */
-function effectOps(b: AskSave): { type: "addEffect" | "updateEffect"; payload: Record<string, unknown> }[] {
-  if (!b.effect) return [];
-  return [
-    { type: "addEffect", payload: effectPayload(b.effect) },
-    { type: "updateEffect", payload: { instanceId: b.effect.instanceId, dc: b.dc } },
-  ];
-}
 
 /** The roll on an ask (a save, Counterspell's check): the usual roll, and what finally counts once Bless or Lucky changed it. */
 function AskRoll({ p, check, afterRoll, physical, onPhysicalChange, addRoll }: { p: AskRollProps; check?: boolean; afterRoll: AfterRollOption[]; physical: boolean; onPhysicalChange: (v: boolean) => void; addRoll: (r: RollRecord) => void }) {
