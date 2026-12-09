@@ -568,8 +568,10 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
   // C4: on a DM's monster: hit or miss, saved or not, and how hurt it is; never its AC, its save or its hit points.
   if (a.targetId.startsWith("m:")) {
     const now = ans.health ? ` ${a.targetName} is ${ans.health}.` : "";
+    // C5: its reaction (Parry, Shield) or Legendary Resistance, by name.
+    const by = ans.used?.length ? ` (${a.targetName} used ${ans.used.map((u) => u.name).join(", ")})` : "";
     if (ans.skipped) return `${a.body.what} on ${a.targetName}: your DM says nothing happens.`;
-    if (a.body.kind === "attack") return `${a.body.what} against ${a.targetName}: ${ans.hit ? (a.body.crit || attackState(a).crit ? "a critical hit" : "it hits") : "it misses"}.${ans.hit ? "" : now}`;
+    if (a.body.kind === "attack") return `${a.body.what} against ${a.targetName}: ${ans.hit ? (a.body.crit || attackState(a).crit ? "a critical hit" : "it hits") : "it misses"}${by}.${ans.hit ? "" : now}`;
     if (a.body.kind === "damage") {
       const n = (ans.taken ?? a.body.parts).reduce((x, p) => x + p.amount, 0);
       const full = a.body.parts.reduce((x, p) => x + p.amount, 0);
@@ -577,7 +579,7 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
     }
     if (a.body.kind === "save") {
       const eff = a.body.effect && ans.success === false ? ` ${a.body.effect.name} takes hold.` : "";
-      return `${a.body.what}: ${a.targetName} ${ans.success ? "succeeds on" : "fails"} the ${abilityName(a.body.ability)} save.${eff}${now}`;
+      return `${a.body.what}: ${a.targetName} ${ans.success ? "succeeds on" : "fails"} the ${abilityName(a.body.ability)} save${by}.${eff}${now}`;
     }
   }
   if (a.body.kind === "help") return ans.use ? `${a.targetName}: ${ans.use.name} for ${a.body.forName} (${ans.use.said}).` : ans.late ? `${a.targetName} was too late: someone else stepped in.` : `${a.targetName} didn't step in.`;

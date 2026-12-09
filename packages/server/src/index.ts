@@ -216,6 +216,23 @@ interface CombatEntry {
   group?: string;
   initNote?: string;
   custom?: { text?: string; cr?: number; saves?: Record<string, number>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; magicResistance?: boolean };
+  // C5: its reaction used this round (back at the start of its turn), Legendary Resistance used (of `lrMax`),
+  // legendary actions (`laMax` a round, `laLeft` until its turn), and the spell it concentrates on.
+  reactionUsed?: boolean;
+  lrUsed?: number;
+  lrMax?: number;
+  laMax?: number;
+  laLeft?: number;
+  concentration?: string;
+}
+/** C5: a monster's turn starts: its reaction and its legendary actions come back. */
+function startTurnOf(entriesJson: string, key: string | null): string {
+  const entries = JSON.parse(entriesJson) as CombatEntry[];
+  const e = entries.find((x) => x.key === key && x.kind === "monster");
+  if (!e) return entriesJson;
+  e.reactionUsed = false;
+  if (e.laMax) e.laLeft = e.laMax;
+  return JSON.stringify(entries);
 }
 /** A monster as players see it: how hurt, never its numbers. */
 function healthState(e: CombatEntry): string {
@@ -251,6 +268,9 @@ function monsterIn(v: Record<string, unknown>, group: string): CombatEntry | und
     group,
     ...(short(v.initNote, 60) ? { initNote: short(v.initNote, 60)! } : {}),
     ...(custom ? { custom: customIn(custom) } : {}),
+    // C5: Legendary Resistance from its stat block; legendary actions a round, as the DM gives them.
+    ...(int(v.lrMax, 1, 10) !== undefined ? { lrMax: int(v.lrMax, 1, 10)!, lrUsed: 0 } : {}),
+    ...(int(v.laMax, 1, 10) !== undefined ? { laMax: int(v.laMax, 1, 10)!, laLeft: int(v.laMax, 1, 10)! } : {}),
   };
 }
 /** A monster in a combat, with that combat's campaign (C3, C4). */
@@ -856,7 +876,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (body.value.action === "end-turn") {
       if (row.turn !== e.key) return json({ ok: false });
       const next = stepTurn(row, 1);
-      await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, seq = seq + 1 WHERE id = ? AND seq = ?").bind(next.turn, next.round, row.id, row.seq).run();
+      await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ? AND seq = ?").bind(next.turn, next.round, startTurnOf(row.entries, next.turn), row.id, row.seq).run();
       return json({ ok: true });
     }
     return fail(400, "Not something a combat does.");
@@ -904,7 +924,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       }
       if (action === "next" || action === "prev" || action === "begin") {
         const next = action === "begin" ? stepTurn({ ...row, turn: null }, 1) : stepTurn(row, action === "next" ? 1 : -1);
-        await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, seq = seq + 1 WHERE id = ?").bind(next.turn, action === "begin" ? 1 : next.round, row.id).run();
+        await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ?").bind(next.turn, action === "begin" ? 1 : next.round, action === "prev" ? row.entries : startTurnOf(row.entries, next.turn), row.id).run();
       } else if (action === "init") {
         const entries = JSON.parse(row.entries) as CombatEntry[];
         const e = entries.find((x) => x.key === body.value.key);
@@ -943,6 +963,14 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
             if (p.init === null) e.init = null;
             else if (int(p.init, -20, 99) !== undefined) e.init = int(p.init, -20, 99)!;
             if (short(p.initNote, 60)) e.initNote = short(p.initNote, 60)!;
+            // C5: reaction, Legendary Resistance, legendary actions, concentration.
+            if (typeof p.reactionUsed === "boolean") e.reactionUsed = p.reactionUsed;
+            for (const k of ["lrUsed", "lrMax", "laMax", "laLeft"] as const) {
+              const v = int(p[k], 0, 10);
+              if (v !== undefined) e[k] = v;
+            }
+            if (p.concentration === null) delete e.concentration;
+            else if (short(p.concentration, 80)) e.concentration = short(p.concentration, 80)!;
           }
         }
         // The turn of one taken out moves on first.

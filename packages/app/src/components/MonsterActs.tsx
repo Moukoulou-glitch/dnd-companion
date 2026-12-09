@@ -7,6 +7,8 @@ import {
   afterDamage,
   conditionFrom,
   damageOnMonster,
+  concentrationSave,
+  monsterReactions,
   healthOf,
   monsterSave,
   monsterSheet,
@@ -205,7 +207,9 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [tools],
   );
-  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send };
+  /** A line for the DM at the top of the list (concentration lost), until they close it. */
+  const [note, setNote] = useState("");
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -563,10 +567,18 @@ const admin = new AdminApi();
  */
 export function MonsterIncoming({ encounters, ma, reload }: { encounters: Encounter[]; ma: MonsterAsks; reload: () => Promise<void> }) {
   const list = ma.asks.filter((a) => a.targetId.startsWith("m:") && !a.answer);
-  if (!list.length) return null;
+  if (!list.length && !ma.note) return null;
   return (
     <section className="monster-incoming" aria-label="To settle">
-      <p className="sub-head">To settle ({list.length})</p>
+      {ma.note && (
+        <p className="warn dm-note">
+          {ma.note}{" "}
+          <button className="link" onClick={() => ma.say("")}>
+            OK
+          </button>
+        </p>
+      )}
+      {list.length > 0 && <p className="sub-head">To settle ({list.length})</p>}
       <ul className="asks-under-way">
         {list.map((a) => {
           const e = encounters.find((x) => x.order.some((o) => o.key === a.targetId));
@@ -588,16 +600,28 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const dmgOf = (parts: { amount: number; type?: string }[]) => damageOnMonster(parts, ms, { magical: !!(b as { magical?: boolean }).magical, fromSpell: !!(b as { fromSpell?: boolean; spell?: unknown }).fromSpell || !!(b as { spell?: unknown }).spell });
   const dmg = b.kind === "damage" ? dmgOf(b.parts) : undefined;
   const [typed, setTyped] = useState(dmg ? String(dmg.total) : "");
+  // C5: its reaction on an attack (Parry, Shield), picked before settling.
+  const [react, setReact] = useState<{ name: string; ac?: number } | null>(null);
+  // C5: its concentration save's d20, rolled once; the DC follows the damage as it stands.
+  const [concD20] = useState(() => 1 + Math.floor(Math.random() * 20));
+  const conc = (amount: number) => (m.concentration && amount > 0 ? concentrationSave(ms, amount, concD20, m.conditions ?? []) : undefined);
 
-  /** Damage (and a condition) on the monster, then the answer with how hurt it is now. */
-  const settle = async (amount: number, answer: Record<string, unknown>, chip?: string) => {
+  /**
+   * Damage (and a condition) on the monster, with what else changes on it (its reaction used, Legendary Resistance,
+   * its concentration lost), then the answer with how hurt it is now.
+   */
+  const settle = async (amount: number, answer: Record<string, unknown>, chip?: string, extra: Record<string, unknown> = {}) => {
     setBusy(true);
     setErr("");
     const hp0 = m.hp ?? 0;
     const after = afterDamage(hp0, m.temp ?? 0, Math.max(0, amount));
     const conditions = chip && !(m.conditions ?? []).includes(chip) ? [...(m.conditions ?? []), chip] : undefined;
-    if (amount > 0 || conditions) {
-      const r = await admin.combatDo(e.id, "monster", { key: m.key, ...(amount > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}) });
+    // Concentration: lost on a failed save, or at 0 hit points.
+    const c = conc(amount);
+    const lost = m.concentration && amount > 0 && (after.hp === 0 || (c && !c.holds)) ? m.concentration : undefined;
+    const patch = { ...(amount > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(lost ? { concentration: null } : {}), ...extra };
+    if (Object.keys(patch).length) {
+      const r = await admin.combatDo(e.id, "monster", { key: m.key, ...patch });
       if ("error" in r) {
         setBusy(false);
         return setErr(r.error);
@@ -607,6 +631,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const done = await ma.move(a, { kind: "pass" }, "done", { used: [], ...answer, health }, "target");
     setBusy(false);
     if (!done) return setErr("Not settled (the connection?). Try again.");
+    if (lost) ma.say(`${m.name} loses concentration on ${lost}${after.hp === 0 ? " (down)" : c ? ` (${c.text})` : ""}. End it on whoever it was holding.`);
     ma.forget(a.id);
     await reload();
   };
@@ -616,26 +641,55 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
       <b>{a.fromName}</b> → <b>{m.name}</b> · {b.what}
     </div>
   );
+  /** Its concentration, as this damage would test it. */
+  const concLine = (amount: number) => {
+    const c = conc(amount);
+    if (!m.concentration || amount <= 0) return null;
+    const down = afterDamage(m.hp ?? 0, m.temp ?? 0, amount).hp === 0;
+    return <small className={c?.holds && !down ? "note" : "warn"}>Concentration ({m.concentration}): {down ? "it drops to 0, concentration ends" : c!.text}.</small>;
+  };
   if (b.kind === "attack") {
     const st = attackState(a);
     // Its cover (and anything else on the roll's AC), on top of its own: the ask's AC is 0 (the player doesn't know it).
     const cover = st.ac - b.ac;
-    const ac = ms.ac + cover;
-    const suggests = st.crit || (st.natural !== 1 && st.total >= ac);
+    const ac = ms.ac + cover + (react?.ac ?? 0);
+    const hits = (with_: number) => st.crit || (st.natural !== 1 && st.total >= with_);
+    const suggests = hits(ac);
+    const reactions = monsterReactions(def as never);
+    const used = (react ? [{ id: "monster-reaction", name: react.name }] : []) as { id: string; name: string }[];
+    const extra = react ? { reactionUsed: true } : {};
     return (
       <li className="ask-line incoming">
         {head}
         <small className="note">
           Roll {st.total}
           {st.crit ? " (a natural 20: a critical hit)" : st.natural === 1 ? " (a natural 1: a miss)" : ""} vs AC {ms.ac}
-          {cover ? ` +${cover} cover = ${ac}` : ""}: {suggests ? "it hits" : "it misses"}.
+          {cover ? ` +${cover} cover` : ""}
+          {react?.ac ? ` +${react.ac} ${react.name}` : ""}
+          {cover || react?.ac ? ` = ${ac}` : ""}: {suggests ? "it hits" : "it misses"}.
         </small>
+        {reactions.length > 0 && (
+          <div className="chips react-chips" role="group" aria-label="Its reaction">
+            {reactions.map((r) => {
+              const on = react?.name === r.name;
+              // Worth it only where it turns the hit (not a critical one) into a miss; others are still there to mark.
+              const turns = r.ac !== undefined && !st.crit && hits(ms.ac + cover) && !hits(ms.ac + cover + r.ac);
+              return (
+                <button key={r.name} className={`chip${on ? " on" : ""}${turns ? " gold" : ""}`} aria-pressed={on} disabled={busy || (!!m.reactionUsed && !on)} title={r.text} onClick={() => setReact(on ? null : { name: r.name, ...(r.ac !== undefined ? { ac: r.ac } : {}) })}>
+                  {r.name}
+                  {r.ac !== undefined ? ` +${r.ac} AC` : ""}
+                  {m.reactionUsed ? " · used this round" : turns ? " · turns it into a miss" : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions">
-          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true })}>
+          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true, ...(used.length ? { used } : {}) }, undefined, extra)}>
             Hit
           </button>
-          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false })}>
+          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false, ...(used.length ? { used } : {}) }, undefined, extra)}>
             Miss
           </button>
         </div>
@@ -660,6 +714,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
           HP {m.hp}/{m.maxHp}
           {m.temp ? ` (+${m.temp} temp)` : ""} → {ok ? afterDamage(m.hp ?? 0, m.temp ?? 0, n).hp : "?"}
         </small>
+        {ok && concLine(n)}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions">
           <input type="number" inputMode="numeric" min={0} aria-label="Damage to apply" value={typed} onChange={(ev) => setTyped(ev.target.value)} />
@@ -680,6 +735,8 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
       const n = land(success);
       return `${success ? "Saved" : "Failed"}${b.damage?.length ? `: ${n} damage` : ""}${!success && cond.chip ? `, ${cond.chip}` : ""}`;
     };
+    // C5: Legendary Resistance turns a failure into a success.
+    const lrLeft = (m.lrMax ?? 0) - (m.lrUsed ?? 0);
     return (
       <li className="ask-line incoming">
         {head}
@@ -688,6 +745,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         </small>
         {b.damage?.length ? <small className="note">Damage {b.damage.map((p) => `${p.amount}${p.type ? ` ${p.type}` : ""}`).join(" + ")}{b.onSuccess === "half" ? ", half on a success" : ", none on a success"}.</small> : null}
         {cond.immune && <small className="note">Immune to {cond.immune}: no condition.</small>}
+        {concLine(land(save.success))}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions wrap">
           <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip)}>
@@ -696,6 +754,11 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
           <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true })}>
             {label(true)}
           </button>
+          {lrLeft > 0 && !save.success && (
+            <button className="big gold-btn" disabled={busy} onClick={() => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { lrUsed: (m.lrUsed ?? 0) + 1 })}>
+              Legendary Resistance: succeed instead ({lrLeft} of {m.lrMax} left)
+            </button>
+          )}
           <button className="link" disabled={busy} onClick={() => setSave(monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? []))}>
             Roll again
           </button>

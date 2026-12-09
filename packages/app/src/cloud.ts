@@ -362,6 +362,13 @@ export interface EncounterEntry {
   recharge?: string[];
   group?: string;
   initNote?: string;
+  // C5 (the DM's view): reaction used this round, Legendary Resistance, legendary actions, concentration.
+  reactionUsed?: boolean;
+  lrUsed?: number;
+  lrMax?: number;
+  laMax?: number;
+  laLeft?: number;
+  concentration?: string;
   custom?: {
     text?: string;
     cr?: number;

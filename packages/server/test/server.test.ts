@@ -510,6 +510,30 @@ describe("C4: players on the DM's monsters", () => {
     expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: g, ...attack })).status).toBe(409);
   });
 });
+describe("C5: a monster's reaction, Legendary Resistance, legendary actions, concentration", () => {
+  it("the DM sets them; its turn brings the reaction and legendary actions back; players never see them", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    await call("POST", `/api/combat/${id}`, "eleni@gmail.com", { action: "init", character: "e1", init: 5, dex: 1 });
+    const e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Wyrm", ac: 18, hp: 200, dex: 0, init: 20, lrMax: 3, laMax: 3 }] })).data;
+    const w = e.order.find((x: { name: string }) => x.name === "Wyrm");
+    expect(w).toMatchObject({ lrMax: 3, lrUsed: 0, laMax: 3, laLeft: 3 });
+    const after = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, reactionUsed: true, laLeft: 1, lrUsed: 1, concentration: "Hold Person" })).data;
+    expect(after.order.find((x: { key: string }) => x.key === w.key)).toMatchObject({ reactionUsed: true, laLeft: 1, lrUsed: 1, concentration: "Hold Person" });
+    // Its turn: reaction and legendary actions back; Legendary Resistance and concentration stay.
+    const r1 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" })).data;
+    expect(r1.turn).toBe(w.key);
+    expect(r1.order.find((x: { key: string }) => x.key === w.key)).toMatchObject({ reactionUsed: false, laLeft: 3, lrUsed: 1, concentration: "Hold Person" });
+    const theirs = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === w.key);
+    expect(theirs).toEqual({ key: w.key, kind: "monster", name: "Wyrm", init: 20, health: "unhurt" });
+    // Ending concentration.
+    const r2 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, concentration: null })).data;
+    expect(r2.order.find((x: { key: string }) => x.key === w.key).concentration).toBeUndefined();
+  });
+});
 describe("29e: the exchange", () => {
   const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
     const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);

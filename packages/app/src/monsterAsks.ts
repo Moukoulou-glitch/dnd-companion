@@ -294,3 +294,35 @@ export function conditionFrom(effect: { effect: string; name: string } | undefin
   if (m && ms.conditionImmune.includes(name)) return { immune: name };
   return { chip: m ? name : effect.name };
 }
+
+/* ───────────────────────── C5: the monster's reactions, Legendary Resistance, concentration ───────────────────────── */
+
+/** Legendary Resistance from its stat block: "Legendary Resistance (3/Day)". */
+export function legendaryResistance(def: { traits?: { name: string }[] } | undefined): number | undefined {
+  const m = def?.traits?.map((t) => /^legendary resistance\s*\((\d+)\/day\)/i.exec(t.name)).find(Boolean);
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * Its reactions that can turn a hit into a miss: one that adds to its AC (a Knight's Parry), and the Shield spell
+ * when its spellcasting has it (+5). Other reactions are listed too, to mark as used.
+ */
+export function monsterReactions(def: { reactions?: { name: string; text: string }[]; traits?: { name: string; text: string }[] } | undefined): { name: string; text: string; ac?: number }[] {
+  const out: { name: string; text: string; ac?: number }[] = (def?.reactions ?? []).map((r) => {
+    const m = /adds?\s+(\d+)\s+to\s+its\s+AC/i.exec(r.text);
+    return { name: r.name, text: r.text, ...(m ? { ac: Number(m[1]) } : {}) };
+  });
+  const casting = (def?.traits ?? []).find((t) => /spellcasting/i.test(t.name) && /\bshield\b/i.test(t.text));
+  if (casting && !out.some((r) => /^shield$/i.test(r.name))) out.push({ name: "Shield (spell)", text: "+5 AC until the start of its next turn, a 1st-level slot.", ac: 5 });
+  return out;
+}
+
+/** Its concentration save on taking damage: DC 10 or half the damage, a Constitution save (its d20 given). */
+export function concentrationSave(ms: MonsterSheet, damage: number, d20: number, conditions: string[] = []): { dc: number; total: number; holds: boolean; text: string } {
+  const dc = Math.max(10, Math.floor(damage / 2));
+  const s = ms.saves.con;
+  const total = d20 + s.bonus;
+  const out = conditions.map((c) => c.toLowerCase()).some((c) => ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"].includes(c));
+  const holds = damage <= 0 || (!out && total >= dc);
+  return { dc, total, holds, text: damage <= 0 ? "no damage, no save" : `d20 ${d20} ${signed(s.bonus)} (${s.how}) = ${total} vs DC ${dc}${damage > 21 ? ` (half of ${damage})` : ""}: ${holds ? "holds" : "lost"}` };
+}

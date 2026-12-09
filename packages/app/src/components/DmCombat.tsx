@@ -5,6 +5,7 @@ import { registry } from "../content";
 import type { Ability } from "@dnd/schema";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
+import { concentrationSave, legendaryResistance, monsterSheet } from "../monsterAsks";
 import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
@@ -128,10 +129,18 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
 function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void }) {
   const [said, setSaid] = useState("");
   // The turn moves on; a monster whose turn it now is rolls its used recharges (5–6 on a d6 and the like).
+  // C5: lair actions on initiative 20 (losing ties), for this combat: kept on this phone.
+  const lairKey = `dnd-lair:${e.id}`;
+  const [lair, setLair] = useState(() => localStorage.getItem(lairKey) === "1");
+  const [lairNow, setLairNow] = useState(false);
   const next = async (action: "next" | "begin") => {
+    const before = e.order.find((x) => x.key === e.turn);
     const r = await api.combatDo(e.id, action);
     if ("error" in r || "ended" in r) return run(Promise.resolve(r));
     const now = r.order.find((x) => x.key === r.turn);
+    // Initiative 20 passed: before the first one below it this round, or at the top of a round that starts below it.
+    const newRound = action === "begin" || r.round !== e.round;
+    setLairNow(lair && !!now && (now.init ?? 0) < 20 && (newRound ? true : (before?.init ?? 0) >= 20));
     if (now?.kind === "monster" && now.recharge?.length) {
       const back: string[] = [];
       const lines = now.recharge.map((name) => {
@@ -159,6 +168,29 @@ function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Pr
         </div>
         <span className="enc-badge">⚔</span>
       </div>
+      {lairNow && (
+        <p className="warn lair-now">
+          Initiative 20: the lair acts (before {turnName}).{" "}
+          <button className="link" onClick={() => setLairNow(false)}>
+            Done
+          </button>
+        </p>
+      )}
+      {e.order
+        .filter((x) => x.kind === "monster" && (x.laMax ?? 0) > 0 && (x.hp ?? 0) > 0 && x.key !== e.turn)
+        .map((x) => (
+          <div key={x.key} className="row legendary-row">
+            <div className="row-main">
+              <div className="row-title">{x.name}: legendary actions</div>
+              <div className="row-sub">
+                {x.laLeft ?? 0} of {x.laMax} left · at the end of another creature's turn
+              </div>
+            </div>
+            <button className="big" disabled={(x.laLeft ?? 0) <= 0} onClick={() => void run(api.combatDo(e.id, "monster", { key: x.key, laLeft: (x.laLeft ?? 0) - 1 }))}>
+              Use 1
+            </button>
+          </div>
+        ))}
       {waiting.length > 0 && <p className="note">Waiting for {waiting.map((x) => x.name).join(", ")} to roll initiative (or set it yourself).</p>}
       <ol className="enc-order">
         {e.order.map((x) => (
@@ -250,6 +282,20 @@ function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Pr
           End combat
         </button>
       )}
+      <label className="row check">
+        <input
+          type="checkbox"
+          checked={lair}
+          onChange={() => {
+            localStorage.setItem(lairKey, lair ? "0" : "1");
+            setLair(!lair);
+          }}
+        />
+        <div className="row-main">
+          <div className="row-title">Lair actions</div>
+          <div className="row-sub">A reminder when the turn passes initiative 20 (losing ties).</div>
+        </div>
+      </label>
     </section>
   );
 }
@@ -314,6 +360,7 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
                   };
                 })()),
             ac: pick.def?.ac ?? pick.mine!.ac,
+            ...(legendaryResistance(pick.def) ? { lrMax: legendaryResistance(pick.def)! } : {}),
             hp,
             dex,
             ...(way === "later" ? {} : { init: r + dex, initNote: `d20 ${r} ${dex >= 0 ? "+" : "−"} ${Math.abs(dex)}${way === "group" && count > 1 ? " (the group's)" : ""}` }),
@@ -506,9 +553,18 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
   const temp = m.temp ?? 0;
   const damage = () => {
     const fromTemp = Math.min(temp, n);
-    void patch({ temp: temp - fromTemp, hp: Math.max(0, hp - (n - fromTemp)) });
+    const left = Math.max(0, hp - (n - fromTemp));
+    // C5: its concentration is tested (or ends at 0).
+    let lost = false;
+    if (m.concentration) {
+      const c = concentrationSave(monsterSheet(m as never, def as never), n, 1 + Math.floor(Math.random() * 20), m.conditions ?? []);
+      lost = left === 0 || !c.holds;
+      setRolled(`Concentration (${m.concentration}): ${left === 0 ? "it drops to 0, concentration ends" : c.text}.${lost ? " End it on whoever it was holding." : ""}`);
+    }
+    void patch({ temp: temp - fromTemp, hp: left, ...(lost ? { concentration: null } : {}) });
     setAmount("");
   };
+  const [concTyped, setConcTyped] = useState("");
   const recharging = m.recharge ?? [];
   const onRecharge = (name: string, used: boolean) => void patch({ recharge: used ? [...new Set([...recharging, name])] : recharging.filter((x) => x !== name) });
   const roll = async (name: string, dice: string, type?: string) => {
@@ -580,6 +636,38 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
         </div>
       )}
       {rolled && <p className="note gold-text">{rolled}</p>}
+      <div className="monster-c5">
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">Reaction</div>
+            <div className="row-sub">{m.reactionUsed ? "Used this round: back at the start of its turn." : "Ready."}</div>
+          </div>
+          <button className="big" onClick={() => void patch({ reactionUsed: !m.reactionUsed })}>
+            {m.reactionUsed ? "Ready again" : "Mark used"}
+          </button>
+        </div>
+        <Counter label="Legendary Resistance" sub={m.lrMax ? `${(m.lrMax ?? 0) - (m.lrUsed ?? 0)} of ${m.lrMax} left (a day)` : "None"} value={m.lrMax ?? 0} onSet={(v) => void patch({ lrMax: v, lrUsed: Math.min(m.lrUsed ?? 0, v) })} {...(m.lrMax ? { spend: { left: (m.lrMax ?? 0) - (m.lrUsed ?? 0), onSpend: () => void patch({ lrUsed: (m.lrUsed ?? 0) + 1 }), onBack: () => void patch({ lrUsed: Math.max(0, (m.lrUsed ?? 0) - 1) }) } } : {})} />
+        <Counter label="Legendary actions a round" sub={m.laMax ? `${m.laLeft ?? 0} of ${m.laMax} left: back at the start of its turn` : "None (the stat block's, from your book)"} value={m.laMax ?? 0} onSet={(v) => void patch({ laMax: v, laLeft: Math.max(0, Math.min(v, (m.laLeft ?? 0) + v - (m.laMax ?? 0))) })} {...(m.laMax ? { spend: { left: m.laLeft ?? 0, onSpend: () => void patch({ laLeft: (m.laLeft ?? 0) - 1 }), onBack: () => void patch({ laLeft: Math.min(m.laMax ?? 0, (m.laLeft ?? 0) + 1) }) } } : {})} />
+        <div className="row">
+          <div className="row-main">
+            <div className="row-title">Concentration</div>
+            <div className="row-sub">{m.concentration ? `On ${m.concentration}: damage makes it save (DC 10 or half the damage).` : "Not concentrating."}</div>
+          </div>
+          {m.concentration ? (
+            <button className="big" onClick={() => void patch({ concentration: null })}>
+              End it
+            </button>
+          ) : null}
+        </div>
+        {!m.concentration && (
+          <div className="enc-actions">
+            <input className="search" placeholder="The spell (Hold Person)" aria-label="Concentrating on" value={concTyped} onChange={(ev) => setConcTyped(ev.target.value)} />
+            <button className="big" disabled={!concTyped.trim()} onClick={() => (void patch({ concentration: concTyped.trim() }), setConcTyped(""))}>
+              Concentrates
+            </button>
+          </div>
+        )}
+      </div>
       {ma && <MonsterActs e={e} m={m} def={def} ma={ma} />}
       {def ? (
         <div className="stat-block">
@@ -615,6 +703,38 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
       <button className="link danger-text" style={{ marginTop: 12 }} onClick={() => void run(api.combatDo(e.id, "remove", { key: m.key })).then(back)}>
         Take {m.name} out of the combat
       </button>
+    </div>
+  );
+}
+
+/** C5: a count the DM sets (Legendary Resistance, legendary actions a round), with its uses spent and given back. */
+function Counter({ label, sub, value, onSet, spend }: { label: string; sub: string; value: number; onSet: (v: number) => void; spend?: { left: number; onSpend: () => void; onBack: () => void } }) {
+  return (
+    <div className="row counter-row">
+      <div className="row-main">
+        <div className="row-title">{label}</div>
+        <div className="row-sub">{sub}</div>
+      </div>
+      {spend && (
+        <>
+          <button className="big" aria-label={`${label}: give one back`} onClick={spend.onBack}>
+            ↺
+          </button>
+          <button className="big primary" disabled={spend.left <= 0} onClick={spend.onSpend}>
+            Use 1
+          </button>
+        </>
+      )}
+      <div className="stepper" role="group" aria-label={`${label}: how many`}>
+        <small>Total</small>
+        <button aria-label="Fewer" disabled={value <= 0} onClick={() => onSet(value - 1)}>
+          −
+        </button>
+        <b>{value}</b>
+        <button aria-label="More" disabled={value >= 10} onClick={() => onSet(value + 1)}>
+          +
+        </button>
+      </div>
     </div>
   );
 }
