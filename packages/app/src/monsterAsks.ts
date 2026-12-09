@@ -173,3 +173,124 @@ export function attackOutcome(a: Ask): { hit: boolean; crit: boolean; halve: boo
 }
 
 export { attackHits };
+
+/* ───────────────────────── C4: players on the DM's monsters ───────────────────────── */
+
+/** What settles a player's roll or damage on a monster: its saves, its damage rules, Magic Resistance. */
+export interface MonsterSheet {
+  name: string;
+  ac: number;
+  saves: Record<Ability, { bonus: number; how: string }>;
+  resist: string[];
+  immune: string[];
+  vulnerable: string[];
+  conditionImmune: string[];
+  magicResistance: boolean;
+}
+
+const mod = (score: number) => Math.floor((score - 10) / 2);
+const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}`;
+
+/** The monster's sheet from its stat block, or from what the DM gave their own creature. */
+export function monsterSheet(
+  entry: { name: string; ac?: number; custom?: { saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; magicResistance?: boolean } },
+  def?: { abilities: Partial<Record<Ability, number>>; saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; traits?: { name: string }[] },
+): MonsterSheet {
+  const c = entry.custom ?? {};
+  const saves = Object.fromEntries(
+    ABILITIES.map((a) => {
+      const own = def?.saves?.[a] ?? c.saves?.[a];
+      if (own !== undefined) return [a, { bonus: own, how: `save ${signed(own)}` }];
+      const score = def?.abilities[a];
+      return [a, score !== undefined ? { bonus: mod(score), how: `${a.toUpperCase()} ${score} (${signed(mod(score))})` } : { bonus: 0, how: "no save given (+0)" }];
+    }),
+  ) as MonsterSheet["saves"];
+  return {
+    name: entry.name,
+    ac: entry.ac ?? 10,
+    saves,
+    resist: def?.resist ?? c.resist ?? [],
+    immune: def?.immune ?? c.immune ?? [],
+    vulnerable: def?.vulnerable ?? c.vulnerable ?? [],
+    conditionImmune: (def?.conditionImmune ?? c.conditionImmune ?? []).map((x) => x.toLowerCase()),
+    magicResistance: def ? !!def.traits?.some((t) => /^magic resistance/i.test(t.name)) : !!c.magicResistance,
+  };
+}
+
+/**
+ * Whether one of its damage lines ("fire"; "bludgeoning, piercing, and slashing from nonmagical weapons";
+ * "damage from spells") covers this damage. Silvered and adamantine weapons the app can't tell: the DM can change it.
+ */
+export function ruleCovers(rule: string, type: string | undefined, how: { magical?: boolean; fromSpell?: boolean }): boolean {
+  const r = rule.toLowerCase();
+  if (/damage from spells/.test(r)) return !!how.fromSpell;
+  if (!type) return false;
+  const t = type.toLowerCase();
+  if (/nonmagical/.test(r)) return !how.magical && r.includes(t);
+  return r.split(/,\s*|\s+and\s+/).map((x) => x.trim()).includes(t);
+}
+
+/** The damage as it lands on the monster: each part with its immunity, resistance or vulnerability, and why. */
+export function damageOnMonster(parts: { amount: number; type?: string }[], ms: MonsterSheet, how: { magical?: boolean; fromSpell?: boolean }) {
+  const out = parts.map((p) => {
+    const by = (list: string[]) => list.find((r) => ruleCovers(r, p.type, how));
+    const im = by(ms.immune);
+    if (im) return { ...p, lands: 0, why: `immune (${im})` };
+    let n = p.amount;
+    const why: string[] = [];
+    const rs = by(ms.resist);
+    if (rs) {
+      n = Math.floor(n / 2);
+      why.push(`resistant (${rs})`);
+    }
+    const vu = by(ms.vulnerable);
+    if (vu) {
+      n *= 2;
+      why.push(`vulnerable (${vu})`);
+    }
+    return { ...p, lands: n, why: why.join(", ") };
+  });
+  return { parts: out, total: out.reduce((n, p) => n + p.lands, 0), full: parts.reduce((n, p) => n + p.amount, 0) };
+}
+
+/** Conditions that make a Strength or Dexterity save fail on its own. */
+const AUTO_FAIL = ["paralyzed", "petrified", "stunned", "unconscious"];
+
+/** The monster's save, rolled: Magic Resistance gives advantage against a spell or a magical effect. */
+export function monsterSave(ms: MonsterSheet, ability: Ability, dc: number, how: { magical?: boolean; spell?: boolean }, conditions: string[] = [], rng: () => number = Math.random) {
+  const fails = (ability === "str" || ability === "dex") && conditions.map((c) => c.toLowerCase()).find((c) => AUTO_FAIL.includes(c));
+  const s = ms.saves[ability];
+  const adv = ms.magicResistance && (how.magical || how.spell);
+  const a = rand(rng, 20);
+  const b = adv ? rand(rng, 20) : undefined;
+  const natural = b === undefined ? a : Math.max(a, b);
+  const total = natural + s.bonus;
+  const success = !fails && total >= dc;
+  const text = `${b === undefined ? `d20 ${a}` : `d20 ${a}, ${b} (advantage: Magic Resistance)`} ${signed(s.bonus)} (${s.how}) = ${total} vs DC ${dc}${fails ? `; ${fails}: fails a ${ability.toUpperCase()} save on its own` : ""}`;
+  return { total, natural, d20s: b === undefined ? [a] : [a, b], success, text, ...(fails ? { autoFail: fails } : {}) };
+}
+
+/** Hit points after damage: temporary ones first. */
+export function afterDamage(hp: number, temp: number, amount: number): { hp: number; temp: number } {
+  const fromTemp = Math.min(temp, amount);
+  return { hp: Math.max(0, hp - (amount - fromTemp)), temp: temp - fromTemp };
+}
+
+/** How hurt it is, as players see it (the server's own words). */
+export function healthOf(hp: number, max: number): string {
+  const m = Math.max(1, max);
+  if (hp <= 0) return "down";
+  if (hp >= m) return "unhurt";
+  if (hp <= m / 4) return "near death";
+  if (hp <= m / 2) return "bloodied";
+  return "hurt";
+}
+
+/** A save's effect on the monster as a condition chip: a condition by its name, or the effect's own name; none if it's immune. */
+export function conditionFrom(effect: { effect: string; name: string } | undefined, ms: MonsterSheet): { chip?: string; immune?: string } {
+  if (!effect) return {};
+  const m = /^condition:(.+)$/.exec(effect.effect);
+  const name = (m?.[1] ?? effect.name).toLowerCase();
+  if (m && ms.conditionImmune.includes(name)) return { immune: name };
+  return { chip: m ? name : effect.name };
+}

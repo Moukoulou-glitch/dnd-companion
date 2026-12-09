@@ -246,6 +246,14 @@ export function App() {
   // initiative, follows the DM's turn order (its turn starts and ends with it), and ends with it.
   const encs = useEncounters(s.account.kind === "cloud" && s.account.online && !s.account.signedOut);
   const joinCombat = useRef<(() => void) | undefined>(undefined);
+  const encsLive = useRef(encs);
+  encsLive.current = encs;
+  /** C4: the DM's monsters in the open character's combat, still standing (players see their names and how hurt). */
+  const foes = () => {
+    const ch = live.current.character;
+    const e = ch ? encsLive.current.encounters.find((x) => x.order.some((o) => o.characterId === ch.id)) : undefined;
+    return e ? e.order.filter((o) => o.kind === "monster" && o.health !== "down") : [];
+  };
   const lastTurn = useRef<Record<string, string>>({});
   const sentInit = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -793,6 +801,8 @@ export function App() {
       for (const a of asksLive.current.asks) {
         const turn = a.turn ?? "target";
         if (a.answer || turn === "done" || now < a.deadline + ASK_GRACE_MS) continue;
+        // C4: a monster's side waits for the DM, however long.
+        if (turn === "target" && a.targetId.startsWith("m:")) continue;
         const key = `${a.id}:${a.seq ?? 0}`;
         if (askAuto.current.has(key)) continue;
         const mineFrom = live.current.has(a.fromId);
@@ -3091,7 +3101,7 @@ export function App() {
                     });
                   }
                   // A feature that makes a creature save (Abjure Enemy, a Breath Weapon): which party members must, if any.
-                  if (featureSave(current) && harmable().length && !(target ?? "").startsWith("party:")) return openFeatureSaves(current, rolled);
+                  if (featureSave(current) && saveTargetList().length && !(target ?? "").startsWith("party:")) return openFeatureSaves(current, rolled);
                   // Hound of Ill Omen: straight to the companion it brought out.
                   if (current.summons) return openCompanion(current.summons.companion);
                   // Theros' Heammer Wisps: the summon's picker.
@@ -4549,7 +4559,7 @@ export function App() {
                     areaSave: { what: `Symbol (${symbolDef.name})`, ability: symbolAbility(symbolDef.ability), dc: ins.symbol!.dc, half: true, magical: true, spell: { id: "spell:symbol", name: "Symbol", level: 7 } },
                   });
                 // Its other kinds (Fear, Sleep, Stunning): party members in the sphere are asked to save; a failure puts it on them.
-                else if (harmable().length) openSymbolSaves(symbolDef, ins.symbol!.dc);
+                else if (saveTargetList().length) openSymbolSaves(symbolDef, ins.symbol!.dc);
                 else close();
               }}
             >
@@ -5092,12 +5102,12 @@ export function App() {
           // Magic Missile: darts at party members; each one's Shield can stop theirs.
           if (sp.darts) {
             const ch = live.current.character;
-            const mates = ch ? harmable() : [];
-            if (!ch || !mates.length) return {};
+            const asked = ch ? saveTargetList() : [];
+            if (!ch || !asked.length) return {};
             const castAt = sp.level === 0 ? 0 : level;
             return {
               askMissile: {
-                targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+                targets: asked,
                 onFire: (darts: Record<string, number>, each: number) => void fireMissiles(sp, castAt, darts, each),
               },
             };
@@ -5118,11 +5128,12 @@ export function App() {
           const localDamage = local.length
             ? { localDamage: { targets: local, label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}${save.onSuccess === "half" ? ", half on a success" : ""}`, half: save.onSuccess === "half", onApply: (id: string, parts: { amount: number; type?: string }[]) => damageLocal(id, parts, sp.name, true) } }
             : {};
-          if (!mates.length) return localDamage;
+          const asked = saveTargetList();
+          if (!asked.length) return localDamage;
           return {
             ...localDamage,
             askSave: {
-              targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+              targets: asked,
               ...(spellTargetCount(sp, castAt) !== undefined ? { max: spellTargetCount(sp, castAt)! } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
@@ -5543,7 +5554,7 @@ export function App() {
                 openWish();
               }
               // A spell with a save and no damage roll (Command, Zone of Truth): which party members must save.
-              if (sp.save && !sp.damage && !selfEffect && !sp.stores && harmable().length && !onComps.some((x) => x.startsWith("party:"))) {
+              if (sp.save && !sp.damage && !selfEffect && !sp.stores && saveTargetList().length && !onComps.some((x) => x.startsWith("party:"))) {
                 transformed = true;
                 openSaveTargets(sp, level, choice);
               }
@@ -5785,6 +5796,10 @@ export function App() {
     const isDm = live.current.account.kind === "cloud" && !!live.current.account.me?.admin;
     return inSession().filter((p) => isDm || p.friendlyFire);
   }
+  /** Who a save can be asked of: the DM's monsters in this character's combat (C4: the DM settles theirs), then party members. */
+  function saveTargetList() {
+    return [...foes().map((f) => ({ id: f.key, name: f.name })), ...harmable().map((m) => ({ id: m.id, name: m.character.name }))];
+  }
   /** You, your companions and the creatures you summoned that still stand: who can be caught in your own area of effect. */
   function localTargets() {
     return allTargets()
@@ -5812,14 +5827,14 @@ export function App() {
    * are tapped, failed or saved, and the damage goes on their sheet.
    */
   function areaSaveProps(as: AreaSave) {
-    const mates = harmable();
+    const asked = saveTargetList();
     const label = `DC ${as.dc} ${ABILITY_NAMES[as.ability]}${as.half ? ", half on a success" : ""}`;
     const local = localTargets();
     return {
-      ...(mates.length
+      ...(asked.length
         ? {
             askSave: {
-              targets: mates.map((m) => ({ id: m.id, name: m.character.name })),
+              targets: asked,
               label,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
                 void askSaves(ids, { what: as.what, ability: as.ability, dc: as.dc, damage: parts, onSuccess: as.half ? ("half" as const) : ("none" as const), ...(as.magical ? { magical: true } : {}), ...(as.spell ? { spell: as.spell } : {}) }, `${as.what}: the saves`),
@@ -5871,7 +5886,7 @@ export function App() {
       <SaveTargets
         spell={sp.name}
         save={`DC ${save.dc} ${ABILITY_NAMES[save.ability]} saving throw`}
-        mates={harmable().map((m) => ({ id: m.id, name: m.character.name }))}
+        mates={saveTargetList()}
         {...(spellTargetCount(sp, level) !== undefined ? { max: spellTargetCount(sp, level)! } : {})}
         onNone={() => openSpell(sp, level)}
         onAsk={(ids) =>
@@ -6096,7 +6111,7 @@ export function App() {
       <SaveTargets
         spell={`Symbol (${sy.name})`}
         save={`DC ${dc} ${sy.ability} saving throw`}
-        mates={harmable().map((m) => ({ id: m.id, name: m.character.name }))}
+        mates={saveTargetList()}
         onNone={close}
         onAsk={(ids) =>
           void askSaves(
@@ -6126,7 +6141,7 @@ export function App() {
         spell={a.name}
         save={`DC ${guess} ${ABILITY_NAMES[fs.ability]} saving throw`}
         dc={{ value: guess, note: fs.dc ? "From the feature." : "The app's guess (your best DC): set it to the feature's." }}
-        mates={harmable().map((m) => ({ id: m.id, name: m.character.name }))}
+        mates={saveTargetList()}
         {...(targetCountFromText("", [a.note ?? ""])?.max !== undefined ? { max: targetCountFromText("", [a.note ?? ""])!.max } : {})}
         onNone={close}
         onAsk={(ids, dc) =>
@@ -6208,6 +6223,13 @@ export function App() {
     const made: string[] = [];
     for (const [id, n] of Object.entries(darts)) {
       if (!n) continue;
+      // C4: darts at a monster: their force damage, for the DM to apply (its Shield comes with C5).
+      if (id.startsWith("m:")) {
+        const r = await asksLive.current.create(ch.id, id, { kind: "damage", what: `${sp.name} (${n} dart${n === 1 ? "" : "s"})`, parts: [{ amount: n * each, type: "force" }], magical: true, fromSpell: true, spell: { id: sp.id, name: sp.name, level } });
+        if (typeof r === "string") live.current.setToast({ id: Date.now(), text: `Not fired: ${r}`, canUndo: false });
+        else made.push(r.id);
+        continue;
+      }
       const m = live.current.party.find((p) => p.id === id);
       if (!m) continue;
       const body: AskBody = { kind: "attack", what: sp.name, ac: 0, missile: true, darts: n, damage: [{ amount: n * each, type: "force" }], spell: { id: sp.id, name: sp.name, level } };
@@ -6370,8 +6392,9 @@ export function App() {
     }
     const amount = rollAmount({ dice: dice.split(/\s*\+\s*/).filter((d) => /d/.test(d)), flat: 0 }).total;
     const r = await asksLive.current.create(ch.id, toId, { kind: "save", what, ability: "dex", dc, damage: [{ amount, type }], onSuccess: "half", magical: true, ...(spell ? { spell } : {}) });
-    const to = live.current.party.find((p) => p.id === toId)?.character.name ?? "them";
-    live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${what}: ${to} wasn't asked (${r}).` : `${what}: ${amount} ${type} damage, ${to} makes a DC ${dc} Dexterity save (half on a success).`, canUndo: false });
+    // A party member, or the DM's monster (C4: its save is the DM's to settle).
+    const to = live.current.party.find((p) => p.id === toId)?.character.name ?? (typeof r === "string" ? undefined : r.targetName) ?? "the attacker";
+    live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${what}: ${to} wasn't asked (${r}).` : `${what}: ${amount} ${type} damage, ${to} makes a DC ${dc} Dexterity save (half on a success)${toId.startsWith("m:") ? ": your DM rolls it" : ""}.`, canUndo: false });
   }
   /** Asks a party member to save (Sacred Flame) and shows the answers as they come. */
   async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string) {
@@ -6393,7 +6416,9 @@ export function App() {
   function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
     const ch = live.current.character;
     const mates = ch ? harmable() : [];
-    if (!ch || !mates.length) return undefined;
+    // C4: the DM's monsters in this character's combat (not those down): the DM says hit or miss.
+    const fs = foes();
+    if (!ch || (!mates.length && !fs.length)) return undefined;
     /** Shocking Grasp: advantage against a party member in metal armor, from what they wear. */
     const metalFor = (t: DerivedSheet): { options?: Record<string, boolean>; note?: string } => {
       if (spell?.id !== "spell:shocking-grasp") return {};
@@ -6403,9 +6428,25 @@ export function App() {
       return w.metal ? { options: { [SHOCKING_METAL]: true }, note: `${w.name} is metal: advantage on the attack roll.` } : { options: { [SHOCKING_METAL]: false }, note: `${w.name} isn't metal: no advantage.` };
     };
     return {
-      targets: mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
+      targets: [
+        ...fs.map((f) => ({ id: f.key, name: f.name, ac: 0, foe: true, sub: f.health ?? "the DM's" })),
+        ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
+      ],
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
+        if (id.startsWith("m:")) {
+          // C4: on a monster: the DM applies it (its resistances and immunities are theirs).
+          const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
+          const def = inst ? registry.find(inst.item, "item") : undefined;
+          const isSpell = !!spell || attack.attackId.startsWith("spell:");
+          const magical = isSpell || !!(def as { magic?: unknown } | undefined)?.magic || inst?.pact?.kind === "blade";
+          const clean = parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
+          const foe = fs.find((f) => f.key === id)?.name ?? "it";
+          void asksLive.current
+            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(attack.mode === "melee" ? { melee: true } : isSpell ? {} : { ranged: true }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
+            .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean.reduce((n, p) => n + p.amount, 0)} damage to ${foe}, for your DM to apply.`, canUndo: false }));
+          return;
+        }
         const name = mates.find((m) => m.id === id)?.character.name ?? "them";
         // A magic weapon or a spell: resistance to nonmagical attacks doesn't apply.
         const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
@@ -6457,6 +6498,8 @@ export function App() {
         })();
       },
       lock: async (id: string) => {
+        // A monster's reactions come later (C5): nothing before the roll.
+        if (id.startsWith("m:")) return undefined;
         const m = mates.find((x) => x.id === id);
         if (!m) return undefined;
         const body = attackBody(m.sheet.ac.total);
@@ -6477,6 +6520,15 @@ export function App() {
         return r.id;
       },
       rolled: async (id: string, askId: string | undefined, roll: NonNullable<Move["roll"]>, cover?: number) => {
+        if (id.startsWith("m:")) {
+          // C4: the roll goes to the DM, who says hit or miss (its AC stays theirs).
+          const r = await asksLive.current.create(ch.id, id, attackBody(0), [{ kind: "roll", roll, ...(cover ? { cover } : {}) }]);
+          if (typeof r === "string") {
+            live.current.setToast({ id: Date.now(), text: `Not sent to your DM (${r}): tell them your ${roll.total}.`, canUndo: false });
+            return undefined;
+          }
+          return r.id;
+        }
         const m = mates.find((x) => x.id === id);
         if (!m) return undefined;
         // It would hit: someone nearby can step in first (Glorious Defense, Cutting Words, Sentinel at Death's Door).
@@ -6527,6 +6579,8 @@ export function App() {
           const stop = ans.skipped ? `${a.targetName}: your DM allows them to skip it. Nothing happens.` : ans.countered ? `${a.body.what} was countered: nothing happens.` : undefined;
           return { node: <>{hist}<p className={ans.hit ? "pass" : "warn"}>{stop ?? note}</p></>, canRoll: !st.rolled && !stop, imposed, ...(stop ? { stop } : {}), ...(st.rolled ? { final: { hit: !!ans.hit, halve: !!ans.halve, note } } : {}) };
         }
+        if (turn === "target" && a.targetId.startsWith("m:"))
+          return { node: <p className="note">{a.fromName}: {st.total}{st.crit ? " (a natural 20)" : ""}. Waiting for your DM: does it hit {a.targetName}?</p>, canRoll: false, imposed };
         if (turn === "target")
           return {
             node: (

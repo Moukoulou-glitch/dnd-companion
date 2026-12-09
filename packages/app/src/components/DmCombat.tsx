@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type CreatureDef, type Skill } from "@dnd/schema";
 import { AdminApi, type Encounter, type EncounterEntry } from "../cloud";
 import { registry } from "../content";
+import type { Ability } from "@dnd/schema";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
-import { MonsterActs, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
+import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
 const mod = (score: number) => Math.floor((score - 10) / 2);
@@ -21,6 +22,13 @@ export interface MyCreature {
   dex: number;
   cr?: number;
   text?: string;
+  // C4: what settles players' attacks and spells on it: save bonuses, damage rules, Magic Resistance.
+  saves?: Partial<Record<Ability, number>>;
+  resist?: string[];
+  immune?: string[];
+  vulnerable?: string[];
+  conditionImmune?: string[];
+  magicResistance?: boolean;
 }
 const MINE_KEY = "dnd-dm-creatures";
 function myCreatures(): MyCreature[] {
@@ -77,13 +85,20 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
   if (view && vEnc) {
     if (view.kind === "add") return <AddMonsters e={vEnc} back={() => setView(null)} run={run} />;
     const m = vEnc.order.find((x) => x.key === view.key);
-    if (m) return <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(tools ? { ma } : {})} />;
+    if (m)
+      return (
+        <>
+          {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
+          <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(tools ? { ma } : {})} />
+        </>
+      );
   }
   const fighting = new Set(data.encounters.map((e) => e.campaign));
   const idle = data.campaigns.filter((c) => !fighting.has(c.name));
   return (
     <div className="dm-combat">
       {err && <p className="note danger-text">{err}</p>}
+      {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
       {data.encounters.map((e) => (
         <EncounterCard key={e.id} e={e} run={run} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
       ))}
@@ -280,7 +295,24 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
           const hp = rollHp && hpDice ? Math.max(1, (await rollOrThrow(hpDice.replace(/\s/g, ""), false)).total) : (pick.def?.hp ?? pick.mine!.hp);
           return {
             name: count > 1 ? `${name} ${i + 1}` : name,
-            ...(pick.def ? { creature: pick.def.id } : { custom: { ...(pick.mine!.text ? { text: pick.mine!.text } : {}), ...(pick.mine!.cr !== undefined ? { cr: pick.mine!.cr } : {}) } }),
+            ...(pick.def
+              ? { creature: pick.def.id }
+              : (() => {
+                  const mn = pick.mine!;
+                  return {
+                    custom: {
+                      ...(mn.text ? { text: mn.text } : {}),
+                      ...(mn.cr !== undefined ? { cr: mn.cr } : {}),
+                      // Older ones saved before C4: Dexterity saves from its modifier.
+                      saves: mn.saves ?? { dex: mn.dex },
+                      ...(mn.resist ? { resist: mn.resist } : {}),
+                      ...(mn.immune ? { immune: mn.immune } : {}),
+                      ...(mn.vulnerable ? { vulnerable: mn.vulnerable } : {}),
+                      ...(mn.conditionImmune ? { conditionImmune: mn.conditionImmune } : {}),
+                      ...(mn.magicResistance ? { magicResistance: true } : {}),
+                    },
+                  };
+                })()),
             ac: pick.def?.ac ?? pick.mine!.ac,
             hp,
             dex,
@@ -388,7 +420,9 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
 
 /** The DM's own creature: its numbers and its stat block's text, kept on this device for the next combat too. */
 function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature) => void }) {
-  const [f, setF] = useState({ name: "", ac: "12", hp: "10", dex: "0", cr: "", text: "" });
+  const [f, setF] = useState({ name: "", ac: "12", hp: "10", dex: "0", cr: "", text: "", resist: "", immune: "", vulnerable: "", conditionImmune: "", str: "", con: "", int: "", wis: "", cha: "" });
+  const [mr, setMr] = useState(false);
+  const list = (v: string) => v.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   const n = (v: string) => Math.trunc(Number(v));
   const ok = f.name.trim() && n(f.hp) > 0 && Number.isFinite(n(f.ac)) && Number.isFinite(n(f.dex));
   const field = (k: keyof typeof f, label: string, type = "number") => (
@@ -409,6 +443,25 @@ function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature
         {field("dex", "Dex modifier")}
         {field("cr", "CR (optional)", "text")}
       </div>
+      <p className="sub-head small">Saving throws (empty: +0; Dexterity: its modifier)</p>
+      <div className="form-grid">
+        {field("str", "Str")}
+        {field("con", "Con")}
+        {field("int", "Int")}
+        {field("wis", "Wis")}
+        {field("cha", "Cha")}
+      </div>
+      {field("resist", "Resistant to (fire, cold…)", "text")}
+      {field("immune", "Immune to (poison…)", "text")}
+      {field("vulnerable", "Vulnerable to", "text")}
+      {field("conditionImmune", "Condition immunities (poisoned, charmed…)", "text")}
+      <label className="row check">
+        <input type="checkbox" checked={mr} onChange={() => setMr(!mr)} />
+        <div className="row-main">
+          <div className="row-title">Magic Resistance</div>
+          <div className="row-sub">Advantage on saves against spells and other magical effects.</div>
+        </div>
+      </label>
       <label className="form-field">
         <span>Stat block (your own words: traits, actions)</span>
         <textarea className="search" rows={6} value={f.text} onChange={(ev) => setF({ ...f, text: ev.target.value })} />
@@ -418,7 +471,22 @@ function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature
         disabled={!ok}
         onClick={() => {
           const cr = f.cr.trim() ? (f.cr.includes("/") ? Number(f.cr.split("/")[0]) / Number(f.cr.split("/")[1]) : Number(f.cr)) : undefined;
-          save({ id: crypto.randomUUID(), name: f.name.trim(), ac: n(f.ac), hp: n(f.hp), dex: n(f.dex), ...(cr !== undefined && Number.isFinite(cr) ? { cr } : {}), ...(f.text.trim() ? { text: f.text.trim() } : {}) });
+          const saves = Object.fromEntries((["str", "con", "int", "wis", "cha"] as const).filter((a) => f[a].trim() !== "" && Number.isFinite(n(f[a]))).map((a) => [a, n(f[a])]));
+          save({
+            id: crypto.randomUUID(),
+            name: f.name.trim(),
+            ac: n(f.ac),
+            hp: n(f.hp),
+            dex: n(f.dex),
+            ...(cr !== undefined && Number.isFinite(cr) ? { cr } : {}),
+            ...(f.text.trim() ? { text: f.text.trim() } : {}),
+            saves: { dex: n(f.dex), ...saves },
+            ...(list(f.resist).length ? { resist: list(f.resist) } : {}),
+            ...(list(f.immune).length ? { immune: list(f.immune) } : {}),
+            ...(list(f.vulnerable).length ? { vulnerable: list(f.vulnerable) } : {}),
+            ...(list(f.conditionImmune).length ? { conditionImmune: list(f.conditionImmune) } : {}),
+            ...(mr ? { magicResistance: true } : {}),
+          });
         }}
       >
         Save it

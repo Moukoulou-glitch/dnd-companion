@@ -120,7 +120,7 @@ interface Props {
      * `cover`: the cover already on their own sheet (in `ac`), 2 or 5. `options`: roll options ticked on or off
      * when they're picked (Shocking Grasp's metal armor), with `note` saying why.
      */
-    targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string }[];
+    targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string; /** C4: a DM's monster: its AC is the DM's (shown as ?), and the DM says hit or miss. */ foe?: boolean }[];
     range?: string;
     onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
     /** The target is locked: an exchange opens before the roll when they have something for it (Warding Flare, Portent, Counterspell). */
@@ -1012,10 +1012,14 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   }}
                 >
                   <span className="vs-name">{t.name}</span>
-                  <span className="vs-ac" aria-label={`AC ${t.ac}`}>
-                    <small>AC</small>
-                    {t.ac}
-                  </span>
+                  {t.foe ? (
+                    <span className="vs-sub">{t.sub ?? "the DM's"}</span>
+                  ) : (
+                    <span className="vs-ac" aria-label={`AC ${t.ac}`}>
+                      <small>AC</small>
+                      {t.ac}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -1049,7 +1053,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                     </button>
                   ))}
                 </div>
-                {cover !== 0 && cover !== "total" && <p className="note">Against AC {vsTarget!.ac}{coverAdd < cover ? " (only the best cover counts)" : ""}.</p>}
+                {cover !== 0 && cover !== "total" && !vsTarget!.foe && <p className="note">Against AC {vsTarget!.ac}{coverAdd < cover ? " (only the best cover counts)" : ""}.</p>}
                 {cover === "total" && <p className="warn">Total cover: {vsTarget!.name} can't be targeted directly. Your DM decides.</p>}
               </>
             )}
@@ -1221,7 +1225,8 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
           </p>
         )}
         {attack && vsTarget && vsView?.node}
-        {attack && vsTarget && !vsView && (
+        {attack && vsTarget && !vsView && vsTarget.foe && <p className="note">{r.crit ? `A natural 20 against ${vsTarget.name}!` : `Your DM says if it hits ${vsTarget.name}.`}</p>}
+        {attack && vsTarget && !vsView && !vsTarget.foe && (
           <p className={r.crit || (r.natural !== 1 && r.total >= vsTarget.ac) ? "pass" : "warn"}>
             {r.crit ? `A critical hit on ${vsTarget.name}!` : r.natural !== 1 && r.total >= vsTarget.ac ? `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
           </p>

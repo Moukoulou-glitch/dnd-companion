@@ -159,6 +159,8 @@ export interface AskAnswer {
   ac?: number;
   hit?: boolean;
   halve?: boolean;
+  /** C4: a DM's monster: how hurt it is now (its numbers stay the DM's). */
+  health?: string;
   used: AskUsed[];
 }
 
@@ -563,6 +565,21 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
       ? ` ${a.targetName} used ${fmt(ans.used)}.`
       : "";
   if (a.body.kind === "notice") return a.body.text;
+  // C4: on a DM's monster: hit or miss, saved or not, and how hurt it is; never its AC, its save or its hit points.
+  if (a.targetId.startsWith("m:")) {
+    const now = ans.health ? ` ${a.targetName} is ${ans.health}.` : "";
+    if (ans.skipped) return `${a.body.what} on ${a.targetName}: your DM says nothing happens.`;
+    if (a.body.kind === "attack") return `${a.body.what} against ${a.targetName}: ${ans.hit ? (a.body.crit || attackState(a).crit ? "a critical hit" : "it hits") : "it misses"}.${ans.hit ? "" : now}`;
+    if (a.body.kind === "damage") {
+      const n = (ans.taken ?? a.body.parts).reduce((x, p) => x + p.amount, 0);
+      const full = a.body.parts.reduce((x, p) => x + p.amount, 0);
+      return `${a.body.what}: ${n === 0 ? `it has no effect on ${a.targetName}` : n < full ? `${a.targetName} seems to shrug some of it off` : n > full ? `${a.targetName} takes it badly` : "it lands"}.${now}`;
+    }
+    if (a.body.kind === "save") {
+      const eff = a.body.effect && ans.success === false ? ` ${a.body.effect.name} takes hold.` : "";
+      return `${a.body.what}: ${a.targetName} ${ans.success ? "succeeds on" : "fails"} the ${abilityName(a.body.ability)} save.${eff}${now}`;
+    }
+  }
   if (a.body.kind === "help") return ans.use ? `${a.targetName}: ${ans.use.name} for ${a.body.forName} (${ans.use.said}).` : ans.late ? `${a.targetName} was too late: someone else stepped in.` : `${a.targetName} didn't step in.`;
   if (a.body.kind === "damage") {
     const t = ans.taken ?? a.body.parts;

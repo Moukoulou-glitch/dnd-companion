@@ -475,6 +475,41 @@ describe("C3: the DM's monsters ask players", () => {
     expect((await call("GET", "/api/asks", ADMIN)).data.asks.some((a: { id: string }) => a.id === sv.id)).toBe(true);
   });
 });
+describe("C4: players on the DM's monsters", () => {
+  it("a character in the combat's campaign asks a monster; only the DM settles it, however long it takes", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Άλλη" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    // Friendly fire off doesn't stop an attack on a monster.
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/friendly-fire`, ADMIN, { on: false });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    const e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Goblin 1", creature: "creature:goblin", ac: 15, hp: 7, dex: 2, init: 18 }] })).data;
+    const g = e.order.find((x: { name: string }) => x.name === "Goblin 1").key as string;
+    const attack = { kind: "attack", body: { kind: "attack", what: "Longsword", ac: 0, melee: true }, moves: [{ kind: "roll", roll: { total: 17, natural: 12, d20s: [12], crit: false, critAt: 20 } }] };
+    // Not from another campaign's character; not a helper's ask.
+    expect((await call("POST", "/api/asks", "kostas@gmail.com", { from: "k1", target: g, ...attack })).status).toBe(403);
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: g, kind: "help", body: { kind: "help" } })).status).toBe(400);
+    const made = await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: g, ...attack });
+    expect(made.status).toBe(201);
+    expect(made.data.ask).toMatchObject({ fromId: "e1", targetId: g, targetName: "Goblin 1", turn: "target" });
+    const askId = made.data.ask.id as string;
+    // Her app can't settle it for the goblin, even once its time is up.
+    const late = await handle(new Request(`https://app.example/api/asks/${askId}/move`, { method: "POST", headers: { "Cf-Access-Jwt-Assertion": token("eleni@gmail.com") }, body: JSON.stringify({ side: "from", seq: 0, move: { kind: "pass" }, next: "done", answer: { hit: true, used: [] } }) }), env, certs, Date.now() + 120_000);
+    expect(late.status).toBe(409);
+    // The DM does.
+    const done = await call("POST", `/api/asks/${askId}/move`, ADMIN, { side: "target", seq: 0, move: { kind: "pass" }, next: "done", answer: { hit: true, used: [], health: "hurt" } });
+    expect(done.data).toMatchObject({ accepted: true, ask: { turn: "done", answeredBy: "target", answer: { hit: true, health: "hurt" } } });
+    // She sees how it went.
+    expect((await call("GET", "/api/asks", "eleni@gmail.com")).data.asks.find((a: { id: string }) => a.id === askId)).toMatchObject({ answer: { hit: true } });
+    // A monster that's down can't be asked.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: g, hp: 0 });
+    expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: g, ...attack })).status).toBe(409);
+  });
+});
 describe("29e: the exchange", () => {
   const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
     const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);

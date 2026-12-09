@@ -6120,3 +6120,10 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 
 .sheet .choice-grid:has(> .tag.use > small) { display: flex; flex-wrap: wrap; gap: 8px; }
 .sheet .choice-grid .tag.use:has(> small) { font-size: 15px; font-weight: 600; line-height: 1.25; color: var(--text); white-space: normal; border-radius: 14px; margin: 0; }
+/* C4: players' rolls on the monsters, for the DM to settle: kept in sight at the top while the page scrolls. */
+.monster-incoming { position: sticky; top: 0; z-index: 5; max-height: 55vh; overflow-y: auto; margin: 0 -4px 12px; padding: 8px 4px; background: var(--bg); border-bottom: 1px solid var(--gold); }
+.monster-incoming .sub-head { margin-top: 0; color: var(--gold); }
+.ask-line.incoming { border-color: var(--gold); }
+.ask-line.incoming .enc-actions input { width: 5rem; min-height: 44px; background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font: inherit; }
+.enc-actions.wrap { flex-wrap: wrap; }
+.ask-line.incoming .enc-actions .big { flex: 1 1 0; }

@@ -362,7 +362,17 @@ export interface EncounterEntry {
   recharge?: string[];
   group?: string;
   initNote?: string;
-  custom?: { text?: string; cr?: number };
+  custom?: {
+    text?: string;
+    cr?: number;
+    // C4: what settles players' attacks and spells on the DM's own creature.
+    saves?: Partial<Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>>;
+    resist?: string[];
+    immune?: string[];
+    vulnerable?: string[];
+    conditionImmune?: string[];
+    magicResistance?: boolean;
+  };
   health?: "unhurt" | "hurt" | "bloodied" | "near death" | "down";
   /** The DM's view: the player's account; a player's: whether it's one of theirs. */
   owner?: string;

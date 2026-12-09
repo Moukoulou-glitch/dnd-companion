@@ -215,7 +215,7 @@ interface CombatEntry {
   recharge?: string[];
   group?: string;
   initNote?: string;
-  custom?: { text?: string; cr?: number };
+  custom?: { text?: string; cr?: number; saves?: Record<string, number>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; magicResistance?: boolean };
 }
 /** A monster as players see it: how hurt, never its numbers. */
 function healthState(e: CombatEntry): string {
@@ -250,8 +250,30 @@ function monsterIn(v: Record<string, unknown>, group: string): CombatEntry | und
     recharge: [],
     group,
     ...(short(v.initNote, 60) ? { initNote: short(v.initNote, 60)! } : {}),
-    ...(custom ? { custom: { ...(short(custom.text, 4000) ? { text: short(custom.text, 4000)! } : {}), ...(int(Number(custom.cr) * 8, 0, 240) !== undefined ? { cr: Number(custom.cr) } : {}) } } : {}),
+    ...(custom ? { custom: customIn(custom) } : {}),
   };
+}
+/** A monster in a combat, with that combat's campaign (C3, C4). */
+async function monsterInCombat(env: Env, key: string): Promise<{ entry: CombatEntry; campaign: string; id: string } | undefined> {
+  await encountersTable(env);
+  const rows = (await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? [];
+  for (const r of rows) {
+    const entry = (JSON.parse(r.entries) as CombatEntry[]).find((x) => x.key === key);
+    if (entry) return { entry, campaign: r.campaign, id: r.id };
+  }
+  return undefined;
+}
+/** The DM's own creature's text and what settles players' rolls on it (C4), each part checked. */
+function customIn(c: Record<string, unknown>): NonNullable<CombatEntry["custom"]> {
+  const words = (v: unknown) => (Array.isArray(v) ? v.flatMap((x) => (short(x, 80) ? [short(x, 80)!] : [])).slice(0, 20) : []);
+  const saves = c.saves && typeof c.saves === "object" ? Object.fromEntries(["str", "dex", "con", "int", "wis", "cha"].flatMap((a) => { const n = int((c.saves as Record<string, unknown>)[a], -10, 30); return n === undefined ? [] : [[a, n]]; })) : {};
+  const out: NonNullable<CombatEntry["custom"]> = {};
+  if (short(c.text, 4000)) out.text = short(c.text, 4000)!;
+  if (int(Number(c.cr) * 8, 0, 240) !== undefined) out.cr = Number(c.cr);
+  if (Object.keys(saves).length) out.saves = saves;
+  for (const k of ["resist", "immune", "vulnerable", "conditionImmune"] as const) if (words(c[k]).length) out[k] = words(c[k]);
+  if (c.magicResistance === true) out.magicResistance = true;
+  return out;
 }
 interface EncounterRow {
   id: string;
@@ -570,24 +592,29 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     let from: { id: string; owner: string; name: string; tags: string | null } | null = null;
     if (fromId.startsWith("m:")) {
       if (!u.admin) return fail(403, "Only the DM's monsters attack from a combat.");
-      await encountersTable(env);
-      const rows = (await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? [];
-      const enc = rows.find((r) => (JSON.parse(r.entries) as CombatEntry[]).some((x) => x.key === fromId && x.kind === "monster"));
-      const mon = enc ? (JSON.parse(enc.entries) as CombatEntry[]).find((x) => x.key === fromId) : undefined;
-      if (!enc || !mon) return fail(404, "That monster isn't in a combat.");
+      const mon = await monsterInCombat(env, fromId);
+      if (!mon || mon.entry.kind !== "monster") return fail(404, "That monster isn't in a combat.");
       // Its campaign stands for its tags (it fights for that campaign).
-      from = { id: fromId, owner: u.email, name: mon.name, tags: JSON.stringify({ campaign: enc.campaign }) };
+      from = { id: fromId, owner: u.email, name: mon.entry.name, tags: JSON.stringify({ campaign: mon.campaign }) };
     } else from = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(fromId).first<{ id: string; owner: string; name: string; tags: string | null }>();
     if (!from || (from.owner !== u.email && !u.admin)) return fail(403, "That isn't your character.");
-    const target = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(targetId).first<{ id: string; owner: string; name: string; tags: string | null }>();
+    // C4: a character's attack, spell or damage on a monster in their campaign's combat: the DM settles it.
+    let target: { id: string; owner: string; name: string; tags: string | null } | null = null;
+    if (targetId.startsWith("m:")) {
+      if (from.id.startsWith("m:")) return fail(400, "A monster doesn't ask another.");
+      const mon = await monsterInCombat(env, targetId);
+      if (!mon || mon.entry.kind !== "monster") return fail(404, "That monster isn't in a combat.");
+      if ((mon.entry.hp ?? 0) <= 0) return fail(409, `${mon.entry.name} is down.`);
+      target = { id: targetId, owner: "dm", name: mon.entry.name, tags: JSON.stringify({ campaign: mon.campaign }) };
+    } else target = await env.DB.prepare("SELECT c.id, c.owner, c.name, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(targetId).first<{ id: string; owner: string; name: string; tags: string | null }>();
     const camp = campaignOf(from.tags);
     if (!target || target.id === from.id || !camp || campaignOf(target.tags) !== camp) return fail(403, "That character isn't in your campaign.");
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
-    if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "A monster asks for a save or answers to its attack.");
-    // Friendly fire off: a player's attack or forced save on another player's character is refused (the DM's aren't).
-    if ((kind === "attack" || kind === "save") && !u.admin && (await peacefulCampaigns(env)).has(camp)) return fail(403, NO_FRIENDLY_FIRE, { code: "no-friendly-fire" });
+    if ((from.id.startsWith("m:") || target.id.startsWith("m:")) && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "Only an attack, a save or damage goes between a character and a monster.");
+    // Friendly fire off: a player's attack or forced save on another player's character is refused (the DM's aren't, nor on a monster).
+    if ((kind === "attack" || kind === "save") && !u.admin && !target.id.startsWith("m:") && (await peacefulCampaigns(env)).has(camp)) return fail(403, NO_FRIENDLY_FIRE, { code: "no-friendly-fire" });
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     // A helper's moment to step in is short (12 seconds from when their prompt appears), so the attack isn't held up;
@@ -660,6 +687,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       const seq = Number(body.value.seq);
       if (seq !== (row.seq ?? 0)) return json({ ask: askOut(row), accepted: false });
       const forOther = turn !== side;
+      // C4: a monster's side is the DM's to settle (hit or miss, its save), however long it takes.
+      if (forOther && turn === "target" && row.target_id.startsWith("m:") && !u.admin) return fail(409, "The DM settles it.");
       if (forOther) {
         if (now < row.deadline) return fail(409, "It's their turn: they still have time.");
         await tagsTable(env);
@@ -683,6 +712,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       const after = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(row.id).first<AskRow>();
       return json({ ask: askOut(after!), accepted: !!res.meta.changes });
     }
+    if (side === "from" && row.target_id.startsWith("m:") && !u.admin) return fail(409, "The DM settles it.");
     // The caster's app answers only once the time is up (it rolls for a player who didn't).
     if (side === "from" && now < row.deadline) return fail(409, "There's still time for them to answer.");
     // The caster's app rolls for them only while the campaign is in session.

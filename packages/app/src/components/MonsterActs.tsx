@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, type Ability, type CreatureDef } from "@dnd/schema";
-import { Cloud, type EncounterEntry, type Encounter } from "../cloud";
-import { ASK_GRACE_MS, attackAnswer, attackDamage, decideNext, describeAnswer, withMove, type Ask, type AskDamage, type AskSave, type Move } from "../partyAsks";
+import { AdminApi, Cloud, type EncounterEntry, type Encounter } from "../cloud";
+import { registry } from "../content";
+import { ASK_GRACE_MS, attackAnswer, attackDamage, attackState, decideNext, describeAnswer, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type Move } from "../partyAsks";
 import {
+  afterDamage,
+  conditionFrom,
+  damageOnMonster,
+  healthOf,
+  monsterSave,
+  monsterSheet,
   attackBody,
   attackOutcome,
   attackStart,
@@ -94,8 +101,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
 
   /** A move from the DM's side (its own, or for the player whose time is up); the ops its answer puts on them. */
   const move = useCallback(
-    async (a: Ask, m: Omit<Move, "side" | "at">, next: "target" | "from" | "done", answer?: unknown) => {
-      const r = await api.moveAsk(a.id, "from", a.seq ?? 0, m, next, answer);
+    async (a: Ask, m: Omit<Move, "side" | "at">, next: "target" | "from" | "done", answer?: unknown, side: "from" | "target" = "from") => {
+      const r = await api.moveAsk(a.id, side, a.seq ?? 0, m, next, answer);
       if ("error" in r) return undefined;
       merge(r.ask as Ask);
       return r.accepted ? (r.ask as Ask) : undefined;
@@ -152,7 +159,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     try {
       const r = await api.asks();
       if (typeof r !== "object") return;
-      const mine = (r.asks as Ask[]).filter((a) => a.fromId.startsWith("m:"));
+      // C3: the monsters' own asks; C4: players' on the monsters (the DM settles those).
+      const mine = (r.asks as Ask[]).filter((a) => a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer));
       setAsks((was) => {
         // Kept until the DM clears it, though the server stops sending one both sides have seen.
         const ids = new Set(mine.map((a) => a.id));
@@ -161,7 +169,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       });
       const sk = r.now - Date.now();
       setSkew(sk);
-      for (const a of mine) void step(a, Date.now() + sk);
+      for (const a of mine) if (a.fromId.startsWith("m:")) void step(a, Date.now() + sk);
     } finally {
       busy.current = false;
     }
@@ -178,6 +186,11 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     merge(r.ask as Ask);
     return r.ask as Ask;
   }, []);
+  /** Off the DM's list only (a player's ask on a monster, settled: the player's side still has to see it). */
+  const forget = useCallback((id: string) => {
+    cleared.current.add(id);
+    setAsks((list) => list.filter((a) => a.id !== id));
+  }, []);
   const clear = useCallback(async (id: string) => {
     cleared.current.add(id);
     setAsks((list) => list.filter((a) => a.id !== id));
@@ -192,7 +205,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [tools],
   );
-  return { asks, skew, kept, keep, create, move, clear, sheetOf, refresh, send };
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -539,3 +552,156 @@ function AskLine({ a, k, now, onDamage, onClear }: { a: Ask; k: Kept | undefined
   );
 }
 
+
+const admin = new AdminApi();
+
+/**
+ * C4: what players ask of the monsters, for the DM to settle: an attack roll (hit or miss: the app says what its AC
+ * makes it), damage (with its resistances, immunities and vulnerabilities worked out), a save (rolled from its stat
+ * block, Magic Resistance included). Settling it puts the damage and a condition on the monster; the player hears
+ * hit or miss, saved or not, and how hurt it is now.
+ */
+export function MonsterIncoming({ encounters, ma, reload }: { encounters: Encounter[]; ma: MonsterAsks; reload: () => Promise<void> }) {
+  const list = ma.asks.filter((a) => a.targetId.startsWith("m:") && !a.answer);
+  if (!list.length) return null;
+  return (
+    <section className="monster-incoming" aria-label="To settle">
+      <p className="sub-head">To settle ({list.length})</p>
+      <ul className="asks-under-way">
+        {list.map((a) => {
+          const e = encounters.find((x) => x.order.some((o) => o.key === a.targetId));
+          const m = e?.order.find((o) => o.key === a.targetId);
+          return e && m ? <Incoming key={a.id} a={a} e={e} m={m} ma={ma} reload={reload} /> : null;
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterEntry; ma: MonsterAsks; reload: () => Promise<void> }) {
+  const def = m.creature ? registry.find(m.creature, "creature") : undefined;
+  const ms = monsterSheet(m as never, def as never);
+  const b = a.body;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [save, setSave] = useState(() => (b.kind === "save" ? monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? []) : undefined));
+  const dmgOf = (parts: { amount: number; type?: string }[]) => damageOnMonster(parts, ms, { magical: !!(b as { magical?: boolean }).magical, fromSpell: !!(b as { fromSpell?: boolean; spell?: unknown }).fromSpell || !!(b as { spell?: unknown }).spell });
+  const dmg = b.kind === "damage" ? dmgOf(b.parts) : undefined;
+  const [typed, setTyped] = useState(dmg ? String(dmg.total) : "");
+
+  /** Damage (and a condition) on the monster, then the answer with how hurt it is now. */
+  const settle = async (amount: number, answer: Record<string, unknown>, chip?: string) => {
+    setBusy(true);
+    setErr("");
+    const hp0 = m.hp ?? 0;
+    const after = afterDamage(hp0, m.temp ?? 0, Math.max(0, amount));
+    const conditions = chip && !(m.conditions ?? []).includes(chip) ? [...(m.conditions ?? []), chip] : undefined;
+    if (amount > 0 || conditions) {
+      const r = await admin.combatDo(e.id, "monster", { key: m.key, ...(amount > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}) });
+      if ("error" in r) {
+        setBusy(false);
+        return setErr(r.error);
+      }
+    }
+    const health = healthOf(amount > 0 ? after.hp : hp0, m.maxHp ?? hp0);
+    const done = await ma.move(a, { kind: "pass" }, "done", { used: [], ...answer, health }, "target");
+    setBusy(false);
+    if (!done) return setErr("Not settled (the connection?). Try again.");
+    ma.forget(a.id);
+    await reload();
+  };
+
+  const head = (
+    <div>
+      <b>{a.fromName}</b> → <b>{m.name}</b> · {b.what}
+    </div>
+  );
+  if (b.kind === "attack") {
+    const st = attackState(a);
+    // Its cover (and anything else on the roll's AC), on top of its own: the ask's AC is 0 (the player doesn't know it).
+    const cover = st.ac - b.ac;
+    const ac = ms.ac + cover;
+    const suggests = st.crit || (st.natural !== 1 && st.total >= ac);
+    return (
+      <li className="ask-line incoming">
+        {head}
+        <small className="note">
+          Roll {st.total}
+          {st.crit ? " (a natural 20: a critical hit)" : st.natural === 1 ? " (a natural 1: a miss)" : ""} vs AC {ms.ac}
+          {cover ? ` +${cover} cover = ${ac}` : ""}: {suggests ? "it hits" : "it misses"}.
+        </small>
+        {err && <small className="warn">{err}</small>}
+        <div className="enc-actions">
+          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true })}>
+            Hit
+          </button>
+          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false })}>
+            Miss
+          </button>
+        </div>
+      </li>
+    );
+  }
+  if (b.kind === "damage" && dmg) {
+    const n = Math.max(0, Math.floor(Number(typed)));
+    const ok = typed.trim() !== "" && Number.isFinite(n);
+    return (
+      <li className="ask-line incoming">
+        {head}
+        {dmg.parts.map((p, i) => (
+          <small key={i} className="note">
+            {p.amount}
+            {p.type ? ` ${p.type}` : ""}
+            {p.why ? ` → ${p.lands}: ${p.why}` : ""}
+          </small>
+        ))}
+        {b.crit && <small className="note">A critical hit (the dice are already doubled).</small>}
+        <small className="note">
+          HP {m.hp}/{m.maxHp}
+          {m.temp ? ` (+${m.temp} temp)` : ""} → {ok ? afterDamage(m.hp ?? 0, m.temp ?? 0, n).hp : "?"}
+        </small>
+        {err && <small className="warn">{err}</small>}
+        <div className="enc-actions">
+          <input type="number" inputMode="numeric" min={0} aria-label="Damage to apply" value={typed} onChange={(ev) => setTyped(ev.target.value)} />
+          <button className="big primary" disabled={busy || !ok} onClick={() => void settle(n, { taken: [{ amount: n }] })}>
+            Apply {ok ? n : ""}
+          </button>
+          <button className="big" disabled={busy} onClick={() => void settle(0, { taken: [{ amount: 0 }] })}>
+            None
+          </button>
+        </div>
+      </li>
+    );
+  }
+  if (b.kind === "save" && save) {
+    const land = (success: boolean) => (b.damage?.length ? dmgOf(saveDamage(b, success)).total : 0);
+    const cond = conditionFrom(b.effect, ms);
+    const label = (success: boolean) => {
+      const n = land(success);
+      return `${success ? "Saved" : "Failed"}${b.damage?.length ? `: ${n} damage` : ""}${!success && cond.chip ? `, ${cond.chip}` : ""}`;
+    };
+    return (
+      <li className="ask-line incoming">
+        {head}
+        <small className="note">
+          DC {b.dc} {b.ability.toUpperCase()} save: {save.text}: {save.success ? "saved" : "failed"}.
+        </small>
+        {b.damage?.length ? <small className="note">Damage {b.damage.map((p) => `${p.amount}${p.type ? ` ${p.type}` : ""}`).join(" + ")}{b.onSuccess === "half" ? ", half on a success" : ", none on a success"}.</small> : null}
+        {cond.immune && <small className="note">Immune to {cond.immune}: no condition.</small>}
+        {err && <small className="warn">{err}</small>}
+        <div className="enc-actions wrap">
+          <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip)}>
+            {label(false)}
+          </button>
+          <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true })}>
+            {label(true)}
+          </button>
+          <button className="link" disabled={busy} onClick={() => setSave(monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? []))}>
+            Roll again
+          </button>
+        </div>
+      </li>
+    );
+  }
+  return null;
+}
