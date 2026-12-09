@@ -1,5 +1,5 @@
 import { ABILITIES, type Ability } from "@dnd/schema";
-import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions, effectOps, exchangeOptions, hasEvasion, saveDamage, saveDamageRules, withMove, type Ask, type AskAttack, type AskBody, type AskSave, type Move, type SheetLike } from "./partyAsks";
+import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions, effectOps, exchangeOptions, hasEvasion, passiveReturns, saveDamage, saveDamageRules, withMove, type Ask, type AskAttack, type AskBody, type AskSave, type Move, type SheetLike } from "./partyAsks";
 
 /**
  * C3: the DM's monsters act on players. A monster's attack is rolled on the DM's phone and read against the
@@ -26,6 +26,8 @@ export interface MonsterAttack {
 /** The sheet bits the DM's side needs: what the exchange reads, the AC and the saves. */
 export type TargetSheet = SheetLike & {
   ac: { total: number };
+  /** Temporary hit points now (C3+: Armor of Agathys hits back only while there are some). */
+  tempHp?: number;
   effects: { id: string }[];
   saves: Record<Ability, { total: number; dice: { label: string; dice: string }[]; advantage: string[]; disadvantage: string[]; autoFail?: string[]; notes?: string[] }>;
 };
@@ -325,4 +327,16 @@ export function concentrationSave(ms: MonsterSheet, damage: number, d20: number,
   const out = conditions.map((c) => c.toLowerCase()).some((c) => ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"].includes(c));
   const holds = damage <= 0 || (!out && total >= dc);
   return { dc, total, holds, text: damage <= 0 ? "no damage, no save" : `d20 ${d20} ${signed(s.bonus)} (${s.how}) = ${total} vs DC ${dc}${damage > 21 ? ` (half of ${damage})` : ""}: ${holds ? "holds" : "lost"}` };
+}
+
+/**
+ * What hits back at a monster whose melee attack hits this character: Armor of Agathys (while they have temporary
+ * hit points), Fire Shield, a Spirit-Tale Avenger. Rolled now, with how; each goes to the DM as damage to settle.
+ */
+export function hitsBack(sheet: TargetSheet & { effects: { id: string; name: string }[] }, rng: () => number = Math.random): { name: string; amount: number; type: string; how: string }[] {
+  return passiveReturns(sheet as never, sheet.tempHp ?? 0).map((r) => {
+    if (r.amount !== undefined) return { name: r.name, amount: r.amount, type: r.type, how: String(r.amount) };
+    const d = rollDice(r.dice!, 0, false, rng);
+    return { name: r.name, amount: d.amount, type: r.type, how: d.text };
+  });
 }

@@ -6382,6 +6382,12 @@ export function App() {
       const ax = sh.actions.find((x) => x.id === "sun-shield");
       live.current.act("useAction", { action: "sun-shield" }, "Sun Shield used.");
       const r = rollAmount(ax?.roll ?? { dice: [], flat: 5 });
+      // On the DM's monster: damage for the DM to settle.
+      if (toId.startsWith("m:")) {
+        const made = await asksLive.current.create(ch.id, toId, { kind: "damage", what: "Sun Shield", parts: [{ amount: r.total, type: "radiant" }], magical: true });
+        live.current.setToast({ id: Date.now(), text: typeof made === "string" ? `Sun Shield not sent: ${made}` : `Sun Shield: ${r.total} radiant damage to ${made.targetName}, for your DM to apply.`, canUndo: false });
+        return;
+      }
       const to = live.current.party.find((p) => p.id === toId)?.character.name ?? "them";
       const err = await live.current.partySend(ch.id, toId, [{ type: "damage", payload: { amount: r.total, damageType: "radiant", magical: true } }]);
       live.current.setToast({ id: Date.now(), text: err ? `Sun Shield not sent: ${err}` : `Sun Shield: ${r.total} radiant damage to ${to}.`, canUndo: false });

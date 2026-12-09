@@ -32,3 +32,14 @@ describe("C5: the monster's side", () => {
     expect(describeAnswer(lr, () => "Wisdom")).toBe("Hold Person: Hexer succeeds on the Wisdom save (Hexer used Legendary Resistance). Hexer is hurt.");
   });
 });
+
+describe("Hitting back at a monster", () => {
+  const sheet = (effects: { id: string; name: string; upcast?: { castLevel: number }; choice?: { value?: string } }[], tempHp: number) => ({ effects, tempHp }) as never;
+  it("Armor of Agathys while there are temporary hit points; Fire Shield rolled, the other element", async () => {
+    const { hitsBack } = await import("../src/monsterAsks");
+    expect(hitsBack(sheet([{ id: "effect:armor-of-agathys", name: "Armor of Agathys", upcast: { castLevel: 2 } }], 6))).toEqual([{ name: "Armor of Agathys", amount: 10, type: "cold", how: "10" }]);
+    expect(hitsBack(sheet([{ id: "effect:armor-of-agathys", name: "Armor of Agathys" }], 0))).toEqual([]);
+    const rng = (() => { const q = [0.1, 0.9]; return () => q.shift() ?? 0.5; })();
+    expect(hitsBack(sheet([{ id: "effect:fire-shield", name: "Fire Shield", choice: { value: "fire" } }], 0), rng)).toEqual([{ name: "Fire Shield", amount: 9, type: "cold", how: "2d8 [1, 8]" }]);
+  });
+});

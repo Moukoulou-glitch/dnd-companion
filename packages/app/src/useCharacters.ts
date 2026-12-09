@@ -705,13 +705,14 @@ export function useCharacters() {
    * the one open here, or the account's copy.
    */
   const dmSheet = useCallback(async (id: string): Promise<DerivedSheet | undefined> => {
+    // With its temporary hit points (Armor of Agathys hits back only while there are some).
     const open = logs.current.get(id);
-    if (open) return derive(open.character, registry);
+    if (open) return Object.assign(derive(open.character, registry), { tempHp: open.character.hp.temp });
     const r = await cloud.current.get(id);
     if (typeof r !== "object" || "error" in r) return undefined;
     stubMissing(referencesOf(r.data.snapshot, r.data.ops));
     const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
-    return derive(l.character, registry);
+    return Object.assign(derive(l.character, registry), { tempHp: l.character.hp.temp });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

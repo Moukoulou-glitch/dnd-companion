@@ -8,6 +8,7 @@ import {
   conditionFrom,
   damageOnMonster,
   concentrationSave,
+  hitsBack,
   monsterReactions,
   healthOf,
   monsterSave,
@@ -344,15 +345,23 @@ export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry
     ma.keep(a.id, { damageText: text, damaged: true });
     const sheet = await ma.sheetOf(a.targetId, true);
     const kind = k.attack.kind;
+    // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): its damage comes to the DM to settle.
+    const backs = sheet && kind === "melee" ? hitsBack(sheet as never) : [];
+    let backSaid = "";
+    for (const r of backs) {
+      const made = await ma.create(a.targetId, m.key, { kind: "damage", what: `${r.name} (${r.how})`, parts: [{ amount: r.amount, type: r.type }], magical: true, fromSpell: true });
+      backSaid += typeof made === "string" ? ` ${r.name}: not sent (${made}).` : ` ${a.targetName}'s ${r.name} hits back: ${r.amount} ${r.type}, to settle above.`;
+    }
     if (sheet && damageAsks(sheet, parts, kind)) {
       const body: AskDamage = { kind: "damage", what: (a.body as { what: string }).what, parts, ...(kind === "melee" ? { melee: true } : { ranged: true }), ...(o.crit ? { crit: true } : {}) };
       const made = await ma.create(m.key, a.targetId, body);
       if (typeof made === "string") return setSaid(`Not sent: ${made}`);
       ma.keep(made.id, { damageText: text });
+      setSaid(backSaid.trim());
     } else {
       const r = await ma.send(a.targetId, damageOps(parts));
-      if (r) setSaid(r);
-      else void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total } });
+      setSaid(`${r}${backSaid}`.trim());
+      if (!r) void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total } });
     }
     await ma.clear(a.id);
   };
