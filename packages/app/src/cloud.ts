@@ -416,6 +416,10 @@ export class MessagesApi {
   /** C1: my characters' combats, and which of my characters are in a campaign in session. */
   combats = () => this.call<{ encounters: Encounter[]; session: string[] }>("/api/combat");
   combatInit = (id: string, characterId: string, init: number, dex: number) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "init", characterId, init, dex }) });
+  /** C5b: a combat's log (players: the public lines; the DM: theirs and what the summary counts). */
+  combatLog = (id: string) => this.call<{ log: CombatLogLine[] }>(`/api/combat/${id}/log`);
+  /** C5b: summaries of ended combats (one, by its combat's id). */
+  combatHistory = (id?: string) => this.call<{ summaries: CombatHistoryItem[] }>(`/api/combat/history${id ? `?id=${encodeURIComponent(id)}` : ""}`);
   combatEndTurn = (id: string, characterId: string) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "end-turn", characterId }) });
   send = (body: string, language?: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body, ...(language ? { language } : {}) }) });
   markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });
@@ -498,7 +502,7 @@ export class AdminApi {
   /** C1: the DM's combats, and the campaigns in session (to start one). */
   combats = () => this.call<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] }>("/api/admin/combat");
   startCombat = (campaign: string) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign }) });
-  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init" | "add" | "monster" | "remove", extra: Record<string, unknown> = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
+  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init" | "add" | "monster" | "remove" | "log", extra: Record<string, unknown> = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
   sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string, language?: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body, ...(language ? { language } : {}) }) });
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
@@ -530,3 +534,22 @@ export const SIGN_OUT_URL = "/cdn-cgi/access/logout";
 
 /** For tests. */
 export const _remember = remember;
+
+/** C5b: a line of a combat's log. */
+export interface CombatLogLine {
+  id: string;
+  at: number;
+  kind: string;
+  text: string;
+  dmText?: string;
+  data?: Record<string, unknown>;
+}
+/** C5b: an ended combat's summary, as kept. */
+export interface CombatHistoryItem {
+  id: string;
+  campaign: string;
+  characters: string[];
+  startedAt: number;
+  endedAt: number;
+  summary: unknown;
+}

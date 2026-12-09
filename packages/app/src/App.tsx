@@ -16,6 +16,8 @@ import { Composer, ResultView, type AfterRollOption, type OptionInfo } from "./c
 import { featureDamage } from "./featureDamage";
 import { combatSummary, summaryNote } from "./combatSummary";
 import { CombatSummaryPanel } from "./components/CombatSummary";
+import { PartySummary, partyLines } from "./components/PartySummary";
+import type { CombatSummary as PartyFight } from "./fightSummary";
 import { INSCRIBE, InscribePanel, SYMBOLS, type Inscribed } from "./components/Inscribe";
 import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
 import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, saveDamageRules, effectOps, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
@@ -275,6 +277,8 @@ export function App() {
         } catch {
           /* fine */
         }
+        // C5b: the party's summary (kept by the DM's phone at the end) comes with this character's own.
+        endedCombat.current = joined;
         if (ch.combat) s.act("endCombat", {}, "The DM ended the combat.");
       }
       return;
@@ -436,22 +440,43 @@ export function App() {
   // A fight over: what it came to (damage dealt and taken, healing, spells, what was spent, what's still on you), with
   // picking up ammunition shot in it when there is some.
   const partyHeals = useRef<{ name: string; amount: number; at: number }[]>([]);
+  /** C5b: the DM's combat this character was in, just ended: its party summary is fetched for the fight's panel. */
+  const endedCombat = useRef<string | null>(null);
   useEffect(() => {
     const h = (e: Event) => {
       const d = (e as CustomEvent<{ type: string; after: Character }>).detail;
       if (d.type !== "endCombat") return;
       const ammo = Object.values(d.after.ammoSpent ?? {}).some((n) => n > 0);
       const openAmmo = () => live.current.character ? <AmmoRecover character={live.current.character} registry={registry} act={live.current.act} done={close} /> : null;
-      setTimeout(() => {
+      setTimeout(async () => {
+        // The End combat just recorded may not be in what's on screen yet (a render to come): a moment for it.
+        for (let i = 0; i < 40 && live.current.history[live.current.history.length - 1]?.op.type !== "endCombat"; i++) await new Promise((ok) => setTimeout(ok, 50));
         const cur = live.current;
         const sum = cur.character && cur.sheet ? combatSummary(cur.history, cur.rolls, cur.character, cur.sheet, registry, partyHeals.current) : undefined;
         partyHeals.current = [];
-        if (!sum) return ammo ? open("Ammunition", openAmmo) : undefined;
+        // C5b: the party's part, when the DM ended a combat of theirs (it may take a moment to be kept).
+        const encId = endedCombat.current;
+        endedCombat.current = null;
+        let party: PartyFight | undefined;
+        if (encId) {
+          for (let i = 0; i < 3 && !party; i++) {
+            const r = await encounterApi.combatHistory(encId);
+            if (!("error" in r) && r.summaries[0]) party = r.summaries[0].summary as PartyFight;
+            else await new Promise((ok) => setTimeout(ok, 1500));
+          }
+        }
+        if (!sum) return party ? open("The fight is over", () => <PartySummary s={party!} me={cur.character?.id ?? ""} />) : ammo ? open("Ammunition", openAmmo) : undefined;
         // Kept in the Backstory notes too (red), with the session and the in-world date when they're set.
-        const note = summaryNote(sum);
+        const own = summaryNote(sum);
+        const note = party ? { title: own.title, body: `${own.body}\n\n${partyLines(party).join("\n")}` } : own;
         const st = cur.character!.story;
         cur.act("addNote", { ...note, category: "red", pinned: false, ...(st.session !== undefined ? { session: st.session } : {}), ...(st.calendar ? { gameDate: formatWorld(st.calendar.minutes, st.calendar.kind, st.calendar.custom), gameMinutes: st.calendar.minutes } : {}) }, "The fight's summary is saved in your notes (Backstory).");
-        open("The fight is over", () => <CombatSummaryPanel summary={sum} {...(ammo ? { onAmmo: () => push("Ammunition", openAmmo) } : {})} onClose={close} />);
+        open("The fight is over", () => (
+          <>
+            {party && <PartySummary s={party} me={cur.character?.id ?? ""} />}
+            <CombatSummaryPanel summary={sum} {...(ammo ? { onAmmo: () => push("Ammunition", openAmmo) } : {})} onClose={close} />
+          </>
+        ));
       }, 0);
     };
     window.addEventListener("dnd-op", h);
@@ -633,7 +658,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.versions]);
   // C3: what the DM's Combat page uses to act on players' characters (their sheets, and changes sent to them).
-  const dmTools = useMemo<DmTools>(() => ({ sheet: (id) => live.current.dmSheet(id) as Promise<TargetSheet | undefined>, send: (ids, ops) => live.current.dmSend(ids, ops as never) }), []);
+  const dmTools = useMemo<DmTools>(() => ({ sheet: (id) => live.current.dmSheet(id) as Promise<TargetSheet | undefined>, raw: (id) => live.current.dmRaw(id), send: (ids, ops) => live.current.dmSend(ids, ops as never) }), []);
   const asksLive = useRef(pa);
   asksLive.current = pa;
   /** Answered asks, kept after the server stops sending them (the roll that waits on one still shows it). */

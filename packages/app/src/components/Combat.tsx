@@ -1,3 +1,4 @@
+import { CombatLogView } from "./PartySummary";
 import { Markdown } from "./Markdown";
 import { Critter, companionCritter } from "../fx/critters";
 import { hpTier } from "../hp";
@@ -123,6 +124,7 @@ export function CombatCard({
         </button>
       </div>
       {encounter && <PartyOrder encounter={encounter} me={character.id} />}
+      {encounter && <CombatLogView id={encounter.id} />}
       <TurnOrder character={character} sheet={sheet} {...(reg ? { reg } : {})} />
       <div className="pills">
         <Pill

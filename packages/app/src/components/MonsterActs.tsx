@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ABILITIES, ABILITY_NAMES, type Ability, type CreatureDef } from "@dnd/schema";
+import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDef, type Operation } from "@dnd/schema";
 import { AdminApi, Cloud, type EncounterEntry, type Encounter } from "../cloud";
 import { registry } from "../content";
 import { ASK_GRACE_MS, attackAnswer, attackDamage, attackState, decideNext, describeAnswer, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type Move } from "../partyAsks";
@@ -37,6 +37,8 @@ const api = new Cloud();
 /** What the DM's phone gives the combat page: a player's character as it stands, and sending changes to it. */
 export interface DmTools {
   sheet: (id: string) => Promise<TargetSheet | undefined>;
+  /** C5b: a character's snapshot and operations (the combat summary replays them). */
+  raw?: (id: string) => Promise<{ snapshot: Character; ops: Operation[] } | undefined>;
   send: (ids: string[], ops: { type: never; payload: Record<string, unknown> }[]) => Promise<{ sent: string[]; failed: string[] }>;
 }
 
@@ -49,6 +51,8 @@ interface Kept {
   damaged?: boolean;
   /** Its save's damage (rolled once for every target) and how it came. */
   saveText?: string;
+  /** C5b: written in the combat log. */
+  logged?: boolean;
 }
 const KEPT_KEY = "dnd-dm-monster-asks";
 function readKept(): Record<string, Kept> {
@@ -100,6 +104,16 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   const merge = (a: Ask) => setAsks((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
   const keptRef = useRef(kept);
   keptRef.current = kept;
+  // C5b: the combats open on the page, to find a monster's (its log).
+  const encRef = useRef<Encounter[]>([]);
+  const track = useCallback((list: Encounter[]) => {
+    encRef.current = list;
+  }, []);
+  /** A line in the log of the combat this monster is in. */
+  const log = useCallback(async (monster: string, line: { kind: string; text: string; dmText?: string; data?: Record<string, unknown> }) => {
+    const e = encRef.current.find((x) => x.order.some((o) => o.key === monster));
+    if (e) await admin.combatDo(e.id, "log", line);
+  }, []);
 
   /** A move from the DM's side (its own, or for the player whose time is up); the ops its answer puts on them. */
   const move = useCallback(
@@ -172,10 +186,25 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       const sk = r.now - Date.now();
       setSkew(sk);
       for (const a of mine) if (a.fromId.startsWith("m:")) void step(a, Date.now() + sk);
+      // C5b: a monster's ask that's over (answered here or on the player's phone): in the combat log, once.
+      for (const a of mine) {
+        if (!a.fromId.startsWith("m:") || !a.answer || keptRef.current[a.id]?.logged) continue;
+        keep(a.id, { logged: true });
+        const k = keptRef.current[a.id];
+        const ans = a.answer as { hit?: boolean; taken?: { amount: number }[]; success?: boolean };
+        const st = a.body.kind === "attack" ? attackState(a) : undefined;
+        const amount = a.body.kind === "damage" ? (ans.taken ?? a.body.parts).reduce((n, p) => n + p.amount, 0) : a.body.kind === "save" && ans.success !== undefined ? saveDamage(a.body, ans.success, false).reduce((n, p) => n + p.amount, 0) : 0;
+        void log(a.fromId, {
+          kind: a.body.kind,
+          text: `${a.fromName}: ${describeAnswer(a, (ab) => ABILITY_NAMES[ab])}`,
+          ...(k?.rollText || k?.damageText || k?.saveText ? { dmText: [k.rollText && `Roll: ${k.rollText}`, k.damageText && `Damage: ${k.damageText}`, k.saveText && `Damage on a failure: ${k.saveText}`].filter(Boolean).join(" · ") } : {}),
+          data: { from: a.fromId, fromName: a.fromName, to: a.targetId, toName: a.targetName, ...(amount > 0 ? { amount } : {}), ...(st && ans.hit && st.crit ? { crit: true } : {}), ...(st && st.natural === 1 ? { nat1: true } : {}) },
+        });
+      }
     } finally {
       busy.current = false;
     }
-  }, [step]);
+  }, [step, keep, log]);
   useEffect(() => {
     if (!tools) return;
     void refresh();
@@ -209,7 +238,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   );
   /** A line for the DM at the top of the list (concentration lost), until they close it. */
   const [note, setNote] = useState("");
-  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote };
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -323,6 +352,7 @@ export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry
     } else {
       const r = await ma.send(a.targetId, damageOps(parts));
       if (r) setSaid(r);
+      else void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total } });
     }
     await ma.clear(a.id);
   };
@@ -610,7 +640,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
    * Damage (and a condition) on the monster, with what else changes on it (its reaction used, Legendary Resistance,
    * its concentration lost), then the answer with how hurt it is now.
    */
-  const settle = async (amount: number, answer: Record<string, unknown>, chip?: string, extra: Record<string, unknown> = {}) => {
+  const settle = async (amount: number, answer: Record<string, unknown>, chip?: string, extra: Record<string, unknown> = {}, line: { dmText: string; data?: Record<string, unknown> } = { dmText: "" }) => {
     setBusy(true);
     setErr("");
     const hp0 = m.hp ?? 0;
@@ -632,6 +662,13 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     setBusy(false);
     if (!done) return setErr("Not settled (the connection?). Try again.");
     if (lost) ma.say(`${m.name} loses concentration on ${lost}${after.hp === 0 ? " (down)" : c ? ` (${c.text})` : ""}. End it on whoever it was holding.`);
+    // C5b: in the combat log: what the players hear, and the DM's numbers.
+    void ma.log(m.key, {
+      kind: b.kind,
+      text: `${a.fromName}: ${describeAnswer(done, (ab) => ABILITY_NAMES[ab])}`,
+      dmText: [line.dmText, amount > 0 ? `HP ${hp0} → ${after.hp}` : "", lost ? `concentration on ${lost} lost` : ""].filter(Boolean).join(" · "),
+      data: { from: a.fromId, fromName: a.fromName, to: m.key, toName: m.name, ...(amount > 0 ? { amount } : {}), ...(amount > 0 && hp0 > 0 && after.hp === 0 ? { kill: true } : {}), ...line.data },
+    });
     ma.forget(a.id);
     await reload();
   };
@@ -658,6 +695,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const reactions = monsterReactions(def as never);
     const used = (react ? [{ id: "monster-reaction", name: react.name }] : []) as { id: string; name: string }[];
     const extra = react ? { reactionUsed: true } : {};
+    const line = (hit: boolean) => ({ dmText: `Roll ${st.total} vs AC ${ac}${react ? ` (${react.name})` : ""}: ${hit ? "hit" : "miss"}`, data: { ...(hit && st.crit ? { crit: true } : {}), ...(st.natural === 1 ? { nat1: true } : {}) } });
     return (
       <li className="ask-line incoming">
         {head}
@@ -686,10 +724,10 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         )}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions">
-          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true, ...(used.length ? { used } : {}) }, undefined, extra)}>
+          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true, ...(used.length ? { used } : {}) }, undefined, extra, line(true))}>
             Hit
           </button>
-          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false, ...(used.length ? { used } : {}) }, undefined, extra)}>
+          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false, ...(used.length ? { used } : {}) }, undefined, extra, line(false))}>
             Miss
           </button>
         </div>
@@ -718,7 +756,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions">
           <input type="number" inputMode="numeric" min={0} aria-label="Damage to apply" value={typed} onChange={(ev) => setTyped(ev.target.value)} />
-          <button className="big primary" disabled={busy || !ok} onClick={() => void settle(n, { taken: [{ amount: n }] })}>
+          <button className="big primary" disabled={busy || !ok} onClick={() => void settle(n, { taken: [{ amount: n }] }, undefined, {}, { dmText: dmg.parts.map((p) => `${p.amount}${p.type ? ` ${p.type}` : ""}${p.why ? ` → ${p.lands} (${p.why})` : ""}`).join(" + ") + (n !== dmg.total ? `; applied ${n}` : "") })}>
             Apply {ok ? n : ""}
           </button>
           <button className="big" disabled={busy} onClick={() => void settle(0, { taken: [{ amount: 0 }] })}>
@@ -748,14 +786,14 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         {concLine(land(save.success))}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions wrap">
-          <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip)}>
+          <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip, {}, { dmText: `${save.text}: failed` })}>
             {label(false)}
           </button>
-          <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true })}>
+          <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true }, undefined, {}, { dmText: `${save.text}: saved` })}>
             {label(true)}
           </button>
           {lrLeft > 0 && !save.success && (
-            <button className="big gold-btn" disabled={busy} onClick={() => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { lrUsed: (m.lrUsed ?? 0) + 1 })}>
+            <button className="big gold-btn" disabled={busy} onClick={() => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { lrUsed: (m.lrUsed ?? 0) + 1 }, { dmText: `${save.text}: Legendary Resistance (${lrLeft - 1} of ${m.lrMax} left)` })}>
               Legendary Resistance: succeed instead ({lrLeft} of {m.lrMax} left)
             </button>
           )}

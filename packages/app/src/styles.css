@@ -6143,3 +6143,23 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .monster-c5 .big { min-width: 56px; min-height: 44px; padding: 8px 14px; font-size: 15px; }
 .counter-row .stepper { flex-basis: 100%; }
 .counter-row .stepper small { color: var(--muted); margin-right: 6px; }
+/* C5b: the combat log and the party's summary. */
+.log-details { margin: 10px 0; border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; background: var(--panel); }
+.log-details > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.combat-log { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow-y: auto; }
+.combat-log li { font-size: 14px; line-height: 1.35; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.combat-log li:last-child { border-bottom: none; }
+.combat-log li.log-round { color: var(--gold); font-weight: 600; }
+.combat-log li.log-down { color: var(--danger, #e06c75); }
+.combat-log .dm-line { display: block; color: var(--muted); font-size: 12px; }
+.party-summary { margin: 4px 0 16px; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 14px; background: var(--panel-raised); }
+.party-summary .sub-head:first-child { margin-top: 0; color: var(--gold); }
+.party-table { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 14px; }
+.party-table th, .party-table td { text-align: right; padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.party-table th:first-child, .party-table tbody th { text-align: left; }
+.party-table thead th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.party-table tr.me th, .party-table tr.me td { color: var(--teal); }
+.party-table small { color: var(--muted); }
+.small-note { font-size: 12px; }
+.plain-list { margin: 4px 0; padding-left: 18px; font-size: 14px; }
+.past-combats .group { margin: 6px 0; }

@@ -534,6 +534,41 @@ describe("C5: a monster's reaction, Legendary Resistance, legendary actions, con
     expect(r2.order.find((x: { key: string }) => x.key === w.key).concentration).toBeUndefined();
   });
 });
+describe("C5b: the combat log and the summaries", () => {
+  it("lines for everyone (the DM's numbers only for the DM), rounds and falls by themselves; the summary kept for the characters in it", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Άλλη" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    const e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Ogre", ac: 11, hp: 59, dex: -1, init: 3 }] })).data;
+    const o = e.order.find((x: { name: string }) => x.name === "Ogre").key;
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "log", kind: "damage", text: "Thalia: Longsword: it lands.", dmText: "9 slashing · HP 59 → 50", data: { from: "e1", amount: 9 } })).data).toEqual({ ok: true });
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: o, hp: 0 });
+    const hers = (await call("GET", `/api/combat/${id}/log`, "eleni@gmail.com")).data.log;
+    expect(hers.map((l: { text: string }) => l.text)).toEqual(["Round 1: the fight begins.", "Thalia: Longsword: it lands.", "Ogre is down."]);
+    expect(hers[1].dmText).toBeUndefined();
+    expect(hers[1].data).toBeUndefined();
+    const dms = (await call("GET", `/api/combat/${id}/log`, ADMIN)).data.log;
+    expect(dms[1]).toMatchObject({ dmText: "9 slashing · HP 59 → 50", data: { from: "e1", amount: 9 } });
+    // Kostas has no character in it; a player can't write the log.
+    expect((await call("GET", `/api/combat/${id}/log`, "kostas@gmail.com")).status).toBe(403);
+    expect((await call("POST", `/api/admin/combat/${id}`, "eleni@gmail.com", { action: "log", text: "x" })).status).toBe(403);
+    // The end, with its summary: kept for Eleni's character, not shown to Kostas; the log goes.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "end", summary: { campaign: "Έρω", rounds: 1, monstersDown: ["Ogre"] } });
+    const mine = (await call("GET", "/api/combat/history", "eleni@gmail.com")).data.summaries;
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ id, campaign: "Έρω", characters: ["e1"], summary: { rounds: 1, monstersDown: ["Ogre"] } });
+    expect((await call("GET", `/api/combat/history?id=${id}`, "eleni@gmail.com")).data.summaries).toHaveLength(1);
+    expect((await call("GET", "/api/combat/history", "kostas@gmail.com")).data.summaries).toEqual([]);
+    expect((await call("GET", "/api/combat/history", ADMIN)).data.summaries).toHaveLength(1);
+    expect((await call("GET", `/api/combat/${id}/log`, ADMIN)).status).toBe(404);
+  });
+});
 describe("29e: the exchange", () => {
   const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
     const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);

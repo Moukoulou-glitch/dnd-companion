@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type CreatureDef, type Skill } from "@dnd/schema";
-import { AdminApi, type Encounter, type EncounterEntry } from "../cloud";
+import { AdminApi, MessagesApi, type CombatHistoryItem, type Encounter, type EncounterEntry } from "../cloud";
 import { registry } from "../content";
 import type { Ability } from "@dnd/schema";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
 import { concentrationSave, legendaryResistance, monsterSheet } from "../monsterAsks";
+import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
+import { CombatLogView, PartySummary } from "./PartySummary";
 import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
@@ -68,6 +70,7 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
     else {
       setErr("");
       setData(r);
+      ma.track(r.encounters);
     }
   };
   useEffect(() => {
@@ -101,7 +104,7 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
       {err && <p className="note danger-text">{err}</p>}
       {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
       {data.encounters.map((e) => (
-        <EncounterCard key={e.id} e={e} run={run} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
+        <EncounterCard key={e.id} e={e} run={run} {...(tools ? { tools } : {})} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
       ))}
       {idle.length > 0 && (
         <>
@@ -121,12 +124,37 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
           ))}
         </>
       )}
+      <PastCombats />
       {!data.encounters.length && !idle.length && <p className="note">No campaign is in session. Start one's session (Admin: Campaigns) to run a combat for it.</p>}
     </div>
   );
 }
 
-function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void }) {
+function EncounterCard({ e, run, onAdd, onMonster, tools }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; tools?: DmTools }) {
+  /**
+   * C5b: ending it works out the summary first (each character's log over the fight, the combat log's settles),
+   * kept for every character in it; without it (a character that can't be read), it ends all the same.
+   */
+  const [summing, setSumming] = useState(false);
+  const endIt = async () => {
+    setSumming(true);
+    let summary: ReturnType<typeof buildSummary> | undefined;
+    try {
+      const lg = await new MessagesApi().combatLog(e.id);
+      const log = "error" in lg ? [] : (lg.log as LogEntry[]);
+      const endedAt = Date.now();
+      const parts: ReturnType<typeof pcPart>[] = [];
+      for (const p of e.order.filter((x) => x.kind === "pc" && x.characterId)) {
+        const raw = await tools?.raw?.(p.characterId!);
+        if (raw) parts.push(pcPart(p.characterId!, p.name, raw.snapshot, raw.ops, registry, e.startedAt, endedAt));
+      }
+      summary = buildSummary({ campaign: e.campaign, round: e.round, startedAt: e.startedAt, monsters: e.order.filter((x) => x.kind === "monster").map((x) => ({ key: x.key, name: x.name, down: (x.hp ?? 0) <= 0 })) }, parts, log, endedAt);
+    } catch {
+      summary = undefined;
+    }
+    await run(api.combatDo(e.id, "end", summary ? { summary } : {}));
+    setSumming(false);
+  };
   const [said, setSaid] = useState("");
   // The turn moves on; a monster whose turn it now is rolls its used recharges (5–6 on a d6 and the like).
   // C5: lair actions on initiative 20 (losing ties), for this combat: kept on this phone.
@@ -273,8 +301,8 @@ function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Pr
           <button className="big" onClick={() => setEnding(false)}>
             Keep fighting
           </button>
-          <button className="big danger" onClick={() => void run(api.combatDo(e.id, "end"))}>
-            End it for everyone
+          <button className="big danger" disabled={summing} onClick={() => void endIt()}>
+            {summing ? "Working out the summary…" : "End it for everyone"}
           </button>
         </div>
       ) : (
@@ -282,6 +310,7 @@ function EncounterCard({ e, run, onAdd, onMonster }: { e: Encounter; run: (p: Pr
           End combat
         </button>
       )}
+      <CombatLogView id={e.id} dm />
       <label className="row check">
         <input
           type="checkbox"
@@ -736,5 +765,39 @@ function Counter({ label, sub, value, onSet, spend }: { label: string; sub: stri
         </button>
       </div>
     </div>
+  );
+}
+
+/** C5b: the summaries of combats ended, newest first (all campaigns), to reread. */
+function PastCombats() {
+  const [list, setList] = useState<CombatHistoryItem[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const load = async () => {
+    const r = await new MessagesApi().combatHistory();
+    setList("error" in r ? [] : r.summaries);
+  };
+  return (
+    <details className="log-details past-combats" onToggle={(ev) => (ev.target as HTMLDetailsElement).open && list === null && void load()}>
+      <summary>Past combats{list ? ` (${list.length})` : ""}</summary>
+      {list && !list.length && <p className="note">None kept yet.</p>}
+      {list?.map((h) => {
+        const s = h.summary as FightSummary;
+        return (
+          <div key={h.id} className="group">
+            <button className="row" onClick={() => setOpen(open === h.id ? null : h.id)}>
+              <div className="row-main">
+                <div className="row-title">
+                  {h.campaign} · {new Date(h.endedAt).toLocaleDateString()} {new Date(h.endedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                </div>
+                <div className="row-sub">
+                  {s.rounds} {s.rounds === 1 ? "round" : "rounds"}{s.monstersDown?.length ? ` · defeated ${s.monstersDown.join(", ")}` : ""}
+                </div>
+              </div>
+            </button>
+            {open === h.id && <PartySummary s={s} />}
+          </div>
+        );
+      })}
+    </details>
   );
 }

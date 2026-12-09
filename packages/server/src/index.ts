@@ -193,6 +193,9 @@ async function encountersTable(env: Env): Promise<void> {
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS encounters (id TEXT PRIMARY KEY, campaign TEXT NOT NULL UNIQUE, round INTEGER NOT NULL, turn TEXT, entries TEXT NOT NULL, started_at INTEGER NOT NULL, seq INTEGER NOT NULL)",
   ).run();
+  // C5b: the combat log (public text for players, the DM's with the numbers) and the summaries of combats ended.
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS combat_log (id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, dm_text TEXT, data TEXT)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS combat_summaries (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, characters TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, data TEXT NOT NULL)").run();
   encountersReady.add(env.DB);
 }
 interface CombatEntry {
@@ -225,6 +228,21 @@ interface CombatEntry {
   laLeft?: number;
   concentration?: string;
 }
+/** C5b: a line in a combat's log. */
+async function logLine(env: Env, encounter: string, at: number, kind: string, text: string, dmText?: string, data?: unknown): Promise<void> {
+  await env.DB.prepare("INSERT INTO combat_log (id, encounter_id, at, kind, text, dm_text, data) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), encounter, at, kind, text.slice(0, 400), dmText ? dmText.slice(0, 800) : null, data ? JSON.stringify(data).slice(0, 2000) : null)
+    .run();
+}
+interface LogRow {
+  id: string;
+  at: number;
+  kind: string;
+  text: string;
+  dm_text: string | null;
+  data: string | null;
+}
+const logOut = (r: LogRow, dm: boolean) => ({ id: r.id, at: r.at, kind: r.kind, text: r.text, ...(dm && r.dm_text ? { dmText: r.dm_text } : {}), ...(dm && r.data ? { data: JSON.parse(r.data) as unknown } : {}) });
 /** C5: a monster's turn starts: its reaction and its legendary actions come back. */
 function startTurnOf(entriesJson: string, key: string | null): string {
   const entries = JSON.parse(entriesJson) as CombatEntry[];
@@ -852,6 +870,29 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const rows = ((await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? []).filter((r) => camps.has(r.campaign));
     return json({ encounters: rows.map((r) => encounterOut(r, u.email)), session: mine.filter((m) => m.camp && active.has(m.camp)).map((m) => m.id) });
   }
+  // C5b: a combat's log: players in it see the public lines; the DM sees theirs too.
+  const cl = /^\/api\/combat\/([A-Za-z0-9_-]{1,100})\/log$/.exec(path);
+  if (cl && req.method === "GET") {
+    await encountersTable(env);
+    const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(cl[1]!).first<EncounterRow>();
+    if (!row) return fail(404, "That combat is over.");
+    if (!u.admin && !(JSON.parse(row.entries) as CombatEntry[]).some((x) => x.kind === "pc" && x.owner === u.email)) return fail(403, "None of your characters is in that combat.");
+    const rows = (await env.DB.prepare("SELECT * FROM combat_log WHERE encounter_id = ? ORDER BY at DESC, id LIMIT 300").bind(row.id).all<LogRow>()).results ?? [];
+    return json({ log: rows.reverse().map((r) => logOut(r, u.admin)) });
+  }
+  // C5b: summaries of ended combats: for a player, those their characters were in; for the DM, all (newest first).
+  if (path === "/api/combat/history" && req.method === "GET") {
+    await encountersTable(env);
+    const rows = (await env.DB.prepare("SELECT * FROM combat_summaries ORDER BY ended_at DESC LIMIT 200").all<{ id: string; campaign: string; characters: string; started_at: number; ended_at: number; data: string }>()).results ?? [];
+    let mine: Set<string> | undefined;
+    if (!u.admin) mine = new Set(((await env.DB.prepare("SELECT id FROM characters WHERE owner = ?").bind(u.email).all<{ id: string }>()).results ?? []).map((r) => r.id));
+    const one = url.searchParams.get("id");
+    const out = rows
+      .filter((r) => (!one || r.id === one) && (!mine || (JSON.parse(r.characters) as string[]).some((c) => mine!.has(c))))
+      .slice(0, 50)
+      .map((r) => ({ id: r.id, campaign: r.campaign, characters: JSON.parse(r.characters) as string[], startedAt: r.started_at, endedAt: r.ended_at, summary: JSON.parse(r.data) as unknown }));
+    return json({ summaries: out });
+  }
   const cb = /^\/api\/combat\/([A-Za-z0-9_-]{1,100})$/.exec(path);
   if (cb && req.method === "POST") {
     const body = await readBody(req);
@@ -876,7 +917,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (body.value.action === "end-turn") {
       if (row.turn !== e.key) return json({ ok: false });
       const next = stepTurn(row, 1);
-      await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ? AND seq = ?").bind(next.turn, next.round, startTurnOf(row.entries, next.turn), row.id, row.seq).run();
+      const res = await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ? AND seq = ?").bind(next.turn, next.round, startTurnOf(row.entries, next.turn), row.id, row.seq).run();
+      if (res.meta.changes && next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
       return json({ ok: true });
     }
     return fail(400, "Not something a combat does.");
@@ -919,12 +961,31 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (!row) return fail(404, "That combat is over.");
       const action = body.value.action;
       if (action === "end") {
+        // C5b: its summary (worked out on the DM's phone) kept for the characters in it; its log goes with it.
+        const summary = body.value.summary;
+        if (summary && typeof summary === "object" && !Array.isArray(summary)) {
+          const text = JSON.stringify(summary);
+          if (text.length > 200_000) return fail(400, "That summary is too long.");
+          const ids = (JSON.parse(row.entries) as CombatEntry[]).flatMap((x) => (x.kind === "pc" && x.characterId ? [x.characterId] : []));
+          await env.DB.prepare("INSERT OR REPLACE INTO combat_summaries (id, campaign, characters, started_at, ended_at, data) VALUES (?, ?, ?, ?, ?, ?)").bind(row.id, row.campaign, JSON.stringify(ids), row.started_at, now, text).run();
+        }
         await env.DB.prepare("DELETE FROM encounters WHERE id = ?").bind(row.id).run();
+        await env.DB.prepare("DELETE FROM combat_log WHERE encounter_id = ?").bind(row.id).run();
         return json({ ended: true });
+      }
+      // C5b: a line the DM's phone writes (a settle, a monster's attack): what players see, and the DM's own.
+      if (action === "log") {
+        const text = short(body.value.text, 400);
+        if (!text) return fail(400, "A log line needs its text.");
+        const kind = short(body.value.kind, 20) ?? "note";
+        await logLine(env, row.id, now, kind, text, short(body.value.dmText, 800), body.value.data && typeof body.value.data === "object" ? body.value.data : undefined);
+        return json({ ok: true });
       }
       if (action === "next" || action === "prev" || action === "begin") {
         const next = action === "begin" ? stepTurn({ ...row, turn: null }, 1) : stepTurn(row, action === "next" ? 1 : -1);
         await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ?").bind(next.turn, action === "begin" ? 1 : next.round, action === "prev" ? row.entries : startTurnOf(row.entries, next.turn), row.id).run();
+        if (action === "begin") await logLine(env, row.id, now, "round", "Round 1: the fight begins.");
+        else if (action === "next" && next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
       } else if (action === "init") {
         const entries = JSON.parse(row.entries) as CombatEntry[];
         const e = entries.find((x) => x.key === body.value.key);
@@ -952,7 +1013,11 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
           else {
             const p = body.value;
             const hp = int(p.hp, 0, 5000);
+            const was = e.hp ?? 0;
             if (hp !== undefined) e.hp = Math.min(hp, e.maxHp ?? hp);
+            // C5b: in the log when it falls (or is back up).
+            if (hp !== undefined && was > 0 && e.hp === 0) await logLine(env, row.id, now, "down", `${e.name} is down.`);
+            if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) await logLine(env, row.id, now, "up", `${e.name} is back up.`);
             const maxHp = int(p.maxHp, 1, 5000);
             if (maxHp !== undefined) e.maxHp = maxHp;
             const temp = int(p.temp, 0, 5000);
