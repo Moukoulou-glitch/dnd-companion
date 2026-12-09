@@ -88,6 +88,7 @@ import { Choose, Confirm, PoolRollPanel, SlotSpendPanel, SpendDiePanel } from ".
 import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
 import { DmMessages, PlayerMessages } from "./components/Messages";
+import { readerOf, reading, type Reader } from "./languages";
 import { DmSend } from "./components/DmSend";
 import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
@@ -194,6 +195,13 @@ function BackupNote() {
 const WAR_CASTER_TIME = "1 reaction (War Caster)";
 
 /** Smites with nothing lasting after the hit: their concentration ends with it. */
+/** Readers of a message in a language: each character on this device, with their languages and reading magic. */
+function liveReaders(roster: { id: string }[], sheetOf: (id: string) => { character: Character; sheet: DerivedSheet } | undefined): Reader[] {
+  return roster.flatMap((r) => {
+    const x = sheetOf(r.id);
+    return x ? [readerOf(x.character, x.sheet)] : [];
+  });
+}
 /** A Symbol's save, as the glyph names it ("Constitution"). */
 const symbolAbility = (name: string) => (Object.entries(ABILITY_NAMES).find(([, v]) => v === name)?.[0] ?? "con") as Ability;
 const ENDS_ON_HIT = new Set(["spell:thunderous-smite"]);
@@ -778,7 +786,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} readers={liveReaders(s.roster, s.sheetOf)} />;
 
   const { character: c, sheet } = s;
 
@@ -5683,7 +5691,9 @@ export function App() {
   };
 
   const openMessages = () =>
-    open("Messages", () => (isDm ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages onChange={() => void inbox.refresh()} />));
+    open("Messages", () => (isDm ? <DmMessages onChange={() => void inbox.refresh()} /> : <PlayerMessages readers={deviceReaders()} onChange={() => void inbox.refresh()} />));
+  /** This device's characters as readers of a message in a language (their languages, Comprehend Languages and the like). */
+  const deviceReaders = () => liveReaders(live.current.roster, live.current.sheetOf);
 
   /** This character's party members whose campaign the DM has in session: the only ones it can target. */
   function inSession() {
@@ -6571,7 +6581,10 @@ export function App() {
       <DiceStrip />
       {inbox.newest && (
         <button className="message-banner" onClick={openMessages}>
-          ✉ {inbox.newest.fromDm ? "Your DM" : inbox.newest.player}: {inbox.newest.body.split("\n")[0]!.slice(0, 90)}
+          ✉ {inbox.newest.fromDm ? "Your DM" : inbox.newest.player}: {(() => {
+            const r = reading(inbox.newest, deviceReaders(), isDm);
+            return (r.read ? inbox.newest.body : r.text).split("\n")[0]!.slice(0, 90);
+          })()}
           {inbox.unread > 1 ? ` (+${inbox.unread - 1} more)` : ""}
         </button>
       )}
@@ -7184,7 +7197,10 @@ function Welcome({
   openCharacter,
   inbox,
   dmSend,
+  readers,
 }: {
+  /** This device's characters, for reading messages in a language. */
+  readers: Reader[];
   inbox: Inbox;
   dmSend: Parameters<typeof DmSend>[0]["send"];
   sync: () => Promise<void>;
@@ -7215,7 +7231,7 @@ function Welcome({
             <details style={{ marginTop: 8 }}>
               <summary className="big">Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}</summary>
               {/* Read again when something new arrives. */}
-              {account.me.admin ? <DmMessages key={inbox.threads.map((t) => `${t.player}:${t.count}`).join("|")} onChange={() => void inbox.refresh()} /> : <PlayerMessages key={inbox.messages.length} onChange={() => void inbox.refresh()} />}
+              {account.me.admin ? <DmMessages key={inbox.threads.map((t) => `${t.player}:${t.count}`).join("|")} onChange={() => void inbox.refresh()} /> : <PlayerMessages key={inbox.messages.length} readers={readers} onChange={() => void inbox.refresh()} />}
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (

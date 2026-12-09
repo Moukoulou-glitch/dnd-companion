@@ -5790,6 +5790,13 @@ html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
 .bubble.own { align-self: flex-end; background: var(--teal-soft); border-color: var(--teal); }
 .bubble-head { font-size: 0.75rem; color: var(--muted); margin-bottom: 2px; }
 .bubble-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 29aj: a message in a language: its name, and how (or that none of yours) reads it; unread words scrambled. */
+.bubble-lang { font-size: 0.72rem; color: var(--gold); letter-spacing: 0.02em; margin-bottom: 4px; font-style: italic; }
+.bubble-lang.unknown { color: var(--muted); }
+.bubble-body.gibberish { font-family: Georgia, "Times New Roman", serif; letter-spacing: 0.06em; color: var(--muted); opacity: 0.85; filter: blur(0.2px); }
+.lang-pick { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 0.85rem; color: var(--muted); }
+.lang-pick span { white-space: nowrap; }
+.lang-pick select { flex: 1; margin: 0; }
 .reply textarea { width: 100%; resize: vertical; margin-bottom: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
 /* 29a: the party, only to see. */
 .party-stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }

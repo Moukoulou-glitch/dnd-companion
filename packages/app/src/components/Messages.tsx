@@ -1,25 +1,40 @@
 import { useEffect, useRef, useState } from "react";
+import { LANGUAGES } from "@dnd/engine";
 import type { AdminCampaign, AdminCharacter, Message, Thread } from "../cloud";
 import { messagesAdminApi as dmApi, messagesPlayerApi as playerApi, when } from "../messages";
+import { matches, reading, type Reader } from "../languages";
+
+/** Search the messages: their words (as you can read them), who they're for, their language. */
+function Search({ q, setQ, label }: { q: string; setQ: (q: string) => void; label: string }) {
+  return <input className="search" type="search" placeholder={label} aria-label={label} value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 8 }} />;
+}
 
 /** The thread itself: the DM's messages on one side, the player's on the other, newest at the bottom. */
-function Bubbles({ messages, mine }: { messages: Message[]; mine: "dm" | "player" }) {
+function Bubbles({ messages, mine, readers = [], searching }: { messages: Message[]; mine: "dm" | "player"; readers?: Reader[]; searching?: boolean }) {
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [messages.length]);
-  if (!messages.length) return <p className="note">No messages yet.</p>;
+    if (!searching) end.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, searching]);
+  if (!messages.length) return <p className="note">{searching ? "Nothing found." : "No messages yet."}</p>;
   return (
     <div className="bubbles">
       {messages.map((m) => {
         const own = (mine === "dm") === m.fromDm;
+        // In a language: as this device's characters can read it (the DM always reads it).
+        const r = reading(m, readers, mine === "dm");
         return (
           <div key={m.id} className={`bubble${own ? " own" : ""}`}>
             <div className="bubble-head">
               {own ? "You" : m.fromDm ? "Your DM" : m.player}
               {m.about ? ` · for ${m.about}` : ""} · {when(m.at)}
             </div>
-            <div className="bubble-body">{m.body}</div>
+            {m.language && (
+              <div className={`bubble-lang${r.read ? "" : " unknown"}`}>
+                in {m.language}
+                {r.read ? (r.how ? ` · ${r.how}` : "") : " · none of your characters reads it"}
+              </div>
+            )}
+            <div className={`bubble-body${r.read ? "" : " gibberish"}`}>{r.read ? m.body : r.text}</div>
           </div>
         );
       })}
@@ -28,20 +43,32 @@ function Bubbles({ messages, mine }: { messages: Message[]; mine: "dm" | "player
   );
 }
 
-function Reply({ onSend, placeholder }: { onSend: (text: string) => Promise<string | undefined>; placeholder: string }) {
+function Reply({ onSend, placeholder }: { onSend: (text: string, language?: string) => Promise<string | undefined>; placeholder: string }) {
   const [text, setText] = useState("");
+  const [language, setLanguage] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   return (
     <div className="reply">
       <textarea className="search" rows={3} maxLength={4000} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
+      <label className="lang-pick">
+        <span>Written in</span>
+        <select className="search" aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+          <option value="">Any language (everyone reads it)</option>
+          {[...LANGUAGES].sort((a, b) => a.localeCompare(b)).map((l) => (
+            <option key={l} value={l}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
       {err && <p className="note danger-text">{err}</p>}
       <button
         className="big primary wide"
         disabled={busy || !text.trim()}
         onClick={async () => {
           setBusy(true);
-          const e = await onSend(text.trim());
+          const e = await onSend(text.trim(), language || undefined);
           setBusy(false);
           setErr(e ?? "");
           if (!e) setText("");
@@ -54,8 +81,9 @@ function Reply({ onSend, placeholder }: { onSend: (text: string) => Promise<stri
 }
 
 /** A player's messages with the DM: opening them marks the DM's as read. */
-export function PlayerMessages({ onChange }: { onChange: () => void }) {
+export function PlayerMessages({ onChange, readers = [] }: { onChange: () => void; readers?: Reader[] }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [q, setQ] = useState("");
   const load = async () => {
     const r = await playerApi.list();
     setMessages("error" in r ? [] : r.messages);
@@ -71,11 +99,12 @@ export function PlayerMessages({ onChange }: { onChange: () => void }) {
   if (!messages) return <p className="note">Loading…</p>;
   return (
     <>
-      <Bubbles messages={messages} mine="player" />
+      <Search q={q} setQ={setQ} label="Search your messages" />
+      <Bubbles messages={messages.filter((m) => matches(m, readers, false, q))} mine="player" readers={readers} searching={!!q.trim()} />
       <Reply
         placeholder="Write to your DM"
-        onSend={async (body) => {
-          const r = await playerApi.send(body);
+        onSend={async (body, language) => {
+          const r = await playerApi.send(body, language);
           if ("error" in r) return r.error;
           await load();
           onChange();
@@ -91,6 +120,9 @@ export function DmMessages({ onChange }: { onChange: () => void }) {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
+  const [q, setQ] = useState("");
+  // Searching: every thread's messages, fetched once when the search starts.
+  const [all, setAll] = useState<Message[] | null>(null);
   const load = async () => {
     const r = await dmApi.threads();
     setThreads("error" in r ? [] : r.threads);
@@ -98,6 +130,14 @@ export function DmMessages({ onChange }: { onChange: () => void }) {
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => {
+    if (!q.trim() || all || !threads) return;
+    void (async () => {
+      const got = await Promise.all(threads.map((t) => dmApi.thread(t.player)));
+      setAll(got.flatMap((r) => ("error" in r ? [] : r.messages)));
+    })();
+  }, [q, all, threads]);
+  const found = q.trim() && all ? all.filter((m) => matches(m, [], true, q)).sort((a, b) => b.at - a.at) : null;
   if (open) return <DmThread player={open} back={() => { setOpen(null); void load(); onChange(); }} />;
   if (writing) return <Compose done={() => { setWriting(false); void load(); onChange(); }} />;
   return (
@@ -105,7 +145,35 @@ export function DmMessages({ onChange }: { onChange: () => void }) {
       <button className="big primary wide" onClick={() => setWriting(true)}>
         New message
       </button>
-      {!threads ? (
+      <div style={{ marginTop: 12 }}>
+        <Search q={q} setQ={setQ} label="Search all messages" />
+      </div>
+      {q.trim() ? (
+        !found ? (
+          <p className="note">Searching…</p>
+        ) : !found.length ? (
+          <p className="note">Nothing found.</p>
+        ) : (
+          <div className="group">
+            {found.slice(0, 50).map((m) => (
+              <button key={m.id} className="row" onClick={() => setOpen(m.player)}>
+                <div className="row-main">
+                  <div className="row-title">
+                    {m.player}
+                    {m.about ? ` · ${m.about}` : ""}
+                  </div>
+                  <div className="row-sub">
+                    {m.fromDm ? "You: " : ""}
+                    {m.language ? `[${m.language}] ` : ""}
+                    {m.body.slice(0, 120)}
+                    {m.body.length > 120 ? "…" : ""} · {when(m.at)}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )
+      ) : !threads ? (
         <p className="note">Loading…</p>
       ) : !threads.length ? (
         <p className="note">No messages yet.</p>
@@ -134,6 +202,7 @@ export function DmMessages({ onChange }: { onChange: () => void }) {
 
 function DmThread({ player, back }: { player: string; back: () => void }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [q, setQ] = useState("");
   const load = async () => {
     const r = await dmApi.thread(player);
     setMessages("error" in r ? [] : r.messages);
@@ -151,11 +220,12 @@ function DmThread({ player, back }: { player: string; back: () => void }) {
         ‹ All messages
       </button>
       <h3 className="level-head">{player}</h3>
-      {!messages ? <p className="note">Loading…</p> : <Bubbles messages={messages} mine="dm" />}
+      <Search q={q} setQ={setQ} label={`Search ${player}'s messages`} />
+      {!messages ? <p className="note">Loading…</p> : <Bubbles messages={messages.filter((m) => matches(m, [], true, q))} mine="dm" searching={!!q.trim()} />}
       <Reply
         placeholder={`Write to ${player}`}
-        onSend={async (body) => {
-          const r = await dmApi.sendMessage({ players: [player] }, body);
+        onSend={async (body, language) => {
+          const r = await dmApi.sendMessage({ players: [player] }, body, language);
           if ("error" in r) return r.error;
           await load();
           return undefined;
@@ -229,9 +299,9 @@ function Compose({ done }: { done: () => void }) {
       {msg && <p className="note danger-text">{msg}</p>}
       <Reply
         placeholder="Your message"
-        onSend={async (body) => {
+        onSend={async (body, language) => {
           if (!to) return "Pick who it's for.";
-          const r = await dmApi.sendMessage(to, body);
+          const r = await dmApi.sendMessage(to, body, language);
           if ("error" in r) return r.error;
           setMsg("");
           done();

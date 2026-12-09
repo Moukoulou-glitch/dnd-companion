@@ -323,6 +323,8 @@ export interface Message {
   body: string;
   at: number;
   readAt?: number;
+  /** The D&D language it's written in (29aj): read only by a character who knows it, or understands it by magic. */
+  language?: string;
 }
 /** The DM's Sending to a character: who it seems to come from (fixed), the words, and the answer once given. */
 export interface DmSending {
@@ -359,7 +361,7 @@ export class MessagesApi {
     return body;
   }
   list = () => this.call<{ messages: Message[] }>("/api/messages");
-  send = (body: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body }) });
+  send = (body: string, language?: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body, ...(language ? { language } : {}) }) });
   markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });
   sendings = () => this.call<{ sendings: DmSending[] }>("/api/sendings");
   answerSending = (id: string, reply: string) => this.call<{ replied: boolean }>(`/api/sendings/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ reply }) });
@@ -437,7 +439,7 @@ export class AdminApi {
   seenAnswer = (id: string) => this.call<{ seen: boolean }>(`/api/admin/sendings/${encodeURIComponent(id)}`, { method: "POST", body: "{}" });
   thread = (player: string) => this.call<{ messages: Message[] }>(`/api/admin/messages/${encodeURIComponent(player)}`);
   readThread = (player: string) => this.call<{ read: boolean }>(`/api/admin/messages/${encodeURIComponent(player)}`, { method: "POST", body: "{}" });
-  sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body }) });
+  sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string, language?: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body, ...(language ? { language } : {}) }) });
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });
   removeClock = (name: string) => this.call<{ removed: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "DELETE" });

@@ -204,11 +204,19 @@ function readClock(v: Record<string, unknown>): Clock | string {
  * Messages between the DM and each player: one thread per player's account. A message to several players
  * (or a whole campaign) is one copy in each thread; `about` names that player's own characters it's for.
  */
+const messagesReady = new WeakSet<object>();
 async function messagesTable(env: Env): Promise<void> {
+  if (messagesReady.has(env.DB)) return;
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, player TEXT NOT NULL, from_dm INTEGER NOT NULL, about TEXT, body TEXT NOT NULL, created_at INTEGER NOT NULL, read_at INTEGER)",
   ).run();
+  // 29aj: the language it's written in (none: anyone reads it).
+  const cols = new Set(((await env.DB.prepare("PRAGMA table_info(messages)").all<{ name: string }>()).results ?? []).map((c) => c.name));
+  if (!cols.has("language")) await env.DB.prepare("ALTER TABLE messages ADD COLUMN language TEXT").run();
+  messagesReady.add(env.DB);
 }
+/** A message's language, as sent: a name of at most 40 characters, or none. */
+const languageOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 40) : null);
 interface MessageRow {
   id: string;
   player: string;
@@ -217,8 +225,9 @@ interface MessageRow {
   body: string;
   created_at: number;
   read_at: number | null;
+  language?: string | null;
 }
-const messageOut = (r: MessageRow) => ({ id: r.id, player: r.player, fromDm: !!r.from_dm, ...(r.about ? { about: r.about } : {}), body: r.body, at: r.created_at, ...(r.read_at ? { readAt: r.read_at } : {}) });
+const messageOut = (r: MessageRow) => ({ id: r.id, player: r.player, fromDm: !!r.from_dm, ...(r.about ? { about: r.about } : {}), body: r.body, at: r.created_at, ...(r.read_at ? { readAt: r.read_at } : {}), ...(r.language ? { language: r.language } : {}) });
 const MAX_MESSAGE = 4000;
 /**
  * The DM's Sending spells to characters: who it seems to come from (the player can't change it), the words,
@@ -337,7 +346,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (!text) return fail(400, "The message is empty.");
       if (text.length > MAX_MESSAGE) return fail(400, `At most ${MAX_MESSAGE} characters.`);
       const id = crypto.randomUUID();
-      await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at) VALUES (?, ?, 0, NULL, ?, ?)").bind(id, u.email, text, now).run();
+      await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at, language) VALUES (?, ?, 0, NULL, ?, ?, ?)").bind(id, u.email, text, now, languageOf(body.value.language)).run();
       return json({ id, at: now }, 201);
     }
     return fail(405, "Not allowed.");
@@ -750,7 +759,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (!to.size) return fail(400, "Nobody to send it to.");
       await messagesTable(env);
       for (const [email, names] of to) {
-        await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at) VALUES (?, ?, 1, ?, ?, ?)").bind(crypto.randomUUID(), email, names.size ? [...names].join(", ") : null, text, now).run();
+        await env.DB.prepare("INSERT INTO messages (id, player, from_dm, about, body, created_at, language) VALUES (?, ?, 1, ?, ?, ?, ?)").bind(crypto.randomUUID(), email, names.size ? [...names].join(", ") : null, text, now, languageOf(body.value.language)).run();
       }
       return json({ sent: [...to.keys()] }, 201);
     }

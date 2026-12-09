@@ -649,3 +649,15 @@ describe("29ai: a talisman's uses, spent by its wearer", () => {
     expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [spend("t4", "rage")] })).status).toBe(400);
   });
 });
+
+describe("29aj: a message's language", () => {
+  it("is kept with the message, the DM's and the player's; none when not given", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await call("POST", "/api/admin/messages", ADMIN, { body: "The dragon wakes", characters: ["e1"], language: " Draconic " });
+    await call("POST", "/api/admin/messages", ADMIN, { body: "Plain", players: ["eleni@gmail.com"] });
+    expect((await call("POST", "/api/messages", "eleni@gmail.com", { body: "Drow words", language: "Undercommon" })).status).toBe(201);
+    const ms = (await call("GET", "/api/messages", "eleni@gmail.com")).data.messages;
+    expect(ms.map((m: { body: string; language?: string }) => [m.body, m.language])).toEqual([["The dragon wakes", "Draconic"], ["Plain", undefined], ["Drow words", "Undercommon"]]);
+  });
+});
