@@ -40,6 +40,8 @@ export interface PcPart {
   /** Damage dealt to monsters (as the DM applied it) and how many hits that was. */
   dealt: number;
   dealtHits: number;
+  /** Damage dealt to the others in the party (as it landed on them: their logs say who dealt it). */
+  dealtAllies: number;
   /** Damage taken (hit points and temporary ones lost) and how many times. */
   taken: number;
   takenHits: number;
@@ -72,7 +74,7 @@ const ordinal = (n: number) => (n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3
 const msOf = (at: string) => HybridClock.parse(at).ms;
 
 /** One character's part: their ops over the combat, replayed from their snapshot. */
-export function pcPart(id: string, name: string, snapshot: Character, ops: Operation[], reg: ContentRegistry, from: number, to: number): Omit<PcPart, "dealt" | "dealtHits" | "crits" | "nat1s" | "healing"> & { healingBy: Record<string, number> } {
+export function pcPart(id: string, name: string, snapshot: Character, ops: Operation[], reg: ContentRegistry, from: number, to: number): Omit<PcPart, "dealt" | "dealtHits" | "dealtAllies" | "crits" | "nat1s" | "healing"> & { healingBy: Record<string, number>; takenBy: Record<string, number> } {
   const sorted = [...ops].sort((a, b) => a.at.localeCompare(b.at));
   let c = snapshot;
   let taken = 0;
@@ -80,6 +82,7 @@ export function pcPart(id: string, name: string, snapshot: Character, ops: Opera
   let healed = 0;
   let downs = 0;
   const healingBy: Record<string, number> = {};
+  const takenBy: Record<string, number> = {};
   const spentOps: Operation[] = [];
   for (const op of sorted) {
     const before = c;
@@ -95,6 +98,9 @@ export function pcPart(id: string, name: string, snapshot: Character, ops: Opera
     if (op.type === "damage" && !(op.payload as { companion?: string }).companion && hpA < hpB) {
       taken += hpB - hpA;
       takenHits += 1;
+      // Who dealt it: its source (newer logs), or the party member who sent it ("party:<their character>").
+      const by = (op.payload as { source?: string }).source ?? (op.author.startsWith("party:") ? op.author.slice(6) : undefined);
+      if (by && by !== id) takenBy[by] = (takenBy[by] ?? 0) + (hpB - hpA);
     }
     if (op.type === "heal" && !(op.payload as { companion?: string }).companion && c.hp.current > before.hp.current) {
       const n = c.hp.current - before.hp.current;
@@ -128,7 +134,7 @@ export function pcPart(id: string, name: string, snapshot: Character, ops: Opera
   // The same use several times: counted ("Action Surge ×2").
   const counts = new Map<string, number>();
   for (const s of spent) counts.set(s, (counts.get(s) ?? 0) + 1);
-  return { id, name, taken, takenHits, healed, healingBy, downs, spent: [...counts].map(([s, n]) => (n > 1 ? `${s} ×${n}` : s)), hpEnd: c.hp.current, hpMax: sheet.hpMax.total };
+  return { id, name, taken, takenHits, healed, healingBy, takenBy, downs, spent: [...counts].map(([s, n]) => (n > 1 ? `${s} ×${n}` : s)), hpEnd: c.hp.current, hpMax: sheet.hpMax.total };
 }
 
 /** The whole summary: the characters' parts with what the log adds (damage dealt, highlights), and who fell. */
@@ -140,15 +146,17 @@ export function buildSummary(
 ): CombatSummary {
   const healingDone: Record<string, number> = {};
   for (const p of parts) for (const [by, n] of Object.entries(p.healingBy)) if (by !== p.id) healingDone[by] = (healingDone[by] ?? 0) + n;
-  const characters: PcPart[] = parts.map(({ healingBy: _own, ...p }) => {
+  const characters: PcPart[] = parts.map(({ healingBy: _own, takenBy: _by, ...p }) => {
     const mine = log.filter((l) => l.data?.from === p.id);
-    const hits = mine.filter((l) => (l.data?.amount ?? 0) > 0);
+    // Its hits on the DM's monsters (a monster's own lines, on characters, aren't theirs).
+    const hits = mine.filter((l) => (l.data?.amount ?? 0) > 0 && (l.data?.to ?? "m:").startsWith("m:"));
     return {
       ...p,
       // Healing given to the others (a party member's on them, from their logs).
       healing: healingDone[p.id] ?? 0,
       dealt: hits.reduce((n, l) => n + (l.data!.amount ?? 0), 0),
       dealtHits: hits.length,
+      dealtAllies: parts.filter((o) => o.id !== p.id).reduce((n, o) => n + (o.takenBy[p.id] ?? 0), 0),
       crits: mine.filter((l) => l.data?.crit).length,
       nat1s: mine.filter((l) => l.data?.nat1).length,
     };

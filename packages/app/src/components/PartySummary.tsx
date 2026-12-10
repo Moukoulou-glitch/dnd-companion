@@ -31,6 +31,7 @@ export function PartySummary({ s, me }: { s: PartyFight; me?: string }) {
               <td>
                 {c.dealt}
                 {c.dealtHits ? <small> ({c.dealtHits})</small> : null}
+                {c.dealtAllies ? <small className="warn"> +{c.dealtAllies} to allies</small> : null}
               </td>
               <td>
                 {c.taken}
@@ -41,7 +42,7 @@ export function PartySummary({ s, me }: { s: PartyFight; me?: string }) {
           ))}
         </tbody>
       </table>
-      <p className="note small-note">Dealt: damage on the DM's monsters as it landed (hits in brackets). Taken: hit points lost, temporary ones too.</p>
+      <p className="note small-note">Dealt: damage on the DM's monsters as it landed (hits in brackets), and on the party as it landed on them. Taken: hit points lost, temporary ones too.</p>
       {s.highlights.length > 0 && (
         <>
           <p className="sub-head small">Highlights</p>
@@ -85,7 +86,7 @@ export function partyLines(s: PartyFight): string[] {
   const lines = [`The party (${s.campaign}): ${s.rounds} ${s.rounds === 1 ? "round" : "rounds"}`];
   if (s.monstersDown.length) lines.push(`Defeated: ${s.monstersDown.join(", ")}`);
   if (s.pcsDown.length) lines.push(`Dropped to 0: ${s.pcsDown.join(", ")}`);
-  for (const c of s.characters) lines.push(`${c.name}: dealt ${c.dealt}, took ${c.taken}, healed others ${c.healing}${c.spent.length ? `; spent ${c.spent.join(", ")}` : ""}`);
+  for (const c of s.characters) lines.push(`${c.name}: dealt ${c.dealt}${c.dealtAllies ? ` (+${c.dealtAllies} to allies)` : ""}, took ${c.taken}, healed others ${c.healing}${c.spent.length ? `; spent ${c.spent.join(", ")}` : ""}`);
   for (const h of s.highlights) lines.push(h);
   return lines;
 }

@@ -745,7 +745,7 @@ export function App() {
     if (!ans) return;
     if (ans.roll && live.current.has(a.targetId) && !live.current.playerOf(a.targetId)) live.current.addRollTo(a.targetId, ans.roll);
     // Damage that landed after the target's reactions; Magic Missile's darts when Shield didn't stop them.
-    const dmgOps = (parts: { amount: number; type?: string }[], magical: boolean, fromSpell: boolean) => parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(magical ? { magical: true } : {}), ...(fromSpell ? { fromSpell: true } : {}) } }));
+    const dmgOps = (parts: { amount: number; type?: string }[], magical: boolean, fromSpell: boolean) => parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(magical ? { magical: true } : {}), ...(fromSpell ? { fromSpell: true } : {}), source: a.fromId } }));
     const landing = b.kind === "damage" ? (ans.skipped ? [] : (ans.taken ?? b.parts)) : b.kind === "attack" && b.missile && ans.hit ? (b.damage ?? []) : [];
     // Magic Missile's darts: a party member nearby may step in first (Spirit Shield, Aura of the Guardian).
     if (landing.length && b.kind === "attack" && b.missile && inSession().length) {
@@ -783,7 +783,7 @@ export function App() {
       if (h?.use.take) {
         const to = h.use.take === "half" ? damageAfter(parts, { halve: "all" }) : parts;
         const took = to.reduce((n, p) => n + p.amount, 0);
-        toParty(`party:${h.helperId}`, to.filter((p) => p.amount > 0).map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...(h.use.take === "all" ? { unreduced: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${took} damage to ${h.helperName} instead of ${a.targetName}.`);
+        toParty(`party:${h.helperId}`, to.filter((p) => p.amount > 0).map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...(h.use.take === "all" ? { unreduced: true } : {}), source: a.fromId } })), `${h.helperName}'s ${h.use.name}: ${took} damage to ${h.helperName} instead of ${a.targetName}.`);
         // The rest of the spell stays on the target: its effect, and Harm's drop by what the helper took.
         const cut = !ans.success && b.maxHpCut ? [{ type: "damage" as const, payload: { amount: 0, maxHpCut: { ...b.maxHpCut, amount: took } } }] : [];
         const rest = [...cut, ...(!ans.success ? effectOps(b) : [])];
@@ -800,7 +800,7 @@ export function App() {
       }
     }
     {
-      const dmg = parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...saveDamageRules(b, !!ans.success) } }));
+      const dmg = parts.filter((d) => d.amount > 0).map((d) => ({ type: "damage" as const, payload: { amount: d.amount, ...(d.type ? { damageType: d.type } : {}), ...(b.magical ? { magical: true } : {}), ...(b.spell ? { fromSpell: true } : {}), ...saveDamageRules(b, !!ans.success), source: a.fromId } }));
       const ops = [...dmg, ...(!ans.success ? effectOps(b) : [])];
       if (by === "target") {
         // Something to use on taking it (Stone's Endurance, Hellish Rebuke): a moment first, then it lands.
@@ -6260,7 +6260,7 @@ export function App() {
       const body: AskBody = { kind: "attack", what: sp.name, ac: 0, missile: true, darts: n, damage: [{ amount: n * each, type: "force" }], spell: { id: sp.id, name: sp.name, level } };
       const moves = [{ kind: "roll" as const, roll: { total: 0, natural: 0, d20s: [], crit: false, critAt: 20 } }];
       if (!exchangeOptions(m.sheet, probeAsk(body, moves.map((x) => ({ ...x, side: "from" as const }))), "target").length && !castLevels(m.sheet, "spell:counterspell").length) {
-        toParty(`party:${id}`, [{ type: "damage", payload: { amount: n * each, damageType: "force", magical: true, fromSpell: true } }], `${sp.name}: ${n} dart${n === 1 ? "" : "s"}, ${n * each} force damage to ${m.character.name}.`);
+        toParty(`party:${id}`, [{ type: "damage", payload: { amount: n * each, damageType: "force", magical: true, fromSpell: true, source: ch.id } }], `${sp.name}: ${n} dart${n === 1 ? "" : "s"}, ${n * each} force damage to ${m.character.name}.`);
         continue;
       }
       const r = await asksLive.current.create(ch.id, id, body, moves);
@@ -6504,7 +6504,7 @@ export function App() {
             // All of it to the helper instead (Protective Bond: with resistance, so half).
             const to = h.use.take === "half" ? damageAfter(clean, { halve: "all" }) : clean;
             // Aura of the Guardian: it can't be reduced in any way.
-            toParty(`party:${h.helperId}`, to.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(h.use.take === "all" ? { unreduced: true } : {}) } })), `${h.helperName}'s ${h.use.name}: ${to.reduce((n, p) => n + p.amount, 0)} damage to ${h.helperName} instead of ${name}.${back}`);
+            toParty(`party:${h.helperId}`, to.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(h.use.take === "all" ? { unreduced: true } : {}), source: ch.id } })), `${h.helperName}'s ${h.use.name}: ${to.reduce((n, p) => n + p.amount, 0)} damage to ${h.helperName} instead of ${name}.${back}`);
             return;
           }
           if (h?.use.reduce || h?.use.minus) {
@@ -6523,7 +6523,7 @@ export function App() {
         }
         toParty(
           `party:${id}`,
-          clean2.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}) } })),
+          clean2.map((p) => ({ type: "damage" as const, payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), source: ch.id } })),
           `${attack.name}${crit ? " (critical)" : ""}: ${clean2.map((p) => `${p.amount} ${p.type ?? ""}`.trim()).join(" + ")} damage to ${name}.${helped}${back}`,
         );
         })();

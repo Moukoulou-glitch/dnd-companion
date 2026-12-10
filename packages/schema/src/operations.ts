@@ -32,6 +32,8 @@ export const OPERATION_PAYLOADS = {
       companion: z.string().optional(),
       magical: z.boolean().optional(),
       fromSpell: z.boolean().optional(),
+      /** Who dealt it: a party member's character id, or the DM's monster key (the combat summary counts it). */
+      source: z.string().max(100).optional(),
       relentless: z.boolean().optional(),
       grave: z.object({ saved: z.boolean(), total: z.number().int().optional(), crit: z.boolean().optional() }).strict().optional(),
       /** Relentless Rage, asked before it's recorded: the Constitution save's result. */
