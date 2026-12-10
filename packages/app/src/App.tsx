@@ -5113,7 +5113,10 @@ export function App() {
     // Healing spells: Beacon of Hope's maximum, ticked when you're under it.
     const healB = sp.heal && !sp.damage ? withBeacon(spellAsAttack(sp, level, alt), allTargets()) : undefined;
     const beams = sp.beams?.byLevel[sp.level === 0 ? 0 : level];
+    // Twinned Spell on a spell attack: two attacks, one at each creature, each with its own damage roll.
+    const twinned = !!sp.attack && !damageOnly && castMeta.current?.spell === sp.id && !!castMeta.current.twinned;
     const notes = beams && beams > 1 ? [`${beams} ${sp.beams!.what}, each its own attack: they can hit the same target or different ones. The app takes you through them one by one.`] : [];
+    if (twinned) notes.push("Twinned Spell: one attack at each of the two creatures, each with its own attack roll and damage roll. The app takes you through them one by one.");
     if (sp.darts && dartCount) notes.push(`${dartCount} ${sp.darts.what}: ${sp.darts.dice} is rolled once and every ${sp.darts.what.replace(/s$/, "")} deals that. They can hit one creature or several.`);
     const portent = portentFor();
     open(sp.name, () => (
@@ -5160,7 +5163,7 @@ export function App() {
             }
           }
         }}
-        {...(beams && beams > 1 ? { repeat: { count: beams, what: sp.beams!.what } } : {})}
+        {...(twinned ? { repeat: { count: 2, what: "targets", newTarget: true } } : beams && beams > 1 ? { repeat: { count: beams, what: sp.beams!.what } } : {})}
         {...(portent && !damageOnly ? { portent } : {})}
         healing={!!sp.heal && !sp.damage}
         {...(sp.heal && !sp.damage ? { healTargets: healTargetsFor(sp, level) } : {})}

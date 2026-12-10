@@ -85,7 +85,8 @@ interface Props {
   /** Called once per attack actually made (at its first roll), to mark the turn. */
   onCommit?: (n: number) => void;
   /** Several separate attacks in a row (Eldritch Blast beams, Extra Attack). */
-  repeat?: { count: number; what: string };
+  /** `newTarget`: each one at another creature (Twinned Spell): the target is picked again. */
+  repeat?: { count: number; what: string; newTarget?: boolean };
   /** One damage roll dealt by each of several darts (Magic Missile): the total is the roll times the darts. */
   darts?: { count: number; what: string };
   /** The damage options used, when damage is rolled (marks once-per-turn ones like Sneak Attack). */
@@ -664,6 +665,14 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
         onClick={() => {
           setNth(nth + 1);
           setCommitted(false);
+          if (repeat.newTarget) {
+            setVs(null);
+            setVsOk({ reach: false, see: false });
+            setVsSent(null);
+            setLock(null);
+            setCover(0);
+            setRerolledOne(false);
+          }
           setEntering(false);
           setStage(damageOnly ? { step: "damage-setup", crit: false } : { step: "setup" });
         }}
