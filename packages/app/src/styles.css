@@ -6181,3 +6181,14 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .group-roll select { margin: 4px 0; }
 .roll-out { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
 .group-roll { margin: 8px 0; padding: 10px; }
+
+/* M2: effects on a monster. */
+.monster-effects { margin: 12px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-raised); }
+.monster-effects .sub-head:first-child { margin-top: 0; }
+.monster-effects .row { gap: 8px; }
+.monster-effects .row-title small { color: var(--gold); font-weight: 500; }
+.monster-effects .row-gap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.monster-effects input:not([type=checkbox]), .monster-effects select { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; min-height: 40px; }
+.monster-effects input[type=number] { width: 4.5rem; }
+.monster-effects .row-gap input:not([type=number]) { width: 5.5rem; }
+.monster-effects input.search { width: 100%; margin: 6px 0; }

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, type CreatureDef, type Skill } from "@dnd/schema";
-import { AdminApi, type Encounter, type EncounterEntry } from "../cloud";
+import { AdminApi, type EffectMods, type Encounter, type EncounterEntry, type MonsterEffect } from "../cloud";
 import { registry } from "../content";
-import { afterDamage, concentrationSave, conditionFrom, damageOnMonster, healthOf, monsterRoll, monsterSheet, rollDice, type Mode } from "../monsterAsks";
+import { afterDamage, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, monsterRoll, monsterSheet, rollDice, type Mode } from "../monsterAsks";
 import type { MonsterAsks } from "./MonsterActs";
 
 const admin = new AdminApi();
@@ -36,7 +36,7 @@ export function MonsterRolls({ m, def }: { m: EncounterEntry; def: CreatureDef |
   const [out, setOut] = useState<string[]>([]);
   const dcN = dc.trim() ? Math.trunc(Number(dc)) : undefined;
   const roll = (kind: "check" | "save", ability: Ability, skill?: string) => {
-    const r = monsterRoll(ms, { kind, ability, ...(skill ? { skill } : {}) }, { mode, magic, conditions: m.conditions ?? [], ...(dcN !== undefined && Number.isFinite(dcN) ? { dc: dcN } : {}) });
+    const r = monsterRoll(ms, { kind, ability, ...(skill ? { skill } : {}) }, { mode, magic, conditions: m.conditions ?? [], effects: m.effects ?? [], ...(dcN !== undefined && Number.isFinite(dcN) ? { dc: dcN } : {}) });
     const label = kind === "save" ? `${ABILITY_NAMES[ability]} save` : skill ? `${SKILL_NAMES[skillOf(skill) ?? ("perception" as Skill)] ?? skill} check` : `${ABILITY_NAMES[ability]} check`;
     setOut((was) => [`${label}: ${r.text}`, ...was].slice(0, 6));
   };
@@ -157,7 +157,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
       const def = m.creature ? registry.find(m.creature, "creature") : undefined;
       const ms = monsterSheet(m as never, def as never);
       const sk = kind === "check" && skill ? (Object.keys(ms.skills ?? {}).find((k) => k.replace(/\s+/g, "").toLowerCase() === skill.toLowerCase()) ?? undefined) : undefined;
-      const r = monsterRoll(ms, { kind, ability: kind === "check" && skill ? SKILL_ABILITY[skill as Skill] : ability, ...(sk ? { skill: sk } : {}) }, { mode, magic, conditions: m.conditions ?? [], ...(Number.isFinite(dcN) ? { dc: dcN } : {}) });
+      const r = monsterRoll(ms, { kind, ability: kind === "check" && skill ? SKILL_ABILITY[skill as Skill] : ability, ...(sk ? { skill: sk } : {}) }, { mode, magic, conditions: m.conditions ?? [], effects: m.effects ?? [], ...(Number.isFinite(dcN) ? { dc: dcN } : {}) });
       out.push({ key, name: m.name, text: r.text, ...(r.success !== undefined ? { success: r.success } : {}), lands: 0, why: "", lrLeft: (m.lrMax ?? 0) - (m.lrUsed ?? 0), useLr: false });
     }
     setLines(out.map((l) => land(l, dmg)));
@@ -173,7 +173,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
     const lands = d?.total ?? 0;
     const c = !ok && cond ? conditionFrom({ effect: `condition:${cond}`, name: cond }, ms) : {};
     const after = afterDamage(m.hp ?? 0, m.temp ?? 0, lands);
-    const conc = m.concentration && lands > 0 ? (after.hp === 0 ? { holds: false, text: "drops to 0: concentration ends" } : concentrationSave(ms, lands, 1 + Math.floor(Math.random() * 20), m.conditions ?? [])) : undefined;
+    const conc = m.concentration && lands > 0 ? (after.hp === 0 ? { holds: false, text: "drops to 0: concentration ends" } : concentrationSave(ms, lands, 1 + Math.floor(Math.random() * 20), m.conditions ?? [], m.effects ?? [])) : undefined;
     return { ...l, lands, why: d?.parts[0]?.why ?? "", ...(c.chip ? { chip: c.chip } : {}), ...(c.immune ? { immune: c.immune } : {}), ...(conc ? { conc: { holds: conc.holds, text: conc.text } } : {}) };
   };
   const apply = async () => {
@@ -330,6 +330,131 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
             </button>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+/** What an effect changes, in a few words. */
+export function modsText(m: EffectMods | undefined): string {
+  if (!m) return "";
+  const bits: string[] = [];
+  if (m.ac) bits.push(`AC ${m.ac > 0 ? "+" : "−"}${Math.abs(m.ac)}`);
+  if (m.attack) bits.push(`attacks ${m.attack}`);
+  if (m.save) bits.push(`saves ${m.save}`);
+  if (m.check) bits.push(`checks ${m.check}`);
+  if (m.dexSave) bits.push(`Dex saves ${m.dexSave}`);
+  if (m.attackMode) bits.push(`its attacks: ${m.attackMode}`);
+  if (m.saveMode) bits.push(`its saves: ${m.saveMode}`);
+  if (m.checkMode) bits.push(`its checks: ${m.checkMode}`);
+  if (m.dexSaveMode) bits.push(`Dex saves: ${m.dexSaveMode}`);
+  if (m.attackers) bits.push(`attacks against it: ${m.attackers}`);
+  return bits.join(" · ");
+}
+
+/**
+ * M2: effects on the monster: put on from the list (Bless, Bane, Slow, Hold Person…) or the DM's own (its name, how
+ * long, what it changes); they count down at the start of its turn and change its rolls and AC where the app knows how.
+ */
+export function MonsterEffects({ m, patch }: { m: EncounterEntry; patch: (p: Record<string, unknown>) => Promise<void> }) {
+  const [adding, setAdding] = useState(false);
+  const [own, setOwn] = useState({ name: "", rounds: "10", ac: "", attack: "", save: "", check: "", attackers: "" });
+  const list = m.effects ?? [];
+  const put = (fx: MonsterEffect) => {
+    const conditions = fx.condition && !(m.conditions ?? []).includes(fx.condition) ? [...(m.conditions ?? []), fx.condition] : undefined;
+    void patch({ effects: [...list.filter((x) => x.id !== fx.id), fx], ...(conditions ? { conditions } : {}) });
+    setAdding(false);
+  };
+  const end = (fx: MonsterEffect) => {
+    const rest = list.filter((x) => x.id !== fx.id);
+    const dropChip = fx.condition && !rest.some((x) => x.condition === fx.condition);
+    void patch({ effects: rest, ...(dropChip ? { conditions: (m.conditions ?? []).filter((c) => c !== fx.condition) } : {}) });
+  };
+  const term = (v: string) => (v.trim() && /^[+−-]?\s*(\d+d\d+|\d+)(\s*[+−-]\s*(\d+d\d+|\d+))*$/.test(v.trim()) ? (/^[+−-]/.test(v.trim()) ? v.trim() : `+${v.trim()}`) : undefined);
+  return (
+    <div className="monster-effects">
+      <p className="sub-head">Effects</p>
+      {!list.length && <p className="note">None.</p>}
+      {list.map((fx) => (
+        <div key={fx.id} className="row">
+          <div className="row-main">
+            <div className="row-title">
+              {fx.name}
+              {fx.rounds !== undefined ? <small> · {fx.rounds} {fx.rounds === 1 ? "round" : "rounds"} left</small> : null}
+            </div>
+            <div className="row-sub">
+              {[fx.from ? `from ${fx.from}` : "", fx.condition ? `${fx.condition}` : "", modsText(fx.mods), fx.mods?.note ?? ""].filter(Boolean).join(" · ")}
+            </div>
+          </div>
+          <button className="big" onClick={() => end(fx)}>
+            End
+          </button>
+        </div>
+      ))}
+      {!adding ? (
+        <button className="link" onClick={() => setAdding(true)}>
+          + Effect
+        </button>
+      ) : (
+        <div className="group">
+          <div className="chips">
+            {EFFECT_PRESETS.map((p) => (
+              <button key={p.id} className="chip" title={[modsText(p.mods), p.mods.note].filter(Boolean).join(" · ")} onClick={() => put({ id: p.id, name: p.name, mods: p.mods, ...(p.rounds ? { rounds: p.rounds } : {}), ...(p.condition ? { condition: p.condition } : {}) })}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <p className="note small-note">Or your own:</p>
+          <input className="search" placeholder="Name" aria-label="Effect name" value={own.name} onChange={(ev) => setOwn({ ...own, name: ev.target.value })} />
+          <div className="row-gap">
+            <label>
+              Rounds <input type="number" inputMode="numeric" aria-label="Rounds" placeholder="—" value={own.rounds} onChange={(ev) => setOwn({ ...own, rounds: ev.target.value })} />
+            </label>
+            <label>
+              AC <input type="number" inputMode="numeric" aria-label="AC change" placeholder="±" value={own.ac} onChange={(ev) => setOwn({ ...own, ac: ev.target.value })} />
+            </label>
+          </div>
+          <div className="row-gap">
+            <label>
+              Attacks <input aria-label="Attacks" placeholder="+1d4" value={own.attack} onChange={(ev) => setOwn({ ...own, attack: ev.target.value })} />
+            </label>
+            <label>
+              Saves <input aria-label="Saves" placeholder="-2" value={own.save} onChange={(ev) => setOwn({ ...own, save: ev.target.value })} />
+            </label>
+            <label>
+              Checks <input aria-label="Checks" placeholder="" value={own.check} onChange={(ev) => setOwn({ ...own, check: ev.target.value })} />
+            </label>
+          </div>
+          <select aria-label="Attacks against it" value={own.attackers} onChange={(ev) => setOwn({ ...own, attackers: ev.target.value })}>
+            <option value="">Attacks against it: as usual</option>
+            <option value="advantage">Attacks against it: advantage</option>
+            <option value="disadvantage">Attacks against it: disadvantage</option>
+          </select>
+          <div className="enc-actions">
+            <button className="big" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+            <button
+              className="big primary"
+              disabled={!own.name.trim()}
+              onClick={() => {
+                const r = Math.trunc(Number(own.rounds));
+                const ac = Math.trunc(Number(own.ac));
+                const mods: EffectMods = {
+                  ...(own.ac.trim() && Number.isFinite(ac) && ac ? { ac } : {}),
+                  ...(term(own.attack) ? { attack: term(own.attack)! } : {}),
+                  ...(term(own.save) ? { save: term(own.save)! } : {}),
+                  ...(term(own.check) ? { check: term(own.check)! } : {}),
+                  ...(own.attackers ? { attackers: own.attackers as "advantage" | "disadvantage" } : {}),
+                };
+                put({ id: crypto.randomUUID(), name: own.name.trim(), ...(own.rounds.trim() && r > 0 ? { rounds: r } : {}), ...(Object.keys(mods).length ? { mods } : {}) });
+                setOwn({ name: "", rounds: "10", ac: "", attack: "", save: "", check: "", attackers: "" });
+              }}
+            >
+              Put it on
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

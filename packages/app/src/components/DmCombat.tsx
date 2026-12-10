@@ -8,7 +8,7 @@ import { rechargeAt, TextList } from "./Shapes";
 import { concentrationSave, legendaryResistance, monsterSheet } from "../monsterAsks";
 import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
 import { CombatLogView, PartySummary } from "./PartySummary";
-import { GroupRoll, MonsterRolls } from "./MonsterRolls";
+import { GroupRoll, MonsterEffects, MonsterRolls } from "./MonsterRolls";
 import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
@@ -596,7 +596,7 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
     // C5: its concentration is tested (or ends at 0).
     let lost = false;
     if (m.concentration) {
-      const c = concentrationSave(monsterSheet(m as never, def as never), n, 1 + Math.floor(Math.random() * 20), m.conditions ?? []);
+      const c = concentrationSave(monsterSheet(m as never, def as never), n, 1 + Math.floor(Math.random() * 20), m.conditions ?? [], m.effects ?? []);
       lost = left === 0 || !c.holds;
       setRolled(`Concentration (${m.concentration}): ${left === 0 ? "it drops to 0, concentration ends" : c.text}.`);
     }
@@ -714,6 +714,7 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
         )}
       </div>
       {ma && <MonsterActs e={e} m={m} def={def} ma={ma} patch={patch} />}
+      <MonsterEffects m={m} patch={patch} />
       <MonsterRolls m={m} def={def} />
       {def ? (
         <div className="stat-block">

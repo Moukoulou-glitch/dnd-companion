@@ -531,6 +531,15 @@ describe("C5: a monster's reaction, Legendary Resistance, legendary actions, con
     expect(r1.order.find((x: { key: string }) => x.key === w.key)).toMatchObject({ reactionUsed: false, laLeft: 3, lrUsed: 1, concentration: "Hold Person" });
     const theirs = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === w.key);
     expect(theirs).toEqual({ key: w.key, kind: "monster", name: "Wyrm", init: 20, health: "unhurt" });
+    // M2: effects count down at the start of its turn; one that ends takes its condition with it.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, conditions: ["paralyzed"], effects: [{ id: "hold-person", name: "Hold Person", rounds: 1, condition: "paralyzed" }, { id: "bless", name: "Bless", rounds: 3, mods: { attack: "+1d4", save: "+1d4", bogus: "x" } }, { id: "bad", name: "Bad", mods: { attack: "rm -rf" } }] });
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" });
+    const r3 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).data;
+    expect(r3.turn).toBe(w.key);
+    const w3 = r3.order.find((x: { key: string }) => x.key === w.key);
+    expect(w3.effects).toEqual([{ id: "bless", name: "Bless", rounds: 2, mods: { attack: "+1d4", save: "+1d4" } }, { id: "bad", name: "Bad" }]);
+    expect(w3.conditions).toEqual([]);
+    expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === w.key).effects).toBeUndefined();
     // Ending concentration.
     const r2 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, concentration: null })).data;
     expect(r2.order.find((x: { key: string }) => x.key === w.key).concentration).toBeUndefined();

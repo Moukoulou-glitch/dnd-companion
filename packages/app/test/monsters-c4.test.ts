@@ -51,7 +51,7 @@ describe("C4: a monster's sheet for settling players' rolls", () => {
   it("its save: Magic Resistance gives advantage against a spell; paralyzed fails Strength and Dexterity saves", () => {
     const s = monsterSave(ms, "con", 15, { spell: true }, [], seq(4, 11));
     expect(s).toMatchObject({ total: 17, d20s: [4, 11], success: true });
-    expect(s.text).toBe("d20 4, 11 (advantage: Magic Resistance) +6 (save +6) = 17 vs DC 15");
+    expect(s.text).toBe("d20 4, 11 (advantage) +6 (save +6) = 17 vs DC 15: success; Magic Resistance");
     expect(monsterSave(ms, "con", 15, {}, [], seq(4)).success).toBe(false);
     const held = monsterSave(ms, "dex", 5, {}, ["Paralyzed"], seq(20));
     expect(held).toMatchObject({ success: false, autoFail: "paralyzed" });

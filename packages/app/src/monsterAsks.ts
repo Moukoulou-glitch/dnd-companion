@@ -1,4 +1,5 @@
 import { ABILITIES, type Ability } from "@dnd/schema";
+import type { EffectMods, MonsterEffect } from "./cloud";
 import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions, effectOps, exchangeOptions, hasEvasion, passiveReturns, saveDamage, saveDamageRules, withMove, type Ask, type AskAttack, type AskBody, type AskSave, type Move, type SheetLike } from "./partyAsks";
 
 /**
@@ -37,7 +38,7 @@ export type TargetSheet = SheetLike & {
 const rand = (rng: () => number, sides: number) => 1 + Math.floor(rng() * sides);
 
 /** The attack roll: a d20 (two with advantage or disadvantage, or the target's Portent in place of it) plus the bonus. */
-export function rollAttack(toHit: number, mode: Mode, rng: () => number = Math.random, portent?: number): { roll: NonNullable<Move["roll"]>; text: string } {
+export function rollAttack(toHit: number, mode: Mode, rng: () => number = Math.random, portent?: number, extra?: { total: number; text: string }): { roll: NonNullable<Move["roll"]>; text: string } {
   const a = rand(rng, 20);
   const b = mode === "normal" ? undefined : rand(rng, 20);
   let natural = b === undefined ? a : mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
@@ -47,8 +48,9 @@ export function rollAttack(toHit: number, mode: Mode, rng: () => number = Math.r
     natural = portent;
     how = `Portent ${portent} in place of the d20`;
   }
-  const total = natural + toHit;
-  return { roll: { total, natural, d20s, crit: natural === 20, critAt: 20 }, text: `${how} ${toHit >= 0 ? "+" : "−"} ${Math.abs(toHit)} = ${total}` };
+  // M2: its effects' dice and numbers (Bless +1d4, Bane −1d4).
+  const total = natural + toHit + (extra?.total ?? 0);
+  return { roll: { total, natural, d20s, crit: natural === 20, critAt: 20 }, text: `${how} ${toHit >= 0 ? "+" : "−"} ${Math.abs(toHit)}${extra?.text ? ` ${extra.text}` : ""} = ${total}` };
 }
 
 /** Rolls dice like "2d6+1d4" plus a flat bonus; a critical hit rolls the dice twice. With how it came. */
@@ -265,18 +267,10 @@ export function damageOnMonster(parts: { amount: number; type?: string }[], ms: 
 /** Conditions that make a Strength or Dexterity save fail on its own. */
 const AUTO_FAIL = ["paralyzed", "petrified", "stunned", "unconscious"];
 
-/** The monster's save, rolled: Magic Resistance gives advantage against a spell or a magical effect. */
-export function monsterSave(ms: MonsterSheet, ability: Ability, dc: number, how: { magical?: boolean; spell?: boolean }, conditions: string[] = [], rng: () => number = Math.random) {
-  const fails = (ability === "str" || ability === "dex") && conditions.map((c) => c.toLowerCase()).find((c) => AUTO_FAIL.includes(c));
-  const s = ms.saves[ability];
-  const adv = ms.magicResistance && (how.magical || how.spell);
-  const a = rand(rng, 20);
-  const b = adv ? rand(rng, 20) : undefined;
-  const natural = b === undefined ? a : Math.max(a, b);
-  const total = natural + s.bonus;
-  const success = !fails && total >= dc;
-  const text = `${b === undefined ? `d20 ${a}` : `d20 ${a}, ${b} (advantage: Magic Resistance)`} ${signed(s.bonus)} (${s.how}) = ${total} vs DC ${dc}${fails ? `; ${fails}: fails a ${ability.toUpperCase()} save on its own` : ""}`;
-  return { total, natural, d20s: b === undefined ? [a] : [a, b], success, text, ...(fails ? { autoFail: fails } : {}) };
+/** The monster's save, rolled: Magic Resistance gives advantage against a spell or a magical effect; its effects count (M2). */
+export function monsterSave(ms: MonsterSheet, ability: Ability, dc: number, how: { magical?: boolean; spell?: boolean }, conditions: string[] = [], rng: () => number = Math.random, effects: MonsterEffect[] = []) {
+  const r = monsterRoll(ms, { kind: "save", ability }, { magic: !!(how.magical || how.spell), conditions, dc, effects }, rng);
+  return { total: r.total, natural: r.natural, d20s: r.d20s, success: !!r.success, text: r.text, ...(r.autoFail ? { autoFail: r.autoFail } : {}) };
 }
 
 /** Hit points after damage: temporary ones first. */
@@ -327,13 +321,15 @@ export function monsterReactions(def: { reactions?: { name: string; text: string
 }
 
 /** Its concentration save on taking damage: DC 10 or half the damage, a Constitution save (its d20 given). */
-export function concentrationSave(ms: MonsterSheet, damage: number, d20: number, conditions: string[] = []): { dc: number; total: number; holds: boolean; text: string } {
+export function concentrationSave(ms: MonsterSheet, damage: number, d20: number, conditions: string[] = [], effects: MonsterEffect[] = []): { dc: number; total: number; holds: boolean; text: string } {
   const dc = Math.max(10, Math.floor(damage / 2));
   const s = ms.saves.con;
-  const total = d20 + s.bonus;
+  // Its effects on saves (Bless, Bane), rolled once with the d20.
+  const extra = rollTerms(effectRoll({ effects }, "save", "con").terms);
+  const total = d20 + s.bonus + extra.total;
   const out = conditions.map((c) => c.toLowerCase()).some((c) => ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"].includes(c));
   const holds = damage <= 0 || (!out && total >= dc);
-  return { dc, total, holds, text: damage <= 0 ? "no damage, no save" : `d20 ${d20} ${signed(s.bonus)} (${s.how}) = ${total} vs DC ${dc}${damage > 21 ? ` (half of ${damage})` : ""}: ${holds ? "holds" : "lost"}` };
+  return { dc, total, holds, text: damage <= 0 ? "no damage, no save" : `d20 ${d20} ${signed(s.bonus)} (${s.how})${extra.text ? ` ${extra.text}` : ""} = ${total} vs DC ${dc}${damage > 21 ? ` (half of ${damage})` : ""}: ${holds ? "holds" : "lost"}` };
 }
 
 /**
@@ -380,12 +376,14 @@ export function combineModes(...modes: (Mode | "advantage" | "disadvantage" | un
 export function monsterRoll(
   ms: MonsterSheet & { skills?: Record<string, number>; abilities?: Partial<Record<Ability, number>> },
   what: { kind: "check" | "save"; ability: Ability; skill?: string },
-  opts: { mode?: Mode; magic?: boolean; conditions?: string[]; dc?: number } = {},
+  opts: { mode?: Mode; magic?: boolean; conditions?: string[]; dc?: number; effects?: MonsterEffect[] } = {},
   rng: () => number = Math.random,
 ) {
   const cond = conditionRoll(what.kind, what.ability, opts.conditions ?? []);
   const mr = what.kind === "save" && ms.magicResistance && opts.magic;
-  const mode = combineModes(opts.mode, cond.mode, mr ? "advantage" : undefined);
+  // M2: its effects (Bless, Bane, Slow's −2 on Dexterity saves, Haste's advantage).
+  const fx = effectRoll({ effects: opts.effects ?? [] }, what.kind, what.ability);
+  const mode = combineModes(opts.mode, cond.mode, mr ? "advantage" : undefined, ...fx.modes);
   let bonus: number;
   let how: string;
   if (what.kind === "save") ({ bonus, how } = ms.saves[what.ability]);
@@ -398,9 +396,112 @@ export function monsterRoll(
   const a = rand(rng, 20);
   const b = mode === "normal" ? undefined : rand(rng, 20);
   const natural = b === undefined ? a : mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
-  const total = natural + bonus;
+  const extra = rollTerms(fx.terms, rng);
+  const total = natural + bonus + extra.total;
   const success = opts.dc === undefined ? undefined : !cond.autoFail && total >= opts.dc;
-  const reasons = [...(mr ? ["Magic Resistance"] : []), ...cond.why];
-  const text = `${b === undefined ? `d20 ${a}` : `d20 ${a}, ${b} (${mode})`} ${signed(bonus)} (${how}) = ${total}${opts.dc !== undefined ? ` vs DC ${opts.dc}: ${success ? "success" : "failure"}` : ""}${reasons.length ? `; ${reasons.join("; ")}` : ""}`;
+  const reasons = [...(mr ? ["Magic Resistance"] : []), ...cond.why, ...fx.why];
+  const text = `${b === undefined ? `d20 ${a}` : `d20 ${a}, ${b} (${mode})`} ${signed(bonus)} (${how})${extra.text ? ` ${extra.text}` : ""} = ${total}${opts.dc !== undefined ? ` vs DC ${opts.dc}: ${success ? "success" : "failure"}` : ""}${reasons.length ? `; ${reasons.join("; ")}` : ""}`;
   return { total, natural, d20s: b === undefined ? [a] : [a, b], mode, ...(success !== undefined ? { success } : {}), ...(cond.autoFail ? { autoFail: cond.autoFail } : {}), text };
+}
+
+/* ───────────────────────── M2: effects on monsters ───────────────────────── */
+
+
+/** Effects the DM can put on a monster, with what they change (in our words). */
+export const EFFECT_PRESETS: { id: string; name: string; rounds?: number; mods: EffectMods; /** The condition it gives, as a chip too. */ condition?: string }[] = [
+  { id: "hold-person", name: "Hold Person", rounds: 10, condition: "paralyzed", mods: { note: "Paralyzed; a Wisdom save at the end of each of its turns ends it." } },
+  { id: "hold-monster", name: "Hold Monster", rounds: 10, condition: "paralyzed", mods: { note: "Paralyzed; a Wisdom save at the end of each of its turns ends it." } },
+  { id: "blindness-deafness", name: "Blindness/Deafness", rounds: 10, condition: "blinded", mods: { note: "Blinded (or deafened); a Constitution save at the end of each of its turns ends it." } },
+  { id: "entangle", name: "Entangle", rounds: 10, condition: "restrained", mods: { note: "Restrained; a Strength check as an action frees it." } },
+  { id: "web", name: "Web", rounds: 600, condition: "restrained", mods: { note: "Restrained; a Strength check as an action frees it." } },
+  { id: "bless", name: "Bless", rounds: 10, mods: { attack: "+1d4", save: "+1d4" } },
+  { id: "bane", name: "Bane", rounds: 10, mods: { attack: "-1d4", save: "-1d4" } },
+  { id: "faerie-fire", name: "Faerie Fire", rounds: 10, mods: { attackers: "advantage", note: "Attacks against it have advantage; it can't be invisible." } },
+  { id: "slow", name: "Slow", rounds: 10, mods: { ac: -2, dexSave: "-2", note: "Half speed, no reactions, one attack, and either an action or a bonus action." } },
+  { id: "haste", name: "Haste", rounds: 10, mods: { ac: 2, dexSaveMode: "advantage", note: "Double speed and an extra action; lethargic for a turn when it ends." } },
+  { id: "shield-of-faith", name: "Shield of Faith", rounds: 100, mods: { ac: 2 } },
+  { id: "guidance", name: "Guidance", rounds: 10, mods: { check: "+1d4", note: "Once, on one check." } },
+  { id: "resistance", name: "Resistance", rounds: 10, mods: { save: "+1d4", note: "Once, on one save." } },
+  { id: "dodge", name: "Dodging", rounds: 1, mods: { attackers: "disadvantage", dexSaveMode: "advantage" } },
+  { id: "reckless", name: "Reckless (attackers)", rounds: 1, mods: { attackers: "advantage" } },
+  { id: "hex", name: "Hexed", rounds: 600, mods: { note: "Disadvantage on checks of the chosen ability; the hexer's hits deal 1d6 necrotic more." } },
+  { id: "hunters-mark", name: "Hunter's Mark", rounds: 600, mods: { note: "The hunter's weapon hits deal 1d6 more." } },
+];
+
+/** What its conditions do to attacks (by it, and against it), as the app knows them. */
+function conditionAttack(conditions: string[]): { mine?: "advantage" | "disadvantage"; theirs?: "advantage" | "disadvantage"; why: string[] } {
+  const has = new Set(conditions.map((c) => c.toLowerCase()));
+  const mine: ("advantage" | "disadvantage")[] = [];
+  const theirs: ("advantage" | "disadvantage")[] = [];
+  const why: string[] = [];
+  for (const c of ["blinded", "poisoned", "prone", "restrained", "frightened"]) if (has.has(c)) (mine.push("disadvantage"), why.push(`${c}: disadvantage on its attacks${c === "frightened" ? " (source in sight)" : ""}`));
+  if (has.has("invisible")) (mine.push("advantage"), theirs.push("disadvantage"), why.push("invisible: advantage on its attacks, disadvantage against it"));
+  for (const c of ["blinded", "restrained", "paralyzed", "stunned", "unconscious", "petrified"]) if (has.has(c)) (theirs.push("advantage"), why.push(`${c}: attacks against it have advantage`));
+  if (has.has("prone")) why.push("prone: melee attacks against it (within 5 ft) have advantage, ranged ones disadvantage");
+  if (["paralyzed", "unconscious"].some((c) => has.has(c))) why.push("a hit from within 5 ft is a critical hit");
+  const pick = (xs: ("advantage" | "disadvantage")[]) => (xs.length ? (combineModes(...xs) === "normal" ? undefined : (combineModes(...xs) as "advantage" | "disadvantage")) : undefined);
+  return { ...(pick(mine) ? { mine: pick(mine)! } : {}), ...(pick(theirs) ? { theirs: pick(theirs)! } : {}), why };
+}
+
+/** Rolls the dice and numbers of effect terms ("+1d4", "-2"): their total, and how. */
+export function rollTerms(terms: { name: string; value: string }[], rng: () => number = Math.random): { total: number; text: string } {
+  let total = 0;
+  const bits: string[] = [];
+  for (const t of terms) {
+    for (const m of t.value.replace(/\s/g, "").matchAll(/([+−-]?)(\d+d\d+|\d+)/g)) {
+      const sign = m[1] === "-" || m[1] === "−" ? -1 : 1;
+      const d = /^(\d+)d(\d+)$/.exec(m[2]!);
+      let n: number;
+      let how: string;
+      if (d) {
+        const faces = Array.from({ length: Number(d[1]) }, () => rand(rng, Number(d[2])));
+        n = faces.reduce((x, y) => x + y, 0);
+        how = `${m[2]} [${faces.join(", ")}]`;
+      } else {
+        n = Number(m[2]);
+        how = String(n);
+      }
+      total += sign * n;
+      bits.push(`${sign < 0 ? "−" : "+"} ${how} (${t.name})`);
+    }
+  }
+  return { total, text: bits.join(" ") };
+}
+
+/** What its effects and conditions add to one kind of its rolls: the terms, the modes, and why. */
+export function effectRoll(entry: { effects?: MonsterEffect[]; conditions?: string[] }, kind: "attack" | "save" | "check", ability?: Ability): { terms: { name: string; value: string }[]; modes: ("advantage" | "disadvantage")[]; why: string[] } {
+  const terms: { name: string; value: string }[] = [];
+  const modes: ("advantage" | "disadvantage")[] = [];
+  const why: string[] = [];
+  for (const e of entry.effects ?? []) {
+    const m = e.mods ?? {};
+    const t = kind === "attack" ? m.attack : kind === "save" ? m.save : m.check;
+    if (t) terms.push({ name: e.name, value: t });
+    if (kind === "save" && ability === "dex" && m.dexSave) terms.push({ name: e.name, value: m.dexSave });
+    const mode = kind === "attack" ? m.attackMode : kind === "save" ? m.saveMode : m.checkMode;
+    if (mode) (modes.push(mode), why.push(`${e.name}: ${mode}`));
+    if (kind === "save" && ability === "dex" && m.dexSaveMode) (modes.push(m.dexSaveMode), why.push(`${e.name}: ${m.dexSaveMode} on Dexterity saves`));
+  }
+  if (kind === "attack") {
+    const c = conditionAttack(entry.conditions ?? []);
+    if (c.mine) (modes.push(c.mine), why.push(...c.why.filter((w) => w.includes("its attacks"))));
+  }
+  return { terms, modes, why };
+}
+
+/** Its AC with its effects (Slow −2, Shield of Faith +2), and what attacks against it have (Faerie Fire, its conditions). */
+export function effectDefense(entry: { effects?: MonsterEffect[]; conditions?: string[] }): { ac: number; acWhy: string[]; attackers?: "advantage" | "disadvantage"; why: string[] } {
+  let ac = 0;
+  const acWhy: string[] = [];
+  const modes: ("advantage" | "disadvantage")[] = [];
+  const why: string[] = [];
+  for (const e of entry.effects ?? []) {
+    if (e.mods?.ac) (ac += e.mods.ac, acWhy.push(`${e.mods.ac > 0 ? "+" : "−"}${Math.abs(e.mods.ac)} ${e.name}`));
+    if (e.mods?.attackers) (modes.push(e.mods.attackers), why.push(`${e.name}: attacks against it have ${e.mods.attackers}`));
+  }
+  const c = conditionAttack(entry.conditions ?? []);
+  if (c.theirs) modes.push(c.theirs);
+  why.push(...c.why.filter((w) => !w.includes("its attacks")));
+  const m = modes.length ? combineModes(...modes) : "normal";
+  return { ac, acWhy, ...(m !== "normal" ? { attackers: m as "advantage" | "disadvantage" } : {}), why };
 }

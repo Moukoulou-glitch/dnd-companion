@@ -215,6 +215,8 @@ interface CombatEntry {
   maxHp?: number;
   temp?: number;
   conditions?: string[];
+  /** M2: effects on it (Bless, Bane, Slow, the DM's own): what they change on its rolls and AC, and rounds left. */
+  effects?: MonsterEffect[];
   recharge?: string[];
   group?: string;
   initNote?: string;
@@ -227,6 +229,41 @@ interface CombatEntry {
   laMax?: number;
   laLeft?: number;
   concentration?: string;
+}
+/** M2: an effect on a monster: rounds left (counted down at the start of its turn), and its changes. */
+interface MonsterEffect {
+  id: string;
+  name: string;
+  rounds?: number;
+  from?: string;
+  mods?: Record<string, string | number>;
+  /** The condition it gives (Hold Person: paralyzed): the chip goes when it ends. */
+  condition?: string;
+}
+const MOD_DICE = /^[+−-]?\s*(\d+d\d+|\d+)(\s*[+−-]\s*(\d+d\d+|\d+))*$/;
+const MOD_MODES = new Set(["advantage", "disadvantage"]);
+/** An effect as the DM's phone sent it, each part checked. */
+function effectIn(v: unknown): MonsterEffect | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const name = short(o.name, 60);
+  if (!name) return undefined;
+  const mods: Record<string, string | number> = {};
+  if (o.mods && typeof o.mods === "object" && !Array.isArray(o.mods)) {
+    for (const [k, x] of Object.entries(o.mods as Record<string, unknown>)) {
+      if (!/^(ac|attack|save|check|dexSave|attackMode|saveMode|checkMode|dexSaveMode|attackers|note)$/.test(k)) continue;
+      if (k === "ac") {
+        const n = int(x, -10, 10);
+        if (n !== undefined) mods.ac = n;
+      } else if (k.endsWith("Mode") || k === "attackers") {
+        if (typeof x === "string" && MOD_MODES.has(x)) mods[k] = x;
+      } else if (k === "note") {
+        if (short(x, 120)) mods.note = short(x, 120)!;
+      } else if (typeof x === "string" && x.length <= 20 && MOD_DICE.test(x.trim())) mods[k] = x.trim();
+    }
+  }
+  const rounds = int(o.rounds, 0, 1000);
+  return { id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}) };
 }
 /** C5b: a line in a combat's log. */
 async function logLine(env: Env, encounter: string, at: number, kind: string, text: string, dmText?: string, data?: unknown): Promise<void> {
@@ -250,6 +287,14 @@ function startTurnOf(entriesJson: string, key: string | null): string {
   if (!e) return entriesJson;
   e.reactionUsed = false;
   if (e.laMax) e.laLeft = e.laMax;
+  // M2: its effects count down; those that run out end.
+  if (e.effects?.length) {
+    const ended = e.effects.filter((x) => x.rounds !== undefined && x.rounds <= 1);
+    e.effects = e.effects.flatMap((x) => (x.rounds === undefined ? [x] : x.rounds > 1 ? [{ ...x, rounds: x.rounds - 1 }] : []));
+    // The condition an ended one gave goes too (unless another still gives it).
+    const gone = ended.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition] : []));
+    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c));
+  }
   return JSON.stringify(entries);
 }
 /** A monster as players see it: how hurt, never its numbers. */
@@ -1025,6 +1070,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
             const temp = int(p.temp, 0, 5000);
             if (temp !== undefined) e.temp = temp;
             if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
+            if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [effectIn(x)!] : [])).slice(0, 20);
             if (Array.isArray(p.recharge)) e.recharge = (p.recharge as unknown[]).flatMap((c) => (short(c, 80) ? [short(c, 80)!] : [])).slice(0, 20);
             if (short(p.name, 60)) e.name = short(p.name, 60)!;
             if (p.init === null) e.init = null;

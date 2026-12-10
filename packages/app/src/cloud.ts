@@ -362,6 +362,8 @@ export interface EncounterEntry {
   recharge?: string[];
   group?: string;
   initNote?: string;
+  /** M2 (the DM's view): effects on it (Bless, Bane, Slow…), rounds left and what they change. */
+  effects?: MonsterEffect[];
   // C5 (the DM's view): reaction used this round, Legendary Resistance, legendary actions, concentration.
   reactionUsed?: boolean;
   lrUsed?: number;
@@ -552,4 +554,31 @@ export interface CombatHistoryItem {
   startedAt: number;
   endedAt: number;
   summary: unknown;
+}
+
+/** M2: an effect on a monster: rounds left (down at the start of its turn), and its changes to its rolls and AC. */
+export interface MonsterEffect {
+  id: string;
+  name: string;
+  rounds?: number;
+  from?: string;
+  mods?: EffectMods;
+  /** The condition it gives (Hold Person: paralyzed): its chip goes when it ends. */
+  condition?: string;
+}
+export interface EffectMods {
+  /** AC up or down (Shield of Faith +2, Slow −2). */
+  ac?: number;
+  /** Added to its attack rolls, saves, checks, Dexterity saves: "+1d4", "-1d4", "-2". */
+  attack?: string;
+  save?: string;
+  check?: string;
+  dexSave?: string;
+  attackMode?: "advantage" | "disadvantage";
+  saveMode?: "advantage" | "disadvantage";
+  checkMode?: "advantage" | "disadvantage";
+  dexSaveMode?: "advantage" | "disadvantage";
+  /** Attacks against it (Faerie Fire: advantage). */
+  attackers?: "advantage" | "disadvantage";
+  note?: string;
 }

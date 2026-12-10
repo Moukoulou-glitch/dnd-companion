@@ -9,6 +9,11 @@ import {
   damageOnMonster,
   concentrationSave,
   hitsBack,
+  effectRoll,
+  effectDefense,
+  rollTerms,
+  combineModes,
+  EFFECT_PRESETS,
   monsterReactions,
   probe,
   healthOf,
@@ -400,7 +405,8 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     for (const id of targets) {
       if (id === OTHER) {
         // Someone not in the app: the roll against the AC given (or for the DM to read), and the damage on a hit.
-        const r = rollAttack(at.toHit, mode);
+        const fx = effectRoll(m, "attack");
+        const r = rollAttack(at.toHit, combineModes(mode, ...fx.modes), Math.random, undefined, rollTerms(fx.terms));
         const ac = otherAc.trim() ? Math.trunc(Number(otherAc)) : undefined;
         const hit = r.roll.crit || (r.roll.natural !== 1 && ac !== undefined && r.roll.total >= ac);
         const rolls = [{ dice: at.dice, bonus: at.bonus, type: at.type }, ...(at.extra ?? [])].map((p) => ({ ...rollDice(p.dice, p.bonus, r.roll.crit), type: p.type }));
@@ -430,7 +436,9 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
         continue;
       }
       const modeNow: Mode = hb?.use.disadvantage ? (mode === "advantage" ? "normal" : "disadvantage") : mode;
-      const r = rollAttack(at.toHit, modeNow);
+      // M2: its effects and conditions (Bless +1d4, Bane −1d4; poisoned or prone: disadvantage).
+      const fx = effectRoll(m, "attack");
+      const r = rollAttack(at.toHit, combineModes(modeNow, ...fx.modes), Math.random, undefined, rollTerms(fx.terms));
       // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
       const plain = rollMove(r.roll, sheet);
       const acNow = sheet.ac.total + (plain.cover ?? 0);
@@ -815,7 +823,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const b = a.body;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [save, setSave] = useState(() => (b.kind === "save" ? monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? []) : undefined));
+  const [save, setSave] = useState(() => (b.kind === "save" ? monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? [], Math.random, m.effects ?? []) : undefined));
   const dmgOf = (parts: { amount: number; type?: string }[]) => damageOnMonster(parts, ms, { magical: !!(b as { magical?: boolean }).magical, fromSpell: !!(b as { fromSpell?: boolean; spell?: unknown }).fromSpell || !!(b as { spell?: unknown }).spell });
   const dmg = b.kind === "damage" ? dmgOf(b.parts) : undefined;
   const [typed, setTyped] = useState(dmg ? String(dmg.total) : "");
@@ -823,7 +831,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const [react, setReact] = useState<{ name: string; ac?: number } | null>(null);
   // C5: its concentration save's d20, rolled once; the DC follows the damage as it stands.
   const [concD20] = useState(() => 1 + Math.floor(Math.random() * 20));
-  const conc = (amount: number) => (m.concentration && amount > 0 ? concentrationSave(ms, amount, concD20, m.conditions ?? []) : undefined);
+  const conc = (amount: number) => (m.concentration && amount > 0 ? concentrationSave(ms, amount, concD20, m.conditions ?? [], m.effects ?? []) : undefined);
 
   /**
    * Damage (and a condition) on the monster, with what else changes on it (its reaction used, Legendary Resistance,
@@ -881,7 +889,9 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const st = attackState(a);
     // Its cover (and anything else on the roll's AC), on top of its own: the ask's AC is 0 (the player doesn't know it).
     const cover = st.ac - b.ac;
-    const ac = ms.ac + cover + (react?.ac ?? 0);
+    // M2: its effects on its AC (Slow −2, Shield of Faith +2), and what attacks against it have (Faerie Fire, prone).
+    const def2 = effectDefense(m);
+    const ac = ms.ac + cover + def2.ac + (react?.ac ?? 0);
     const hits = (with_: number) => st.crit || (st.natural !== 1 && st.total >= with_);
     const suggests = hits(ac);
     const reactions = monsterReactions(def as never);
@@ -895,9 +905,16 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
           Roll {st.total}
           {st.crit ? " (a natural 20: a critical hit)" : st.natural === 1 ? " (a natural 1: a miss)" : ""} vs AC {ms.ac}
           {cover ? ` +${cover} cover` : ""}
+          {def2.acWhy.length ? ` ${def2.acWhy.join(" ")}` : ""}
           {react?.ac ? ` +${react.ac} ${react.name}` : ""}
-          {cover || react?.ac ? ` = ${ac}` : ""}: {suggests ? "it hits" : "it misses"}.
+          {cover || react?.ac || def2.ac ? ` = ${ac}` : ""}: {suggests ? "it hits" : "it misses"}.
         </small>
+        {def2.why.length > 0 && (
+          <small className="note">
+            {def2.attackers ? `The attack should have had ${def2.attackers}: ` : ""}
+            {def2.why.join("; ")}.
+          </small>
+        )}
         {reactions.length > 0 && (
           <div className="chips react-chips" role="group" aria-label="Its reaction">
             {reactions.map((r) => {
@@ -960,10 +977,13 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   }
   if (b.kind === "save" && save) {
     const land = (success: boolean) => (b.damage?.length ? dmgOf(saveDamage(b, success)).total : 0);
-    const cond = conditionFrom(b.effect, ms);
+    // M2: a spell effect the app knows (Bane, Slow, Faerie Fire) goes on as an effect with its rounds; any other as a chip.
+    const preset = b.effect ? EFFECT_PRESETS.find((p) => p.name.toLowerCase() === b.effect!.name.toLowerCase() || b.effect!.effect === `effect:${p.id}`) : undefined;
+    const cond = preset ? (preset.condition ? conditionFrom({ effect: `condition:${preset.condition}`, name: preset.condition }, ms) : {}) : conditionFrom(b.effect, ms);
+    const fxOn = preset ? { effects: [...(m.effects ?? []).filter((x) => x.id !== preset.id), { id: preset.id, name: preset.name, mods: preset.mods, from: a.fromName, ...(preset.condition && cond.chip ? { condition: preset.condition } : {}), ...(b.effect?.rounds ?? preset.rounds ? { rounds: b.effect?.rounds ?? preset.rounds } : {}) }] } : {};
     const label = (success: boolean) => {
       const n = land(success);
-      return `${success ? "Saved" : "Failed"}${b.damage?.length ? `: ${n} damage` : ""}${!success && cond.chip ? `, ${cond.chip}` : ""}`;
+      return `${success ? "Saved" : "Failed"}${b.damage?.length ? `: ${n} damage` : ""}${!success && cond.chip ? `, ${cond.chip}` : ""}${!success && preset ? `, ${preset.name}` : ""}`;
     };
     // C5: Legendary Resistance turns a failure into a success.
     const lrLeft = (m.lrMax ?? 0) - (m.lrUsed ?? 0);
@@ -978,7 +998,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         {concLine(land(save.success))}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions wrap">
-          <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip, {}, { dmText: `${save.text}: failed` })}>
+          <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip, fxOn, { dmText: `${save.text}: failed` })}>
             {label(false)}
           </button>
           <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true }, undefined, {}, { dmText: `${save.text}: saved` })}>
@@ -989,7 +1009,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
               Legendary Resistance: succeed instead ({lrLeft} of {m.lrMax} left)
             </button>
           )}
-          <button className="link" disabled={busy} onClick={() => setSave(monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? []))}>
+          <button className="link" disabled={busy} onClick={() => setSave(monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? [], Math.random, m.effects ?? []))}>
             Roll again
           </button>
         </div>
