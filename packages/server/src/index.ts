@@ -974,6 +974,29 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   // The admin's page.
   if (path.startsWith("/api/admin/")) {
     if (!u.admin) return fail(403, "Only the admin can do that.");
+    // M3: the DM's own stat blocks (edited from the SRD's, or new), kept in the account: never for players.
+    if (path === "/api/admin/creatures" && req.method === "GET") {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS dm_creatures (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
+      const rows = (await env.DB.prepare("SELECT data FROM dm_creatures ORDER BY updated_at DESC").all<{ data: string }>()).results ?? [];
+      return json({ creatures: rows.map((r) => JSON.parse(r.data) as unknown) });
+    }
+    const cr = /^\/api\/admin\/creatures\/(creature:dm-[A-Za-z0-9_-]{1,80})$/.exec(path);
+    if (cr && (req.method === "PUT" || req.method === "DELETE")) {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS dm_creatures (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
+      if (req.method === "DELETE") {
+        await env.DB.prepare("DELETE FROM dm_creatures WHERE id = ?").bind(cr[1]!).run();
+        return json({ ok: true });
+      }
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      const c = body.value.creature as Record<string, unknown> | undefined;
+      // The app checks it against the stat block's schema; here: its shape and its id.
+      if (!c || typeof c !== "object" || Array.isArray(c) || c.kind !== "creature" || c.id !== cr[1] || !short(c.name, 80)) return fail(400, "That isn't a stat block.");
+      const text = JSON.stringify(c);
+      if (text.length > 60_000) return fail(400, "That stat block is too long.");
+      await env.DB.prepare("INSERT OR REPLACE INTO dm_creatures (id, data, updated_at) VALUES (?, ?, ?)").bind(cr[1]!, text, now).run();
+      return json({ ok: true });
+    }
     // C1: the DM's combats: every one, and the campaigns in session with their characters (to start one).
     if (path === "/api/admin/combat" && req.method === "GET") {
       await tagsTable(env);
@@ -1059,20 +1082,28 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
           if (action === "remove") entries.splice(entries.indexOf(e), 1);
           else {
             const p = body.value;
+            // Its maximum (and AC) first: a new stat block's hit points fit under it (M3).
+            const maxHp = int(p.maxHp, 1, 5000);
+            if (maxHp !== undefined) e.maxHp = maxHp;
+            const ac = int(p.ac, 0, 40);
+            if (ac !== undefined) e.ac = ac;
             const hp = int(p.hp, 0, 5000);
             const was = e.hp ?? 0;
             if (hp !== undefined) e.hp = Math.min(hp, e.maxHp ?? hp);
             // C5b: in the log when it falls (or is back up).
             if (hp !== undefined && was > 0 && e.hp === 0) await logLine(env, row.id, now, "down", `${e.name} is down.`);
             if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) await logLine(env, row.id, now, "up", `${e.name} is back up.`);
-            const maxHp = int(p.maxHp, 1, 5000);
-            if (maxHp !== undefined) e.maxHp = maxHp;
             const temp = int(p.temp, 0, 5000);
             if (temp !== undefined) e.temp = temp;
             if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
             if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [effectIn(x)!] : [])).slice(0, 20);
             if (Array.isArray(p.recharge)) e.recharge = (p.recharge as unknown[]).flatMap((c) => (short(c, 80) ? [short(c, 80)!] : [])).slice(0, 20);
             if (short(p.name, 60)) e.name = short(p.name, 60)!;
+            // M3: its stat block changed (the DM's edited one).
+            if (typeof p.creature === "string" && /^creature:[A-Za-z0-9:_-]{1,100}$/.test(p.creature)) {
+              e.creature = p.creature;
+              delete e.custom;
+            }
             if (p.init === null) e.init = null;
             else if (int(p.init, -20, 99) !== undefined) e.init = int(p.init, -20, 99)!;
             if (short(p.initNote, 60)) e.initNote = short(p.initNote, 60)!;

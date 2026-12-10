@@ -503,6 +503,10 @@ export class AdminApi {
   readThread = (player: string) => this.call<{ read: boolean }>(`/api/admin/messages/${encodeURIComponent(player)}`, { method: "POST", body: "{}" });
   /** C1: the DM's combats, and the campaigns in session (to start one). */
   combats = () => this.call<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] }>("/api/admin/combat");
+  /** M3: the DM's own stat blocks, kept in the account. */
+  creatures = () => this.call<{ creatures: unknown[] }>("/api/admin/creatures");
+  saveCreature = (creature: { id: string }) => this.call<{ ok: true }>(`/api/admin/creatures/${creature.id}`, { method: "PUT", body: JSON.stringify({ creature }) });
+  deleteCreature = (id: string) => this.call<{ ok: true }>(`/api/admin/creatures/${id}`, { method: "DELETE" });
   startCombat = (campaign: string) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign }) });
   combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init" | "add" | "monster" | "remove" | "log", extra: Record<string, unknown> = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
   sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string, language?: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body, ...(language ? { language } : {}) }) });

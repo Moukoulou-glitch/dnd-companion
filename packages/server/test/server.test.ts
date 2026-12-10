@@ -580,6 +580,27 @@ describe("C5b: the combat log and the summaries", () => {
     expect((await call("GET", `/api/combat/${id}/log`, ADMIN)).status).toBe(404);
   });
 });
+describe("M3: the DM's stat blocks", () => {
+  it("kept in the DM's account, only for the DM; a monster in combat can take one", async () => {
+    const sb = { id: "creature:dm-abc", kind: "creature", name: "Bog Brute", size: "Large", type: "giant", ac: 14, hp: 40, speed: { walk: 30 }, abilities: { str: 18, dex: 10, con: 16, int: 6, wis: 10, cha: 6 }, cr: 2, traits: [], actions: [], source: { pack: "dm-creatures" } };
+    expect((await call("PUT", "/api/admin/creatures/creature:dm-abc", "eleni@gmail.com", { creature: sb })).status).toBe(403);
+    expect((await call("PUT", "/api/admin/creatures/creature:dm-abc", ADMIN, { creature: { ...sb, id: "creature:dm-other" } })).status).toBe(400);
+    expect((await call("PUT", "/api/admin/creatures/creature:goblin", ADMIN, { creature: sb })).status).toBe(404);
+    expect((await call("PUT", "/api/admin/creatures/creature:dm-abc", ADMIN, { creature: sb })).data).toEqual({ ok: true });
+    expect((await call("GET", "/api/admin/creatures", ADMIN)).data.creatures).toEqual([sb]);
+    expect((await call("GET", "/api/admin/creatures", "eleni@gmail.com")).status).toBe(403);
+    // A monster takes it: its stat block, AC and hit points (its maximum first).
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    const e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Brute", ac: 11, hp: 20, dex: 0, init: 5, custom: { text: "big" } }] })).data;
+    const key = e.order[0].key;
+    const after = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key, creature: "creature:dm-abc", ac: 14, hp: 40, maxHp: 40 })).data;
+    expect(after.order[0]).toMatchObject({ creature: "creature:dm-abc", ac: 14, hp: 40, maxHp: 40 });
+    expect(after.order[0].custom).toBeUndefined();
+    expect((await call("DELETE", "/api/admin/creatures/creature:dm-abc", ADMIN)).data).toEqual({ ok: true });
+    expect((await call("GET", "/api/admin/creatures", ADMIN)).data.creatures).toEqual([]);
+  });
+});
 describe("29e: the exchange", () => {
   const callAt = async (at: number, method: string, path: string, as: string, body?: unknown) => {
     const res = await handle(new Request(`https://app.example${path}`, { method, headers: { "Cf-Access-Jwt-Assertion": token(as) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }), env, certs, at);

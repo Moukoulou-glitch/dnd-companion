@@ -9,6 +9,8 @@ import { concentrationSave, legendaryResistance, monsterSheet } from "../monster
 import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
 import { CombatLogView, PartySummary } from "./PartySummary";
 import { GroupRoll, MonsterEffects, MonsterRolls } from "./MonsterRolls";
+import { StatBlockEditor } from "./StatBlockEditor";
+import { loadDmCreatures } from "../dmCreatures";
 import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
@@ -84,17 +86,68 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
     if (r && typeof r === "object" && "error" in r && r.error) setErr(r.error);
     await load(true);
   };
-  const [view, setView] = useState<{ kind: "add"; enc: string } | { kind: "monster"; enc: string; key: string } | null>(null);
+  const [view, setView] = useState<
+    | { kind: "add"; enc: string; initial?: CreatureDef }
+    | { kind: "monster"; enc: string; key: string }
+    // M3: a stat block to edit (a monster's, from the list, or new), and what to do once it's saved.
+    | { kind: "edit"; enc: string; start?: CreatureDef; key?: string }
+    | { kind: "saved"; enc: string; def: CreatureDef; key?: string }
+    | null
+  >(null);
+  // M3: the DM's own stat blocks, from the account, added to this device's content (once).
+  const [, setCreatures] = useState(0);
+  useEffect(() => {
+    if (!tools) return;
+    void loadDmCreatures().then((r) => setCreatures((n) => n + 1 + ("error" in r ? 0 : r.list.length)));
+  }, [tools]);
   if (!data) return <p className="note">{err || "Loading…"}</p>;
   const vEnc = view ? data.encounters.find((e) => e.id === view.enc) : undefined;
   if (view && vEnc) {
-    if (view.kind === "add") return <AddMonsters e={vEnc} back={() => setView(null)} run={run} />;
+    if (view.kind === "add") return <AddMonsters key={view.initial?.id ?? "add"} e={vEnc} back={() => setView(null)} run={run} {...(view.initial ? { initial: view.initial } : {})} onEdit={(start) => setView({ kind: "edit", enc: vEnc.id, ...(start ? { start } : {}) })} />;
+    if (view.kind === "edit")
+      return (
+        <StatBlockEditor
+          {...(view.start ? { start: view.start } : {})}
+          back={() => setView(view.key ? { kind: "monster", enc: vEnc.id, key: view.key } : { kind: "add", enc: vEnc.id })}
+          saved={(def) => {
+            setCreatures((n) => n + 1);
+            setView({ kind: "saved", enc: vEnc.id, def, ...(view.key ? { key: view.key } : {}) });
+          }}
+        />
+      );
+    if (view.kind === "saved") {
+      const was = view.key ? vEnc.order.find((x) => x.key === view.key) : undefined;
+      return (
+        <div className="stat-saved">
+          <p className="sub-head">Saved: {view.def.name}</p>
+          <p className="note">In your account, among your stat blocks (in + Monsters).</p>
+          {was && (
+            <button
+              className="big wide"
+              onClick={() =>
+                void run(api.combatDo(vEnc.id, "monster", { key: was.key, creature: view.def.id, ac: view.def.ac, ...(was.hp === was.maxHp ? { hp: view.def.hp, maxHp: view.def.hp } : { maxHp: view.def.hp }) })).then(() =>
+                  setView({ kind: "monster", enc: vEnc.id, key: was.key }),
+                )
+              }
+            >
+              Use it for {was.name}
+            </button>
+          )}
+          <button className="big wide primary" onClick={() => setView({ kind: "add", enc: vEnc.id, initial: view.def })}>
+            Add copies to the combat
+          </button>
+          <button className="link" onClick={() => setView(was ? { kind: "monster", enc: vEnc.id, key: was.key } : null)}>
+            {was ? `◂ Back to ${was.name}` : "◂ The combat"}
+          </button>
+        </div>
+      );
+    }
     const m = vEnc.order.find((x) => x.key === view.key);
     if (m)
       return (
         <>
           {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
-          <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(tools ? { ma } : {})} />
+          <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(tools ? { ma } : {})} onEdit={(start) => setView({ kind: "edit", enc: vEnc.id, key: m.key, ...(start ? { start } : {}) })} />
         </>
       );
   }
@@ -343,15 +396,17 @@ function EncounterCard({ e, run, onAdd, onMonster, tools, ma }: { e: Encounter; 
 type InitWay = "each" | "group" | "later";
 
 /** C2: monsters into the combat: from the bestiary (SRD and the book files on this device) or the DM's own. */
-function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p: Promise<unknown>) => Promise<void> }) {
+function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: () => void; run: (p: Promise<unknown>) => Promise<void>; initial?: CreatureDef; onEdit?: (start?: CreatureDef) => void }) {
   const [q, setQ] = useState("");
-  const [pick, setPick] = useState<{ def?: CreatureDef; mine?: MyCreature } | null>(null);
+  const [pick, setPick] = useState<{ def?: CreatureDef; mine?: MyCreature } | null>(initial ? { def: initial } : null);
   const [count, setCount] = useState(1);
   const [way, setWay] = useState<InitWay>("group");
   const [rollHp, setRollHp] = useState(false);
   const [making, setMaking] = useState(false);
   const [mine, setMine] = useState<MyCreature[]>(() => myCreatures());
-  const all = useMemo(() => registry.list("creature").sort((a, b) => a.name.localeCompare(b.name)), []);
+  // Yours first (M3: your stat blocks, in your account), then the rest by name.
+  const all = useMemo(() => registry.list("creature").sort((a, b) => Number(b.id.startsWith("creature:dm-")) - Number(a.id.startsWith("creature:dm-")) || a.name.localeCompare(b.name)), []);
+  const yours = all.filter((c) => c.id.startsWith("creature:dm-"));
   const query = q.trim().toLowerCase();
   const found = query ? all.filter((c) => c.name.toLowerCase().includes(query) || c.type.toLowerCase().includes(query)).slice(0, 40) : [];
   const mineFound = mine.filter((c) => !query || c.name.toLowerCase().includes(query));
@@ -452,6 +507,11 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
         <button className="big primary wide" style={{ marginTop: 12 }} onClick={() => void add()}>
           Add {count} to the combat
         </button>
+        {onEdit && pick.def && (
+          <button className="link" onClick={() => onEdit(pick.def)}>
+            {pick.def.id.startsWith("creature:dm-") ? "Edit this stat block" : "Edit a copy of this stat block"}
+          </button>
+        )}
       </div>
     );
   }
@@ -461,9 +521,27 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
         ‹ The combat
       </button>
       <input className="search" type="search" placeholder="Search creatures (name or type)" aria-label="Search creatures" value={q} onChange={(ev) => setQ(ev.target.value)} autoFocus />
+      {/* M3: your stat blocks (in your account), shown before a search too. */}
+      {(query ? yours.filter((c) => c.name.toLowerCase().includes(query)) : yours).length > 0 && (
+        <>
+          <p className="sub-head">Your stat blocks</p>
+          <div className="group">
+            {(query ? yours.filter((c) => c.name.toLowerCase().includes(query)) : yours).map((c) => (
+              <button key={c.id} className="row" onClick={() => setPick({ def: c })}>
+                <div className="row-main">
+                  <div className="row-title">{c.name}</div>
+                  <div className="row-sub">
+                    {c.size} {c.type} · CR {crText(c.cr)} · AC {c.ac} · HP {c.hp}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {mineFound.length > 0 && (
         <>
-          <p className="sub-head">Your own</p>
+          <p className="sub-head">Your own (on this device)</p>
           <div className="group">
             {mineFound.map((c) => (
               <button key={c.id} className="row" onClick={() => setPick({ mine: c })}>
@@ -481,8 +559,8 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
       )}
       {query && (
         <div className="group" style={{ marginTop: 8 }}>
-          {found.length ? (
-            found.map((c) => (
+          {found.filter((c) => !c.id.startsWith("creature:dm-")).length ? (
+            found.filter((c) => !c.id.startsWith("creature:dm-")).map((c) => (
               <button key={c.id} className="row" onClick={() => setPick({ def: c })}>
                 <div className="row-main">
                   <div className="row-title">{c.name}</div>
@@ -497,8 +575,13 @@ function AddMonsters({ e, back, run }: { e: Encounter; back: () => void; run: (p
           )}
         </div>
       )}
-      <button className="big wide" style={{ marginTop: 12 }} onClick={() => setMaking(true)}>
-        + A creature of your own
+      {onEdit && (
+        <button className="big wide" style={{ marginTop: 12 }} onClick={() => onEdit(undefined)}>
+          + A new stat block (in your account)
+        </button>
+      )}
+      <button className="big wide" style={{ marginTop: 8 }} onClick={() => setMaking(true)}>
+        + A quick creature of your own (this device)
       </button>
     </div>
   );
@@ -582,7 +665,7 @@ function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature
 }
 
 /** C2: one monster: its hit points (damage, healing, temporary), conditions, recharges, and its stat block. */
-function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void>; ma?: MonsterAsks }) {
+function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void>; ma?: MonsterAsks; onEdit?: (start?: CreatureDef) => void }) {
   const [amount, setAmount] = useState("");
   const [rolled, setRolled] = useState("");
   const def = m.creature ? registry.find(m.creature, "creature") : undefined;
@@ -747,6 +830,11 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
       ) : m.creature ? (
         <p className="note">Its stat block isn't on this device (a book file that isn't loaded here).</p>
       ) : null}
+      {onEdit && (def || m.custom || !m.creature) && (
+        <button className="big wide" style={{ marginTop: 12 }} onClick={() => onEdit(def ?? defFromCustom(m))}>
+          {def?.id.startsWith("creature:dm-") ? "Edit its stat block" : "Edit a copy of its stat block"}
+        </button>
+      )}
       <button className="link danger-text" style={{ marginTop: 12 }} onClick={() => void run(api.combatDo(e.id, "remove", { key: m.key })).then(back)}>
         Take {m.name} out of the combat
       </button>
@@ -818,4 +906,30 @@ function PastCombats() {
       })}
     </details>
   );
+}
+
+/** M3: the DM's quick creature (C2, numbers and text) as a stat block to start editing from. */
+function defFromCustom(m: EncounterEntry): CreatureDef {
+  const c = m.custom ?? {};
+  const dexMod = c.saves?.dex ?? 0;
+  return {
+    id: "creature:quick",
+    kind: "creature",
+    name: m.name.replace(/\s+\d+$/, ""),
+    source: { pack: "dm-creatures" },
+    size: "Medium",
+    type: "creature",
+    ac: m.ac ?? 10,
+    hp: Math.max(1, m.maxHp ?? m.hp ?? 1),
+    speed: { walk: 30 },
+    abilities: { str: 10, dex: 10 + 2 * dexMod, con: 10, int: 10, wis: 10, cha: 10 },
+    ...(c.saves ? { saves: c.saves } : {}),
+    cr: c.cr ?? 0,
+    ...(c.resist ? { resist: c.resist } : {}),
+    ...(c.immune ? { immune: c.immune } : {}),
+    ...(c.vulnerable ? { vulnerable: c.vulnerable } : {}),
+    ...(c.conditionImmune ? { conditionImmune: c.conditionImmune } : {}),
+    traits: [...(c.magicResistance ? [{ name: "Magic Resistance", text: "Advantage on saving throws against spells and other magical effects." }] : []), ...(c.text ? [{ name: "Notes", text: c.text }] : [])],
+    actions: [],
+  } as CreatureDef;
 }
