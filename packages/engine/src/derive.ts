@@ -2069,7 +2069,15 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   // Changing a spell's damage type.
   const DAMAGE_TYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
   const TRANSMUTABLE = ["acid", "cold", "fire", "lightning", "poison", "thunder"];
-  const hasTransmuted = sources.some((s) => s.id === "feature:metamagic-transmuted-spell");
+  // Metamagic Adept's two options, picked by name (Empowered Spell, Transmuted Spell…).
+  const adeptPicks = sources.some((s) => s.id === "feat:metamagic-adept") ? (c.choices["feat:metamagic-adept"]?.options ?? []).map((x) => x.toLowerCase()) : [];
+  const hasTransmuted = sources.some((s) => s.id === "feature:metamagic-transmuted-spell") || adeptPicks.includes("transmuted spell");
+  const adeptEmpowered = adeptPicks.includes("empowered spell") && !sources.some((s) => s.id === "feature:metamagic-empowered-spell");
+  /** The points Metamagic is paid from: Metamagic Adept's while it has some (they're only good for Metamagic), then sorcery points. */
+  const metamagicPay = () => {
+    const pools = METAMAGIC_POOLS.flatMap((id) => resources.filter((x) => x.id === id));
+    return (pools.find((x) => x.remaining > 0) ?? pools.find((x) => x.id === "sorcery-points") ?? pools[0])?.id;
+  };
   /** The spell's own choice of damage type, read from its text: a list of three or more types joined with "or", where the caster chooses. */
   const textTypeChoice = (def: { text: string[]; summary?: string }): string[] | undefined => {
     const T = DAMAGE_TYPES.join("|");
@@ -2105,7 +2113,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       if (sw && type && sw.types.includes(type) && c.toggles.includes(sw.toggle)) out.push({ kind: "spell", label: sw.label, options: sw.types.filter((t) => t !== type) });
     }
     if (hasTransmuted && type && TRANSMUTABLE.includes(type)) {
-      const pts = resources.find((r) => r.id === "sorcery-points") ?? resources.find((r) => /metamagic/i.test(r.name));
+      const pay = metamagicPay();
+      const pts = pay ? resources.find((r) => r.id === pay) : undefined;
       out.push({ kind: "transmuted", label: "Transmuted Spell, 1 sorcery point", options: TRANSMUTABLE, ...(pts ? { cost: { resource: pts.id, amount: 1 } } : {}) });
     }
     if (hasAwakened && list === "wizard" && def.level > 0 && type) {
@@ -2249,6 +2258,16 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
           for (const n of tb.notes ?? []) (r.damageBonus.typedNotes ??= []).push({ text: n, types: only });
           for (const n of tb.typedNotes ?? []) (r.damageBonus.typedNotes ??= []).push(n);
         }
+      }
+      // Empowered Spell: from Metamagic Adept too (up to your Charisma modifier dice, at least one); paid from its points first.
+      if (adeptEmpowered && r.damage && !r.damageBonus.rerollOne) {
+        const n = Math.max(1, abilities.cha.modifier);
+        r.damageBonus.rerollOne = { label: "Empowered Spell", ...(n > 1 ? { count: n } : {}) };
+      }
+      const ro = r.damageBonus.rerollOne;
+      if (ro?.label === "Empowered Spell") {
+        const pay = metamagicPay();
+        if (pay) ro.spends = { resource: pay, amount: 1 };
       }
       // Overchannel: what it costs this time (free the first time after a long rest, then 2d12, 3d12… necrotic per spell level).
       const oc = resources.find((x) => x.id === "overchannel");

@@ -2033,7 +2033,7 @@ export function App() {
               },
             }
           : {})}
-        {...(attack && !opts.damageOnly ? { ...(opts.notMine ? {} : { afterRoll: afterRollFor() }), onDone: opts.back ? opts.back.to : close } : {})}
+        {...(attack && !opts.damageOnly ? { ...(opts.notMine ? {} : { afterRoll: afterRollFor(attack) }), onDone: opts.back ? opts.back.to : close } : {})}
         {...(() => {
           // Against a party member: the roll is read against their AC (their player can react) and the damage goes to their sheet.
           const v = attack && !healing && (!opts.notMine || opts.by) ? vsFor(opts.by ? { ...attack, name: `${opts.by.name}'s ${attack.name}` } : attack, undefined, opts.by) : undefined;
@@ -2136,11 +2136,41 @@ export function App() {
    * What can be added to an attack roll after seeing it: Focused Aim (+2 per
    * ki, up to 3), Precision Attack (a superiority die), when the character has them.
    */
-  const afterRollFor = () => {
+  /** Metamagic's points spent: Metamagic Adept's first (only good for Metamagic), then sorcery points. */
+  const spendMetamagic = (amount: number, label: string) => {
+    const pools = live.current.sheet?.metamagic?.pools ?? [];
+    let owed = amount;
+    for (const p of pools) {
+      const take = Math.min(p.remaining, owed);
+      if (take) live.current.act("spendResource", { resource: p.resource, amount: take }, `${label}: ${take} ${p.name.toLowerCase().includes("adept") ? "Metamagic Adept point" : "sorcery point"}${take === 1 ? "" : "s"} spent.`);
+      owed -= take;
+    }
+    // None left: spent from sorcery points anyway (warned on the button); the sheet keeps it at zero.
+    if (owed > 0 && pools[0]) live.current.act("spendResource", { resource: pools[0].resource, amount: owed }, `${label}: not enough points left (used anyway).`);
+  };
+  const afterRollFor = (attack?: WeaponAttack) => {
     const sh = live.current.sheet;
     const ch = live.current.character;
     if (!sh || !ch) return [];
     const out: AfterRollOption[] = [];
+    // Seeking Spell (Metamagic): a missed spell attack's d20 rolled again; the new roll counts (2 points; works with another option).
+    if (attack?.attackId.startsWith("spell:") && sh.metamagic?.options.some((o) => o.id === "seeking")) {
+      const pts = sh.metamagic.pools.reduce((n, p) => n + p.remaining, 0);
+      out.push({
+        label: "Seeking Spell: reroll (2 sorcery points)",
+        group: "Seeking Spell",
+        on: "attack",
+        sub: pts >= 2 ? `a missed spell attack · the new roll counts · ${pts} left` : `${pts} sorcery point${pts === 1 ? "" : "s"} left: 2 needed`,
+        warn: pts < 2,
+        run: async (r) => {
+          const old = r?.natural;
+          if (old === undefined) return undefined;
+          const n = (await rollOrThrow("1d20", true, undefined, { source: "Seeking Spell" })).total;
+          spendMetamagic(2, `Seeking Spell: rerolled ${old} → ${n}`);
+          return { value: n - old, detail: `d20 ${old} → ${n}`, natural: n };
+        },
+      });
+    }
     // Favored by the Gods (Divine Soul): after a failed save or a missed attack, 2d4 more (once per short or long rest).
     const favored = sh.actions.find((a) => a.id === "favored-by-the-gods");
     if (favored) {
@@ -5092,6 +5122,8 @@ export function App() {
         base={sp.attack ?? live.current.sheet!.saves.con}
         attack={healB?.attack ?? spellAsAttack(sp, level, alt)}
         damageOnly={damageOnly}
+        // After the attack roll: Seeking Spell on a miss, and what any attack roll can have (Lucky, Favored by the Gods).
+        {...(!damageOnly && sp.attack ? { afterRoll: afterRollFor(spellAsAttack(sp, level, alt)) } : {})}
         notes={notes}
         {...(sp.darts && dartCount ? { darts: { count: dartCount, what: sp.darts.what } } : {})}
         typeChoices={(sp.typeChoices ?? []).flatMap((tc) => {

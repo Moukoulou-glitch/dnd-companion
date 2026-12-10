@@ -98,4 +98,27 @@ describe("Metamagic as a spell is cast", () => {
     expect(sheet.metamagic?.options.map((o) => `${o.id} ${o.from}`)).toEqual(["quickened Metamagic Adept", "subtle Metamagic Adept"]);
     expect(sheet.metamagic?.pools.map((p) => `${p.resource} ${p.remaining}`)).toEqual(["metamagic-adept-points 2"]);
   });
+
+  it("Metamagic Adept's Empowered and Transmuted Spell work on the damage roll, paid from its points while it has some", () => {
+    const c = newCharacter({ id: "w", name: "Adept", race: "race:human", class: "class:wizard", abilities: { str: 8, dex: 14, con: 14, int: 18, wis: 12, cha: 14 } }, reg);
+    c.classes = [{ class: "class:wizard", level: 5, subclass: "subclass:evocation" }];
+    c.feats.push({ feat: "feat:metamagic-adept", from: "Test" });
+    c.choices["feat:metamagic-adept"] = { options: ["Empowered Spell", "Transmuted Spell"] };
+    c.spells = [{ spell: "spell:fireball", list: "wizard", prepared: true }];
+    const fb = derive(c, reg).spells.find((x) => x.id === "spell:fireball")!;
+    expect(fb.damageBonus?.rerollOne).toEqual({ label: "Empowered Spell", count: 2, spends: { resource: "metamagic-adept-points", amount: 1 } });
+    expect(fb.typeChoices?.find((x) => x.kind === "transmuted")?.cost).toEqual({ resource: "metamagic-adept-points", amount: 1 });
+  });
+
+  it("a sorcerer with Metamagic Adept: Empowered spends the Adept's points first, then sorcery points", () => {
+    const l = sorcerer(["empowered", "quickened"]);
+    const c = structuredClone(l.character);
+    c.feats.push({ feat: "feat:metamagic-adept", from: "Test" });
+    c.choices["feat:metamagic-adept"] = { options: ["Careful Spell", "Seeking Spell"] };
+    const fb = () => derive(c, reg).spells.find((x) => x.id === "spell:fireball")!.damageBonus!.rerollOne!;
+    expect(fb()).toMatchObject({ label: "Empowered Spell", count: 4, spends: { resource: "metamagic-adept-points", amount: 1 } });
+    c.resourcesUsed["metamagic-adept-points"] = 2;
+    expect(fb().spends).toEqual({ resource: "sorcery-points", amount: 1 });
+    expect(derive(c, reg).metamagic?.options.map((o) => o.id)).toEqual(["careful", "empowered", "quickened", "seeking"]);
+  });
 });
