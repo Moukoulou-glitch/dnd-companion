@@ -650,7 +650,9 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!(await activeCampaigns(env)).has(camp)) return fail(403, NOT_IN_SESSION, { code: "not-in-session" });
     const kind = body.value.kind;
     const ask = body.value.body;
-    if ((from.id.startsWith("m:") || target.id.startsWith("m:")) && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "Only an attack, a save or damage goes between a character and a monster.");
+    // A monster asks for an attack's answer, a save, damage's answer, or a party member's help for the one it attacks.
+    if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage" && kind !== "help") return fail(400, "Only an attack, a save, damage or a helper's reaction goes from a monster.");
+    if (target.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "Only an attack, a save or damage goes between a character and a monster.");
     // Friendly fire off: a player's attack or forced save on another player's character is refused (the DM's aren't, nor on a monster).
     if ((kind === "attack" || kind === "save") && !u.admin && !target.id.startsWith("m:") && (await peacefulCampaigns(env)).has(camp)) return fail(403, NO_FRIENDLY_FIRE, { code: "no-friendly-fire" });
     if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");

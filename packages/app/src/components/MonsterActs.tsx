@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDef, type Operation } from "@dnd/schema";
 import { AdminApi, Cloud, type EncounterEntry, type Encounter } from "../cloud";
 import { registry } from "../content";
-import { ASK_GRACE_MS, attackAnswer, attackDamage, attackState, decideNext, describeAnswer, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type Move } from "../partyAsks";
+import { ASK_GRACE_MS, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
 import {
   afterDamage,
   conditionFrom,
@@ -10,6 +10,7 @@ import {
   concentrationSave,
   hitsBack,
   monsterReactions,
+  probe,
   healthOf,
   monsterSave,
   monsterSheet,
@@ -182,7 +183,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       const r = await api.asks();
       if (typeof r !== "object") return;
       // C3: the monsters' own asks; C4: players' on the monsters (the DM settles those).
-      const mine = (r.asks as Ask[]).filter((a) => a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer));
+      // (A helper's ask, Protection for the one attacked, waits on its own: not listed.)
+      const mine = (r.asks as Ask[]).filter((a) => a.kind !== "help" && (a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer)));
       setAsks((was) => {
         // Kept until the DM clears it, though the server stops sending one both sides have seen.
         const ids = new Set(mine.map((a) => a.id));
@@ -274,7 +276,67 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [tools, keep, log],
   );
-  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release };
+  /**
+   * The others in the monster's combat who could step in for the one it attacks (Protection, Glorious Defense,
+   * Interception…): asked all at once, the first one used counts; waits for them (their time, a little more).
+   */
+  const helpers = useCallback(
+    async (monster: string, stage: "before" | "after" | "damage", forId: string, forName: string, ctx: { what: string; total?: number; ac?: number; crit?: boolean; parts?: { amount: number; type?: string }[]; melee?: boolean; ranged?: boolean; by?: string }, onWait?: (s: string | null) => void): Promise<{ use: HelpUse; helperId: string; helperName: string } | undefined> => {
+      const e = encRef.current.find((x) => x.order.some((o) => o.key === monster));
+      if (!e) return undefined;
+      const mates = e.order.filter((o) => o.kind === "pc" && o.characterId && o.characterId !== forId);
+      const can: { id: string; name: string; options: string[] }[] = [];
+      for (const p of mates) {
+        const sh = await sheetOf(p.characterId!, true);
+        if (!sh) continue;
+        const options = helperOptions(sh as never, stage, { ...(ctx.crit ? { crit: true } : {}), toggles: sh.toggles ?? [] });
+        if (options.length) can.push({ id: p.characterId!, name: p.name, options });
+      }
+      if (!can.length) return undefined;
+      const group = crypto.randomUUID();
+      const ids: string[] = [];
+      for (const h of can) {
+        const r = await api.ask(monster, h.id, "help", { kind: "help", group, stage, forId, forName, options: h.options, ...ctx }, undefined, undefined);
+        if (!("error" in r)) ids.push(r.ask.id);
+      }
+      if (!ids.length) return undefined;
+      onWait?.(`${can.map((h) => h.name).join(", ")} can step in for ${forName}: waiting for them…`);
+      try {
+        for (;;) {
+          await new Promise((ok) => setTimeout(ok, 1000));
+          const r = await api.asks();
+          if (typeof r !== "object") continue;
+          const now = r.now;
+          const list = ids.map((id) => (r.asks as Ask[]).find((a) => a.id === id));
+          const won = list.find((a) => (a?.answer as { use?: HelpUse } | undefined)?.use);
+          if (won) return { use: (won.answer as { use: HelpUse }).use, helperId: won.targetId, helperName: won.targetName };
+          if (list.every((a) => !a || a.answer)) return undefined;
+          const last = Math.max(...list.map((a) => a?.deadline ?? 0));
+          if (now > last + 2500) {
+            // Time's up: each still open is closed here, so a late answer can't count too (one that got in first wins).
+            let late: { use: HelpUse; helperId: string; helperName: string } | undefined;
+            let open = false;
+            for (const a of list) {
+              if (!a || a.answer) continue;
+              const x = await api.answerAsk(a.id, "from", { used: [], late: true });
+              if ("error" in x) {
+                if (/still time/i.test(x.error)) open = true;
+                continue;
+              }
+              const use = (x.ask.answer as { use?: HelpUse } | undefined)?.use;
+              if (!x.accepted && use && !late) late = { use, helperId: x.ask.targetId, helperName: x.ask.targetName };
+            }
+            if (late) return late;
+            if (!open) return undefined;
+          }
+        }
+      } finally {
+        onWait?.(null);
+      }
+    },
+    [sheetOf],
+  );
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release, helpers };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -340,29 +402,47 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
         continue;
       }
       const body = attackBody(at, sheet);
-      const r = rollAttack(at.toHit, mode);
-      const start = attackStart(body, sheet, r.roll);
-      if (start === "before") {
-        // Something for before the roll: they answer first; the roll comes once they have.
-        const made = await ma.create(m.key, id, body);
+      // Before the roll: a party member nearby may step in (Protection: disadvantage).
+      const hb = await ma.helpers(m.key, "before", id, name, { what: at.name, by: m.name }, (w) => setSaid(w ?? ""));
+      const first: Omit<Move, "at">[] = hb?.use.disadvantage ? [{ side: "from", kind: "before", disadvantage: `${hb.helperName}'s ${hb.use.name}`, used: [{ id: hb.use.id, name: `${hb.helperName}'s ${hb.use.name}`, said: hb.use.said }] }] : [];
+      const firstMoves = first.map(({ side: _s, ...x }) => x);
+      if (exchangeOptions(sheet, probe(body, first), "target").length) {
+        // Something of their own for before the roll: they answer first; the roll comes once they have.
+        const made = await ma.create(m.key, id, body, firstMoves.length ? firstMoves : undefined);
         if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
         else ma.keep(made.id, { attack: at, mode });
         continue;
       }
-      const rm = rollMove(r.roll, sheet);
-      if (start === "after") {
-        const made = await ma.create(m.key, id, body, [rm]);
+      const modeNow: Mode = hb?.use.disadvantage ? (mode === "advantage" ? "normal" : "disadvantage") : mode;
+      const r = rollAttack(at.toHit, modeNow);
+      // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
+      const plain = rollMove(r.roll, sheet);
+      const acNow = sheet.ac.total + (plain.cover ?? 0);
+      const ha = attackHits(r.roll, acNow) ? await ma.helpers(m.key, "after", id, name, { what: at.name, total: r.roll.total, ac: acNow, crit: r.roll.crit, by: m.name }, (w) => setSaid(w ?? "")) : undefined;
+      const rm: Omit<Move, "side" | "at"> = ha
+        ? {
+            ...plain,
+            ...(ha.use.acBonus ? { acBonus: [{ name: `${ha.helperName}'s ${ha.use.name}`, value: ha.use.acBonus }] } : {}),
+            ...(ha.use.minus ? { minus: [{ name: `${ha.helperName}'s ${ha.use.name}`, value: ha.use.minus }] } : {}),
+            ...(ha.use.noCrit ? { noCrit: true } : {}),
+            used: [{ id: ha.use.id, name: `${ha.helperName}'s ${ha.use.name}`, said: ha.use.said }],
+          }
+        : plain;
+      const helped = [hb, ha].filter(Boolean).map((h) => `${h!.helperName}'s ${h!.use.name} (${h!.use.said})`);
+      const rollText = `${r.text}${helped.length ? `; ${helped.join(", ")}` : ""}`;
+      if (exchangeOptions(sheet, probe(body, [...first, { side: "from", ...rm }]), "target").length) {
+        const made = await ma.create(m.key, id, body, [...firstMoves, rm]);
         if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
-        else ma.keep(made.id, { attack: at, mode, rollText: r.text });
+        else ma.keep(made.id, { attack: at, mode, rollText });
         continue;
       }
       // Nothing they could use: read against their AC now; they're told how it went.
-      const made = await ma.create(m.key, id, body, [rm], "from");
+      const made = await ma.create(m.key, id, body, [...firstMoves, rm], "from");
       if (typeof made === "string") {
         lines.push(`${name}: not sent (${made}).`);
         continue;
       }
-      ma.keep(made.id, { attack: at, mode, rollText: r.text });
+      ma.keep(made.id, { attack: at, mode, rollText });
       await ma.move(made, { kind: "pass" }, "done", attackAnswer(withMove(made, "from", { kind: "pass" })));
     }
     setSaid(lines.join(" "));
@@ -374,7 +454,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     const o = attackOutcome(a);
     // Each part its own type (a bite's piercing, and its poison); a critical hit rolls all their dice twice.
     const rolls = [{ dice: k.attack.dice, bonus: k.attack.bonus, type: k.attack.type }, ...(k.attack.extra ?? [])].map((p) => ({ ...rollDice(p.dice, p.bonus, o.crit), type: p.type }));
-    let parts = rolls.map((r) => ({ amount: r.amount, ...(r.type ? { type: r.type } : {}) }));
+    let parts: { amount: number; type?: string }[] = rolls.map((r) => ({ amount: r.amount, ...(r.type ? { type: r.type } : {}) }));
     const raw = parts.reduce((n, p) => n + p.amount, 0);
     if (o.halve) parts = attackDamage(parts, true);
     const total = parts.reduce((n, p) => n + p.amount, 0);
@@ -389,6 +469,28 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
       const made = await ma.create(a.targetId, m.key, { kind: "damage", what: `${r.name} (${r.how})`, parts: [{ amount: r.amount, type: r.type }], magical: true, fromSpell: true });
       backSaid += typeof made === "string" ? ` ${r.name}: not sent (${made}).` : ` ${a.targetName}'s ${r.name} hits back: ${r.amount} ${r.type}, to settle above.`;
     }
+    // A party member nearby may step in first (Interception, Projected Ward, Aura of the Guardian): the first one counts.
+    const hd = await ma.helpers(m.key, "damage", a.targetId, a.targetName, { what: (a.body as { what: string }).what, parts, ...(kind === "melee" ? { melee: true } : { ranged: true }), by: m.name }, (w) => setSaid(w ?? ""));
+    if (hd?.use.take) {
+      // All of it to the helper instead (Protective Bond: with resistance, so half; Aura of the Guardian: unreduced).
+      const to = hd.use.take === "half" ? damageAfter(parts, { halve: "all" }) : parts;
+      const r = await ma.send(hd.helperId, to.filter((p) => p.amount > 0).map((p) => ({ type: "damage", payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(hd.use.take === "all" ? { unreduced: true } : {}) } })));
+      const took = to.reduce((n, p) => n + p.amount, 0);
+      setSaid(`${r || `${hd.helperName}'s ${hd.use.name}: ${took} damage to ${hd.helperName} instead of ${a.targetName}.`}${backSaid}`.trim());
+      if (!r) void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${hd.helperName}'s ${hd.use.name} takes it for ${a.targetName}: ${took} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: hd.helperId, toName: hd.helperName, amount: took } });
+      await ma.clear(a.id);
+      return;
+    }
+    if (hd?.use.reduce || hd?.use.minus) {
+      parts = damageAfter(parts, { off: (hd.use.reduce ?? 0) + (hd.use.minus ?? 0) });
+      backSaid = ` ${hd.helperName}'s ${hd.use.name}: ${hd.use.said}.${backSaid}`;
+      if (!parts.length) {
+        setSaid(`No damage lands on ${a.targetName}.${backSaid}`);
+        await ma.clear(a.id);
+        return;
+      }
+    }
+    const total2 = parts.reduce((n, p) => n + p.amount, 0);
     if (sheet && damageAsks(sheet, parts, kind)) {
       const body: AskDamage = { kind: "damage", what: (a.body as { what: string }).what, parts, ...(kind === "melee" ? { melee: true } : { ranged: true }), ...(o.crit ? { crit: true } : {}) };
       const made = await ma.create(m.key, a.targetId, body);
@@ -398,7 +500,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     } else {
       const r = await ma.send(a.targetId, damageOps(parts));
       setSaid(`${r}${backSaid}`.trim());
-      if (!r) void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total } });
+      if (!r) void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total2} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total2 } });
     }
     await ma.clear(a.id);
   };

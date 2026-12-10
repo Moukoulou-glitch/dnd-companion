@@ -28,6 +28,8 @@ export type TargetSheet = SheetLike & {
   ac: { total: number };
   /** Temporary hit points now (C3+: Armor of Agathys hits back only while there are some). */
   tempHp?: number;
+  /** Their toggles (raging: Spirit Shield). */
+  toggles?: string[];
   effects: { id: string }[];
   saves: Record<Ability, { total: number; dice: { label: string; dice: string }[]; advantage: string[]; disadvantage: string[]; autoFail?: string[]; notes?: string[] }>;
 };

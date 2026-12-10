@@ -454,11 +454,13 @@ describe("C3: the DM's monsters ask players", () => {
     expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: g, target: "e1", ...attack })).status).toBe(403);
     expect((await call("POST", "/api/asks", ADMIN, { from: "m:nobody", target: "e1", ...attack })).status).toBe(404);
     expect((await call("POST", "/api/asks", ADMIN, { from: g, target: "k1", ...attack })).status).toBe(403);
-    expect((await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", kind: "help", body: { kind: "help" } })).status).toBe(400);
+    expect((await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", kind: "notice", body: { kind: "notice", text: "x" } })).status).toBe(400);
+    // A party member's help for the one it attacks (Protection, Interception): asked from the monster.
+    expect((await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", kind: "help", body: { kind: "help", group: "g1", stage: "before", forId: "e9", forName: "Kostas", options: ["protection"], what: "Scimitar" } })).status).toBe(201);
     const made = (await call("POST", "/api/asks", ADMIN, { from: g, target: "e1", ...attack })).data.ask;
     expect(made).toMatchObject({ fromId: g, fromName: "Goblin 1", targetId: "e1", turn: "target" });
     // Eleni sees it, with the goblin's name; she answers.
-    const hers = (await call("GET", "/api/asks", "eleni@gmail.com")).data.asks;
+    const hers = (await call("GET", "/api/asks", "eleni@gmail.com")).data.asks.filter((a: { kind: string }) => a.kind === "attack");
     expect(hers.map((a: { fromName: string }) => a.fromName)).toEqual(["Goblin 1"]);
     const done = await call("POST", `/api/asks/${made.id}/move`, "eleni@gmail.com", { side: "target", seq: 0, move: { kind: "pass" }, next: "done", answer: { hit: true, ac: 14, used: [] } });
     expect(done.data).toMatchObject({ accepted: true, ask: { turn: "done", answeredBy: "target", answer: { hit: true } } });
