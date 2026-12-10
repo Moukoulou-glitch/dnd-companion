@@ -21,9 +21,9 @@ const crOf = (t: string) => {
   const m = /^(\d+)\s*\/\s*(\d+)$/.exec(t.trim());
   return m ? Number(m[1]) / Number(m[2]) : Number(t);
 };
-const kv = (r?: Record<string, number>) =>
+const kv = (r?: Record<string, number>, plus = true) =>
   Object.entries(r ?? {})
-    .map(([k, v]) => `${k} ${v >= 0 && !/ft|passive/.test(k) ? "+" : ""}${v}`)
+    .map(([k, v]) => `${k} ${plus && v >= 0 ? "+" : ""}${v}`)
     .join(", ");
 /** "perception +4, stealth 6" → { perception: 4, stealth: 6 }. */
 const toKv = (t: string): Record<string, number> | undefined => {
@@ -66,7 +66,7 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
     cr: crText(start?.cr ?? 0.25),
     languages: start?.languages ?? "",
     skills: kv(start?.skills),
-    senses: kv(start?.senses),
+    senses: kv(start?.senses, false),
     resist: listText(start?.resist),
     immune: listText(start?.immune),
     vulnerable: listText(start?.vulnerable),
