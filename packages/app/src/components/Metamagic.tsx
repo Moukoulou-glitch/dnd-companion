@@ -39,13 +39,23 @@ export function MetamagicStep({ spell, level, choices, points, preset = [], onDo
         {spell}
         {level > 0 ? ` at level ${level}` : ""}. Sorcery points left: {points}.
       </p>
-      <div className="choice-grid">
-        {choices.map((c) => (
-          <button key={c.id} className="tag use" aria-pressed={picked.includes(c.id)} onClick={() => toggle(c.id)}>
-            {c.name} · {c.cost} point{c.cost === 1 ? "" : "s"}
-            <small>{c.detail}</small>
-          </button>
-        ))}
+      <p className="row-sub">Tap to pick or unpick: picked ones are ticked.</p>
+      <div className="mm-options" role="group" aria-label="Metamagic options">
+        {choices.map((c) => {
+          const on = picked.includes(c.id);
+          return (
+            <button key={c.id} className="mm-option" role="checkbox" aria-checked={on} onClick={() => toggle(c.id)}>
+              <span className="mm-box" aria-hidden="true">{on ? "✓" : ""}</span>
+              <span className="mm-text">
+                <span className="mm-name">
+                  {c.name} · {c.cost} point{c.cost === 1 ? "" : "s"}
+                </span>
+                <small>{c.detail}</small>
+              </span>
+              {on && <span className="mm-on">Picked</span>}
+            </button>
+          );
+        })}
       </div>
       {tooMany && <p className="warn">{tooMany} You can still use them: your DM's call.</p>}
       {cost > points && <p className="warn">That's {cost} points; you have {points}. You can still use them: your DM's call.</p>}

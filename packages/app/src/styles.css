@@ -6209,3 +6209,23 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .sb-attack select, .sb-attack input { width: auto !important; flex: 1 1 5rem; }
 .sb-attack label { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 7rem; }
 .stat-saved .big { margin: 6px 0; }
+
+/* MM: Metamagic options as tick boxes: plain until picked; picked ones are gold with a tick. */
+.mm-options { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
+.mm-option {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 14px;
+  text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.mm-option:active { transform: scale(0.99); }
+.mm-box {
+  flex: 0 0 26px; height: 26px; display: grid; place-items: center; border-radius: 7px;
+  border: 2px solid var(--muted); font-size: 16px; font-weight: 700; color: #1d1708;
+}
+.mm-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.mm-name { font-size: 15px; font-weight: 600; line-height: 1.25; }
+.mm-text small { font-size: 13px; color: var(--muted); }
+.mm-on { flex: 0 0 auto; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--gold); }
+.mm-option[aria-checked="true"] { background: var(--gold-soft); border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.mm-option[aria-checked="true"] .mm-box { background: var(--gold); border-color: var(--gold); }
