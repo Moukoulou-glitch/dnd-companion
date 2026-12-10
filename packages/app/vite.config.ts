@@ -42,9 +42,25 @@ function contentPacks(): Plugin {
   };
 }
 
+/**
+ * The build's id, in the app (__BUILD_ID__) and in version.json beside it: an open app that finds a different one
+ * there asks to reload (an older copy can't read what a newer one records).
+ */
+const BUILD_ID = `${Date.now().toString(36)}-${(process.env.WORKERS_CI_COMMIT_SHA ?? process.env.GITHUB_SHA ?? "local").slice(0, 7)}`;
+function buildVersion(): Plugin {
+  return {
+    name: "build-version",
+    config: () => ({ define: { __BUILD_ID__: JSON.stringify(BUILD_ID) } }),
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD_ID }) });
+    },
+  };
+}
+
 export default defineConfig({
   base,
   plugins: [
+    buildVersion(),
     contentPacks(),
     react(),
     VitePWA({
