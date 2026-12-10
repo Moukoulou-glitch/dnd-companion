@@ -924,7 +924,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(cl[1]!).first<EncounterRow>();
     if (!row) return fail(404, "That combat is over.");
     if (!u.admin && !(JSON.parse(row.entries) as CombatEntry[]).some((x) => x.kind === "pc" && x.owner === u.email)) return fail(403, "None of your characters is in that combat.");
-    const rows = (await env.DB.prepare("SELECT * FROM combat_log WHERE encounter_id = ? ORDER BY at DESC, id LIMIT 300").bind(row.id).all<LogRow>()).results ?? [];
+    const rows = (await env.DB.prepare("SELECT * FROM combat_log WHERE encounter_id = ? ORDER BY at DESC, rowid DESC LIMIT 300").bind(row.id).all<LogRow>()).results ?? [];
     return json({ log: rows.reverse().map((r) => logOut(r, u.admin)) });
   }
   // C5b: summaries of ended combats: for a player, those their characters were in; for the DM, all (newest first).
