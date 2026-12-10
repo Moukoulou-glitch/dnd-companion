@@ -54,6 +54,11 @@ interface Kept {
   saveText?: string;
   /** C5b: written in the combat log. */
   logged?: boolean;
+  /**
+   * A condition the monster's save puts on a character, held by its concentration: which spell, which effect on
+   * whom; `landed` once the save failed, `released` once its concentration ended it.
+   */
+  held?: { monster: string; spell: string; instanceId: string; target: string; targetName: string; effectName: string; landed?: boolean; released?: boolean };
 }
 const KEPT_KEY = "dnd-dm-monster-asks";
 function readKept(): Record<string, Kept> {
@@ -190,8 +195,11 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       // C5b: a monster's ask that's over (answered here or on the player's phone): in the combat log, once.
       for (const a of mine) {
         if (!a.fromId.startsWith("m:") || !a.answer || keptRef.current[a.id]?.logged) continue;
-        keep(a.id, { logged: true });
         const k = keptRef.current[a.id];
+        const landed = !!k?.held && a.body.kind === "save" && (a.answer as { success?: boolean }).success === false;
+        keep(a.id, { logged: true, ...(landed ? { held: { ...k!.held!, landed: true } } : {}) });
+        // Its concentration ended while they were still saving: the condition comes straight off.
+        if (landed && k!.held!.released && tools) void tools.send([k!.held!.target], [{ type: "removeEffect", payload: { instanceId: k!.held!.instanceId } }] as never);
         const ans = a.answer as { hit?: boolean; taken?: { amount: number }[]; success?: boolean };
         const st = a.body.kind === "attack" ? attackState(a) : undefined;
         const amount = a.body.kind === "damage" ? (ans.taken ?? a.body.parts).reduce((n, p) => n + p.amount, 0) : a.body.kind === "save" && ans.success !== undefined ? saveDamage(a.body, ans.success, false).reduce((n, p) => n + p.amount, 0) : 0;
@@ -205,7 +213,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     } finally {
       busy.current = false;
     }
-  }, [step, keep, log]);
+  }, [step, keep, log, tools]);
   useEffect(() => {
     if (!tools) return;
     void refresh();
@@ -239,7 +247,34 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   );
   /** A line for the DM at the top of the list (concentration lost), until they close it. */
   const [note, setNote] = useState("");
-  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log };
+  /**
+   * Its concentration ends: what it held on characters (Hold Person's paralysis) comes off them. Says who's free.
+   */
+  const release = useCallback(
+    async (monster: string, spell: string, name: string) => {
+      const mine = Object.entries(keptRef.current).filter(([, k]) => k.held && k.held.monster === monster && !k.held.released && k.held.spell.toLowerCase() === spell.toLowerCase());
+      // A save still being answered: ended already, so its condition comes off as soon as it lands.
+      for (const [id, k] of mine) if (!k.held!.landed) keep(id, { held: { ...k.held!, released: true } });
+      const held = mine.filter(([, k]) => k.held!.landed);
+      const pending = mine.length - held.length;
+      if (!tools || (!held.length && !pending)) return "";
+      const freed: string[] = [];
+      const failed: string[] = [];
+      for (const [id, k] of held) {
+        const r = await tools.send([k.held!.target], [{ type: "removeEffect", payload: { instanceId: k.held!.instanceId } }] as never);
+        if (r.failed.length) failed.push(k.held!.targetName);
+        else {
+          freed.push(`${k.held!.targetName} (${k.held!.effectName})`);
+          keep(id, { held: { ...k.held!, released: true } });
+        }
+      }
+      const said = `${freed.length ? `${spell} ends: ${freed.join(", ")} free.` : `${spell} ends.`}${pending ? ` ${pending} save${pending === 1 ? "" : "s"} still being answered: no condition will stay.` : ""}${failed.length ? ` Not freed (no connection?): ${failed.join(", ")}.` : ""}`.trim();
+      if (freed.length) void log(monster, { kind: "concentration", text: `${name} loses concentration on ${spell}: ${freed.join(", ")} free.` });
+      return said;
+    },
+    [tools, keep, log],
+  );
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -273,14 +308,16 @@ interface SaveForm {
   condition: string;
   rounds: string;
   magical: boolean;
+  /** Its condition lasts while the monster concentrates (Hold Person): ends with it. */
+  concentrate: boolean;
 }
-const blankSave = (): SaveForm => ({ name: "", ability: "dex", dc: "13", dice: "", bonus: "0", type: "", onSuccess: "half", condition: "", rounds: "", magical: false });
+const blankSave = (): SaveForm => ({ name: "", ability: "dex", dc: "13", dice: "", bonus: "0", type: "", onSuccess: "half", condition: "", rounds: "", magical: false, concentrate: false });
 
 /**
  * C3: the monster acts on the players: an attack against their AC (with their reactions asked), its damage on a hit,
  * a save with damage and a condition on a failure. What's under way shows below, as the players answer.
  */
-export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry; def: CreatureDef | undefined; ma: MonsterAsks }) {
+export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: EncounterEntry; def: CreatureDef | undefined; ma: MonsterAsks; patch?: (p: Record<string, unknown>) => Promise<void> }) {
   const pcs = e.order.filter((x) => x.kind === "pc" && x.characterId);
   const [targets, setTargets] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>("normal");
@@ -373,6 +410,9 @@ export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry
     if (!Number.isFinite(dc) || dc < 1) return setSaid("The DC is a number.");
     const rolled = save.dice.trim() ? rollDice(save.dice, Math.trunc(Number(save.bonus)) || 0) : undefined;
     const lines: string[] = [];
+    // Held by its concentration: the spell it concentrates on (started now, named as the save, when it isn't yet).
+    const spell = save.concentrate && save.condition ? (m.concentration ?? (save.name.trim() || "its spell")) : undefined;
+    if (spell && !m.concentration && patch) await patch({ concentration: spell });
     for (const id of targets) {
       const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
       const rounds = Math.trunc(Number(save.rounds));
@@ -389,7 +429,11 @@ export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry
       };
       const made = await ma.create(m.key, id, body);
       if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
-      else if (rolled) ma.keep(made.id, { saveText: `${rolled.text} = ${rolled.amount}` });
+      else
+        ma.keep(made.id, {
+          ...(rolled ? { saveText: `${rolled.text} = ${rolled.amount}` } : {}),
+          ...(spell && body.effect ? { held: { monster: m.key, spell, instanceId: body.effect.instanceId, target: id, targetName: name, effectName: body.effect.name } } : {}),
+        });
     }
     setSaid(lines.join(" ") || (rolled ? `Damage on a failure: ${rolled.text} = ${rolled.amount}${save.onSuccess === "half" ? ` (half on a success: ${Math.floor(rolled.amount / 2)})` : ""}.` : ""));
     setSave(null);
@@ -524,6 +568,12 @@ export function MonsterActs({ e, m, def, ma }: { e: Encounter; m: EncounterEntry
           <label className="check">
             <input type="checkbox" checked={save.magical} onChange={(ev) => setSave({ ...save, magical: ev.target.checked })} /> Magical (a spell or a magical effect)
           </label>
+          {save.condition && (
+            <label className="check">
+              <input type="checkbox" checked={save.concentrate} onChange={(ev) => setSave({ ...save, concentrate: ev.target.checked })} />{" "}
+              {m.concentration ? `Held by its concentration on ${m.concentration}: ends with it` : "Needs its concentration (it starts concentrating on this): ends with it"}
+            </label>
+          )}
           <div className="enc-actions">
             <button className="big" onClick={() => setSave(null)}>
               Cancel
@@ -670,7 +720,10 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const done = await ma.move(a, { kind: "pass" }, "done", { used: [], ...answer, health }, "target");
     setBusy(false);
     if (!done) return setErr("Not settled (the connection?). Try again.");
-    if (lost) ma.say(`${m.name} loses concentration on ${lost}${after.hp === 0 ? " (down)" : c ? ` (${c.text})` : ""}. End it on whoever it was holding.`);
+    if (lost) {
+      const freed = await ma.release(m.key, lost, m.name);
+      ma.say(`${m.name} loses concentration on ${lost}${after.hp === 0 ? " (down)" : c ? ` (${c.text})` : ""}. ${freed || "Nothing of it was on a character here: end it by hand if it was."}`);
+    }
     // C5b: in the combat log: what the players hear, and the DM's numbers.
     void ma.log(m.key, {
       kind: b.kind,

@@ -588,12 +588,18 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
     if (m.concentration) {
       const c = concentrationSave(monsterSheet(m as never, def as never), n, 1 + Math.floor(Math.random() * 20), m.conditions ?? []);
       lost = left === 0 || !c.holds;
-      setRolled(`Concentration (${m.concentration}): ${left === 0 ? "it drops to 0, concentration ends" : c.text}.${lost ? " End it on whoever it was holding." : ""}`);
+      setRolled(`Concentration (${m.concentration}): ${left === 0 ? "it drops to 0, concentration ends" : c.text}.`);
     }
     void patch({ temp: temp - fromTemp, hp: left, ...(lost ? { concentration: null } : {}) });
+    if (lost) void endHeld(m.concentration!);
     setAmount("");
   };
   const [concTyped, setConcTyped] = useState("");
+  /** Its concentration ends: what it held on characters comes off them (and the DM is told who's free). */
+  const endHeld = async (spell: string) => {
+    const said = ma ? await ma.release(m.key, spell, m.name) : "";
+    setRolled((was) => `${was ? `${was} ` : ""}${said || `${spell} ends. Nothing of it was on a character here: end it by hand if it was.`}`);
+  };
   const recharging = m.recharge ?? [];
   const onRecharge = (name: string, used: boolean) => void patch({ recharge: used ? [...new Set([...recharging, name])] : recharging.filter((x) => x !== name) });
   const roll = async (name: string, dice: string, type?: string) => {
@@ -683,7 +689,7 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
             <div className="row-sub">{m.concentration ? `On ${m.concentration}: damage makes it save (DC 10 or half the damage).` : "Not concentrating."}</div>
           </div>
           {m.concentration ? (
-            <button className="big" onClick={() => void patch({ concentration: null })}>
+            <button className="big" onClick={() => (void patch({ concentration: null }), void endHeld(m.concentration!))}>
               End it
             </button>
           ) : null}
@@ -697,7 +703,7 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
           </div>
         )}
       </div>
-      {ma && <MonsterActs e={e} m={m} def={def} ma={ma} />}
+      {ma && <MonsterActs e={e} m={m} def={def} ma={ma} patch={patch} />}
       {def ? (
         <div className="stat-block">
           <p className="note">
