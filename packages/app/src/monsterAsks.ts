@@ -184,6 +184,9 @@ export { attackHits };
 export interface MonsterSheet {
   name: string;
   ac: number;
+  /** Its skill bonuses and ability scores (stat block), for checks. */
+  skills?: Record<string, number>;
+  abilities?: Partial<Record<Ability, number>>;
   saves: Record<Ability, { bonus: number; how: string }>;
   resist: string[];
   immune: string[];
@@ -198,7 +201,7 @@ const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}`;
 /** The monster's sheet from its stat block, or from what the DM gave their own creature. */
 export function monsterSheet(
   entry: { name: string; ac?: number; custom?: { saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; magicResistance?: boolean } },
-  def?: { abilities: Partial<Record<Ability, number>>; saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; traits?: { name: string }[] },
+  def?: { abilities: Partial<Record<Ability, number>>; skills?: Record<string, number>; saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; traits?: { name: string }[] },
 ): MonsterSheet {
   const c = entry.custom ?? {};
   const saves = Object.fromEntries(
@@ -212,6 +215,8 @@ export function monsterSheet(
   return {
     name: entry.name,
     ac: entry.ac ?? 10,
+    ...(def?.skills ? { skills: def.skills } : {}),
+    ...(def?.abilities ? { abilities: def.abilities } : {}),
     saves,
     resist: def?.resist ?? c.resist ?? [],
     immune: def?.immune ?? c.immune ?? [],
@@ -341,4 +346,61 @@ export function hitsBack(sheet: TargetSheet & { effects: { id: string; name: str
     const d = rollDice(r.dice!, 0, false, rng);
     return { name: r.name, amount: d.amount, type: r.type, how: d.text };
   });
+}
+
+/* ───────────────────────── M1: the monster's own checks and saves ───────────────────────── */
+
+/** Conditions that change a monster's check or save, as the app knows them. */
+export function conditionRoll(kind: "check" | "save", ability: Ability, conditions: string[]): { mode: "advantage" | "disadvantage" | undefined; autoFail?: string; why: string[] } {
+  const has = new Set(conditions.map((c) => c.toLowerCase()));
+  const why: string[] = [];
+  let dis = false;
+  let autoFail: string | undefined;
+  if (kind === "check" && has.has("poisoned")) (dis = true), why.push("poisoned: disadvantage on checks");
+  if (kind === "check" && has.has("frightened")) (dis = true), why.push("frightened: disadvantage on checks (while it can see the source)");
+  if (kind === "save" && ability === "dex" && has.has("restrained")) (dis = true), why.push("restrained: disadvantage on Dexterity saves");
+  if (kind === "save" && (ability === "str" || ability === "dex")) {
+    autoFail = AUTO_FAIL.find((c) => has.has(c));
+    if (autoFail) why.push(`${autoFail}: fails Strength and Dexterity saves`);
+  }
+  return { mode: dis ? "disadvantage" : undefined, ...(autoFail ? { autoFail } : {}), why };
+}
+
+/** Two modes together: advantage and disadvantage cancel out. */
+export function combineModes(...modes: (Mode | "advantage" | "disadvantage" | undefined)[]): Mode {
+  const adv = modes.includes("advantage");
+  const dis = modes.includes("disadvantage");
+  return adv && !dis ? "advantage" : dis && !adv ? "disadvantage" : "normal";
+}
+
+/**
+ * The monster's check (an ability, or a skill from its stat block) or save: its bonus and how, the d20s by the mode
+ * (the DM's choice, Magic Resistance against magic, its conditions), and against a DC when there is one.
+ */
+export function monsterRoll(
+  ms: MonsterSheet & { skills?: Record<string, number>; abilities?: Partial<Record<Ability, number>> },
+  what: { kind: "check" | "save"; ability: Ability; skill?: string },
+  opts: { mode?: Mode; magic?: boolean; conditions?: string[]; dc?: number } = {},
+  rng: () => number = Math.random,
+) {
+  const cond = conditionRoll(what.kind, what.ability, opts.conditions ?? []);
+  const mr = what.kind === "save" && ms.magicResistance && opts.magic;
+  const mode = combineModes(opts.mode, cond.mode, mr ? "advantage" : undefined);
+  let bonus: number;
+  let how: string;
+  if (what.kind === "save") ({ bonus, how } = ms.saves[what.ability]);
+  else if (what.skill && ms.skills?.[what.skill] !== undefined) (bonus = ms.skills[what.skill]!), (how = `${what.skill} ${signed(bonus)}`);
+  else {
+    const score = ms.abilities?.[what.ability];
+    bonus = score !== undefined ? mod(score) : what.ability === "dex" ? ms.saves.dex.bonus : 0;
+    how = score !== undefined ? `${what.ability.toUpperCase()} ${score} (${signed(bonus)})` : `${what.ability.toUpperCase()} ${signed(bonus)}`;
+  }
+  const a = rand(rng, 20);
+  const b = mode === "normal" ? undefined : rand(rng, 20);
+  const natural = b === undefined ? a : mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
+  const total = natural + bonus;
+  const success = opts.dc === undefined ? undefined : !cond.autoFail && total >= opts.dc;
+  const reasons = [...(mr ? ["Magic Resistance"] : []), ...cond.why];
+  const text = `${b === undefined ? `d20 ${a}` : `d20 ${a}, ${b} (${mode})`} ${signed(bonus)} (${how}) = ${total}${opts.dc !== undefined ? ` vs DC ${opts.dc}: ${success ? "success" : "failure"}` : ""}${reasons.length ? `; ${reasons.join("; ")}` : ""}`;
+  return { total, natural, d20s: b === undefined ? [a] : [a, b], mode, ...(success !== undefined ? { success } : {}), ...(cond.autoFail ? { autoFail: cond.autoFail } : {}), text };
 }

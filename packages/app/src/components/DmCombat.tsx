@@ -8,6 +8,7 @@ import { rechargeAt, TextList } from "./Shapes";
 import { concentrationSave, legendaryResistance, monsterSheet } from "../monsterAsks";
 import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
 import { CombatLogView, PartySummary } from "./PartySummary";
+import { GroupRoll, MonsterRolls } from "./MonsterRolls";
 import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
 
 const api = new AdminApi();
@@ -104,7 +105,7 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
       {err && <p className="note danger-text">{err}</p>}
       {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
       {data.encounters.map((e) => (
-        <EncounterCard key={e.id} e={e} run={run} {...(tools ? { tools } : {})} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
+        <EncounterCard key={e.id} e={e} run={run} {...(tools ? { tools, ma } : {})} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
       ))}
       {idle.length > 0 && (
         <>
@@ -130,7 +131,8 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
   );
 }
 
-function EncounterCard({ e, run, onAdd, onMonster, tools }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; tools?: DmTools }) {
+function EncounterCard({ e, run, onAdd, onMonster, tools, ma }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; tools?: DmTools; ma?: MonsterAsks }) {
+  const [group, setGroup] = useState(false);
   /**
    * C5b: ending it works out the summary first (each character's log over the fight, the combat log's settles),
    * kept for every character in it; without it (a character that can't be read), it ends all the same.
@@ -279,9 +281,17 @@ function EncounterCard({ e, run, onAdd, onMonster, tools }: { e: Encounter; run:
         ))}
       </ol>
       {said && <p className="note gold-text">{said}</p>}
-      <button className="big wide" style={{ marginBottom: 8 }} onClick={onAdd}>
-        + Monsters
-      </button>
+      <div className="enc-actions">
+        <button className="big" onClick={onAdd}>
+          + Monsters
+        </button>
+        {e.order.some((x) => x.kind === "monster" && (x.hp ?? 0) > 0) && (
+          <button className="big" aria-expanded={group} onClick={() => setGroup(!group)}>
+            Group roll
+          </button>
+        )}
+      </div>
+      {group && <GroupRoll e={e} {...(ma ? { ma } : {})} run={run} onClose={() => setGroup(false)} />}
       {e.turn ? (
         <div className="enc-actions">
           <button className="big" onClick={() => void run(api.combatDo(e.id, "prev"))}>
@@ -704,6 +714,7 @@ function MonsterView({ e, m, back, run, ma }: { e: Encounter; m: EncounterEntry;
         )}
       </div>
       {ma && <MonsterActs e={e} m={m} def={def} ma={ma} patch={patch} />}
+      <MonsterRolls m={m} def={def} />
       {def ? (
         <div className="stat-block">
           <p className="note">

@@ -341,6 +341,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
 const ABILITY_SHORT = (a: Ability) => ABILITY_NAMES[a].slice(0, 3);
+/** M1: the target that isn't in the app. */
+const OTHER = "__someone-else";
 
 /** The monster's attacks from its stat block (structured), or none for the DM's own (typed below). */
 function attacksOf(def: CreatureDef | undefined): MonsterAttack[] {
@@ -382,6 +384,7 @@ const blankSave = (): SaveForm => ({ name: "", ability: "dex", dc: "13", dice: "
 export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: EncounterEntry; def: CreatureDef | undefined; ma: MonsterAsks; patch?: (p: Record<string, unknown>) => Promise<void> }) {
   const pcs = e.order.filter((x) => x.kind === "pc" && x.characterId);
   const [targets, setTargets] = useState<string[]>([]);
+  const [otherAc, setOtherAc] = useState("");
   const [mode, setMode] = useState<Mode>("normal");
   const [said, setSaid] = useState("");
   const [own, setOwn] = useState<{ name: string; toHit: string; dice: string; bonus: string; type: string; kind: "melee" | "ranged" }>({ name: "Attack", toHit: "4", dice: "1d6", bonus: "2", type: "slashing", kind: "melee" });
@@ -395,6 +398,19 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     if (!targets.length) return setSaid("Pick who it attacks first.");
     const lines: string[] = [];
     for (const id of targets) {
+      if (id === OTHER) {
+        // Someone not in the app: the roll against the AC given (or for the DM to read), and the damage on a hit.
+        const r = rollAttack(at.toHit, mode);
+        const ac = otherAc.trim() ? Math.trunc(Number(otherAc)) : undefined;
+        const hit = r.roll.crit || (r.roll.natural !== 1 && ac !== undefined && r.roll.total >= ac);
+        const rolls = [{ dice: at.dice, bonus: at.bonus, type: at.type }, ...(at.extra ?? [])].map((p) => ({ ...rollDice(p.dice, p.bonus, r.roll.crit), type: p.type }));
+        const dmg = rolls.map((x) => `${x.text} = ${x.amount}${x.type ? ` ${x.type}` : ""}`).join("; ");
+        const total = rolls.reduce((n, x) => n + x.amount, 0);
+        const verdict = ac === undefined ? (r.roll.crit ? "a critical hit" : r.roll.natural === 1 ? "a natural 1: a miss" : "") : hit ? (r.roll.crit ? "a critical hit" : "it hits") : "it misses";
+        lines.push(`Someone else: ${at.name} ${r.text}${ac !== undefined ? ` vs AC ${ac}` : ""}${verdict ? `: ${verdict}` : ""}.${ac === undefined || hit ? ` Damage${ac === undefined && !r.roll.crit ? " if it hits" : ""}: ${dmg}${rolls.length > 1 ? ` (${total} in all)` : ""}.` : ""}`);
+        void ma.log(m.key, { kind: "attack", text: `${m.name}: ${at.name} against someone else${verdict ? `: ${verdict}` : ""}.`, dmText: `${r.text}${ac !== undefined ? ` vs AC ${ac}` : ""}${ac === undefined || hit ? ` · damage ${total}` : ""}`, data: { from: m.key, fromName: m.name, ...(r.roll.crit ? { crit: true } : {}), ...(r.roll.natural === 1 ? { nat1: true } : {}) } });
+        continue;
+      }
       const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
       const sheet = await ma.sheetOf(id, true);
       if (!sheet) {
@@ -516,6 +532,10 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     const spell = save.concentrate && save.condition ? (m.concentration ?? (save.name.trim() || "its spell")) : undefined;
     if (spell && !m.concentration && patch) await patch({ concentration: spell });
     for (const id of targets) {
+      if (id === OTHER) {
+        lines.push(`Someone else: a DC ${dc} ${ABILITY_NAMES[save.ability]} save, they roll it${rolled ? `; on a failure ${rolled.amount}${save.type ? ` ${save.type}` : ""} damage${save.onSuccess === "half" ? `, on a success ${Math.floor(rolled.amount / 2)}` : ", none on a success"}` : ""}${save.condition ? `; ${save.condition} on a failure` : ""}.`);
+        continue;
+      }
       const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
       const rounds = Math.trunc(Number(save.rounds));
       const body: AskSave = {
@@ -537,7 +557,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
           ...(spell && body.effect ? { held: { monster: m.key, spell, instanceId: body.effect.instanceId, target: id, targetName: name, effectName: body.effect.name } } : {}),
         });
     }
-    setSaid(lines.join(" ") || (rolled ? `Damage on a failure: ${rolled.text} = ${rolled.amount}${save.onSuccess === "half" ? ` (half on a success: ${Math.floor(rolled.amount / 2)})` : ""}.` : ""));
+    setSaid([...lines, rolled ? `Damage on a failure: ${rolled.text} = ${rolled.amount}${save.onSuccess === "half" ? ` (half on a success: ${Math.floor(rolled.amount / 2)})` : ""}.` : ""].filter(Boolean).join(" "));
     setSave(null);
   };
 
@@ -560,19 +580,27 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
   return (
     <div className="monster-acts">
       <p className="sub-head">{m.name} acts</p>
-      {pcs.length ? (
-        <div className="chips" role="group" aria-label="Targets">
-          {pcs.map((p) => {
-            const on = targets.includes(p.characterId!);
-            return (
-              <button key={p.key} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setTargets(on ? targets.filter((x) => x !== p.characterId) : [...targets, p.characterId!])}>
-                {p.name}
-              </button>
-            );
-          })}
+      <div className="chips" role="group" aria-label="Targets">
+        {pcs.map((p) => {
+          const on = targets.includes(p.characterId!);
+          return (
+            <button key={p.key} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setTargets(on ? targets.filter((x) => x !== p.characterId) : [...targets, p.characterId!])}>
+              {p.name}
+            </button>
+          );
+        })}
+        {/* M1: a target not in the app: rolled here, told to the table. */}
+        <button className={`chip${targets.includes(OTHER) ? " on" : ""}`} aria-pressed={targets.includes(OTHER)} onClick={() => setTargets(targets.includes(OTHER) ? targets.filter((x) => x !== OTHER) : [...targets, OTHER])}>
+          Someone else
+        </button>
+      </div>
+      {targets.includes(OTHER) && (
+        <div className="row-gap">
+          <label>
+            Their AC <input type="number" inputMode="numeric" aria-label="Their AC" placeholder="—" value={otherAc} onChange={(ev) => setOtherAc(ev.target.value)} />
+          </label>
+          <small className="note">Not in the app: you tell them how it goes.</small>
         </div>
-      ) : (
-        <p className="note">No characters in this combat.</p>
       )}
       <div className="segmented act-mode" role="radiogroup" aria-label="Attack roll">
         {(["disadvantage", "normal", "advantage"] as Mode[]).map((x) => (

@@ -1,0 +1,336 @@
+import { useState } from "react";
+import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, type CreatureDef, type Skill } from "@dnd/schema";
+import { AdminApi, type Encounter, type EncounterEntry } from "../cloud";
+import { registry } from "../content";
+import { afterDamage, concentrationSave, conditionFrom, damageOnMonster, healthOf, monsterRoll, monsterSheet, rollDice, type Mode } from "../monsterAsks";
+import type { MonsterAsks } from "./MonsterActs";
+
+const admin = new AdminApi();
+const short = (a: Ability) => ABILITY_NAMES[a].slice(0, 3);
+const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}`;
+/** Its stat block's skill keys ("perception", "sleight of hand") as the app's skills. */
+const skillOf = (k: string): Skill | undefined => (Object.keys(SKILL_ABILITY) as Skill[]).find((s) => s.toLowerCase() === k.replace(/\s+/g, "").toLowerCase());
+
+function ModePick({ mode, set }: { mode: Mode; set: (m: Mode) => void }) {
+  return (
+    <div className="segmented act-mode" role="radiogroup" aria-label="Roll">
+      {(["disadvantage", "normal", "advantage"] as Mode[]).map((x) => (
+        <button key={x} role="radio" aria-checked={mode === x} onClick={() => set(x)}>
+          {x === "normal" ? "Normal" : x === "advantage" ? "Advantage" : "Disadvantage"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * M1: the monster's own checks and saves, rolled here with how each came (its bonus, Magic Resistance against
+ * magic, its conditions), against a DC when one is given.
+ */
+export function MonsterRolls({ m, def }: { m: EncounterEntry; def: CreatureDef | undefined }) {
+  const ms = monsterSheet(m as never, def as never);
+  const [mode, setMode] = useState<Mode>("normal");
+  const [magic, setMagic] = useState(false);
+  const [dc, setDc] = useState("");
+  const [other, setOther] = useState("");
+  const [out, setOut] = useState<string[]>([]);
+  const dcN = dc.trim() ? Math.trunc(Number(dc)) : undefined;
+  const roll = (kind: "check" | "save", ability: Ability, skill?: string) => {
+    const r = monsterRoll(ms, { kind, ability, ...(skill ? { skill } : {}) }, { mode, magic, conditions: m.conditions ?? [], ...(dcN !== undefined && Number.isFinite(dcN) ? { dc: dcN } : {}) });
+    const label = kind === "save" ? `${ABILITY_NAMES[ability]} save` : skill ? `${SKILL_NAMES[skillOf(skill) ?? ("perception" as Skill)] ?? skill} check` : `${ABILITY_NAMES[ability]} check`;
+    setOut((was) => [`${label}: ${r.text}`, ...was].slice(0, 6));
+  };
+  const own = Object.keys(ms.skills ?? {});
+  const checkBonus = (a: Ability) => (ms.abilities?.[a] !== undefined ? Math.floor((ms.abilities[a]! - 10) / 2) : a === "dex" ? ms.saves.dex.bonus : 0);
+  return (
+    <div className="monster-rolls">
+      <p className="sub-head">Checks and saves</p>
+      <ModePick mode={mode} set={setMode} />
+      <div className="row-gap">
+        <label>
+          DC <input type="number" inputMode="numeric" aria-label="DC" placeholder="—" value={dc} onChange={(ev) => setDc(ev.target.value)} />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={magic} onChange={() => setMagic(!magic)} /> Against magic{ms.magicResistance ? " (Magic Resistance)" : ""}
+        </label>
+      </div>
+      <p className="note small-note">Saves</p>
+      <div className="ability-grid">
+        {ABILITIES.map((a) => (
+          <button key={a} className="big" onClick={() => roll("save", a)}>
+            {short(a)} <small>{signed(ms.saves[a].bonus)}</small>
+          </button>
+        ))}
+      </div>
+      <p className="note small-note">Checks</p>
+      <div className="ability-grid">
+        {ABILITIES.map((a) => (
+          <button key={a} className="big" onClick={() => roll("check", a)}>
+            {short(a)} <small>{signed(checkBonus(a))}</small>
+          </button>
+        ))}
+      </div>
+      {own.length > 0 && (
+        <div className="chips">
+          {own.map((k) => (
+            <button key={k} className="chip" onClick={() => roll("check", SKILL_ABILITY[skillOf(k) ?? "perception"], k)}>
+              {SKILL_NAMES[skillOf(k) ?? ("perception" as Skill)] ?? k} {signed(ms.skills![k]!)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="row-gap">
+        <select aria-label="Another skill" value={other} onChange={(ev) => setOther(ev.target.value)}>
+          <option value="">Another skill…</option>
+          {(Object.keys(SKILL_ABILITY) as Skill[])
+            .filter((s) => !own.some((k) => skillOf(k) === s))
+            .map((s) => (
+              <option key={s} value={s}>
+                {SKILL_NAMES[s]} ({short(SKILL_ABILITY[s])})
+              </option>
+            ))}
+        </select>
+        <button className="big" disabled={!other} onClick={() => roll("check", SKILL_ABILITY[other as Skill])}>
+          Roll
+        </button>
+      </div>
+      {out.length > 0 && (
+        <ul className="roll-out">
+          {out.map((o, i) => (
+            <li key={i} className={i === 0 ? "gold-text" : "note"}>
+              {o}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+interface GroupLine {
+  key: string;
+  name: string;
+  text: string;
+  success?: boolean;
+  /** Damage as it lands on it (with why), the condition on a failure, its concentration. */
+  lands: number;
+  why: string;
+  chip?: string;
+  immune?: string;
+  conc?: { holds: boolean; text: string };
+  lrLeft: number;
+  useLr: boolean;
+}
+
+/**
+ * M1: several monsters roll the same save or check at once (a Fireball on the goblins): each one's roll, saved or
+ * failed, the damage on each with its resistances (half on a save, or none), a condition on a failure; then applied
+ * to them all in one go, in the log.
+ */
+export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterAsks; run: (p: Promise<unknown>) => Promise<void>; onClose: () => void }) {
+  const standing = e.order.filter((x) => x.kind === "monster" && (x.hp ?? 0) > 0);
+  const [picked, setPicked] = useState<string[]>(standing.map((x) => x.key));
+  const [kind, setKind] = useState<"save" | "check">("save");
+  const [ability, setAbility] = useState<Ability>("dex");
+  const [skill, setSkill] = useState("");
+  const [dc, setDc] = useState("15");
+  const [mode, setMode] = useState<Mode>("normal");
+  const [magic, setMagic] = useState(true);
+  const [what, setWhat] = useState("");
+  const [dice, setDice] = useState("");
+  const [dtype, setDtype] = useState("");
+  const [half, setHalf] = useState(true);
+  const [cond, setCond] = useState("");
+  const [lines, setLines] = useState<GroupLine[] | null>(null);
+  const [rolled, setRolled] = useState<{ amount: number; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const names = [...new Set(standing.map((x) => x.name.replace(/\s+\d+$/, "")))];
+  const dcN = Math.trunc(Number(dc));
+
+  const rollAll = () => {
+    const dmg = dice.trim() ? (/^\d+$/.test(dice.trim()) ? { amount: Number(dice.trim()), text: dice.trim() } : rollDice(dice, 0)) : null;
+    setRolled(dmg);
+    const out: GroupLine[] = [];
+    for (const key of picked) {
+      const m = e.order.find((x) => x.key === key);
+      if (!m) continue;
+      const def = m.creature ? registry.find(m.creature, "creature") : undefined;
+      const ms = monsterSheet(m as never, def as never);
+      const sk = kind === "check" && skill ? (Object.keys(ms.skills ?? {}).find((k) => k.replace(/\s+/g, "").toLowerCase() === skill.toLowerCase()) ?? undefined) : undefined;
+      const r = monsterRoll(ms, { kind, ability: kind === "check" && skill ? SKILL_ABILITY[skill as Skill] : ability, ...(sk ? { skill: sk } : {}) }, { mode, magic, conditions: m.conditions ?? [], ...(Number.isFinite(dcN) ? { dc: dcN } : {}) });
+      out.push({ key, name: m.name, text: r.text, ...(r.success !== undefined ? { success: r.success } : {}), lands: 0, why: "", lrLeft: (m.lrMax ?? 0) - (m.lrUsed ?? 0), useLr: false });
+    }
+    setLines(out.map((l) => land(l, dmg)));
+  };
+  /** What lands on it as it stands (saved, failed, or Legendary Resistance). */
+  const land = (l: GroupLine, dmg: { amount: number } | null): GroupLine => {
+    const m = e.order.find((x) => x.key === l.key)!;
+    const def = m.creature ? registry.find(m.creature, "creature") : undefined;
+    const ms = monsterSheet(m as never, def as never);
+    const ok = !!l.success || l.useLr;
+    const raw = dmg ? (ok ? (half ? Math.floor(dmg.amount / 2) : 0) : dmg.amount) : 0;
+    const d = raw > 0 ? damageOnMonster([{ amount: raw, ...(dtype.trim() ? { type: dtype.trim().toLowerCase() } : {}) }], ms, { magical: magic, fromSpell: magic }) : undefined;
+    const lands = d?.total ?? 0;
+    const c = !ok && cond ? conditionFrom({ effect: `condition:${cond}`, name: cond }, ms) : {};
+    const after = afterDamage(m.hp ?? 0, m.temp ?? 0, lands);
+    const conc = m.concentration && lands > 0 ? (after.hp === 0 ? { holds: false, text: "drops to 0: concentration ends" } : concentrationSave(ms, lands, 1 + Math.floor(Math.random() * 20), m.conditions ?? [])) : undefined;
+    return { ...l, lands, why: d?.parts[0]?.why ?? "", ...(c.chip ? { chip: c.chip } : {}), ...(c.immune ? { immune: c.immune } : {}), ...(conc ? { conc: { holds: conc.holds, text: conc.text } } : {}) };
+  };
+  const apply = async () => {
+    if (!lines) return;
+    setBusy(true);
+    for (const l of lines) {
+      const m = e.order.find((x) => x.key === l.key);
+      if (!m) continue;
+      const after = afterDamage(m.hp ?? 0, m.temp ?? 0, l.lands);
+      const conditions = l.chip && !(m.conditions ?? []).includes(l.chip) ? [...(m.conditions ?? []), l.chip] : undefined;
+      const lost = m.concentration && l.conc && !l.conc.holds ? m.concentration : undefined;
+      const patch = { ...(l.lands > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(l.useLr ? { lrUsed: (m.lrUsed ?? 0) + 1 } : {}), ...(lost ? { concentration: null } : {}) };
+      if (Object.keys(patch).length) await admin.combatDo(e.id, "monster", { key: m.key, ...patch });
+      const label = kind === "save" ? `${ABILITY_NAMES[ability]} save` : `${skill ? SKILL_NAMES[skill as Skill] : ABILITY_NAMES[ability]} check`;
+      const health = healthOf(l.lands > 0 ? after.hp : (m.hp ?? 0), m.maxHp ?? m.hp ?? 1);
+      if (ma) {
+        void ma.log(m.key, {
+          kind,
+          text: `${what.trim() || "A group roll"}: ${m.name} ${l.success || l.useLr ? "succeeds on" : "fails"} the ${label}${l.useLr ? " (Legendary Resistance)" : ""}.${l.chip ? ` ${l.chip[0]!.toUpperCase()}${l.chip.slice(1)}.` : ""} ${m.name} is ${health}.`,
+          dmText: `${l.text}${l.lands ? ` · ${l.lands} damage${l.why ? ` (${l.why})` : ""}, HP ${m.hp} → ${after.hp}` : ""}${lost ? ` · concentration on ${lost} lost` : ""}`,
+          data: { to: m.key, toName: m.name, ...(l.lands ? { amount: l.lands } : {}) },
+        });
+        if (lost) {
+          const freed = await ma.release(m.key, lost, m.name);
+          ma.say(`${m.name} loses concentration on ${lost}. ${freed}`);
+        }
+      }
+    }
+    setBusy(false);
+    await run(Promise.resolve({}));
+    onClose();
+  };
+
+  return (
+    <div className="group-roll group">
+      <p className="sub-head">Group roll</p>
+      <div className="chips">
+        <button className="chip" onClick={() => setPicked(standing.map((x) => x.key))}>
+          All
+        </button>
+        {names.map((n) => (
+          <button key={n} className="chip" onClick={() => setPicked(standing.filter((x) => x.name.replace(/\s+\d+$/, "") === n).map((x) => x.key))}>
+            All {n}
+          </button>
+        ))}
+      </div>
+      <div className="chips">
+        {standing.map((x) => {
+          const on = picked.includes(x.key);
+          return (
+            <button key={x.key} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setPicked(on ? picked.filter((k) => k !== x.key) : [...picked, x.key])}>
+              {x.name}
+            </button>
+          );
+        })}
+      </div>
+      <input className="search" placeholder="What (Fireball)" aria-label="What" value={what} onChange={(ev) => setWhat(ev.target.value)} />
+      <div className="row-gap">
+        <select aria-label="Save or check" value={kind} onChange={(ev) => setKind(ev.target.value as "save" | "check")}>
+          <option value="save">Save</option>
+          <option value="check">Check</option>
+        </select>
+        {kind === "check" && (
+          <select aria-label="Skill" value={skill} onChange={(ev) => setSkill(ev.target.value)}>
+            <option value="">An ability</option>
+            {(Object.keys(SKILL_ABILITY) as Skill[]).map((s) => (
+              <option key={s} value={s}>
+                {SKILL_NAMES[s]}
+              </option>
+            ))}
+          </select>
+        )}
+        {(kind === "save" || !skill) && (
+          <select aria-label="Ability" value={ability} onChange={(ev) => setAbility(ev.target.value as Ability)}>
+            {ABILITIES.map((a) => (
+              <option key={a} value={a}>
+                {ABILITY_NAMES[a]}
+              </option>
+            ))}
+          </select>
+        )}
+        <label>
+          DC <input type="number" inputMode="numeric" aria-label="DC" value={dc} onChange={(ev) => setDc(ev.target.value)} />
+        </label>
+      </div>
+      <ModePick mode={mode} set={setMode} />
+      <label className="check">
+        <input type="checkbox" checked={magic} onChange={() => setMagic(!magic)} /> Magical (a spell: Magic Resistance counts; magical damage)
+      </label>
+      {kind === "save" && (
+        <>
+          <div className="row-gap">
+            <label>
+              Damage <input aria-label="Damage dice" placeholder="8d6 or 28" value={dice} onChange={(ev) => setDice(ev.target.value)} />
+            </label>
+            <input aria-label="Damage type" placeholder="type" value={dtype} onChange={(ev) => setDtype(ev.target.value)} />
+            <select aria-label="On a success" value={half ? "half" : "none"} onChange={(ev) => setHalf(ev.target.value === "half")}>
+              <option value="half">Half on a success</option>
+              <option value="none">None on a success</option>
+            </select>
+          </div>
+          <select aria-label="Condition on a failure" value={cond} onChange={(ev) => setCond(ev.target.value)}>
+            <option value="">No condition</option>
+            {["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"].map((c) => (
+              <option key={c} value={c}>
+                {c[0]!.toUpperCase() + c.slice(1)} on a failure
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+      <div className="enc-actions">
+        <button className="big" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="big primary" disabled={!picked.length || (kind === "save" && !Number.isFinite(dcN))} onClick={rollAll}>
+          Roll for {picked.length}
+        </button>
+      </div>
+      {lines && (
+        <>
+          {rolled && <p className="note">Damage: {rolled.text} = {rolled.amount}{half ? ` (half: ${Math.floor(rolled.amount / 2)})` : ""}</p>}
+          <ul className="asks-under-way">
+            {lines.map((l, i) => (
+              <li key={l.key} className={`ask-line${l.success === false && !l.useLr ? " incoming" : ""}`}>
+                <div>
+                  <b>{l.name}</b>: {l.success === undefined ? "" : l.success || l.useLr ? "success" : "failure"}
+                  {l.useLr ? " (Legendary Resistance)" : ""}
+                </div>
+                <small className="note">{l.text}</small>
+                {l.lands > 0 && (
+                  <small className="note">
+                    Takes {l.lands}
+                    {l.why ? ` (${l.why})` : ""}
+                  </small>
+                )}
+                {l.chip && <small className="note">{l.chip[0]!.toUpperCase() + l.chip.slice(1)}.</small>}
+                {l.immune && <small className="note">Immune to {l.immune}.</small>}
+                {l.conc && <small className={l.conc.holds ? "note" : "warn"}>Concentration: {l.conc.text}</small>}
+                {l.success === false && l.lrLeft > 0 && (
+                  <button className="link" onClick={() => setLines(lines.map((x, j) => (j === i ? land({ ...x, useLr: !x.useLr }, rolled) : x)))}>
+                    {l.useLr ? "Don't use Legendary Resistance" : `Legendary Resistance: succeed instead (${l.lrLeft} left)`}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="enc-actions">
+            <button className="big" onClick={rollAll}>
+              Roll again
+            </button>
+            <button className="big primary" disabled={busy} onClick={() => void apply()}>
+              {kind === "save" ? "Apply to them" : "Done"}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
