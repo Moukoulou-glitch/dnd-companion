@@ -1,5 +1,5 @@
 import { Character, CombatState, type ChoiceDef, type Operation, type ValueExpr } from "@dnd/schema";
-import { NO_TURN_USED, alreadyOwned, componentCount, withCustom, customCompanionId, customItemId, customSpellId, FLEX_COST, castingEconomy, derive, evalFlat, levelGains, damageAfterDefenses, materialNeed, multiclassIssues, shapeIssues, summonBlock, summonHpBonus, type ContentRegistry } from "@dnd/engine";
+import { NO_TURN_USED, alreadyOwned, componentCount, withCustom, customCompanionId, customItemId, customSpellId, FLEX_COST, castingEconomy, derive, distantRange, extendedTimer, metamagicCost, metamagicName, metamagicTooMany, METAMAGIC_POOLS, timerText, evalFlat, levelGains, damageAfterDefenses, materialNeed, multiclassIssues, shapeIssues, summonBlock, summonHpBonus, type ContentRegistry } from "@dnd/engine";
 
 /** Effects a summoned creature holds with its own concentration (Barkskin on itself) end with it. */
 function dropSummonConcentration(x: Character["summons"][number], spell: string) {
@@ -2152,6 +2152,37 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       const sp = (released || (using === "free" && found.cast.free?.noConcentration)) && found.concentration ? { ...found, concentration: false } : found;
       if (released) notes.push(`${found.name} goes off from ${released}: no slot spent now${found.concentration ? ", and no concentration: it lasts its full duration" : ""}.`);
       else if (sp !== found) notes.push(`${sp.name}: no concentration this time.`);
+      // Metamagic as it's cast: its points (Metamagic Adept's first, then sorcery points), each option said.
+      const mm = released ? [] : [...new Set(op.payload.metamagic ?? [])];
+      if (mm.length) {
+        const too = metamagicTooMany(mm);
+        if (too) notes.push(`${too} Used anyway: your DM's call.`);
+        const cost = mm.reduce((n, id) => n + metamagicCost(id, level), 0);
+        const pools = METAMAGIC_POOLS.flatMap((id) => {
+          const r = sheet.resources.find((x) => x.id === id);
+          return r ? [r] : [];
+        });
+        const have = pools.reduce((n, r) => n + Math.max(0, r.max - (c.resourcesUsed[r.id] ?? 0)), 0);
+        let owed = cost;
+        for (const r of pools) {
+          const left = Math.max(0, r.max - (c.resourcesUsed[r.id] ?? 0));
+          const take = Math.min(left, owed);
+          if (take) c.resourcesUsed[r.id] = (c.resourcesUsed[r.id] ?? 0) + take;
+          owed -= take;
+        }
+        notes.push(`${mm.map(metamagicName).join(" + ")}: ${cost} sorcery point${cost === 1 ? "" : "s"} spent${owed ? ` (only ${have} left: used anyway)` : `, ${have - cost} left`}.`);
+      }
+      const quickened = mm.includes("quickened") && castingEconomy(op.payload.castingTime ?? sp.castingTime) === "action";
+      const castTime = quickened ? "1 bonus action" : (op.payload.castingTime ?? sp.castingTime);
+      if (mm.includes("quickened") && !quickened) notes.push(`Quickened Spell: ${sp.name} isn't cast with 1 action.`);
+      if (quickened) notes.push(`Quickened Spell: ${sp.name} is cast with your bonus action.`);
+      if (mm.includes("subtle")) notes.push(`Subtle Spell: no verbal or somatic components.`);
+      if (mm.includes("distant")) notes.push(`Distant Spell: range ${distantRange(sp.range) ?? sp.range}.`);
+      const extended = mm.includes("extended") ? extendedTimer(sp.timer) : undefined;
+      if (extended) notes.push(`Extended Spell: it lasts ${timerText(extended)}.`);
+      if (mm.includes("twinned")) notes.push(`Twinned Spell: a second creature in range is targeted too.`);
+      if (mm.includes("careful")) notes.push(`Careful Spell: up to ${Math.max(1, sheet.abilities.cha.modifier)} creature${Math.max(1, sheet.abilities.cha.modifier) === 1 ? "" : "s"} you choose succeed on its save.`);
+      if (mm.includes("heightened")) notes.push(`Heightened Spell: one target has disadvantage on its first save against it.`);
       if (using === "slot") {
         const total = sheet.spellSlots.find((x) => x.level === level)?.total ?? 0;
         const used = c.slotsUsed[String(level)] ?? 0;
@@ -2242,7 +2273,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         if (sc && !sc.onList) notes.push(`${sp.name} isn't on your class's spell list: the scroll is unintelligible unless your DM says otherwise.`);
         if (op.payload.failed) {
           notes.push(`The check failed: ${sp.name} fades from the scroll with no effect. (Optional rule, DMG p. 140: a DC 10 Intelligence save, or a roll on the Scroll Mishap table.)`);
-          spendTurn(castingEconomy(sp.castingTime), () => {});
+          spendTurn(castingEconomy(castTime), () => {});
           break;
         }
       }
@@ -2297,9 +2328,9 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       }
       // Cast to store it in an object (Thinking Stone): it takes its casting time, but nothing takes effect until the object is used.
       if (sp.stores && using === "extra") {
-        spendTurn(castingEconomy(op.payload.castingTime ?? sp.castingTime), (cb) => {
-          if (castingEconomy(sp.castingTime) === "bonus") cb.bonusSpell = true;
-          if (castingEconomy(sp.castingTime) === "action" && sp.level > 0) cb.leveledActionSpell = true;
+        spendTurn(castingEconomy(castTime), (cb) => {
+          if (castingEconomy(castTime) === "bonus") cb.bonusSpell = true;
+          if (castingEconomy(castTime) === "action" && sp.level > 0) cb.leveledActionSpell = true;
         });
         break;
       }
@@ -2308,12 +2339,13 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         // The same spell again is a new casting: the first one ends, with what it summoned (a second Animate Objects).
         else if (c.concentration) endConcentration(c, notes, `Casting ${sp.name} again.`);
         c.concentration = { spell: sp.id, name: sp.name, level };
-        if (sp.timer?.rounds) c.concentration.rounds = sp.timer.rounds;
-        if (sp.timer?.minutes) c.concentration.minutes = sp.timer.minutes;
+        const t = extended ?? sp.timer;
+        if (t?.rounds) c.concentration.rounds = t.rounds;
+        if (t?.minutes) c.concentration.minutes = t.minutes;
       }
       // A ritual's 10 minutes are done before it's cast; one at its normal time (Awakened Spellbook) takes that time's action.
       // Set off by a trigger (Glyph of Warding): no part of your turn.
-      const economy = released || (using === "ritual" && !op.payload.fastRitual) ? "free" : castingEconomy(op.payload.castingTime ?? sp.castingTime);
+      const economy = released || (using === "ritual" && !op.payload.fastRitual) ? "free" : castingEconomy(castTime);
       spendTurn(economy, (cb) => {
         if (economy === "bonus") cb.bonusSpell = true;
         if (economy === "action" && sp.level > 0) cb.leveledActionSpell = true;
@@ -2328,7 +2360,9 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       else if (selfEffect && selfDef) {
         const def = selfDef;
         const entry: Character["effects"][number] = { id: `${op.id}-effect`, effect: effectId, from: "Your own spell" };
-        const timer = def.rounds ? { rounds: def.rounds } : def.minutes ? { minutes: def.minutes } : sp.timer;
+        const own = def.rounds ? { rounds: def.rounds } : def.minutes ? { minutes: def.minutes } : sp.timer;
+        // Extended Spell: its time doubled, up to a day.
+        const timer = extended ? (extendedTimer(own) ?? own) : own;
         if (timer?.rounds) entry.rounds = timer.rounds;
         else if (timer?.minutes) entry.minutes = timer.minutes;
         if (def.upcast && level > 0) entry.castLevel = level;
@@ -2344,8 +2378,9 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         // a timer tag, one per casting (concentration spells show in the concentration tag).
         const name = selfDef ? `${sp.name} (on another creature)` : sp.name;
         const entry: Character["effects"][number] = { id: `${op.id}-timer`, effect: "custom", custom: { name, modifiers: [] }, from: sp.timer ? "Your spell (timer)" : "Your spell (until dispelled)" };
-        if (sp.timer?.rounds) entry.rounds = sp.timer.rounds;
-        else if (sp.timer?.minutes) entry.minutes = sp.timer.minutes;
+        const t = extended ?? sp.timer;
+        if (t?.rounds) entry.rounds = t.rounds;
+        else if (t?.minutes) entry.minutes = t.minutes;
         c.effects.push(entry);
       }
       break;

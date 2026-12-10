@@ -29,6 +29,10 @@ export interface AskSave {
   damage?: { amount: number; type?: string }[];
   onSuccess?: "half" | "none" | "other";
   magical?: boolean;
+  /** Careful Spell: this creature succeeds on the save automatically (its damage on a success still lands). */
+  careful?: boolean;
+  /** Heightened Spell: disadvantage on this, its first save against the spell. */
+  heightened?: boolean;
   /** Its damage can't take them below this many hit points (Harm: 1). */
   floor?: number;
   /** On a failure, their hit point maximum drops by the damage taken, for a time (Harm: an hour, a disease). */

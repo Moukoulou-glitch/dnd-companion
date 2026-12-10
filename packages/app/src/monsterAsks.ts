@@ -268,8 +268,9 @@ export function damageOnMonster(parts: { amount: number; type?: string }[], ms: 
 const AUTO_FAIL = ["paralyzed", "petrified", "stunned", "unconscious"];
 
 /** The monster's save, rolled: Magic Resistance gives advantage against a spell or a magical effect; its effects count (M2). */
-export function monsterSave(ms: MonsterSheet, ability: Ability, dc: number, how: { magical?: boolean; spell?: boolean }, conditions: string[] = [], rng: () => number = Math.random, effects: MonsterEffect[] = []) {
-  const r = monsterRoll(ms, { kind: "save", ability }, { magic: !!(how.magical || how.spell), conditions, dc, effects }, rng);
+export function monsterSave(ms: MonsterSheet, ability: Ability, dc: number, how: { magical?: boolean; spell?: boolean; disadvantage?: boolean }, conditions: string[] = [], rng: () => number = Math.random, effects: MonsterEffect[] = []) {
+  // Heightened Spell: disadvantage on this save, with whatever else changes it.
+  const r = monsterRoll(ms, { kind: "save", ability }, { magic: !!(how.magical || how.spell), conditions, dc, effects, ...(how.disadvantage ? { mode: "disadvantage" as const } : {}) }, rng);
   return { total: r.total, natural: r.natural, d20s: r.d20s, success: !!r.success, text: r.text, ...(r.autoFail ? { autoFail: r.autoFail } : {}) };
 }
 

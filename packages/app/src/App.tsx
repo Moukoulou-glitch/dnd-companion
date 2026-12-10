@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, type TurnIntent, type RollBreakdown } from "@dnd/engine";
+import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
 import type { RollRecord } from "./rolls";
@@ -43,6 +43,7 @@ import { throwDice } from "./diceBox";
 import { useFeedback } from "./dice/feedback";
 import { ProficienciesPanel } from "./components/Proficiencies";
 import { EconomyMenu } from "./components/EconomyMenu";
+import { MetamagicStep, MetamagicTargets, metamagicChoices } from "./components/Metamagic";
 import type { EconomyKind } from "./components/Combat";
 import { HP_TIER_WORDS, hpBlinks, hpTier } from "./hp";
 import { mostlyTwilight, strikeFx } from "./fx/triggers";
@@ -323,6 +324,15 @@ export function App() {
   }, [encs]);
   /** Companions the spell being cast also goes on (picked on the spell's panel), used when it's cast. */
   const castOnCompanions = useRef<string[]>([]);
+  /** Metamagic picked for the casting under way ("quickened", "extended"…), sent with the cast. */
+  const metaPick = useRef<string[]>([]);
+  /** Careful and Heightened Spell from the last casting: used when its saves are asked (once). */
+  const castMeta = useRef<{ spell: string; careful?: number; heightened?: boolean; twinned?: boolean; asked?: boolean } | null>(null);
+  /** How many it can target as just cast: Twinned Spell's second creature counted. */
+  const targetMax = (sp: SpellResult, level: number) => {
+    const n = spellTargetCount(sp, level);
+    return n !== undefined && castMeta.current?.spell === sp.id && castMeta.current.twinned ? n + 1 : n;
+  };
   /** Revivify, Spare the Dying: the party member it's cast on, sent once it's cast. */
   const inscribeFor = useRef<Inscribed | null>(null);
   // A stored spell going off now (Glyph of Warding, Contingency, a readied spell released): what held it, for the cast that follows.
@@ -5159,7 +5169,7 @@ export function App() {
             ...localDamage,
             askSave: {
               targets: asked,
-              ...(spellTargetCount(sp, castAt) !== undefined ? { max: spellTargetCount(sp, castAt)! } : {}),
+              ...(targetMax(sp, castAt) !== undefined ? { max: targetMax(sp, castAt)! } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
                 void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...withCaster(SAVE_DAMAGE_RULES[sp.id], ch?.name), ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
@@ -5376,11 +5386,13 @@ export function App() {
     const fast = using === "ritual" && fastRitual.current;
     fastRitual.current = false;
     const comp = { ...(consume ? { consumeComponent: true } : {}), ...(fast ? { fastRitual: true } : {}) };
+    const mm = releaseFor.current ? [] : metaPick.current;
+    const mmPayload = () => (mm.length ? { metamagic: mm } : {});
     if (readying)
       return guard(
         { name: `Ready ${sp.name}`, economy: "action", spell: { level: sp.level, concentration: true } },
         () => {
-          live.current.act("castSpell", { spell: sp.id, list: sp.list.id, level, using, readied: true, ...comp }, `${sp.name} readied.`);
+          live.current.act("castSpell", { spell: sp.id, list: sp.list.id, level, using, readied: true, ...comp, ...mmPayload() }, `${sp.name} readied.`);
           close();
         },
       );
@@ -5390,7 +5402,7 @@ export function App() {
     if (rel && !rel.readied && sp.concentration) sp = { ...sp, concentration: false };
     const minutes = rel ? 0 : castingMinutes(castingTime ?? sp.castingTime, using === "ritual" && !fast);
     if (minutes >= 1) {
-      const payload = { spell: sp.id, list: sp.list.id, level, using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}) };
+      const payload = { spell: sp.id, list: sp.list.id, level, using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}), ...mmPayload() };
       const name = `${sp.name}${using === "ritual" ? (fast ? " (ritual, Awakened Spellbook)" : " (ritual)") : ""}`;
       return open(name, () => (
         <TimedPanel
@@ -5421,17 +5433,20 @@ export function App() {
         "cast",
         () =>
           guard(
-            { name: sp.name, economy: rel || (using === "ritual" && !fast) ? "free" : castingEconomy(castingTime ?? sp.castingTime), spell: { level: sp.level, concentration: sp.concentration } },
+            { name: sp.name, economy: rel || (using === "ritual" && !fast) ? "free" : mm.includes("quickened") && castingEconomy(castingTime ?? sp.castingTime) === "action" ? "bonus" : castingEconomy(castingTime ?? sp.castingTime), spell: { level: sp.level, concentration: sp.concentration } },
             () => {
               castSeq.current += 1;
               releaseFor.current = null;
+              // Careful and Heightened Spell: picked when its saves are asked.
+              castMeta.current = mm.some((x) => x === "careful" || x === "heightened" || x === "twinned") ? { spell: sp.id, ...(mm.includes("careful") ? { careful: Math.max(1, live.current.sheet?.metamagic?.chaMod ?? 1) } : {}), ...(mm.includes("heightened") ? { heightened: true } : {}), ...(mm.includes("twinned") ? { twinned: true } : {}) } : null;
+              metaPick.current = [];
               // Released with your reaction: already cast (and released) when it was readied; only who it lands on now.
               if (rel?.readied) live.current.setToast({ id: Date.now(), text: `${sp.name}: released.`, canUndo: false });
               else
                 live.current.act(
                   "castSpell",
-                  { spell: sp.id, list: sp.list.id, level, using: rel ? "none" : using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}), ...(using === "charges" && chargeOptionRef.current !== undefined ? { chargeOption: chargeOptionRef.current } : {}), ...(rel ? { released: rel.from } : {}) },
-                  rel ? `${sp.name}: it goes off.` : `${sp.name} cast${castingTime ? ` (${castingTime})` : ""}${choice ? `: ${ABILITY_NAMES[choice as keyof typeof ABILITY_NAMES] ?? choice}` : ""}.`,
+                  { spell: sp.id, list: sp.list.id, level, using: rel ? "none" : using, selfEffect, ...comp, ...(choice ? { choice } : {}), ...(castingTime ? { castingTime } : {}), ...(using === "charges" && chargeOptionRef.current !== undefined ? { chargeOption: chargeOptionRef.current } : {}), ...(rel ? { released: rel.from } : {}), ...mmPayload() },
+                  rel ? `${sp.name}: it goes off.` : `${sp.name} cast${castingTime ? ` (${castingTime})` : ""}${mm.length ? ` with ${mm.map(metamagicName).join(" + ")}` : ""}${choice ? `: ${ABILITY_NAMES[choice as keyof typeof ABILITY_NAMES] ?? choice}` : ""}.`,
                 );
               sendRevive(sp);
               if (!sp.stores) flashForSpell(sp.id, level);
@@ -5697,6 +5712,8 @@ export function App() {
             .filter((t) => t.kind !== "party" || !(sp.save || sp.attack) || harmable().some((p) => `party:${p.id}` === t.id))
             .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
           targetCount={(level) => spellTargetCount(sp, level)}
+          // Twinned Spell known, with points for it: a second creature can be picked for a spell of one.
+          twin={!!live.current.sheet?.metamagic?.options.some((o) => o.id === "twinned") && (live.current.sheet?.metamagic?.pools.reduce((n, p) => n + p.remaining, 0) ?? 0) > 0 && !/^self\b/i.test(sp.range.trim())}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
             castOnCompanions.current = onCompanions ?? [];
             releaseFor.current = release ?? null;
@@ -5704,7 +5721,27 @@ export function App() {
             lastCastUsing.current = { spell: sp.id, using };
             // Awakened Spellbook's ritual at its normal time: a ritual (no slot) that spends that use.
             fastRitual.current = using === "fast-ritual";
-            castFlow(sp, level, using === "fast-ritual" ? "ritual" : using, selfEffect, readying, asReaction ? WAR_CASTER_TIME : castingTime);
+            metaPick.current = [];
+            const go = () => castFlow(sp, level, using === "fast-ritual" ? "ritual" : using, selfEffect, readying, asReaction ? WAR_CASTER_TIME : castingTime);
+            // Metamagic: asked once the slot is picked, when an option fits and points are left.
+            const mmChoices = release ? [] : metamagicChoices(live.current.sheet!, sp, level, { ...(castingTime ? { castingTime } : {}), readying, asReaction });
+            if (!mmChoices.length) return go();
+            const pts = live.current.sheet?.metamagic?.pools.reduce((n, p) => n + p.remaining, 0) ?? 0;
+            // Two creatures picked for a spell of one: Twinned Spell, ticked already.
+            const twin = (onCompanions?.length ?? 0) + (selfEffect ? 1 : 0) === 2 && spellTargetCount(sp, level) === 1;
+            open(sp.name, () => (
+              <MetamagicStep
+                spell={sp.name}
+                level={sp.level === 0 ? 0 : level}
+                choices={mmChoices}
+                points={pts}
+                preset={twin ? ["twinned"] : []}
+                onDone={(ids) => {
+                  metaPick.current = ids;
+                  go();
+                }}
+              />
+            ));
           }}
           onPrepare={(prepared) => live.current.act("setPrepared", { spell: sp.id, list: sp.list.id, prepared }, `${sp.name} ${prepared ? "prepared" : "unprepared"}.`)}
           bookChecks={wizardListId && sp.list.id === wizardListId ? bookChecksFor(sp.id, sp.list.id) : undefined}
@@ -5912,7 +5949,7 @@ export function App() {
         spell={sp.name}
         save={`DC ${save.dc} ${ABILITY_NAMES[save.ability]} saving throw`}
         mates={saveTargetList()}
-        {...(spellTargetCount(sp, level) !== undefined ? { max: spellTargetCount(sp, level)! } : {})}
+        {...(targetMax(sp, level) !== undefined ? { max: targetMax(sp, level)! } : {})}
         onNone={() => openSpell(sp, level)}
         onAsk={(ids) =>
           void askSaves(ids.map((id) => id), { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: sp.level === 0 ? 0 : level }, magical: true, effect: saveEffect(sp, level, choice) }, `${sp.name}: the saves`)
@@ -6428,12 +6465,27 @@ export function App() {
     live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${what}: ${to} wasn't asked (${r}).` : `${what}: ${amount} ${type} damage, ${to} makes a DC ${dc} Dexterity save (half on a success)${toId.startsWith("m:") ? ": your DM rolls it" : ""}.`, canUndo: false });
   }
   /** Asks a party member to save (Sacred Flame) and shows the answers as they come. */
-  async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string) {
+  async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string, meta?: { careful: string[]; heightened?: string }) {
     const ch = live.current.character;
     if (!ch) return;
+    // Careful or Heightened Spell on this casting: who, among those asked, first.
+    const cm = castMeta.current;
+    if (!meta && cm && body.spell?.id === cm.spell && !cm.asked && (cm.careful !== undefined || cm.heightened)) {
+      cm.asked = true;
+      const names = saveTargetList();
+      return void open(body.what, () => (
+        <MetamagicTargets
+          spell={body.what}
+          targets={targets.map((id) => ({ id, name: names.find((x) => x.id === id)?.name ?? live.current.party.find((p) => p.id === id || `party:${p.id}` === id)?.character.name ?? "them" }))}
+          {...(cm.careful !== undefined ? { careful: cm.careful } : {})}
+          {...(cm.heightened ? { heightened: true } : {})}
+          onDone={(r) => void askSaves(targets, body, title, r)}
+        />
+      ));
+    }
     const made: string[] = [];
     for (const t of targets) {
-      const r = await asksLive.current.create(ch.id, t, { kind: "save", ...body });
+      const r = await asksLive.current.create(ch.id, t, { kind: "save", ...body, ...(meta?.careful.includes(t) ? { careful: true } : {}), ...(meta?.heightened === t ? { heightened: true } : {}) });
       if (typeof r === "string") live.current.setToast({ id: Date.now(), text: `Not asked: ${r}`, canUndo: false });
       else made.push(r.id);
     }

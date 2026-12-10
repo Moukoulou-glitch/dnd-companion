@@ -328,6 +328,7 @@ export function SpellPanel({
   casterSide,
   casterDamage,
   targetCount,
+  twin,
   onCast,
   companions,
   initialCast,
@@ -365,6 +366,8 @@ export function SpellPanel({
   onCast: (level: number, using: "slot" | "pact" | "free" | "ritual" | "fast-ritual" | "none" | "extra" | "scroll" | "points" | "charges", selfEffect: boolean, castingTime?: string, onCompanions?: string[], chargeOption?: number) => void;
   /** Your companions here now: its effect can go on them too (Bless on your wolf). */
   companions?: { id: string; name: string; warnings?: string[]; already?: boolean; party?: boolean }[];
+  /** Twinned Spell can be used on it: a spell of one creature takes a second (asked as Metamagic when it's cast). */
+  twin?: boolean;
   /** How many creatures it takes when cast at a level (Bless: 3, one more a slot level above 1st); undefined: no set number. */
   targetCount?: (level: number) => number | undefined;
   /** Opens already cast at this level (after a turn warning was confirmed). */
@@ -424,12 +427,16 @@ export function SpellPanel({
 
   // How many it can take: at the highest level it can be cast here (picks), and at each level (the slot buttons).
   const topLevel = Math.max(sp.level, ...sp.cast.slotLevels, sp.cast.pact?.level ?? 0, ...(sp.cast.charges?.options.map((o) => o.level) ?? []), sp.cast.scroll?.level ?? 0);
-  const maxAll = hasSelfEffect && !casterSide ? targetCount?.(topLevel) : undefined;
+  const maxOne = hasSelfEffect && !casterSide ? targetCount?.(topLevel) : undefined;
+  // Twinned Spell: a second creature for a spell of one.
+  const twinNow = !!twin && maxOne === 1;
+  const maxAll = twinNow ? 2 : maxOne;
   const picks = (onMe ? 1 : 0) + onComps.length;
   /** The lowest slot level with one left (none: every slot it could use is spent). */
   const firstWithSlots = sp.cast.slotLevels.find((l) => slotsLeft(l) > 0);
   const tooFew = (level: number) => {
-    const n = targetCount?.(level);
+    const n0 = targetCount?.(level);
+    const n = n0 === 1 && twinNow ? 2 : n0;
     return n !== undefined && picks > n ? n : undefined;
   };
   // One creature only (Shield of Faith, Lesser Restoration): picking another replaces the one picked.
@@ -511,7 +518,7 @@ export function SpellPanel({
           )}
           {hasSelfEffect && !casterSide && !readying && !sp.stores && (companions?.length ?? 0) > 0 && (
             <div className="switches target-picks" aria-label="Put its effect on a companion">
-              <span className="row-sub target-picks-label">{maxAll === 1 ? "Or on someone else (one creature):" : "On someone else too:"}</span>
+              <span className="row-sub target-picks-label">{maxAll === 1 ? "Or on someone else (one creature):" : twinNow ? "One creature, or two with Twinned Spell:" : "On someone else too:"}</span>
               {companions!.map((cp) => {
                 const on = onComps.includes(cp.id);
                 // Already under this spell: a second casting adds nothing on it.
@@ -530,7 +537,7 @@ export function SpellPanel({
               {maxAll !== undefined && maxAll > 1 && (
                 <p className="row-sub" style={{ margin: "6px 0 0", width: "100%" }}>
                   {picks} of {maxAll}
-                  {targetCount && targetCount(sp.level) !== maxAll ? ` (${targetCount(sp.level)} at level ${sp.level}, one more for each slot level above)` : ""}
+                  {twinNow ? " (the second with Twinned Spell, asked when you cast)" : targetCount && targetCount(sp.level) !== maxAll ? ` (${targetCount(sp.level)} at level ${sp.level}, one more for each slot level above)` : ""}
                 </p>
               )}
               {companions!.some((cp) => cp.party && onComps.includes(cp.id)) && (

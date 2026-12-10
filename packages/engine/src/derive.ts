@@ -1,3 +1,4 @@
+import { METAMAGIC, METAMAGIC_POOLS, type MetamagicId } from "./metamagic.js";
 import { expandedFromSources, onClassList } from "./expanded.js";
 import { maxSpellLevel, spellPicks } from "./build.js";
 import {
@@ -613,6 +614,11 @@ export interface DerivedSheet {
   afterLongRest: { effect: string; minutes?: number; dc?: number; from: string }[];
   /** Reminders when you cast a spell of `minLevel` or higher (Voice of Authority). */
   castReminders: { text: string; minLevel: number; from: string; damageTypes?: string[]; spells?: string[]; time?: string; offers?: string }[];
+  /**
+   * Metamagic options known (a sorcerer's picks, Metamagic Adept's two), and the points that pay for them
+   * (Metamagic Adept's first: they're only good for Metamagic). Absent: none known.
+   */
+  metamagic?: { options: { id: MetamagicId; name: string; from: string }[]; pools: { resource: string; name: string; remaining: number }[]; chaMod: number };
   /** Uses back at the end of a short rest (Sorcerous Restoration). */
   shortRestRegains: { resource: string; amount: number; from: string }[];
   /**
@@ -3068,6 +3074,21 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       if (!g) return [];
       return [{ effect: g.effect, ...(g.minutes ? { minutes: g.minutes } : {}), ...(g.dc !== undefined ? { dc: evalFlat(g.dc, ctxFor(s)) } : {}), from: s.label }];
     }),
+    ...(() => {
+      const known = new Map<MetamagicId, { id: MetamagicId; name: string; from: string }>();
+      for (const m of METAMAGIC) if (sources.some((x) => x.id === m.feature)) known.set(m.id, { id: m.id, name: m.name, from: "Metamagic" });
+      // Metamagic Adept: its two options, picked by name.
+      for (const label of c.choices["feat:metamagic-adept"]?.options ?? []) {
+        const m = METAMAGIC.find((x) => x.name.toLowerCase() === label.toLowerCase());
+        if (m && !known.has(m.id) && sources.some((x) => x.id === "feat:metamagic-adept")) known.set(m.id, { id: m.id, name: m.name, from: "Metamagic Adept" });
+      }
+      if (!known.size) return {};
+      const pools = METAMAGIC_POOLS.flatMap((id) => {
+        const r = resources.find((x) => x.id === id);
+        return r ? [{ resource: r.id, name: r.name, remaining: r.remaining }] : [];
+      });
+      return { metamagic: { options: METAMAGIC.filter((m) => known.has(m.id)).map((m) => known.get(m.id)!), pools, chaMod: abilities.cha.modifier } };
+    })(),
     castReminders: sources.flatMap((s) => {
       const r = s.grant.castReminder;
       if (!r) return [];

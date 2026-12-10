@@ -101,7 +101,9 @@ export function AskPrompt({
     const extra = [...(coverAdd ? [{ label: cover === 5 ? "Three-quarters cover" : "Half cover", value: coverAdd }] : []), ...auraParts];
     const withExtra = extra.length ? { ...base, total: base.total + extra.reduce((n, x) => n + x.value, 0), parts: [...base.parts, ...extra] } : base;
     const withDice = auraDice.length ? { ...withExtra, dice: [...withExtra.dice, ...auraDice] } : withExtra;
-    return auraAdv.length ? { ...withDice, advantage: [...withDice.advantage, ...auraAdv] } : withDice;
+    const withAdv = auraAdv.length ? { ...withDice, advantage: [...withDice.advantage, ...auraAdv] } : withDice;
+    // Heightened Spell: disadvantage on this, the first save against the spell.
+    return b.kind === "save" && b.heightened ? { ...withAdv, disadvantage: [...withAdv.disadvantage, `${ask.fromName}'s Heightened Spell`] } : withAdv;
   };
   // The ones that can count on this save (Watcher's Will: only on Intelligence, Wisdom and Charisma saves).
   const shownAuras = auras.filter((x) => (x.bonus || x.advSaves || x.blocks || x.die) && (!x.advAbilities || (b.kind === "save" && x.advAbilities.includes(b.ability))));
@@ -129,6 +131,7 @@ export function AskPrompt({
   useEffect(() => {
     if (left > 0 || sent.current) return;
     if (phase === "save" && b.kind === "save" && failed) send({ kind: "save", auto: true }, { ...(failed.r ? { roll: failed.r } : {}), success: false });
+    else if (phase === "save" && b.kind === "save" && b.careful) send({ kind: "save", auto: true, used: [{ id: "careful-spell", name: "Careful Spell", said: "succeeds automatically" }] }, { success: true });
     else if (phase === "save" && b.kind === "save") {
       const r = autoSave(saveBase(b.ability), `${b.what}: ${ABILITY_NAMES[b.ability]} save`, b.dc);
       send({ kind: "save", auto: true }, { auto: true, roll: r.record, success: r.success });
@@ -515,7 +518,7 @@ export function AskPrompt({
           {phase === "save" && b.kind === "save" && (
             <>
               {counterBlock && <div className="choice-grid">{counterBlock}</div>}
-              {shownAuras.length > 0 && (
+              {shownAuras.length > 0 && !b.careful && (
                 <>
                   <p className="sub-head small">Party auras</p>
                   {shownAuras.map((x) => (
@@ -533,7 +536,7 @@ export function AskPrompt({
                   ))}
                 </>
               )}
-              {b.ability === "dex" && (
+              {b.ability === "dex" && !b.careful && (
                 <>
                   <p className="sub-head small">Your cover against it{coverOn(sheet) ? ` (on your sheet: +${coverOn(sheet)}, already in your save)` : ""}</p>
                   <div className="segmented" role="radiogroup" aria-label="Cover">
@@ -551,6 +554,15 @@ export function AskPrompt({
                   {cover === "total" && <p className="warn">Total cover: you can't be targeted directly (an area can still reach you). Your DM decides; skip it if they agree.</p>}
                 </>
               )}
+              {b.heightened && !b.careful && <p className="note">{ask.fromName}'s Heightened Spell: you have disadvantage on this save.</p>}
+              {b.careful ? (
+                <>
+                  <p className="note">{ask.fromName}'s Careful Spell: you succeed on this save automatically, no roll.</p>
+                  <button className="big primary wide" onClick={() => send({ kind: "save", used: [{ id: "careful-spell", name: "Careful Spell", said: "succeeds automatically" }] }, { success: true })}>
+                    Succeed
+                  </button>
+                </>
+              ) : (
               <div className="big-actions">
                 <button className="big primary" onClick={() => setRolling(true)}>
                   Roll the {ABILITY_NAMES[b.ability]} save
@@ -565,6 +577,7 @@ export function AskPrompt({
                   Let the app roll it
                 </button>
               </div>
+              )}
             </>
           )}
 

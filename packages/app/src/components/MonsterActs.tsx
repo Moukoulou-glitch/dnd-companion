@@ -823,7 +823,9 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const b = a.body;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [save, setSave] = useState(() => (b.kind === "save" ? monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? [], Math.random, m.effects ?? []) : undefined));
+  // Careful Spell: it succeeds, no roll. Heightened Spell: disadvantage on the roll.
+  const rollSave = () => (b.kind !== "save" ? undefined : b.careful ? { total: 0, natural: 0, d20s: [], success: true, text: "Careful Spell: succeeds automatically" } : monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell, disadvantage: !!b.heightened }, m.conditions ?? [], Math.random, m.effects ?? []));
+  const [save, setSave] = useState(rollSave);
   const dmgOf = (parts: { amount: number; type?: string }[]) => damageOnMonster(parts, ms, { magical: !!(b as { magical?: boolean }).magical, fromSpell: !!(b as { fromSpell?: boolean; spell?: unknown }).fromSpell || !!(b as { spell?: unknown }).spell });
   const dmg = b.kind === "damage" ? dmgOf(b.parts) : undefined;
   const [typed, setTyped] = useState(dmg ? String(dmg.total) : "");
@@ -993,6 +995,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         <small className="note">
           DC {b.dc} {b.ability.toUpperCase()} save: {save.text}: {save.success ? "saved" : "failed"}.
         </small>
+        {b.heightened && !b.careful && <small className="note">Heightened Spell: disadvantage on this save.</small>}
         {b.damage?.length ? <small className="note">Damage {b.damage.map((p) => `${p.amount}${p.type ? ` ${p.type}` : ""}`).join(" + ")}{b.onSuccess === "half" ? ", half on a success" : ", none on a success"}.</small> : null}
         {cond.immune && <small className="note">Immune to {cond.immune}: no condition.</small>}
         {concLine(land(save.success))}
@@ -1009,7 +1012,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
               Legendary Resistance: succeed instead ({lrLeft} of {m.lrMax} left)
             </button>
           )}
-          <button className="link" disabled={busy} onClick={() => setSave(monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell }, m.conditions ?? [], Math.random, m.effects ?? []))}>
+          <button className="link" disabled={busy} onClick={() => setSave(rollSave())}>
             Roll again
           </button>
         </div>

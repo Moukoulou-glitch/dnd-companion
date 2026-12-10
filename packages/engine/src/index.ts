@@ -20,3 +20,4 @@ export { TOOL_NAMES, toolGuide, type ToolGuide } from "./toolGuide.js";
 export * from "./artifacts.js";
 export { BG_SKILLS, NO_PICK, backgroundForBuild, backgroundPicks } from "./backgroundChoices.js";
 export { targetCountFromText } from "./books/spells.js";
+export * from "./metamagic.js";

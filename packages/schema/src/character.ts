@@ -664,6 +664,8 @@ export const Character = z
             choice: z.string().optional(),
             castingTime: z.string().optional(),
             consumeComponent: z.boolean().optional(),
+            /** Metamagic used on it (Extended, Subtle…): spent when it's cast. */
+            metamagic: z.array(z.string().max(20)).max(6).optional(),
           })
           .strict()
           .optional(),
