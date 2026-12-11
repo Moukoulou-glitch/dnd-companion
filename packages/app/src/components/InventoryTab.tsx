@@ -64,6 +64,51 @@ function itemTags(inst: Inst, def: ItemDef): string[] {
   return tags;
 }
 
+/**
+ * What to see on an item's box without opening it: a scroll's spell and its DC or attack,
+ * charges left, and the DCs its uses and spells call for.
+ */
+export function itemFacts(inst: Inst, def: ItemDef, sheet: DerivedSheet, reg: ContentRegistry): { text: string; kind?: "spell" | "empty" | "dc" }[] {
+  const out: { text: string; kind?: "spell" | "empty" | "dc" }[] = [];
+  const abil = (a: string) => a.slice(0, 3).toUpperCase();
+  if ((isScroll(def) || isStoredObject(def)) && inst.scroll) {
+    const sp = sheet.spells.find((x) => x.cast.scroll?.instanceId === inst.id || x.list.id === `scroll-${inst.id}`);
+    const name = sp?.name ?? reg.find(inst.scroll.spell, "spell")?.name ?? inst.scroll.spell.replace(/^spell:/, "");
+    out.push({ text: name, kind: "spell" });
+    const dc = sp?.cast.scroll?.dc ?? inst.scroll.dc;
+    const save = sp?.save ?? (() => {
+      const d = reg.find(inst.scroll!.spell, "spell");
+      return d && "save" in d && d.save ? { ability: d.save.ability, dc: dc ?? 0 } : undefined;
+    })();
+    if (save) out.push({ text: `DC ${dc ?? save.dc} ${abil(save.ability)} save`, kind: "dc" });
+    const atk = sp?.attack ? (sp.cast.scroll?.attack ?? sp.attack.total) : undefined;
+    if (atk !== undefined) out.push({ text: `${atk >= 0 ? "+" : ""}${atk} to hit`, kind: "dc" });
+  } else if (isScroll(def)) out.push({ text: "No spell picked yet", kind: "empty" });
+  // Charges left.
+  if (def.charges) {
+    const left = Math.max(0, def.charges.max - (inst.chargesUsed ?? 0));
+    out.push({ text: `${left}/${def.charges.max} charges`, ...(left === 0 ? { kind: "empty" as const } : {}) });
+  }
+  // DCs its uses and its spells call for (Wand of Web: DC 15 DEX).
+  const dcs = new Set<string>();
+  for (const a of sheet.actions) if (a.itemInstanceId === inst.id && a.dc) dcs.add(`DC ${a.dc.value} ${a.dc.save.length <= 3 ? a.dc.save.toUpperCase() : abil(a.dc.save)}`);
+  // Its spells that call for a save: one spell, named with its DC; several, their DC once ("Spell save DC 16").
+  const saves = new Map<string, { dc: number; ability: string }>();
+  for (const sp of sheet.spells) if (sp.cast.charges?.instanceId === inst.id && sp.save) saves.set(sp.id, { dc: sp.save.dc, ability: sp.save.ability });
+  // The item's own DC on a spell it grants (Wand of Fireballs: 15), when another source lists that spell.
+  for (const g of def.grant?.spells ?? []) {
+    const d = typeof g === "object" && "dc" in g && typeof g.dc === "number" ? g.dc : undefined;
+    const sd = typeof g === "object" && "spell" in g ? reg.find(String(g.spell), "spell") : undefined;
+    if (d && sd && "save" in sd && sd.save && !saves.has(sd.id)) saves.set(sd.id, { dc: d, ability: sd.save.ability });
+  }
+  if (saves.size === 1) {
+    const [id, v] = [...saves][0]!;
+    dcs.add(`${reg.find(id, "spell")?.name ?? id.replace(/^spell:/, "")}: DC ${v.dc} ${abil(v.ability)}`);
+  } else if (saves.size > 1) dcs.add(`Spell save DC ${[...new Set([...saves.values()].map((v) => v.dc))].sort((x, y) => x - y).join("/")}`);
+  for (const t of dcs) out.push({ text: t, kind: "dc" });
+  return out;
+}
+
 /** A spell scroll (DMG p. 200), by its id or name. */
 /** A spell scroll, or a spellwrought tattoo (it works like one: its spell, cast once, with the same DC and attack). */
 export const isScroll = (def: ItemDef) => def.id.startsWith("item:spell-scroll") || /spell scroll|spellwrought tattoo/i.test(def.name);
@@ -76,8 +121,17 @@ const scrollLevel = (def: ItemDef) => {
   return m ? Number(m[1]) : /cantrip/i.test(def.name) ? 0 : undefined;
 };
 
+/** A spell that can be written on a scroll, with its text to read on it. */
+interface ScrollSpellOption {
+  id: string;
+  name: string;
+  level: number;
+  text?: string[];
+  higher?: string[];
+}
+
 /** Which spell is written on a scroll: pick one of the app's spells or your own, then read it from here. */
-function ScrollSpell({ inst, def, act, spells, onRead, onCopy, onCustom }: { inst: Inst; def: ItemDef; act: Act; spells: { id: string; name: string; level: number }[]; onRead?: () => void; onCopy?: () => void; onCustom: () => void }) {
+function ScrollSpell({ inst, def, act, spells, onRead, onCopy, onCustom }: { inst: Inst; def: ItemDef; act: Act; spells: ScrollSpellOption[]; onRead?: () => void; onCopy?: () => void; onCustom: () => void }) {
   const [picking, setPicking] = useState(!inst.scroll);
   const [q, setQ] = useState("");
   const stored = isStoredObject(def);
@@ -108,6 +162,18 @@ function ScrollSpell({ inst, def, act, spells, onRead, onCopy, onCustom }: { ins
               Change
             </button>
           </div>
+        </div>
+      )}
+      {/* The spell's own words, read on the scroll. */}
+      {inst.scroll && !picking && !!written?.text?.length && (
+        <div className="scroll-text">
+          <TextBlocks text={written.text} />
+          {!!written.higher?.length && (
+            <>
+              <p className="sub-head small">At higher levels</p>
+              <TextBlocks text={written.higher} />
+            </>
+          )}
         </div>
       )}
       {inst.scroll && !picking && <MakerNumbers inst={inst} act={act} stored={stored} />}
@@ -807,6 +873,18 @@ export function InventoryTab({
             <div className="row-main">
               <div className="row-title">{displayName(inst, def)}</div>
               {(inst.equipped || itemTags(inst, def).length > 0) && <div className="row-sub">{[...(inst.equipped ? [def.category === "armor" || def.category === "wondrous" ? "worn" : "equipped"] : []), ...itemTags(inst, def)].join(", ")}</div>}
+              {(() => {
+                const f = itemFacts(inst, def, sheet, registry);
+                return f.length ? (
+                  <div className="item-facts">
+                    {f.map((x, i) => (
+                      <span key={i} className={`item-fact${x.kind ? ` ${x.kind}` : ""}`}>
+                        {x.text}
+                      </span>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
             </div>
             {inst.quantity !== 1 && <span className="num">×{inst.quantity}</span>}
           </button>

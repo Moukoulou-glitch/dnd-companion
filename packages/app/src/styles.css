@@ -6259,3 +6259,12 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .filter-active { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
 .filter-active .chip.small { min-height: 32px; padding: 2px 10px; font-size: 13px; background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
 .filter-chips .chip { min-height: 38px; }
+/* U3: what an item's box shows without opening it: a scroll's spell, DCs, charges. */
+.item-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.item-fact { display: inline-flex; align-items: center; min-height: 24px; padding: 1px 9px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--text); background: var(--panel-raised); border: 1px solid var(--line); }
+.item-fact.spell { color: var(--teal); border-color: color-mix(in srgb, var(--teal) 55%, transparent); background: var(--teal-soft); }
+.item-fact.dc { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 55%, transparent); background: var(--gold-soft); }
+.item-fact.empty { color: var(--danger, #e07a72); border-color: color-mix(in srgb, var(--danger, #e07a72) 50%, transparent); background: transparent; }
+.scroll-text { margin: 10px 0 4px; padding: 12px 14px; border-radius: 14px; background: var(--panel-raised); border: 1px solid var(--line); font-size: 15px; line-height: 1.45; }
+.scroll-text p { margin: 0 0 8px; }
+.scroll-text p:last-child { margin-bottom: 0; }

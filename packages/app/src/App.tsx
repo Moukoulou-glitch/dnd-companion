@@ -3273,8 +3273,8 @@ export function App() {
       const scrollSpell = live.current.sheet?.spells.find((x) => x.list.id === `scroll-${inst.id}`);
       const custom = live.current.character?.customItems.find((x) => customItemId(x.id) === inst.item);
       const spells = [
-        ...registry.list("spell").map((x) => ({ id: x.id, name: x.name, level: x.level })),
-        ...(live.current.character?.customSpells ?? []).map((x) => ({ id: customSpellId(x.id), name: x.name, level: x.level })),
+        ...registry.list("spell").map((x) => ({ id: x.id, name: x.name, level: x.level, text: x.text, higher: x.higherLevels })),
+        ...(live.current.character?.customSpells ?? []).map((x) => ({ id: customSpellId(x.id), name: x.name, level: x.level, text: x.description ? x.description.split(/\n{2,}/) : [] })),
       ];
       return (
         <ItemPanel
