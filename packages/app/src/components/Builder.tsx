@@ -302,19 +302,28 @@ function kitResult(reg: ContentRegistry, cls: string | undefined, background: st
   const se = cls ? reg.find(cls, "class")?.startingEquipment : undefined;
   const bg = background ? reg.find(background, "background")?.equipment : undefined;
   const equipment = [...(se?.fixed ?? []), ...(bg?.fixed ?? [])].map((x) => ({ item: x.item, quantity: x.quantity }));
+  const otherGear: string[] = [];
   (se?.options ?? []).forEach((o, oi) => {
     const ch = o.choices[k.choice[oi] ?? 0] ?? o.choices[0]!;
     equipment.push(...ch.items.map((x) => ({ item: x.item, quantity: x.quantity })));
     ch.picks.forEach((p, pi) => {
       for (let n = 0; n < p.count; n++) {
         const id = k.picked[`${oi}.${pi}.${n}`];
-        if (id) equipment.push({ item: id, quantity: 1 });
+        // "Other": a thing of your own, by name, goes in as named gear.
+        if (id?.startsWith(OTHER)) {
+          const name = id.slice(OTHER.length).trim();
+          if (name) otherGear.push(name);
+        } else if (id) equipment.push({ item: id, quantity: 1 });
       }
     });
   });
   const gold = Number(bg?.gold ?? 0) || 0;
-  return { equipment, ...(bg?.other?.length ? { gear: bg.other } : {}), ...(gold ? { gold } : {}) };
+  const gear = [...(bg?.other ?? []), ...otherGear];
+  return { equipment, ...(gear.length ? { gear } : {}), ...(gold ? { gold } : {}) };
 }
+
+/** A pick's "Other" value: what follows is the name typed in. */
+const OTHER = "other:";
 
 const itemLabel = (reg: ContentRegistry, x: { item: string; quantity: number }) => `${x.quantity > 1 ? `${x.quantity} ` : ""}${reg.find(x.item, "item")?.name ?? x.item}`;
 
@@ -370,7 +379,17 @@ function EquipmentStep({ reg, cls, background, kit, setKit }: { reg: ContentRegi
                     {o.choices.map((ch, ci) => {
                       const on = (kit.choice[oi] ?? 0) === ci;
                       return (
-                        <div key={ci} className={`row check kit-choice${on ? " on" : ""}`}>
+                        // The whole box picks it, not only the dot (its own dropdowns and text boxes aside).
+                        <div
+                          key={ci}
+                          className={`row check kit-choice${on ? " on" : ""}`}
+                          onClick={(e) => {
+                            if (on || (e.target as HTMLElement).closest("select, input[type=text]")) return;
+                            const choice = [...kit.choice];
+                            choice[oi] = ci;
+                            setKit({ ...kit, choice });
+                          }}
+                        >
                           <input
                             type="radio"
                             name={`kit-${oi}`}
@@ -391,21 +410,39 @@ function EquipmentStep({ reg, cls, background, kit, setKit }: { reg: ContentRegi
                                 Array.from({ length: p.count }, (_, n) => {
                                   const key = `${oi}.${pi}.${n}`;
                                   const opts = itemsForTag(reg, p.tag);
+                                  const cur = kit.picked[key] ?? "";
+                                  const isOther = cur.startsWith(OTHER);
+                                  // "Other…" for a focus, holy symbol or instrument of your own (not weapons: those need their stats).
+                                  const canOther = !/weapon/.test(p.tag);
                                   return (
-                                    <select
-                                      key={key}
-                                      className="kit-select"
-                                      value={kit.picked[key] ?? ""}
-                                      onChange={(e) => setKit({ ...kit, picked: { ...kit.picked, [key]: e.target.value } })}
-                                      aria-label={p.label}
-                                    >
-                                      <option value="">Choose {p.label.replace(/^(a|an|any|two)\s+/i, "").toLowerCase()}…</option>
-                                      {opts.map((d) => (
-                                        <option key={d.id} value={d.id}>
-                                          {d.name}
-                                        </option>
-                                      ))}
-                                    </select>
+                                    <Fragment key={key}>
+                                      <select
+                                        className="kit-select"
+                                        value={isOther ? OTHER : cur}
+                                        onChange={(e) => setKit({ ...kit, picked: { ...kit.picked, [key]: e.target.value } })}
+                                        aria-label={p.label}
+                                      >
+                                        <option value="">Choose {p.label.replace(/^(a|an|any|two)\s+/i, "").toLowerCase()}…</option>
+                                        {opts.map((d) => (
+                                          <option key={d.id} value={d.id}>
+                                            {d.name}
+                                          </option>
+                                        ))}
+                                        {canOther && <option value={OTHER}>Other (type its name)…</option>}
+                                      </select>
+                                      {isOther && (
+                                        <input
+                                          type="text"
+                                          className="kit-other"
+                                          value={cur.slice(OTHER.length)}
+                                          maxLength={60}
+                                          placeholder="Its name, e.g. Carved bone wand"
+                                          aria-label={`${p.label}: its name`}
+                                          autoFocus
+                                          onChange={(e) => setKit({ ...kit, picked: { ...kit.picked, [key]: OTHER + e.target.value } })}
+                                        />
+                                      )}
+                                    </Fragment>
                                   );
                                 }),
                               )}

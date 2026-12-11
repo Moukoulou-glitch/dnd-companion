@@ -6,6 +6,7 @@ import { signed, type ContentRegistry, type DerivedSheet, type SpellResult, type
 
 /** Where objects holding a spell sort, after 9th level. */
 const STORED_LEVEL = 100;
+const ordinalShort = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 const LEVEL_NAME = ["Cantrips", "1st level", "2nd level", "3rd level", "4th level", "5th level", "6th level", "7th level", "8th level", "9th level"];
 
 export const ordinal = (n: number) => ["", "1st", "2nd", "3rd"][n] ?? `${n}th`;
@@ -111,6 +112,9 @@ export function SpellsTab({
 }) {
   const [view, setView] = useState<string>("ready");
   const [q, setQ] = useState("");
+  /** The levels picked in the filter (none: every level). */
+  const [onlyLevels, setOnlyLevels] = useState<number[]>([]);
+  const [filterOpen, setFilterOpen] = useState(false);
   const wizard = classLists.find((l) => l.kind === "wizard");
   const anyPrepared = classLists.some((l) => l.kind !== "known");
   // Wizard: Prepared today, Whole spellbook, Wizard spell list. Prepared casters: Prepared today, <Class> spell list. Known casters: Known spells, <Class> spell list.
@@ -159,7 +163,9 @@ export function SpellsTab({
         return spellMatches(needle, { name: r.sp.name, level: r.sp.level, school: r.sp.school, ritual: r.sp.ritual, concentration: r.sp.concentration }) || tags(r.sp).toLowerCase().includes(needle);
       })
     : rows;
-  const levels = [...new Set(shownRows.map(levelOf))].sort((a, b) => a - b);
+  const allLevels = [...new Set(rows.map(levelOf))].sort((a, b) => a - b);
+  const levels = [...new Set(shownRows.map(levelOf))].filter((l) => !onlyLevels.length || onlyLevels.includes(l)).sort((a, b) => a - b);
+  const levelShort = (l: number) => (l === STORED_LEVEL ? "Objects" : l === 0 ? "Cantrips" : ordinalShort(l));
   const slotsLeft = (lvl: number) => {
     const s = sheet.spellSlots.find((x) => x.level === lvl);
     return s ? s.total - s.used : 0;
@@ -208,9 +214,42 @@ export function SpellsTab({
           ))}
         </div>
       )}
+      {rows.length > 1 && allLevels.length > 1 && (
+        <div className="spell-filter">
+          <button className={`filter-toggle${onlyLevels.length ? " active" : ""}`} aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
+            <span aria-hidden="true">⚲</span> {onlyLevels.length ? `Level: ${[...onlyLevels].sort((x, y) => x - y).map(levelShort).join(", ")}` : "Filter by level"}
+            <span className="chev" aria-hidden="true">{filterOpen ? "▴" : "▾"}</span>
+          </button>
+          {onlyLevels.length > 0 && !filterOpen && (
+            <button className="link filter-clear" onClick={() => setOnlyLevels([])}>
+              Clear
+            </button>
+          )}
+          {filterOpen && (
+            <div className="filter-panel" role="group" aria-label="Spell levels">
+              <div className="filter-chips">
+                {allLevels.map((l) => (
+                  <button key={l} className="chip" aria-pressed={onlyLevels.includes(l)} onClick={() => setOnlyLevels((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))}>
+                    {levelShort(l)}
+                  </button>
+                ))}
+              </div>
+              <div className="filter-actions">
+                <button className="link" onClick={() => setOnlyLevels([])} disabled={!onlyLevels.length}>
+                  Show all levels
+                </button>
+                <button className="big primary" onClick={() => setFilterOpen(false)}>
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {rows.length > 0 && (
         <input className="search" type="search" placeholder="Search by name, level or school" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search spells" />
       )}
+      {(needle || onlyLevels.length > 0) && shownRows.length > 0 && !levels.length && <p className="note">No spell of {onlyLevels.length === 1 ? "that level" : "those levels"}{needle ? ` matches “${q.trim()}”` : ""}.</p>}
       {needle && !shownRows.length && <p className="note">No spell matches “{q.trim()}”.</p>}
       {/* Spells beyond the SRD (Xanathar's, Tasha's…) come from the book file, which each device and each address keeps on its own. */}
       {!bookLoaded && (listOf || (needle && !shownRows.length)) && (
@@ -232,12 +271,12 @@ export function SpellsTab({
               <span className="slot-count">
                 {sheet.spellSlots.some((x) => x.level === lvl) && (
                   <span>
-                    <b>{slotsLeft(lvl)}</b>/{sheet.spellSlots.find((x) => x.level === lvl)!.total} slots
+                    <b className={slotsLeft(lvl) <= 0 ? "none" : undefined}>{slotsLeft(lvl)}</b>/{sheet.spellSlots.find((x) => x.level === lvl)!.total} slots
                   </span>
                 )}
                 {sheet.pactSlots?.level === lvl && (
                   <span className="pact">
-                    <b>{sheet.pactSlots.count - sheet.pactSlots.used}</b>/{sheet.pactSlots.count} pact
+                    <b className={sheet.pactSlots.count - sheet.pactSlots.used <= 0 ? "none" : undefined}>{sheet.pactSlots.count - sheet.pactSlots.used}</b>/{sheet.pactSlots.count} pact
                   </span>
                 )}
               </span>

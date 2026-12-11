@@ -2020,8 +2020,11 @@ ol.levels li[data-on="true"] {
 .kit-choice.on {
   background: var(--panel-raised);
 }
-.kit-select {
+.kit-choice { cursor: pointer; }
+.kit-select,
+.kit-other {
   display: block;
+  box-sizing: border-box;
   width: 100%;
   margin-top: 8px;
   font: inherit;
@@ -5339,8 +5342,10 @@ html.fx-shake-strong .app > .strip, html.fx-shake-strong .app > main, html.fx-sh
 .pip[data-spent="true"] .token-die { fill: var(--muted); stroke: none; }
 
 /* Spells page: each level's slots, left of total, beside its heading. */
-h2 .slot-count { float: right; display: inline-flex; gap: 10px; font-size: 0.85rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-h2 .slot-count b { color: var(--teal); font-weight: 800; }
+h2:has(> .slot-count) { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+h2 .slot-count { display: inline-flex; align-items: baseline; gap: 12px; font-size: 1.05rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+h2 .slot-count b { color: var(--teal); font-weight: 800; font-size: 1.45rem; }
+h2 .slot-count b.none, h2 .slot-count .pact b.none { color: var(--danger, #e07a72); }
 h2 .slot-count .pact b { color: #b58cff; }
 
 /* ── Ongoing loops for transformations and states (23k): each its own, at the screen's edges, quiet enough to read through. ── */
@@ -6229,3 +6234,19 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .mm-on { flex: 0 0 auto; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--gold); }
 .mm-option[aria-checked="true"] { background: var(--gold-soft); border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
 .mm-option[aria-checked="true"] .mm-box { background: var(--gold); border-color: var(--gold); }
+
+/* U1: the spells' level filter: one small button; its panel opens under it. */
+.spell-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 6px; }
+.filter-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.filter-toggle.active { color: var(--gold); border-color: var(--gold); background: var(--gold-soft); }
+.filter-toggle .chev { font-size: 11px; }
+.filter-clear { display: inline-block; margin: 0; font-size: 14px; }
+.filter-panel { flex: 1 1 100%; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.filter-chips .chip { min-height: 40px; min-width: 52px; }
+.filter-actions .link { display: inline-block; margin: 0; }
+.filter-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.filter-actions .big { min-height: 40px; padding: 6px 20px; }
+.filter-chips .chip[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+.row.check input.kit-other { width: 100%; height: auto; min-height: 44px; flex: 1 1 auto; }
+.row.check input.kit-other:focus { outline: 2px solid var(--gold); outline-offset: 1px; }

@@ -134,6 +134,7 @@ interface AreaSave {
   spell?: { id: string; name: string; level: number };
 }
 type Tab = "play" | "actions" | "spells" | "sheet" | "inventory" | "story";
+const TAB_KEY = "selected-tab";
 
 interface GrowingArea {
   question: string;
@@ -351,7 +352,23 @@ export function App() {
   setTwilightTwenty(mostlyTwilight(s.character ?? undefined));
   setDiceState({ raging: !!s.character?.toggles.includes("raging") });
   setDiceResources(s.sheet?.resources ?? []);
-  const [tab, setTab] = useState<Tab>("play");
+  // The tab you were on comes back after a refresh (or when the app is opened again).
+  const [tab, setTabState] = useState<Tab>(() => {
+    try {
+      const t = localStorage.getItem(TAB_KEY);
+      return t && (TABS as readonly { id: string }[]).some((x) => x.id === t) ? (t as Tab) : "play";
+    } catch {
+      return "play";
+    }
+  });
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* private mode: it just won't be remembered */
+    }
+  };
   // The backup reminder on Play: only when there are changes no backup has, and the last one is old.
   const [, setSnoozed] = useState(0);
   const lastFull = lastBackup();
