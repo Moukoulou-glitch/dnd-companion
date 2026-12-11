@@ -228,7 +228,7 @@ function DmThread({ player, back }: { player: string; back: () => void }) {
   }, [player]);
   return (
     <>
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ All messages
       </button>
       <h3 className="level-head">{player}</h3>
@@ -290,7 +290,7 @@ function Compose({ done }: { done: () => void }) {
   const to = mode === "campaign" ? (campaign ? { campaign } : undefined) : picked.length ? (mode === "characters" ? { characters: picked } : { players: picked }) : undefined;
   return (
     <>
-      <button className="link" onClick={done}>
+      <button className="link back-link" onClick={done}>
         ‹ All messages
       </button>
       <div className="segmented" role="radiogroup" aria-label="Send to" style={{ marginTop: 8 }}>

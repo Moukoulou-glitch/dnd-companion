@@ -196,7 +196,7 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
 
   return (
     <div className="stat-editor">
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ◂ Back
       </button>
       <p className="sub-head">{mineAlready ? "Your stat block" : start ? `A copy of ${start.name}` : "A new stat block"}</p>

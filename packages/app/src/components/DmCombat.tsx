@@ -466,7 +466,7 @@ function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: ()
     };
     return (
       <div className="add-monsters">
-        <button className="link" onClick={() => setPick(null)}>
+        <button className="link back-link" onClick={() => setPick(null)}>
           ‹ Another creature
         </button>
         <h3 className="level-head">{name}</h3>
@@ -517,7 +517,7 @@ function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: ()
   }
   return (
     <div className="add-monsters">
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ The combat
       </button>
       <input className="search" type="search" placeholder="Search creatures (name or type)" aria-label="Search creatures" value={q} onChange={(ev) => setQ(ev.target.value)} autoFocus />
@@ -602,7 +602,7 @@ function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature
   );
   return (
     <div className="add-monsters">
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ Back
       </button>
       {field("name", "Name", "text")}
@@ -702,7 +702,7 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
   const withRecharge = [...(def?.traits ?? []), ...(def?.actions ?? []), ...(def?.bonusActions ?? []), ...(def?.reactions ?? [])].filter((x) => rechargeAt(x.name) !== undefined);
   return (
     <div className="monster-view">
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ The combat
       </button>
       <div className="monster-head">

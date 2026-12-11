@@ -1359,7 +1359,7 @@ export function App() {
           <p className="note">A creature of your choice ended its turn in your sphere. Grant it one benefit.</p>
           <div className="group">
             {a && (
-              <button className="row" onClick={() => openFeature(a, undefined, undefined, "other")}>
+              <button className="row" onClick={() => sub(() => openFeature(a, undefined, undefined, "other"))}>
                 <div className="row-main">
                   <div className="row-title">Temporary hit points</div>
                   <div className="row-sub">{a.tempHp?.text ?? "1d6 + your cleric level"}: pick who on the next screen</div>
@@ -1641,7 +1641,7 @@ export function App() {
           <p className="note">Your turn ends in your twilight sphere. Choose one benefit for yourself.</p>
           <div className="group">
             {a && (
-              <button className="row" onClick={() => openFeature(a, undefined, undefined, "me")}>
+              <button className="row" onClick={() => sub(() => openFeature(a, undefined, undefined, "me"))}>
                 <div className="row-main">
                   <div className="row-title">Temporary hit points</div>
                   <div className="row-sub">{a.tempHp?.text ?? "1d6 + your cleric level"} (they don't stack: the higher stays)</div>
@@ -3224,7 +3224,7 @@ export function App() {
           <p className="note">Only spells with a casting time of 1 action can be readied. It's cast now and held with your concentration.</p>
           <div className="group">
             {list.map((sp) => (
-              <button className="row" key={`${sp.list.id}-${sp.id}`} onClick={() => openSpell(sp, undefined, true)}>
+              <button className="row" key={`${sp.list.id}-${sp.id}`} onClick={() => sub(() => openSpell(sp, undefined, true))}>
                 <div className="row-main">
                   <div className="row-title">{sp.name}</div>
                   <div className="row-sub">
@@ -3702,7 +3702,7 @@ export function App() {
               </p>
               <div className="group">
                 {spells.map((sp) => (
-                  <button className="row" key={`${sp.list.id}-${sp.id}`} onClick={() => openSpell(sp)}>
+                  <button className="row" key={`${sp.list.id}-${sp.id}`} onClick={() => sub(() => openSpell(sp))}>
                     <div className="row-main">
                       <div className="row-title">{sp.name}</div>
                       <div className="row-sub">{sp.level === 0 ? "Cantrip" : `Level ${sp.cast.free?.level ?? sp.level}`}, free</div>
@@ -3764,7 +3764,7 @@ export function App() {
             </p>
             <div className="group">
               {uses.map((a) => (
-                <button className="row" key={a.id} onClick={() => openFeature(a, { resource: r.id, name: r.name })}>
+                <button className="row" key={a.id} onClick={() => sub(() => openFeature(a, { resource: r.id, name: r.name }))}>
                   <div className="row-main">
                     <div className="row-title">{a.name}</div>
                     <div className="row-sub">
@@ -4214,11 +4214,11 @@ export function App() {
           {t.reminders && <Reminders items={live.current.sheet?.toggles.find((x) => x.name === name)?.reminders ?? t.reminders} />}
           {on && name === "twilight-sanctuary" && (
             <div className="confirm" style={{ marginBottom: 12 }}>
-              <button className="big primary" onClick={() => openTwilightOther()}>
+              <button className="big primary" onClick={() => sub(() => openTwilightOther())}>
                 Another creature ended its turn here
                 <span className="sub">temporary hit points, or end a charm or fright on it</span>
               </button>
-              <button className="big" onClick={() => openTwilightTurn()}>
+              <button className="big" onClick={() => sub(() => openTwilightTurn())}>
                 My turn ended here
                 <span className="sub">the same benefits, for you</span>
               </button>
@@ -4239,7 +4239,7 @@ export function App() {
           ) : (
             <div className="confirm">
               {action && (
-                <button className="big primary" onClick={() => openFeature(action)}>
+                <button className="big primary" onClick={() => sub(() => openFeature(action))}>
                   Use as normal
                   <span className="sub">
                     {[action.cost ? `spends ${action.cost.name}` : "", action.economy !== "free" ? `uses your ${action.economy === "bonus" ? "bonus action" : action.economy}` : ""].filter(Boolean).join(", ") || "no cost"}
@@ -5802,7 +5802,7 @@ export function App() {
           onRollDamage={(level, alt) => roller(level, true, alt)}
         />
         {sp.check && (
-          <button className="big wide" style={{ marginTop: 8 }} onClick={() => openSpellCheck(sp, castAt ?? sp.level)}>
+          <button className="big wide" style={{ marginTop: 8 }} onClick={() => sub(() => openSpellCheck(sp, castAt ?? sp.level))}>
             {ABILITY_NAMES[sp.check.ability]} check against a higher-level spell
           </button>
         )}
@@ -6788,32 +6788,32 @@ export function App() {
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
         {isDm && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Combat", () => <DmCombat tools={dmTools} />)}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Combat", () => <DmCombat tools={dmTools} />))}>
             ⚔ Combat
           </button>
         )}
         {isDm && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Send to players", () => <DmSend send={live.current.dmSend} />)}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Send to players", () => <DmSend send={live.current.dmSend} />))}>
             DM: send spells, effects, damage
           </button>
         )}
         {s.account.kind === "cloud" && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={openMessages}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(openMessages)}>
             Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}
           </button>
         )}
         {s.account.kind === "cloud" && s.account.me.admin && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Players and characters", () => <AdminPanel sync={s.syncNow} openCharacter={openPlayers} />)}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Players and characters", () => <AdminPanel sync={s.syncNow} openCharacter={openPlayers} />))}>
             Admin: players and characters
           </button>
         )}
         {s.account.kind === "cloud" && s.account.me.admin && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Monsters", () => <Monsters />)}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Monsters", () => <Monsters />))}>
             Monsters: Bestiary and your own
           </button>
         )}
         <div className="big-actions" style={{ marginTop: 12 }}>
-          <button className="big primary" onClick={openNewCharacter}>
+          <button className="big primary" onClick={() => sub(() => void openNewCharacter())}>
             New character
           </button>
           <label className="big file-button">
@@ -6828,13 +6828,13 @@ export function App() {
           Back up every character
         </button>
         <BackupNote />
-        <button className="big" style={{ width: "100%", marginTop: 12 }} onClick={openBooks}>
+        <button className="big" style={{ width: "100%", marginTop: 12 }} onClick={() => sub(openBooks)}>
           Book text{bookReport ? " (loaded)" : ""}
         </button>
         <FlashSetting />
         <DiceSettings classes={live.current.character?.classes ?? []} />
         {live.current.deleted.length > 0 && (
-          <button className="big" style={{ width: "100%", marginTop: 12 }} onClick={openDeleted}>
+          <button className="big" style={{ width: "100%", marginTop: 12 }} onClick={() => sub(openDeleted)}>
             Deleted characters ({live.current.deleted.length})
           </button>
         )}

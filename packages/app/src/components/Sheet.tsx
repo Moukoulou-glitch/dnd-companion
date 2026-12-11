@@ -45,7 +45,7 @@ export function BottomSheet({ title, onClose, onBack, children }: { title: strin
         <h3>
           {onBack && (
             <button className="back" onClick={onBack} aria-label="Back">
-              ‹
+              <span aria-hidden="true">‹</span> Back
             </button>
           )}
           {title}

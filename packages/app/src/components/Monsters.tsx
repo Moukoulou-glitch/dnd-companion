@@ -68,16 +68,16 @@ export function Monsters() {
     if (!c)
       return (
         <>
-          <button className="link" onClick={() => setView({ kind: "list" })}>
-            ‹ Monsters
+          <button className="link back-link" onClick={() => setView({ kind: "list" })}>
+            ‹ All monsters
           </button>
           <p className="note">This stat block is gone.</p>
         </>
       );
     return (
       <>
-        <button className="link" onClick={() => setView({ kind: "list" })}>
-          ‹ Monsters
+        <button className="link back-link" onClick={() => setView({ kind: "list" })}>
+          ‹ All monsters
         </button>
         <StatBlockView c={c} />
         <div className="admin-actions">

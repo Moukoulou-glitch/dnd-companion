@@ -1482,11 +1482,22 @@ button.tag {
 }
 
 .sheet h3 .back {
-  font-size: 26px;
-  line-height: 1;
-  padding: 0 10px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  margin: 0 0 8px;
+  padding: 6px 14px 6px 10px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--teal);
+  background: var(--teal-soft);
+  border: 1px solid color-mix(in srgb, var(--teal) 45%, transparent);
+  border-radius: 999px;
 }
+.sheet h3 .back span { font-size: 22px; line-height: 1; margin-top: -2px; }
 
 ol.levels {
   margin: 0 0 8px;
@@ -2135,7 +2146,16 @@ button.row-main.plain {
 /* "‹ Back to Gargoyle" around a summoned creature's roll. */
 .link.back-link {
   display: block;
-  margin: 4px auto 8px;
+  width: max-content;
+  margin: 2px 0 10px;
+  padding: 6px 14px 6px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--teal);
+  background: var(--teal-soft);
+  border: 1px solid color-mix(in srgb, var(--teal) 45%, transparent);
+  border-radius: 999px;
 }
 
 /* "Its action is already used": stays in view wherever the tap was. */

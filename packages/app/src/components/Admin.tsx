@@ -380,7 +380,7 @@ function CharacterCard({ ctx, id, back }: { ctx: Ctx; id: string; back: () => vo
   if (!c) {
     return (
       <>
-        <button className="link" onClick={back}>
+        <button className="link back-link" onClick={back}>
           ‹ All characters
         </button>
         <p className="note">This character is gone.</p>
@@ -395,7 +395,7 @@ function CharacterCard({ ctx, id, back }: { ctx: Ctx; id: string; back: () => vo
   const shownTags = tagsOf(ctx, c);
   return (
     <>
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ All characters
       </button>
       <h3 className="admin-card-title">{c.name || "(no name)"}</h3>
@@ -676,7 +676,7 @@ function PlayerCard({ ctx, email, back }: { ctx: Ctx; email: string; back: () =>
   const theirs = chars.filter((c) => c.owner === email).sort((a, b) => a.name.localeCompare(b.name));
   return (
     <>
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ Back
       </button>
       <h3 className="admin-card-title">{email}</h3>

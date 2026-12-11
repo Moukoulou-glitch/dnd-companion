@@ -612,7 +612,7 @@ export function SummonMemberPanel({
     : [];
   return (
     <>
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ All summoned
       </button>
       <h2 className="sub-head">{name}</h2>
@@ -1072,7 +1072,7 @@ export function SummonSpellPanel({
   };
   return (
     <>
-      <button className="link" onClick={back}>
+      <button className="link back-link" onClick={back}>
         ‹ {name}
       </button>
       {!source.group && <p className="over-banner">Normally {name} can't cast this spell. Fine if your DM agrees.</p>}
