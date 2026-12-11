@@ -6250,3 +6250,12 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .filter-chips .chip[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
 .row.check input.kit-other { width: 100%; height: auto; min-height: 44px; flex: 1 1 auto; }
 .row.check input.kit-other:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+/* U2: more spell filters: a heading per group; the picked ones shown as small chips while it's closed. */
+.filter-head { margin: 12px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.filter-panel .filter-head:first-child { margin-top: 0; }
+.filter-panel { max-height: 60vh; overflow-y: auto; }
+.filter-panel .filter-actions { position: sticky; bottom: -12px; margin: 12px -12px -12px; padding: 10px 12px; background: var(--panel); border-top: 1px solid var(--line); }
+.filter-panel .note.small { font-size: 12px; margin: 12px 0 0; }
+.filter-active { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-active .chip.small { min-height: 32px; padding: 2px 10px; font-size: 13px; background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
+.filter-chips .chip { min-height: 38px; }

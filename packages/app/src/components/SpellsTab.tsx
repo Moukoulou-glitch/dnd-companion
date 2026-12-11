@@ -1,6 +1,7 @@
 import { RichText, TextBlocks } from "./Conditions";
 import { spellMatches } from "../spellSearch";
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { FILTER_GROUPS, matchesFilters, spellFacts } from "../spellFilters";
 import { ABILITY_NAMES } from "@dnd/schema";
 import { signed, type ContentRegistry, type DerivedSheet, type SpellResult, type WeaponAttack } from "@dnd/engine";
 
@@ -115,6 +116,8 @@ export function SpellsTab({
   /** The levels picked in the filter (none: every level). */
   const [onlyLevels, setOnlyLevels] = useState<number[]>([]);
   const [filterOpen, setFilterOpen] = useState(false);
+  /** The other filters picked ("dmg:fire", "role:buff", "time:bonus"…). */
+  const [picked, setPicked] = useState<string[]>([]);
   const wizard = classLists.find((l) => l.kind === "wizard");
   const anyPrepared = classLists.some((l) => l.kind !== "known");
   // Wizard: Prepared today, Whole spellbook, Wizard spell list. Prepared casters: Prepared today, <Class> spell list. Known casters: Known spells, <Class> spell list.
@@ -157,12 +160,41 @@ export function SpellsTab({
   const levelOf = (r: ListRow) => (r.stored ? STORED_LEVEL : r.sp ? r.sp.level : r.info!.level);
   // Search by name, school, or words like "ritual" and "concentration".
   const needle = q.trim().toLowerCase();
-  const shownRows = needle
-    ? rows.filter((r) => {
-        if (!r.sp) return spellMatches(needle, r.info!);
-        return spellMatches(needle, { name: r.sp.name, level: r.sp.level, school: r.sp.school, ritual: r.sp.ritual, concentration: r.sp.concentration }) || tags(r.sp).toLowerCase().includes(needle);
-      })
-    : rows;
+  // What each spell is, for the filters: from its definition and text (a spell of your own: what's on the sheet).
+  const summoners = useMemo(() => new Set(reg.list("summon").flatMap((x) => ("spell" in x && typeof x.spell === "string" ? [x.spell] : []))), [reg]);
+  const factsOf = useMemo(() => {
+    const m = new Map<ListRow, Set<string>>();
+    for (const r of rows) {
+      const id = r.sp?.id ?? r.info!.id;
+      const def = reg.find(id, "spell");
+      const base = def ?? { id, name: r.sp?.name ?? r.info!.name, level: r.sp?.level ?? r.info!.level, school: r.sp?.school ?? r.info!.school, castingTime: r.sp?.castingTime ?? r.info!.castingTime, range: r.sp?.range ?? "", duration: r.sp?.duration ?? "", concentration: r.sp?.concentration ?? r.info!.concentration, ritual: r.sp?.ritual ?? r.info!.ritual };
+      const f = spellFacts(base, summoners);
+      if (r.sp) {
+        if (r.sp.ready !== "not prepared") f.add("mine:prepared");
+        const left = (l: number) => {
+          const x = sheet.spellSlots.find((y) => y.level === l);
+          return x ? x.total - x.used : 0;
+        };
+        if (r.sp.ready !== "not prepared" && (r.sp.level === 0 || r.sp.cast.slotLevels.some((l) => left(l) > 0) || (r.sp.cast.pact?.remaining ?? 0) > 0 || !!r.sp.cast.scroll)) f.add("mine:castable");
+      }
+      m.set(r, f);
+    }
+    return m;
+  }, [rows, reg, summoners, sheet]);
+  const shownRows = rows.filter((r) => {
+    if (picked.length && !matchesFilters(factsOf.get(r) ?? new Set(), picked)) return false;
+    if (!needle) return true;
+    if (!r.sp) return spellMatches(needle, r.info!);
+    return spellMatches(needle, { name: r.sp.name, level: r.sp.level, school: r.sp.school, ritual: r.sp.ritual, concentration: r.sp.concentration }) || tags(r.sp).toLowerCase().includes(needle);
+  });
+  // The filter's groups: only options some spell here has (or that are picked).
+  const groups = FILTER_GROUPS.map((g) => ({ ...g, options: g.options.filter((o) => picked.includes(o.key) || rows.some((r) => factsOf.get(r)?.has(o.key))) })).filter((g) => g.options.length > 1 || g.options.some((o) => picked.includes(o.key)));
+  const labelOf = (k: string) => FILTER_GROUPS.flatMap((g) => g.options).find((o) => o.key === k)?.label ?? k;
+  const activeCount = onlyLevels.length + picked.length;
+  const clearAll = () => {
+    setOnlyLevels([]);
+    setPicked([]);
+  };
   const allLevels = [...new Set(rows.map(levelOf))].sort((a, b) => a - b);
   const levels = [...new Set(shownRows.map(levelOf))].filter((l) => !onlyLevels.length || onlyLevels.includes(l)).sort((a, b) => a - b);
   const levelShort = (l: number) => (l === STORED_LEVEL ? "Objects" : l === 0 ? "Cantrips" : ordinalShort(l));
@@ -214,32 +246,64 @@ export function SpellsTab({
           ))}
         </div>
       )}
-      {rows.length > 1 && allLevels.length > 1 && (
+      {rows.length > 1 && (
         <div className="spell-filter">
-          <button className={`filter-toggle${onlyLevels.length ? " active" : ""}`} aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
-            <span aria-hidden="true">⚲</span> {onlyLevels.length ? `Level: ${[...onlyLevels].sort((x, y) => x - y).map(levelShort).join(", ")}` : "Filter by level"}
+          <button className={`filter-toggle${activeCount ? " active" : ""}`} aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
+            <span aria-hidden="true">⚲</span> {activeCount ? `Filters (${activeCount})` : "Filters"}
             <span className="chev" aria-hidden="true">{filterOpen ? "▴" : "▾"}</span>
           </button>
-          {onlyLevels.length > 0 && !filterOpen && (
-            <button className="link filter-clear" onClick={() => setOnlyLevels([])}>
+          {activeCount > 0 && (
+            <button className="link filter-clear" onClick={clearAll}>
               Clear
             </button>
           )}
+          {activeCount > 0 && !filterOpen && (
+            <div className="filter-active">
+              {[...onlyLevels].sort((x, y) => x - y).map((l) => (
+                <button key={`l${l}`} className="chip small" onClick={() => setOnlyLevels((p) => p.filter((x) => x !== l))} aria-label={`Remove ${levelShort(l)}`}>
+                  {levelShort(l)} ✕
+                </button>
+              ))}
+              {picked.map((k) => (
+                <button key={k} className="chip small" onClick={() => setPicked((p) => p.filter((x) => x !== k))} aria-label={`Remove ${labelOf(k)}`}>
+                  {labelOf(k)} ✕
+                </button>
+              ))}
+            </div>
+          )}
           {filterOpen && (
-            <div className="filter-panel" role="group" aria-label="Spell levels">
-              <div className="filter-chips">
-                {allLevels.map((l) => (
-                  <button key={l} className="chip" aria-pressed={onlyLevels.includes(l)} onClick={() => setOnlyLevels((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))}>
-                    {levelShort(l)}
-                  </button>
-                ))}
-              </div>
+            <div className="filter-panel" role="group" aria-label="Spell filters">
+              {allLevels.length > 1 && (
+                <>
+                  <p className="filter-head">Level</p>
+                  <div className="filter-chips">
+                    {allLevels.map((l) => (
+                      <button key={l} className="chip" aria-pressed={onlyLevels.includes(l)} onClick={() => setOnlyLevels((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))}>
+                        {levelShort(l)}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {groups.map((g) => (
+                <Fragment key={g.id}>
+                  <p className="filter-head">{g.label}</p>
+                  <div className="filter-chips">
+                    {g.options.map((o) => (
+                      <button key={o.key} className="chip" aria-pressed={picked.includes(o.key)} onClick={() => setPicked((p) => (p.includes(o.key) ? p.filter((x) => x !== o.key) : [...p, o.key]))}>
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </Fragment>
+              ))}
+              <p className="note small">Within a group, any picked one will do; across groups, all must match. Buff, debuff, control, summoning and utility are read from the spell's words: a best guess.</p>
               <div className="filter-actions">
-                <button className="link" onClick={() => setOnlyLevels([])} disabled={!onlyLevels.length}>
-                  Show all levels
+                <button className="link" onClick={clearAll} disabled={!activeCount}>
+                  Clear all
                 </button>
                 <button className="big primary" onClick={() => setFilterOpen(false)}>
-                  Done
+                  Show {shownRows.filter((r) => !onlyLevels.length || onlyLevels.includes(levelOf(r))).length} spell{shownRows.filter((r) => !onlyLevels.length || onlyLevels.includes(levelOf(r))).length === 1 ? "" : "s"}
                 </button>
               </div>
             </div>
@@ -249,8 +313,8 @@ export function SpellsTab({
       {rows.length > 0 && (
         <input className="search" type="search" placeholder="Search by name, level or school" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search spells" />
       )}
-      {(needle || onlyLevels.length > 0) && shownRows.length > 0 && !levels.length && <p className="note">No spell of {onlyLevels.length === 1 ? "that level" : "those levels"}{needle ? ` matches “${q.trim()}”` : ""}.</p>}
-      {needle && !shownRows.length && <p className="note">No spell matches “{q.trim()}”.</p>}
+      {activeCount > 0 && !levels.length && <p className="note">No spell matches these filters{needle ? ` and “${q.trim()}”` : ""}.</p>}
+      {needle && !activeCount && !shownRows.length && <p className="note">No spell matches “{q.trim()}”.</p>}
       {/* Spells beyond the SRD (Xanathar's, Tasha's…) come from the book file, which each device and each address keeps on its own. */}
       {!bookLoaded && (listOf || (needle && !shownRows.length)) && (
         <p className="note warn">No book file on this device: spells from Xanathar's, Tasha's and the other books aren't listed. Load your book file in Characters → Book text.</p>
