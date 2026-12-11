@@ -6268,3 +6268,41 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .scroll-text { margin: 10px 0 4px; padding: 12px 14px; border-radius: 14px; background: var(--panel-raised); border: 1px solid var(--line); font-size: 15px; line-height: 1.45; }
 .scroll-text p { margin: 0 0 8px; }
 .scroll-text p:last-child { margin-bottom: 0; }
+/* A1: the admin page in tabs, with short rows and a card for each character and player. */
+.admin-tabs { margin-bottom: 10px; }
+.admin-tabs button { font-size: 14px; }
+.admin .admin-said { position: relative; padding-right: 34px; }
+.admin-said-x { position: absolute; top: 4px; right: 8px; margin: 0; padding: 4px; }
+.admin-tools { margin-top: 8px; }
+.admin-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.admin-sort select { min-height: 36px; padding: 4px 8px; font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; }
+.admin-list .row { align-items: center; }
+.admin-list .row .chev { flex: 0 0 auto; margin-left: 6px; font-size: 22px; color: var(--muted); }
+.admin-when { flex: 0 0 auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.admin-list .row.check.on { background: var(--gold-soft); }
+.admin-bulk { margin: 8px 0 10px; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 14px; background: color-mix(in srgb, var(--gold-soft) 60%, transparent); }
+.admin-bulk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.admin-bulk-head .link { margin: 0; }
+.admin-card-title { margin: 8px 0 10px; font-size: 1.5rem; }
+.admin-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.admin-facts > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); min-width: 0; }
+.admin-facts span { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.admin-facts b, .admin-facts .link { font-size: 15px; overflow-wrap: anywhere; text-align: left; margin: 0; padding: 0; }
+.admin-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.admin-actions .big { width: 100%; min-height: 46px; }
+.admin-actions .big[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
+.admin-campaign .row-main { width: 100%; }
+.for-pick { margin: 10px 0 4px; } .for-pick .search { margin-bottom: 8px; } .for-pick .chip[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
+/* A3: Monsters: the list and a stat block to read. */
+.monster-cr { flex: 0 0 auto; font-size: 13px; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
+.stat-block { margin: 10px 0 12px; padding: 14px 16px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--gold); font-size: 15px; line-height: 1.45; }
+.stat-block p { margin: 0 0 6px; }
+.stat-name { margin: 0; font-size: 1.45rem; color: var(--gold); }
+.stat-type { font-style: italic; color: var(--muted); }
+.stat-rule { height: 2px; margin: 8px 0; background: linear-gradient(90deg, var(--gold), transparent); opacity: 0.6; }
+.stat-abilities { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; text-align: center; }
+.stat-abilities > div { display: flex; flex-direction: column; }
+.stat-abilities span { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; color: var(--muted); }
+.stat-abilities b { font-size: 16px; }
+.stat-abilities small { font-size: 12px; color: var(--muted); }
+.stat-head { margin: 12px 0 6px; padding-bottom: 2px; font-size: 1.05rem; color: var(--gold); border-bottom: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); }

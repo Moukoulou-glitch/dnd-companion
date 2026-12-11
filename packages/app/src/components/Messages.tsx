@@ -43,7 +43,7 @@ function Bubbles({ messages, mine, readers = [], searching }: { messages: Messag
   );
 }
 
-function Reply({ onSend, placeholder }: { onSend: (text: string, language?: string) => Promise<string | undefined>; placeholder: string }) {
+export function Reply({ onSend, placeholder }: { onSend: (text: string, language?: string) => Promise<string | undefined>; placeholder: string }) {
   const [text, setText] = useState("");
   const [language, setLanguage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -203,6 +203,18 @@ export function DmMessages({ onChange }: { onChange: () => void }) {
 function DmThread({ player, back }: { player: string; back: () => void }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [q, setQ] = useState("");
+  /** Their characters: a message can be for one of them (none picked: for the player). */
+  const [theirs, setTheirs] = useState<AdminCharacter[]>([]);
+  const [forChar, setForChar] = useState<string | null>(null);
+  const [findChar, setFindChar] = useState("");
+  useEffect(() => {
+    void (async () => {
+      const r = await dmApi.characters();
+      if (!("error" in r)) setTheirs(r.characters.filter((c) => c.owner === player).sort((a, b) => a.name.localeCompare(b.name)));
+    })();
+  }, [player]);
+  const picked = theirs.find((c) => c.id === forChar);
+  const shownChars = theirs.filter((c) => !findChar.trim() || c.name.toLowerCase().includes(findChar.trim().toLowerCase()) || c.id === forChar);
   const load = async () => {
     const r = await dmApi.thread(player);
     setMessages("error" in r ? [] : r.messages);
@@ -222,10 +234,27 @@ function DmThread({ player, back }: { player: string; back: () => void }) {
       <h3 className="level-head">{player}</h3>
       <Search q={q} setQ={setQ} label={`Search ${player}'s messages`} />
       {!messages ? <p className="note">Loading…</p> : <Bubbles messages={messages.filter((m) => matches(m, [], true, q))} mine="dm" searching={!!q.trim()} />}
+      {theirs.length > 0 && (
+        <div className="for-pick">
+          <p className="filter-head">For</p>
+          {theirs.length > 6 && <input className="search" type="search" placeholder="Find one of their characters" aria-label="Find a character" value={findChar} onChange={(e) => setFindChar(e.target.value)} />}
+          <div className="filter-chips" role="radiogroup" aria-label="Who it's for">
+            <button className="chip" role="radio" aria-checked={!forChar} aria-pressed={!forChar} onClick={() => setForChar(null)}>
+              {player} (the player)
+            </button>
+            {shownChars.map((c) => (
+              <button key={c.id} className="chip" role="radio" aria-checked={forChar === c.id} aria-pressed={forChar === c.id} onClick={() => setForChar(forChar === c.id ? null : c.id)}>
+                {c.name || "(no name)"}
+                {c.level ? ` · ${c.level}` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <Reply
-        placeholder={`Write to ${player}`}
+        placeholder={picked ? `Write to ${picked.name}` : `Write to ${player}`}
         onSend={async (body, language) => {
-          const r = await dmApi.sendMessage({ players: [player] }, body, language);
+          const r = await dmApi.sendMessage(picked ? { characters: [picked.id] } : { players: [player] }, body, language);
           if ("error" in r) return r.error;
           await load();
           return undefined;

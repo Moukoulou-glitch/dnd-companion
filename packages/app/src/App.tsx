@@ -90,6 +90,7 @@ import { CLASS_DICE_COLOURS, classDiceColour, mainClass, setDiceClasses, setDice
 import { Choose, Confirm, PoolRollPanel, SlotSpendPanel, SpendDiePanel } from "./components/Prompts";
 import { AccountGate, AccountLine, MoveOverScreen } from "./components/Account";
 import { AdminPanel } from "./components/Admin";
+import { Monsters } from "./components/Monsters";
 import { DmMessages, PlayerMessages } from "./components/Messages";
 import { readerOf, reading, type Reader } from "./languages";
 import { encounterApi, joinedKey, useEncounters } from "./encounter";
@@ -6806,6 +6807,11 @@ export function App() {
             Admin: players and characters
           </button>
         )}
+        {s.account.kind === "cloud" && s.account.me.admin && (
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => open("Monsters", () => <Monsters />)}>
+            Monsters: Bestiary and your own
+          </button>
+        )}
         <div className="big-actions" style={{ marginTop: 12 }}>
           <button className="big primary" onClick={openNewCharacter}>
             New character
@@ -7530,6 +7536,12 @@ function Welcome({
             <details style={{ marginTop: 8 }}>
               <summary className="big">Admin: players and characters</summary>
               <AdminPanel sync={sync} openCharacter={openCharacter} />
+            </details>
+          )}
+          {account.kind === "cloud" && account.me.admin && (
+            <details style={{ marginTop: 8 }}>
+              <summary className="big">Monsters: Bestiary and your own</summary>
+              <Monsters />
             </details>
           )}
           <div className="big-actions">
