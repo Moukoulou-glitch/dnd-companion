@@ -6326,3 +6326,6 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .stat-abilities b { font-size: 16px; }
 .stat-abilities small { font-size: 12px; color: var(--muted); }
 .stat-head { margin: 12px 0 6px; padding-bottom: 2px; font-size: 1.05rem; color: var(--gold); border-bottom: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); }
+/* U6: a reminder in the roll window (Shield Master's shove), with its button. */
+.reminder-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent); background: var(--gold-soft); font-size: 14px; }
+.reminder-box p { flex: 1 1 100%; margin: 0; }

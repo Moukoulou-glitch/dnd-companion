@@ -3485,6 +3485,14 @@ export function App() {
    * off your turn they're a reaction (opportunity attack). Nothing is spent
    * until the attack is actually rolled.
    */
+  /** Shield Master's shove, when it's there, a shield is held and it isn't used yet this turn. */
+  const shieldShove = () => {
+    const sm = live.current.sheet?.actions.find((x) => x.id === "shield-master-shove");
+    if (!sm) return undefined;
+    const held = (live.current.character?.inventory ?? []).some((i) => i.equipped && registry.find(i.item, "item")?.category === "shield");
+    const used = live.current.character?.combat?.usedThisTurn.includes(sm.id);
+    return held && !used ? sm : undefined;
+  };
   /** Reckless Attack's advantage on this attack roll. */
   const recklessly = (a: WeaponAttack): WeaponAttack => {
     const over = (b: WeaponAttack): WeaponAttack => (b.attack.advantage.includes("Reckless Attack") ? b : { ...b, attack: { ...b.attack, advantage: [...b.attack.advantage, "Reckless Attack"] } });
@@ -3631,6 +3639,29 @@ export function App() {
           onCommit,
           onDamageOptions,
           ...(economy === "action" && left > 1 ? { repeat: { count: left, what: "attacks" } } : {}),
+          // Shield Master: a reminder that this Attack action can carry a shove too, until it's used this turn.
+          ...(economy === "action" && shieldShove()
+            ? {
+                header: () => {
+                  const sm = shieldShove();
+                  return (
+                    <>
+                      {extra.header?.()}
+                      {sm && (
+                        <div className="reminder-box">
+                          <p>
+                            <b>Shield Master:</b> as part of this Attack action you can also shove a creature within 5 ft with your shield (not one of your attacks).
+                          </p>
+                          <button className="chip" onClick={() => sub(() => openFeature(sm, undefined, undefined, undefined, true))}>
+                            Shove with the shield
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                },
+              }
+            : {}),
         }),
       ),
     );
