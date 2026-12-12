@@ -1926,6 +1926,9 @@ export function App() {
     if (labels.includes("Vigilant Blessing") && cur.character?.toggles.includes("vigilant-blessing")) cur.act("toggle", { name: "vigilant-blessing", on: false }, "Vigilant Blessing: used on this initiative roll.");
     const cb = cur.character?.combat;
     if (!cb) return;
+    // Reckless Attack ticked in the roll: switched on until your next turn (its tag, and its advantage on the next Strength melee attacks).
+    const reckless = cur.sheet?.actions.find((x) => x.id === "reckless-attack");
+    if (reckless && labels.includes(reckless.name) && !cur.character?.toggles.includes("reckless")) cur.act("useAction", { action: reckless.id }, "Reckless Attack: advantage on Strength melee attacks this turn; attacks against you have advantage until your next turn.");
     for (const label of labels) {
       const a = cur.sheet?.actions.find((x) => x.name === label && x.economy !== "free");
       // A state that's already on (a blessing waiting for this roll) isn't a use of its action.
@@ -3527,28 +3530,8 @@ export function App() {
         />
       ));
     }
-    // Reckless Attack: the first attack on your turn, with a Strength melee weapon: attack recklessly?
-    const reckless = !asked && !reaction && !!cb?.myTurn && cb.attacks === 0 && a.mode === "melee" && a.ability === "str" ? live.current.sheet?.actions.find((x) => x.id === "reckless-attack") : undefined;
     // Already reckless this turn: its advantage on this Strength melee attack too.
     if (!reaction && live.current.character?.toggles.includes("reckless") && a.mode === "melee" && a.ability === "str" && !a.attack.advantage.includes("Reckless Attack")) return openAttack(recklessly(a), extra, asked, lapsaAsked);
-    if (reckless && !live.current.character?.toggles.includes("reckless")) {
-      return open("Reckless Attack?", () => (
-        <Choose
-          question="Attack recklessly this turn?"
-          detail="Advantage on your melee weapon attack rolls using Strength this turn; attack rolls against you have advantage until your next turn."
-          options={[
-            { label: "No", onPick: () => openAttack(a, extra, true, lapsaAsked) },
-            {
-              label: "Yes, recklessly",
-              onPick: () => {
-                live.current.act("useAction", { action: reckless.id }, "Reckless Attack: advantage on Strength melee attacks this turn; attacks against you have advantage until your next turn.");
-                openAttack(recklessly(a), extra, true, lapsaAsked);
-              },
-            },
-          ]}
-        />
-      ));
-    }
     // Battleaxe of Regina Lapsa: against a celestial, fiend, undead or royal blood, its d4 is rolled first, then put on the attack or kept for the damage.
     const lapsa = !lapsaAsked && !!a.itemInstanceId && live.current.character?.inventory.find((i) => i.id === a.itemInstanceId)?.item === LAPSA_ITEM;
     if (lapsa) {
