@@ -746,3 +746,4 @@ Remaining plan (each a sub-phase, stop after each): 2a crits (done) · 2b Relent
 - U5 (Dec 12): Reckless Attack: no question before the attack; the roll's own "Reckless Attack" box is the way. Ticking it and rolling switches it on until your next turn (recordOptions → useAction reckless-attack): its tag with the reminder, and its advantage on your next Strength melee attacks this turn.
 - U5 merged to main with approval (Dec 12; run 49019285139 passed).
 - U6 (Dec 12): Shield Master reminder: an Attack-action weapon attack's roll window shows "Shield Master: as part of this Attack action you can also shove…" with a "Shove with the shield" button (opens the shove on top, no warning), while a shield is held and the shove isn't used this turn (shieldShove()).
+- U6 merged to main with approval (Dec 12; run 49024116597 passed).
