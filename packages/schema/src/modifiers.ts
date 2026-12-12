@@ -510,6 +510,8 @@ export const ActionDef = z
     check: z.object({ skills: z.array(z.string()).min(1), dc: z.number().int().optional() }).strict().optional(),
     /** Takes the place of one attack of the Attack action (Grapple, Shove). */
     asAttack: z.boolean().optional(),
+    /** Part of the Attack action, on top of its attacks (Shield Master's shove): offered with it; a warning when no Attack action was taken this turn. */
+    withAttackAction: z.boolean().optional(),
     /** Adds your speed to this turn's movement (Dash). */
     dash: z.boolean().optional(),
     /** Font of Magic's Flexible Casting: a spell slot into sorcery points, or points into a slot. */

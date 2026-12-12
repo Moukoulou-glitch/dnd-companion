@@ -366,7 +366,7 @@
             "id": "common-opportunity-attack",
             "name": "Opportunity Attack",
             "economy": "reaction",
-            "note": "Reaction, when a hostile creature you can see leaves your reach: one melee attack. Off your turn, pick a melee weapon in the Action list above and it uses your reaction.",
+            "note": "Reaction, when a hostile creature you can see leaves your reach: one melee attack. Pick the melee weapon here; the attack uses your reaction.",
             "infoOnly": true
           }
         ]

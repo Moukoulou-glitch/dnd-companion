@@ -63,6 +63,8 @@ export function EconomyMenu({
   const used = !cb ? false : kind === "action" ? cb.action > cb.extraActions : kind === "bonus" ? cb.bonus > 0 : cb.reaction > 0;
   const mine = sheet.actions.filter((a) => a.economy === kind && !a.common && !a.limited);
   const common = sheet.actions.filter((a) => a.economy === kind && a.common);
+  // Part of the Attack action, on top of its attacks (Shield Master's shove).
+  const withAttack = kind === "action" ? sheet.actions.filter((a) => a.withAttackAction) : [];
   const spells = sheet.spells.filter((s) => s.ready !== "not prepared" && !s.cast.scroll && castingEconomy(s.castingTime) === kind);
   const attacks = kind === "action" ? sheet.attacks.filter((a) => a.action === "attack") : kind === "bonus" ? sheet.attacks.filter((a) => a.action === "bonus") : [];
   // Opportunity attacks: your melee weapon attacks, as a reaction.
@@ -112,6 +114,17 @@ export function EconomyMenu({
             ))}
             {opportunity.map((a) => (
               <AttackRow key={`oa-${a.attackId}-${a.itemInstanceId ?? ""}`} a={a} openAttack={(x) => openAttack(x, true)} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {withAttack.length > 0 && (
+        <section>
+          <h2 className="sub-head">With the Attack action</h2>
+          <div className="group">
+            {withAttack.map((a) => (
+              <FeatureRow key={a.id} a={a} openFeature={openFeature} />
             ))}
           </div>
         </section>

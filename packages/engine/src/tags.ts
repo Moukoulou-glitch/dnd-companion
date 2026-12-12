@@ -126,6 +126,10 @@ export const TOGGLE_REMINDERS: Record<string, string[]> = {
   "vigilant-blessing": ["Advantage on your next initiative roll; it ends after that roll.", "Using it again (on anyone) ends the last one."],
   "eyes-of-night-shared": ["Your darkvision (300 ft) is shared for 1 hour with the creatures you picked."],
   "holy-nimbus": ["Bright light 30 ft around you, dim light 30 ft beyond, for 1 minute.", "An enemy that starts its turn in the bright light takes 10 radiant damage."],
+  reckless: [
+    "Starting at 2nd level, you can throw aside all concern for defense to attack with fierce desperation.",
+    "When you make your first attack on your turn, you can decide to attack recklessly. Doing so gives you advantage on melee weapon attack rolls using Strength during this turn, but attack rolls against you have advantage until your next turn.",
+  ],
   frenzied: ["While you rage: one melee weapon attack as a bonus action on each of your turns after this one (Frenzy attack).", "When the rage ends: one level of exhaustion (the app adds it)."],
 };
 

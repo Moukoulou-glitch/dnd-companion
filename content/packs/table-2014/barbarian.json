@@ -305,6 +305,18 @@
               "text": "Strength melee attacks this turn; attacks against you have advantage until your next turn"
             }
           }
+        ],
+        "actions": [
+          {
+            "id": "reckless-attack",
+            "name": "Reckless Attack",
+            "economy": "free",
+            "untilTurnStart": true,
+            "toggles": [
+              "reckless"
+            ],
+            "note": "As your first attack of the turn: advantage on melee weapon attacks using Strength this turn; attack rolls against you have advantage until your next turn."
+          }
         ]
       }
     },

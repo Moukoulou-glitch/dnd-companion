@@ -789,6 +789,26 @@
               "text": "against a spell or harmful effect"
             }
           }
+        ],
+        "actions": [
+          {
+            "id": "shield-master-shove",
+            "name": "Shield Master: shove",
+            "economy": "free",
+            "withAttackAction": true,
+            "check": {
+              "skills": [
+                "athletics"
+              ]
+            },
+            "note": "When you take the Attack action on your turn, with a shield: also try to shove a creature within 5 ft with it, as part of the same action (not one of your attacks). Your Strength (Athletics) against its Athletics or Acrobatics; win: knock it prone or push it 5 ft away."
+          },
+          {
+            "id": "shield-master-interpose",
+            "name": "Shield Master: interpose your shield",
+            "economy": "reaction",
+            "note": "A Dexterity or Strength save for half damage, with a shield: on a success, take no damage instead."
+          }
         ]
       }
     },

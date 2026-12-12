@@ -1432,6 +1432,27 @@
         "On a critical hit, roll an additional 1d4 and automatically add the total of both dice to your damage roll.",
         "Second Wind (Requires attunement by a Fighter). While this axe is in your possession, if you have the Second Wind feature (Fighter class feature), you regain 1d12 + your Fighter level hit points instead of 1d10 + your Fighter level whenever you use it."
       ]
+    },
+    {
+      "kind": "item",
+      "id": "item:silver-toothed-comb",
+      "name": "Silver-Toothed Comb",
+      "summary": "Comb your hair with it and pick any natural hair color in your mind: the hair takes that color as the comb passes, until it's used again or the color changes naturally or by magic. Color only; no effect on wigs or other unnatural hair.",
+      "source": {
+        "pack": "table-2014",
+        "book": "Homebrew (Giorgos)"
+      },
+      "category": "wondrous",
+      "weight": 0,
+      "magic": {
+        "rarity": "uncommon"
+      },
+      "requiresAttunement": false,
+      "text": [
+        "This finely crafted comb is made of dark wood, its teeth of genuine silver wire. A pattern of folded bat wings is carved along its spine, so worn by time that it can barely be made out.",
+        "When someone combs their hair with it, they can mentally choose any natural hair color they like. The hair changes color gradually as the comb moves through it, until all of it is covered. The result lasts until the comb is used again, or until the hair's color changes naturally or by magic.",
+        "The comb has no effect on artificial or unnatural hair (such as wigs), and it can't change texture, length, or anything other than color."
+      ]
     }
   ]
 }

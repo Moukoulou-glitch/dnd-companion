@@ -13,6 +13,7 @@ import {
   effectDefense,
   rollTerms,
   combineModes,
+  targetModes,
   EFFECT_PRESETS,
   monsterReactions,
   probe,
@@ -154,7 +155,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         const dis = before.some((m) => m.disadvantage);
         // Disadvantage from their reaction: with advantage too, the two cancel out.
         const mode: Mode = dis ? (k.mode === "advantage" ? "normal" : "disadvantage") : (k.mode ?? "normal");
-        const r = rollAttack(k.attack.toHit, mode, Math.random, portent);
+        const r = rollAttack(k.attack.toHit, combineModes(mode, ...targetModes(sheet)), Math.random, portent);
         keep(a.id, { rollText: r.text });
         const rm = rollMove(r.roll, sheet);
         // After the roll the player may still answer it (Shield); the DM's own side has nothing more.
@@ -438,7 +439,8 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
       const modeNow: Mode = hb?.use.disadvantage ? (mode === "advantage" ? "normal" : "disadvantage") : mode;
       // M2: its effects and conditions (Bless +1d4, Bane −1d4; poisoned or prone: disadvantage).
       const fx = effectRoll(m, "attack");
-      const r = rollAttack(at.toHit, combineModes(modeNow, ...fx.modes), Math.random, undefined, rollTerms(fx.terms));
+      // The target's own doing: reckless (advantage), dodging (disadvantage).
+      const r = rollAttack(at.toHit, combineModes(modeNow, ...fx.modes, ...targetModes(sheet)), Math.random, undefined, rollTerms(fx.terms));
       // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
       const plain = rollMove(r.roll, sheet);
       const acNow = sheet.ac.total + (plain.cover ?? 0);

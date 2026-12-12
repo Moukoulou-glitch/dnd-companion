@@ -11,6 +11,12 @@ import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions
 
 export type Mode = "normal" | "advantage" | "disadvantage";
 
+/** What the target is doing that changes attacks against it: Reckless Attack (advantage), Dodge (disadvantage). */
+export function targetModes(sheet: { toggles?: string[] }): Mode[] {
+  const t = sheet.toggles ?? [];
+  return [...(t.includes("reckless") ? (["advantage"] as const) : []), ...(t.includes("dodging") ? (["disadvantage"] as const) : [])];
+}
+
 /** A monster's attack as the DM uses it: from its stat block, or typed for the DM's own creature. */
 export interface MonsterAttack {
   name: string;

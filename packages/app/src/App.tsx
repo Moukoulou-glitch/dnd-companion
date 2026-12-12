@@ -8,7 +8,7 @@ import { SummonGroupPanel, SummonMemberPanel, SummonPicker, SummonSpellPanel, ty
 import type { ShapeKind } from "@dnd/engine";
 import { BookChecks, formatCopyTime } from "./components/CopySpell";
 import type { ActionResult, DerivedSheet, EffectResult, SpellResult, WeaponAttack } from "@dnd/engine";
-import { ActionsTab } from "./components/ActionsTab";
+import { ActionsTab, AttackRow } from "./components/ActionsTab";
 import { CompanionPanel, MovePanel } from "./components/Combat";
 import { SwipeAway } from "./components/Swipe";
 import { ConditionLinks, RichText } from "./components/Conditions";
@@ -2990,7 +2990,34 @@ export function App() {
     ));
   };
 
-  const openFeature = (a: ActionResult, fromResource?: { resource: string; name: string }, onUseOverride?: (rolled?: number) => void, forWhom?: string) => {
+  /**
+   * Rage just started and Frenzy is there (Path of the Berserker): frenzy too? A bonus-action melee attack on each
+   * of your later turns while it lasts; one level of exhaustion when it ends (the app adds it). False: nothing to ask.
+   */
+  const askFrenzy = (): boolean => {
+    const sh = live.current.sheet;
+    const frenzy = sh?.actions.find((x) => x.id === "frenzy");
+    if (!frenzy || live.current.character?.toggles.includes("frenzied")) return false;
+    open("Frenzy?", () => (
+      <Choose
+        question="Go into a frenzy with this rage?"
+        detail="While the rage lasts: one melee weapon attack as a bonus action on each of your turns after this one (Frenzy attack). When the rage ends: one level of exhaustion; the app adds it."
+        options={[
+          { label: "No, just rage", onPick: () => close() },
+          {
+            label: "Frenzy",
+            onPick: () => {
+              live.current.act("useAction", { action: frenzy.id }, "Frenzy: a melee weapon attack as a bonus action on each of your later turns; one level of exhaustion when the rage ends.");
+              close();
+            },
+          },
+        ]}
+      />
+    ));
+    return true;
+  };
+
+  const openFeature = (a: ActionResult, fromResource?: { resource: string; name: string }, onUseOverride?: (rolled?: number) => void, forWhom?: string, warnedWith = false) => {
     if (a.rollsSpell) return rollEffectSpell(a);
     if (a.id === "tales-from-beyond-bestow") return openTaleBestow(a);
     if (a.id === "iron-flask-trap" || a.id === "iron-flask-release") return openIronFlask(a);
@@ -3011,6 +3038,43 @@ export function App() {
             ))
           ) : (
             <p className="note warn">No Hit Dice left until a long rest.</p>
+          )}
+        </>
+      ));
+    }
+    // Part of the Attack action (Shield Master's shove): with no Attack action taken this turn, or no shield, it says so first.
+    if (a.withAttackAction && !warnedWith) {
+      const cb = live.current.character?.combat;
+      const why = [
+        ...(cb && cb.attacks === 0 ? ["you haven't taken the Attack action this turn"] : []),
+        ...(a.id.startsWith("shield-master") && !(live.current.character?.inventory ?? []).some((i) => i.equipped && registry.find(i.item, "item")?.category === "shield") ? ["you aren't holding a shield"] : []),
+      ];
+      if (why.length)
+        return open(a.name, () => (
+          <Choose
+            question={`${a.name}: ${why.join(", and ")}.`}
+            detail={a.note}
+            options={[
+              { label: "Cancel", onPick: () => close() },
+              { label: "Use it anyway", onPick: () => openFeature(a, fromResource, onUseOverride, forWhom, true) },
+            ]}
+          />
+        ));
+    }
+    // An opportunity attack: which melee weapon (it uses your reaction).
+    if (a.id === "common-opportunity-attack") {
+      const melee = (live.current.sheet?.attacks ?? []).filter((x) => x.action === "attack" && x.mode === "melee" && !x.offHand);
+      return open(a.name, () => (
+        <>
+          <p className="note">{a.note}</p>
+          {melee.length ? (
+            <div className="group">
+              {melee.map((x) => (
+                <AttackRow key={`oa-${x.attackId}-${x.itemInstanceId ?? ""}`} a={x} openAttack={(w) => openAttack(w, { reaction: true })} />
+              ))}
+            </div>
+          ) : (
+            <p className="note warn">No melee weapon to attack with: an unarmed strike, or equip one in Items.</p>
           )}
         </>
       ));
@@ -3134,6 +3198,7 @@ export function App() {
               : free ? `${a.name} switched on (nothing spent).` : current.roll && rolled !== undefined ? `${a.name}: ${rolled} ${current.roll.label}.` : onMe === false ? `${a.name} used on another creature.` : `${a.name} used.`;
             if (free) {
               live.current.act("useAction", payload, label);
+              if (current.id === "rage" && askFrenzy()) return;
               return close();
             }
             const go = () =>
@@ -3172,6 +3237,8 @@ export function App() {
                 },
               );
             const followUp = () => {
+                  // Path of the Berserker: frenzy too, as the rage starts?
+                  if (current.id === "rage" && askFrenzy()) return;
                   // Its damage in the roll window: the total shows there, the dice in the damage type's look; with a save,
                   // who was in the area (party members asked, your own creatures tapped).
                   if (fa) return openFeatureAttack(fa);
@@ -3415,6 +3482,14 @@ export function App() {
    * off your turn they're a reaction (opportunity attack). Nothing is spent
    * until the attack is actually rolled.
    */
+  /** Reckless Attack's advantage on this attack roll. */
+  const recklessly = (a: WeaponAttack): WeaponAttack => {
+    const over = (b: WeaponAttack): WeaponAttack => (b.attack.advantage.includes("Reckless Attack") ? b : { ...b, attack: { ...b.attack, advantage: [...b.attack.advantage, "Reckless Attack"] } });
+    const x = over(a);
+    // Kept when the roll window reads the attack again from the sheet.
+    attackOverlays.set(x, over);
+    return x;
+  };
   const openAttack = (a: WeaponAttack, extra: Parameters<typeof openRoll>[3] = {}, asked = false, lapsaAsked = false) => {
     const cb = live.current.character?.combat;
     // An opportunity attack: on someone else's turn, or picked from the Reaction menu.
@@ -3448,6 +3523,28 @@ export function App() {
               const n = Number(/^\+(\d+)/.exec(o)?.[1] ?? 0);
               return { label: `${o} (+${most - n} to attack and damage)`, onPick: () => again(o) };
             }),
+          ]}
+        />
+      ));
+    }
+    // Reckless Attack: the first attack on your turn, with a Strength melee weapon: attack recklessly?
+    const reckless = !asked && !reaction && !!cb?.myTurn && cb.attacks === 0 && a.mode === "melee" && a.ability === "str" ? live.current.sheet?.actions.find((x) => x.id === "reckless-attack") : undefined;
+    // Already reckless this turn: its advantage on this Strength melee attack too.
+    if (!reaction && live.current.character?.toggles.includes("reckless") && a.mode === "melee" && a.ability === "str" && !a.attack.advantage.includes("Reckless Attack")) return openAttack(recklessly(a), extra, asked, lapsaAsked);
+    if (reckless && !live.current.character?.toggles.includes("reckless")) {
+      return open("Reckless Attack?", () => (
+        <Choose
+          question="Attack recklessly this turn?"
+          detail="Advantage on your melee weapon attack rolls using Strength this turn; attack rolls against you have advantage until your next turn."
+          options={[
+            { label: "No", onPick: () => openAttack(a, extra, true, lapsaAsked) },
+            {
+              label: "Yes, recklessly",
+              onPick: () => {
+                live.current.act("useAction", { action: reckless.id }, "Reckless Attack: advantage on Strength melee attacks this turn; attacks against you have advantage until your next turn.");
+                openAttack(recklessly(a), extra, true, lapsaAsked);
+              },
+            },
           ]}
         />
       ));
@@ -4251,6 +4348,7 @@ export function App() {
                 onClick={() => {
                   if (action) live.current.act("useAction", { action: action.id, free: true }, `${t.label} switched on (nothing spent).`);
                   else live.current.act("toggle", { name, on: true }, `${t.label} on.`);
+                  if (action?.id === "rage" && askFrenzy()) return;
                   close();
                 }}
               >

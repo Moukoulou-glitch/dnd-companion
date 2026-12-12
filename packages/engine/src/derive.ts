@@ -315,6 +315,8 @@ export interface ActionResult {
   healBonus?: { label: string; value: number };
   flexibleCasting?: "toSlot" | "toPoints";
   asAttack?: boolean;
+  /** Part of the Attack action, on top of its attacks (Shield Master's shove). */
+  withAttackAction?: boolean;
   dash?: boolean;
   untilTurnStart?: boolean;
   endsConcentration?: boolean;
@@ -2191,7 +2193,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       const ownCrit = SPELL_CRITS[def.id];
       if (ownCrit) r.attack.critAt = Math.min(r.attack.critAt ?? 20, ownCrit.at);
     }
-    if (sc && def.save) r.save = { ability: def.save.ability, dc: (granted?.dc ?? sc.saveDc.total) + (granted?.dcBonus?.value ?? 0), onSuccess: def.save.onSuccess };
+    // Its save: the item's own DC when it has one (Wind Fan: 13), even with no spellcasting of yours.
+    if (def.save && (sc || granted?.dc !== undefined)) r.save = { ability: def.save.ability, dc: (granted?.dc ?? sc!.saveDc.total) + (granted?.dcBonus?.value ?? 0), onSuccess: def.save.onSuccess };
     // Untamed Flame: the Circle spells of 1 action can be cast as a bonus action, up to a slot level.
     for (const src of sources) {
       const ac = src.grant.altCast;
@@ -2519,7 +2522,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
         if (own) entry.gives.effect = own[1]!;
       }
       if (s.common) entry.common = true;
-      for (const k of ["asAttack", "dash", "untilTurnStart", "endsConcentration", "infoOnly"] as const) if (a[k]) entry[k] = true;
+      for (const k of ["asAttack", "withAttackAction", "dash", "untilTurnStart", "endsConcentration", "infoOnly"] as const) if (a[k]) entry[k] = true;
       if (a.check) entry.check = a.check;
       if (a.choose) entry.choose = a.choose;
       if (a.beforeFirstAttack) entry.beforeFirstAttack = true;
@@ -2773,6 +2776,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     }
     if (def?.endsOn) r.endsOn = def.endsOn;
     if (e.untilTurnStart) r.untilTurnStart = true;
+    // A switch it holds with words of its own (Reckless Attack): those words on its card.
+    for (const t of e.toggles ?? []) for (const line of TOGGLE_REMINDERS[t] ?? []) if (!r.reminders.includes(line)) r.reminders.push(line);
     if (e.untilTurnStart && e.custom?.name.startsWith("Ready")) r.release = e.readied ? { spell: { id: e.readied.spell, list: e.readied.list, level: e.readied.level } } : {};
     if (def?.usedUp) {
       const label = def.modifiers.find((m) => m.label)?.label;
@@ -2814,7 +2819,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   // Switched-on features with reminders show as switches even without a modifier (Twilight Sanctuary).
   for (const a of actions)
     for (const name of a.toggles)
-      if (TOGGLE_REMINDERS[name] && !toggles.some((t) => t.name === name)) toggles.push({ name, label: TOGGLE_LABELS[name] ?? a.name, on: c.toggles.includes(name), reminders: TOGGLE_REMINDERS[name]!.map(fillTag) });
+      // One that lasts until your next turn (Reckless Attack) shows as its effect chip instead, with these words.
+      if (TOGGLE_REMINDERS[name] && !a.untilTurnStart && !toggles.some((t) => t.name === name)) toggles.push({ name, label: TOGGLE_LABELS[name] ?? a.name, on: c.toggles.includes(name), reminders: TOGGLE_REMINDERS[name]!.map(fillTag) });
   // Things that are on until you switch them off (the runes you know).
   for (const s of sources)
     for (const m of s.grant.modifiers ?? []) {
