@@ -747,3 +747,4 @@ Remaining plan (each a sub-phase, stop after each): 2a crits (done) · 2b Relent
 - U5 merged to main with approval (Dec 12; run 49019285139 passed).
 - U6 (Dec 12): Shield Master reminder: an Attack-action weapon attack's roll window shows "Shield Master: as part of this Attack action you can also shove…" with a "Shove with the shield" button (opens the shove on top, no warning), while a shield is held and the shove isn't used this turn (shieldShove()).
 - U6 merged to main with approval (Dec 12; run 49024116597 passed).
+- V1 (combat page: sessions, a character's sheet, sends; combat bubble; cross-character events in Recent rolls; monster tags, legendary actions, stat block import) merged to main with approval (2026-12-13; run 49093433833 passed).
