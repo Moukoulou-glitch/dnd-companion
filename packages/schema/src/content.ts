@@ -688,6 +688,13 @@ export const CreatureDef = z
     actions: z.array(CreatureAction).default([]),
     bonusActions: z.array(CreatureAction).optional(),
     reactions: z.array(CreatureAction).optional(),
+    /**
+     * Its legendary actions: how many a round (back at the start of its turn), a line on how they work, and each
+     * option (its cost in its name: "Bite (Costs 2 Actions)").
+     */
+    legendary: z.object({ count: z.number().int().min(1).max(10), text: z.string().optional(), actions: z.array(CreatureAction) }).strict().optional(),
+    /** The DM's own labels for it ("Homebrew", "Ero"), for finding it in the Monsters list. */
+    tags: z.array(z.string().min(1).max(40)).max(20).optional(),
   })
   .strict();
 export type CreatureDef = z.infer<typeof CreatureDef>;

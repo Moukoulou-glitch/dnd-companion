@@ -451,6 +451,24 @@ function TotalEntry({ prompt, onDone, allowNegative }: { prompt: string; onDone:
 const ABILITY_WORD: Record<string, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
 export function ResultView({ r }: { r: RollRecord }) {
+  // V1: a change between two characters: no dice, just what it did.
+  if (r.kind === "event")
+    return (
+      <>
+        <p className="note small-note">No roll: a change between characters.</p>
+        <ul className="lines">
+          {r.lines.map((l, i) => (
+            <li key={i}>
+              <span>
+                {l.source}
+                {l.detail && <span className="why">{l.detail}</span>}
+              </span>
+              {l.total !== 0 && <b>{l.source === "Hit points" ? signed(l.total) : l.total}</b>}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
   return (
     <>
       <div className={`result${r.crit ? " crit" : ""}${r.fumble ? " fumble" : ""}`}>

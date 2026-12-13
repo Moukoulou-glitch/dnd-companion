@@ -914,7 +914,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const mine = ((await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; tags: string }>()).results ?? []).map((r) => ({ id: r.id, camp: campaignOf(r.tags) }));
     const active = await activeCampaigns(env);
     const camps = new Set(mine.flatMap((m) => (m.camp && active.has(m.camp) ? [m.camp] : [])));
-    const rows = ((await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? []).filter((r) => camps.has(r.campaign));
+    // V1: the DM sees every combat (a player's character opened on their phone shows its fight; the combat bubble).
+    const rows = ((await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? []).filter((r) => u.admin || camps.has(r.campaign));
     return json({ encounters: rows.map((r) => encounterOut(r, u.email)), session: mine.filter((m) => m.camp && active.has(m.camp)).map((m) => m.id) });
   }
   // C5b: a combat's log: players in it see the public lines; the DM sees theirs too.

@@ -95,13 +95,15 @@ import { DmMessages, PlayerMessages } from "./components/Messages";
 import { readerOf, reading, type Reader } from "./languages";
 import { encounterApi, joinedKey, useEncounters } from "./encounter";
 import { DmCombat } from "./components/DmCombat";
+import { CombatBubble } from "./components/CombatBubble";
+import { withReceived } from "./crossEvents";
 import type { DmTools } from "./components/MonsterActs";
 import type { TargetSheet } from "./monsterAsks";
 import { DmSend } from "./components/DmSend";
 import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
 import { TaleBestowPanel, taleNumber } from "./components/Tales";
-import { signInAgain, signOut } from "./cloud";
+import { signInAgain, signOut, type Encounter } from "./cloud";
 import type { Account } from "./useCharacters";
 import { BottomSheet, BreakdownLines } from "./components/Sheet";
 import { SheetTab } from "./components/SheetTab";
@@ -265,6 +267,8 @@ export function App() {
     const ch = s.character;
     const sh = s.sheet;
     if (!ch || !sh || !encs.loaded) return;
+    // V1: a player's character the DM has open here: their own phone joins, rolls and follows the turns.
+    if (s.playerOf(ch.id)) return;
     const e = encs.encounters.find((x) => x.order.some((o) => o.characterId === ch.id));
     let joined: string | null = null;
     try {
@@ -922,7 +926,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} encounters={isDm ? encs.encounters : []} />;
 
   const { character: c, sheet } = s;
 
@@ -5978,15 +5982,15 @@ export function App() {
   const openRollHistory = () =>
     open("Rolls", () => (
       <>
-        {live.current.rolls.length === 0 && <p className="note">Rolls you make appear here, newest first.</p>}
-        {live.current.rolls.map((r) => (
+        {shownRolls().length === 0 && <p className="note">Rolls you make appear here, newest first, with what other characters do to you (and you to them).</p>}
+        {shownRolls().map((r) => (
           <details className="history" key={r.id}>
             <summary>
               <span className="row-main">
                 <span className="row-title">{r.title}</span>
                 <span className="row-sub"> {new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
               </span>
-              <b className={r.crit ? "crit-text" : r.fumble ? "danger-text" : ""}>{r.total}</b>
+              {r.kind === "event" && !r.total ? <span className="event-mark" aria-hidden="true">⇄</span> : <b className={r.crit ? "crit-text" : r.fumble ? "danger-text" : ""}>{r.total}</b>}
             </summary>
             <ResultView r={r} />
           </details>
@@ -5997,6 +6001,23 @@ export function App() {
   const openDeleted = () => open("Deleted characters", () => <DeletedPanel list={live.current.deleted} restore={async (id) => { await live.current.restore(id); close(); }} purge={live.current.purge} />);
 
   const playerOwner = s.playerOf(s.selectedId);
+
+  /** V1: the rolls with what other characters (and the DM) did to this one, newest first. */
+  const shownRolls = () => {
+    const ch = live.current.character;
+    return withReceived(live.current.rolls, live.current.history, {
+      effectName: (e) => registry.find(registry.effectId(e), "effect")?.name,
+      ...(ch ? { self: { id: ch.id, name: ch.name } } : {}),
+      // A party member, one of this phone's characters, or a monster in a combat.
+      sourceName: (src) =>
+        live.current.party.find((p) => p.id === src || `party:${p.id}` === src)?.character.name ??
+        live.current.roster.find((r) => r.id === src)?.name ??
+        encsLive.current.encounters.flatMap((e) => e.order).find((o) => o.key === src)?.name,
+    });
+  };
+
+  /** V1: the DM's Combat page (from the menu or the combat bubble): a character's sheet opens from it. */
+  const openCombat = () => open("Combat", () => <DmCombat tools={dmTools} openSheet={openPlayers} send={live.current.dmSend} />);
 
   /** The DM opens a player's character from the admin page: all sheets close on it. */
   const openPlayers = async (id: string) => {
@@ -6900,7 +6921,7 @@ export function App() {
         />
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
         {isDm && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Combat", () => <DmCombat tools={dmTools} />))}>
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(openCombat)}>
             ⚔ Combat
           </button>
         )}
@@ -7256,7 +7277,7 @@ export function App() {
           act={s.act}
           openHp={openHp}
           openHitDie={openHitDie}
-          rolls={s.rolls}
+          rolls={shownRolls()}
           openRollHistory={openRollHistory}
           openSave={(ab) => openRoll(`${ABILITY_NAMES[ab]} saving throw`, sheet.saves[ab])}
           openSkill={openSkill}
@@ -7367,6 +7388,8 @@ export function App() {
           ))}
         </div>
       </nav>
+
+      {isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} />}
 
       {panel && (
         <BottomSheet title={panel.title} onClose={back} {...(panels.length > 1 ? { onBack: back } : {})}>
@@ -7593,7 +7616,10 @@ function Welcome({
   dmSend,
   dmTools,
   readers,
+  encounters,
 }: {
+  /** V1: the combats running (the DM's): a bubble opens the Combat section. */
+  encounters: Encounter[];
   dmTools: DmTools;
   /** This device's characters, for reading messages in a language. */
   readers: Reader[];
@@ -7610,6 +7636,7 @@ function Welcome({
 }) {
   // The DM's Combat page polls only while it's open.
   const [combatOpen, setCombatOpen] = useState(false);
+  const combatBox = useRef<HTMLDetailsElement>(null);
   const [making, setMaking] = useState(false);
   /** The send panel reads the characters and campaigns afresh each time it's opened. */
   const [sendKey, setSendKey] = useState(0);
@@ -7633,9 +7660,9 @@ function Welcome({
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (
-            <details style={{ marginTop: 8 }} onToggle={(e) => setCombatOpen((e.currentTarget as HTMLDetailsElement).open)}>
+            <details ref={combatBox} style={{ marginTop: 8 }} onToggle={(e) => setCombatOpen((e.currentTarget as HTMLDetailsElement).open)}>
               <summary className="big">⚔ Combat</summary>
-              {combatOpen && <DmCombat tools={dmTools} />}
+              {combatOpen && <DmCombat tools={dmTools} openSheet={openCharacter} send={dmSend} />}
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (
@@ -7688,6 +7715,18 @@ function Welcome({
             </>
           )}
         </>
+      )}
+      {!combatOpen && (
+        <CombatBubble
+          encounters={encounters}
+          onOpen={() => {
+            const d = combatBox.current;
+            if (!d) return;
+            d.open = true;
+            setCombatOpen(true);
+            d.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        />
       )}
     </main>
   );

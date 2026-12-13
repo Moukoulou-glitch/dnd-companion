@@ -5,7 +5,8 @@ export interface RollRecord {
   id: string;
   at: number;
   title: string;
-  kind: "d20" | "damage";
+  /** "event": no roll, a change between two characters (one healed, damaged or gave an effect to the other: V1). */
+  kind: "d20" | "damage" | "event";
   /** An attack roll (not a check or save): crits and natural 1s mean something here. */
   attack?: boolean;
   /** The spell this roll is for (its content id), and whether it's a later use while it lasts (from the concentration chip). */

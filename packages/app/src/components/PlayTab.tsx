@@ -596,11 +596,15 @@ export function PlayTab({
                 <div className="row-main">
                   <div className="row-title">{r.title}</div>
                   <div className="row-sub">
-                    {r.crit ? "Critical. " : r.fumble ? "Natural 1. " : ""}
-                    {r.physical ? "Your dice" : "App roll"}
+                    {r.kind === "event" ? "No roll" : (
+                      <>
+                        {r.crit ? "Critical. " : r.fumble ? "Natural 1. " : ""}
+                        {r.physical ? "Your dice" : "App roll"}
+                      </>
+                    )}
                   </div>
                 </div>
-                <span className={`num${r.crit ? " crit-text" : r.fumble ? " danger-text" : ""}`}>{r.total}</span>
+                {r.kind === "event" && !r.total ? <span className="num event-mark" aria-hidden="true">⇄</span> : <span className={`num${r.crit ? " crit-text" : r.fumble ? " danger-text" : ""}`}>{r.total}</span>}
               </button>
             ))}
           </div>

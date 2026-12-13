@@ -12,6 +12,8 @@ import { GroupRoll, MonsterEffects, MonsterRolls } from "./MonsterRolls";
 import { StatBlockEditor } from "./StatBlockEditor";
 import { loadDmCreatures } from "../dmCreatures";
 import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
+import { DmSend } from "./DmSend";
+import type { AdminCampaign } from "../cloud";
 
 const api = new AdminApi();
 const mod = (score: number) => Math.floor((score - 10) / 2);
@@ -57,7 +59,7 @@ function saveMyCreatures(list: MyCreature[]) {
  * roll initiative, which arrives here in turn order. The DM begins the first round and moves the turn on (a player
  * ending their turn moves it on too); ending the combat ends it on every phone.
  */
-export function DmCombat({ tools }: { tools?: DmTools } = {}) {
+export function DmCombat({ tools, openSheet, send }: { tools?: DmTools; /** V1: a player's character opened on this device (its sheet, in the fight). */ openSheet?: (id: string) => Promise<string | undefined>; /** V1: effects, damage and healing sent to characters. */ send?: Parameters<typeof DmSend>[0]["send"] } = {}) {
   // C3: the monsters' asks of the players, followed while this page is open.
   const ma = useMonsterAsks(tools);
   const [data, setData] = useState<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] } | null>(null);
@@ -92,6 +94,8 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
     // M3: a stat block to edit (a monster's, from the list, or new), and what to do once it's saved.
     | { kind: "edit"; enc: string; start?: CreatureDef; key?: string }
     | { kind: "saved"; enc: string; def: CreatureDef; key?: string }
+    // V1: effects, damage or healing for one character in the fight.
+    | { kind: "send"; enc: string; id: string; name: string }
     | null
   >(null);
   // M3: the DM's own stat blocks, from the account, added to this device's content (once).
@@ -103,6 +107,16 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
   if (!data) return <p className="note">{err || "Loading…"}</p>;
   const vEnc = view ? data.encounters.find((e) => e.id === view.enc) : undefined;
   if (view && vEnc) {
+    if (view.kind === "send" && send)
+      return (
+        <div className="dm-send-one">
+          <button className="link back-link" onClick={() => setView(null)}>
+            ‹ The combat
+          </button>
+          <p className="sub-head">For {view.name}</p>
+          <DmSend send={send} only={[view.id]} />
+        </div>
+      );
     if (view.kind === "add") return <AddMonsters key={view.initial?.id ?? "add"} e={vEnc} back={() => setView(null)} run={run} {...(view.initial ? { initial: view.initial } : {})} onEdit={(start) => setView({ kind: "edit", enc: vEnc.id, ...(start ? { start } : {}) })} />;
     if (view.kind === "edit")
       return (
@@ -142,7 +156,7 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
         </div>
       );
     }
-    const m = vEnc.order.find((x) => x.key === view.key);
+    const m = view.kind === "monster" ? vEnc.order.find((x) => x.key === view.key) : undefined;
     if (m)
       return (
         <>
@@ -157,8 +171,18 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
     <div className="dm-combat">
       {err && <p className="note danger-text">{err}</p>}
       {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
+      <Sessions fighting={fighting} changed={() => load(true)} />
       {data.encounters.map((e) => (
-        <EncounterCard key={e.id} e={e} run={run} {...(tools ? { tools, ma } : {})} onAdd={() => setView({ kind: "add", enc: e.id })} onMonster={(key) => setView({ kind: "monster", enc: e.id, key })} />
+        <EncounterCard
+          key={e.id}
+          e={e}
+          run={run}
+          {...(tools ? { tools, ma } : {})}
+          onAdd={() => setView({ kind: "add", enc: e.id })}
+          onMonster={(key) => setView({ kind: "monster", enc: e.id, key })}
+          {...(openSheet ? { onSheet: (id: string) => void openSheet(id).then((er) => er && setErr(er)) } : {})}
+          {...(send ? { onSend: (id: string, name: string) => setView({ kind: "send", enc: e.id, id, name }) } : {})}
+        />
       ))}
       {idle.length > 0 && (
         <>
@@ -179,13 +203,85 @@ export function DmCombat({ tools }: { tools?: DmTools } = {}) {
         </>
       )}
       <PastCombats />
-      {!data.encounters.length && !idle.length && <p className="note">No campaign is in session. Start one's session (Admin: Campaigns) to run a combat for it.</p>}
+      {!data.encounters.length && !idle.length && <p className="note">No campaign is in session. Start one's session (above, or Admin: Campaigns) to run a combat for it.</p>}
     </div>
   );
 }
 
-function EncounterCard({ e, run, onAdd, onMonster, tools, ma }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; tools?: DmTools; ma?: MonsterAsks }) {
+/**
+ * V1: the campaigns' sessions, turned on and off here as on the Admin page. Out of session, a combat's characters
+ * can't heal, attack or give effects to each other: turning off one that's fighting asks once more (warned, not stopped).
+ */
+function Sessions({ fighting, changed }: { fighting: Set<string>; changed: () => void }) {
+  const [list, setList] = useState<AdminCampaign[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const load = async () => {
+    const r = await api.campaigns();
+    if ("error" in r) setMsg({ text: r.error, bad: true });
+    else setList(r.campaigns.filter((c) => c.characters.length || c.active));
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+  const flip = async (cp: AdminCampaign) => {
+    setAsking(null);
+    setBusy(true);
+    const r = await api.setActive(cp.name, !cp.active);
+    setBusy(false);
+    if ("error" in r) return setMsg({ text: r.error, bad: true });
+    setMsg({ text: r.active ? `${cp.name} is in session.` : `${cp.name} is out of session.` });
+    await load();
+    changed();
+  };
+  if (!list) return null;
+  const on = list.filter((c) => c.active).length;
+  return (
+    <details className="sessions-box">
+      <summary>
+        <span className="row-title">Sessions</span>
+        <span className="row-sub"> {on ? `${on} in session` : "none in session"}</span>
+      </summary>
+      {msg && <p className={`note${msg.bad ? " danger-text" : ""}`}>{msg.text}</p>}
+      {!list.length && <p className="note">No Campaign tags yet: give characters one under Admin → Characters.</p>}
+      <div className="group">
+        {list.map((cp) => (
+          <div key={cp.name}>
+            <label className="row check session-switch">
+              <input type="checkbox" checked={!!cp.active} disabled={busy} aria-label={`${cp.name} in session`} onChange={() => (cp.active && fighting.has(cp.name) ? setAsking(cp.name) : void flip(cp))} />
+              <div className="row-main">
+                <div className="row-title">{cp.name}</div>
+                <div className="row-sub">
+                  {cp.active ? "In session" : "Not in session"}
+                  {fighting.has(cp.name) ? " · in a combat" : ""} · {cp.characters.map((c) => c.name).join(", ") || "no characters"}
+                </div>
+              </div>
+            </label>
+            {asking === cp.name && (
+              <div className="warn session-ask">
+                {cp.name} is in a combat: out of session, its characters can't heal, attack or give effects to each other. The combat itself goes on.
+                <div className="enc-actions">
+                  <button className="big" onClick={() => setAsking(null)}>
+                    Keep it in session
+                  </button>
+                  <button className="big danger" onClick={() => void flip(cp)}>
+                    End the session
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function EncounterCard({ e, run, onAdd, onMonster, onSheet, onSend, tools, ma }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; onSheet?: (id: string) => void; onSend?: (id: string, name: string) => void; tools?: DmTools; ma?: MonsterAsks }) {
   const [group, setGroup] = useState(false);
+  // V1: a character's row opened: its sheet, or effects, damage and healing for it.
+  const [pcMenu, setPcMenu] = useState<string | null>(null);
   /**
    * C5b: ending it works out the summary first (each character's log over the fight, the combat log's settles),
    * kept for every character in it; without it (a character that can't be read), it ends all the same.
@@ -323,6 +419,11 @@ function EncounterCard({ e, run, onAdd, onMonster, tools, ma }: { e: Encounter; 
                   <i style={{ width: `${Math.max(0, Math.min(100, (100 * (x.hp ?? 0)) / Math.max(1, x.maxHp ?? 1)))}%` }} />
                 </span>
               </button>
+            ) : x.characterId && (onSheet || onSend) ? (
+              <button className="enc-name enc-pc" aria-expanded={pcMenu === x.key} onClick={() => setPcMenu(pcMenu === x.key ? null : x.key)}>
+                <span>{x.name}</span>
+                {x.owner && <small>{x.owner}</small>}
+              </button>
             ) : (
               <span className="enc-name">
                 {x.name}
@@ -330,6 +431,20 @@ function EncounterCard({ e, run, onAdd, onMonster, tools, ma }: { e: Encounter; 
               </span>
             )}
             {x.key === e.turn && <span className="enc-now">now</span>}
+            {pcMenu === x.key && x.characterId && (
+              <div className="enc-pc-menu">
+                {onSheet && (
+                  <button className="big" onClick={() => onSheet(x.characterId!)}>
+                    Open the sheet
+                  </button>
+                )}
+                {onSend && (
+                  <button className="big" onClick={() => onSend(x.characterId!, x.name)}>
+                    Effects, damage, healing
+                  </button>
+                )}
+              </div>
+            )}
           </li>
         ))}
       </ol>
@@ -455,6 +570,7 @@ function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: ()
                 })()),
             ac: pick.def?.ac ?? pick.mine!.ac,
             ...(legendaryResistance(pick.def) ? { lrMax: legendaryResistance(pick.def)! } : {}),
+            ...(pick.def?.legendary ? { laMax: pick.def.legendary.count } : {}),
             hp,
             dex,
             ...(way === "later" ? {} : { init: r + dex, initNote: `d20 ${r} ${dex >= 0 ? "+" : "−"} ${Math.abs(dex)}${way === "group" && count > 1 ? " (the group's)" : ""}` }),
@@ -824,6 +940,7 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
           <TextList title="Actions" items={def.actions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />
           {def.bonusActions && <TextList title="Bonus actions" items={def.bonusActions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />}
           {def.reactions && <TextList title="Reactions" items={def.reactions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />}
+          {def.legendary && <TextList title={`Legendary actions (${def.legendary.count} a round)`} items={def.legendary.actions} onRoll={(t, dd, ty) => void roll(t, dd, ty)} recharging={recharging} onRecharge={onRecharge} />}
         </div>
       ) : m.custom?.text ? (
         <p className="note stat-text">{m.custom.text}</p>

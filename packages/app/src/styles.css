@@ -6329,3 +6329,30 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 /* U6: a reminder in the roll window (Shield Master's shove), with its button. */
 .reminder-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent); background: var(--gold-soft); font-size: 14px; }
 .reminder-box p { flex: 1 1 100%; margin: 0; }
+
+/* V1: monster tags, and the stat block import. */
+.tag-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tag-chip { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--gold) 18%, transparent); color: var(--gold); border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); }
+.stat-block .tag-chips { margin: 2px 0 6px; }
+.import-blocks { margin-top: 8px; }
+.import-blocks .file-button { display: flex; justify-content: center; width: 100%; box-sizing: border-box; }
+/* V1: the combat page: a character's row opens its sheet or what to send it; the sessions box. */
+.enc-row { flex-wrap: wrap; }
+.enc-pc { background: none; border: 0; color: inherit; text-align: left; padding: 0; cursor: pointer; font: inherit; }
+.enc-pc > span::after { content: " ›"; color: var(--muted); }
+.enc-pc-menu { flex: 1 0 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.sessions-box { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; background: var(--panel-raised); }
+.sessions-box > summary { cursor: pointer; list-style: none; padding: 4px 0; }
+.sessions-box > summary::-webkit-details-marker { display: none; }
+.sessions-box > summary::before { content: "▸ "; color: var(--muted); }
+.sessions-box[open] > summary::before { content: "▾ "; }
+.session-ask { margin: 6px 0 10px; }
+/* V1: the DM's combat bubble: over the app (and its panels) while a combat runs. */
+.combat-bubble { position: fixed; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 31; display: flex; align-items: center; gap: 8px; max-width: min(240px, 70vw); padding: 8px 14px 8px 8px; border-radius: 999px; border: 1px solid var(--gold); background: var(--panel-raised); color: var(--text); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5), 0 0 14px rgba(217, 164, 65, 0.3); font: inherit; font-weight: 700; cursor: pointer; animation: bubble-in 0.2s ease-out; }
+.combat-bubble-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; border-radius: 50%; background: var(--gold); color: #1a1206; font-size: 19px; animation: bubble-pulse 2.4s ease-in-out infinite; }
+.combat-bubble-text { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes bubble-in { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes bubble-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.55); } 50% { box-shadow: 0 0 0 7px rgba(217, 164, 65, 0); } }
+@media (prefers-reduced-motion: reduce) { .combat-bubble, .combat-bubble-icon { animation: none; } }
+/* V1: a change between characters in Recent rolls (no roll). */
+.event-mark { color: var(--muted); font-weight: 700; }

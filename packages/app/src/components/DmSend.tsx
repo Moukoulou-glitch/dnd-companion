@@ -20,12 +20,12 @@ type Send = (ids: string[], type: OperationType | { type: OperationType; payload
  * The DM sends a spell or condition, damage, healing or temporary hit points to players' characters: a whole
  * campaign or the ones ticked. It lands on their sheets at once, marked "from your DM"; they can undo it.
  */
-export function DmSend({ send }: { send: Send }) {
+export function DmSend({ send, only }: { send: Send; /** V1: these characters picked to start with (from the Combat page). */ only?: string[] }) {
   const [campaigns, setCampaigns] = useState<AdminCampaign[]>([]);
   const [chars, setChars] = useState<AdminCharacter[]>([]);
-  const [mode, setMode] = useState<"campaign" | "characters">("campaign");
+  const [mode, setMode] = useState<"campaign" | "characters">(only?.length ? "characters" : "campaign");
   const [campaign, setCampaign] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(only ?? []);
   const [what, setWhat] = useState<"effect" | "sending" | "damage" | "heal" | "temp">("effect");
   const [qCampaign, setQCampaign] = useState("");
   const [qName, setQName] = useState("");

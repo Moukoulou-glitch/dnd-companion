@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ABILITIES, ABILITY_NAMES, DamageType, type Ability, type CreatureAction, type CreatureDef } from "@dnd/schema";
 import { deleteDmCreature, newDmCreatureId, saveDmCreature } from "../dmCreatures";
 
-type Kind = "traits" | "actions" | "bonusActions" | "reactions";
+type Kind = "traits" | "actions" | "bonusActions" | "reactions" | "legendary";
 interface Line {
   name: string;
   text: string;
@@ -71,10 +71,13 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
     immune: listText(start?.immune),
     vulnerable: listText(start?.vulnerable),
     conditionImmune: listText(start?.conditionImmune),
+    tags: listText(start?.tags),
+    laCount: String(start?.legendary?.count ?? 3),
+    laText: start?.legendary?.text ?? "",
   }));
   const [abilities, setAbilities] = useState<Record<Ability, string>>(() => Object.fromEntries(ABILITIES.map((a) => [a, String(start?.abilities[a] ?? 10)])) as Record<Ability, string>);
   const [saves, setSaves] = useState<Record<Ability, string>>(() => Object.fromEntries(ABILITIES.map((a) => [a, start?.saves?.[a] !== undefined ? String(start.saves[a]) : ""])) as Record<Ability, string>);
-  const [parts, setParts] = useState<Record<Kind, Line[]>>(() => ({ traits: linesOf(start?.traits), actions: linesOf(start?.actions), bonusActions: linesOf(start?.bonusActions), reactions: linesOf(start?.reactions) }));
+  const [parts, setParts] = useState<Record<Kind, Line[]>>(() => ({ traits: linesOf(start?.traits), actions: linesOf(start?.actions), bonusActions: linesOf(start?.bonusActions), reactions: linesOf(start?.reactions), legendary: linesOf(start?.legendary?.actions) }));
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const field = (k: keyof typeof f, label: string, type = "text") => (
@@ -105,6 +108,8 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
     const lists = (["resist", "immune", "vulnerable", "conditionImmune"] as const).reduce((o, k) => (toList(f[k]).length ? { ...o, [k]: toList(f[k]) } : o), {});
     const bonus = parts.bonusActions.flatMap((l) => (act(l) ? [act(l)!] : []));
     const reactions = parts.reactions.flatMap((l) => (act(l) ? [act(l)!] : []));
+    const legendary = parts.legendary.flatMap((l) => (act(l) ? [act(l)!] : []));
+    const tags = [...new Set(toList(f.tags).map((t) => t.slice(0, 40)))].slice(0, 20);
     return {
       id: mineAlready ? start!.id : newDmCreatureId(),
       kind: "creature",
@@ -129,6 +134,8 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
       actions: parts.actions.flatMap((l) => (act(l) ? [act(l)!] : [])),
       ...(bonus.length ? { bonusActions: bonus } : {}),
       ...(reactions.length ? { reactions } : {}),
+      ...(legendary.length ? { legendary: { count: Math.min(10, Math.max(1, n(f.laCount) || 3)), ...(f.laText.trim() ? { text: f.laText.trim() } : {}), actions: legendary } } : {}),
+      ...(tags.length ? { tags } : {}),
     } as CreatureDef;
   };
   const save = async () => {
@@ -202,6 +209,7 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
       <p className="sub-head">{mineAlready ? "Your stat block" : start ? `A copy of ${start.name}` : "A new stat block"}</p>
       <p className="note small-note">Kept in your account, for you only. {start && !mineAlready ? "The original stays as it is." : ""}</p>
       {field("name", "Name")}
+      {field("tags", "Tags (Homebrew, Ero…)")}
       <div className="form-grid">
         {field("size", "Size")}
         {field("type", "Type")}
@@ -243,6 +251,9 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
       {section("actions", "Actions", true)}
       {section("bonusActions", "Bonus actions", true)}
       {section("reactions", "Reactions", false)}
+      <div className="form-grid">{field("laCount", "Legendary actions a round", "number")}</div>
+      {field("laText", "How they work (left empty: the usual words)")}
+      {section("legendary", "Legendary actions", true)}
       {err && <p className="warn">{err}</p>}
       <div className="enc-actions">
         <button className="big" onClick={back}>

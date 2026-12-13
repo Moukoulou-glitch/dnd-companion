@@ -531,6 +531,13 @@ describe("C5: a monster's reaction, Legendary Resistance, legendary actions, con
     expect(r1.order.find((x: { key: string }) => x.key === w.key)).toMatchObject({ reactionUsed: false, laLeft: 3, lrUsed: 1, concentration: "Hold Person" });
     const theirs = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === w.key);
     expect(theirs).toEqual({ key: w.key, kind: "monster", name: "Wyrm", init: 20, health: "unhurt" });
+    // V1: the DM's /api/combat has every combat (none of the DM's own characters is in it), seen like a player's.
+    const dmView = (await call("GET", "/api/combat", ADMIN)).data.encounters;
+    expect(dmView.map((x: { id: string }) => x.id)).toContain(id);
+    expect(dmView.find((x: { id: string }) => x.id === id).order.find((x: { key: string }) => x.key === w.key)).toEqual({ key: w.key, kind: "monster", name: "Wyrm", init: 20, health: "unhurt" });
+    // A player outside the campaign still sees none.
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    expect((await call("GET", "/api/combat", "kostas@gmail.com")).data.encounters).toEqual([]);
     // M2: effects count down at the start of its turn; one that ends takes its condition with it.
     await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, conditions: ["paralyzed"], effects: [{ id: "hold-person", name: "Hold Person", rounds: 1, condition: "paralyzed" }, { id: "bless", name: "Bless", rounds: 3, mods: { attack: "+1d4", save: "+1d4", bogus: "x" } }, { id: "bad", name: "Bad", mods: { attack: "rm -rf" } }] });
     await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" });

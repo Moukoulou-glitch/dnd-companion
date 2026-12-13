@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ABILITIES, type CreatureAction, type CreatureDef } from "@dnd/schema";
 import { registry } from "../content";
-import { dmCreatures, loadDmCreatures } from "../dmCreatures";
+import { dmCreatures, importDmCreatures, loadDmCreatures } from "../dmCreatures";
 import { StatBlockEditor } from "./StatBlockEditor";
 
 /** A3: the DM's Monsters: the Bestiary to browse, and stat blocks of your own (new, or edited from a copy). */
@@ -29,7 +29,7 @@ const mine = (c: CreatureDef) => c.id.startsWith("creature:dm-");
 
 type View = { kind: "list" } | { kind: "block"; id: string } | { kind: "edit"; start?: CreatureDef };
 
-let kept: { tab: "bestiary" | "yours"; q: string; crs: string[]; types: string[]; sizes: string[]; sort: "name" | "cr" } = { tab: "bestiary", q: "", crs: [], types: [], sizes: [], sort: "name" };
+let kept: { tab: "bestiary" | "yours"; q: string; crs: string[]; types: string[]; sizes: string[]; tags: string[]; sort: "name" | "cr" } = { tab: "bestiary", q: "", crs: [], types: [], sizes: [], tags: [], sort: "name" };
 
 export function Monsters() {
   const [view, setView] = useState<View>({ kind: "list" });
@@ -100,23 +100,59 @@ export function Monsters() {
       </>
     );
   }
-  return <MonsterList yours={yours} bestiary={bestiary} err={err} open={(id) => setView({ kind: "block", id })} make={() => setView({ kind: "edit" })} />;
+  return <MonsterList yours={yours} bestiary={bestiary} err={err} open={(id) => setView({ kind: "block", id })} make={() => setView({ kind: "edit" })} imported={() => setN((x) => x + 1)} />;
 }
 
-function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[]; bestiary: CreatureDef[]; err: string; open: (id: string) => void; make: () => void }) {
+/** Stat blocks from a file (one, or a list): checked like any other, then kept in your account. */
+function ImportBlocks({ done }: { done: () => void }) {
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="import-blocks">
+      <label className={`big wide file-button${busy ? " disabled" : ""}`}>
+        {busy ? "Importing…" : "Import from a file (.json)"}
+        <input
+          type="file"
+          accept=".json,application/json"
+          aria-label="Import stat blocks from a file"
+          disabled={busy}
+          onChange={(ev) => {
+            const file = ev.target.files?.[0];
+            ev.target.value = "";
+            if (!file) return;
+            setBusy(true);
+            void file
+              .text()
+              .then((t) => importDmCreatures(t))
+              .then((r) => {
+                setBusy(false);
+                setMsg(r.saved.length ? { text: `Imported: ${r.saved.join(", ")}.${r.failed.length ? ` Not imported: ${r.failed.join("; ")}` : ""}`, ...(r.failed.length ? { bad: true } : {}) } : { text: `Nothing imported: ${r.failed.join("; ") || "no stat blocks in the file"}`, bad: true });
+                done();
+              });
+          }}
+        />
+      </label>
+      {msg && <p className={msg.bad ? "warn" : "note"}>{msg.text}</p>}
+    </div>
+  );
+}
+
+function MonsterList({ yours, bestiary, err, open, make, imported }: { yours: CreatureDef[]; bestiary: CreatureDef[]; err: string; open: (id: string) => void; make: () => void; imported: () => void }) {
   const [tab, setTab] = useState(kept.tab);
   const [q, setQ] = useState(kept.q);
   const [crs, setCrs] = useState(kept.crs);
   const [types, setTypes] = useState(kept.types);
   const [sizes, setSizes] = useState(kept.sizes);
+  const [tags, setTags] = useState(kept.tags);
   const [sort, setSort] = useState(kept.sort);
   const [filterOpen, setFilterOpen] = useState(false);
   useEffect(() => {
-    kept = { tab, q, crs, types, sizes, sort };
-  }, [tab, q, crs, types, sizes, sort]);
+    kept = { tab, q, crs, types, sizes, tags, sort };
+  }, [tab, q, crs, types, sizes, tags, sort]);
   const source = tab === "yours" ? yours : bestiary;
   const allTypes = [...new Set(source.map((c) => baseType(c.type)))].sort((a, b) => a.localeCompare(b));
   const allSizes = SIZES.filter((s) => source.some((c) => c.size === s));
+  const allTags = [...new Set(source.flatMap((c) => c.tags ?? []))].sort((a, b) => a.localeCompare(b));
   const toggle = (set: (f: (p: string[]) => string[]) => void, v: string) => set((p) => (p.includes(v) ? p.filter((x) => x !== v) : [...p, v]));
   const needle = q.trim().toLowerCase();
   const shown = source
@@ -127,14 +163,17 @@ function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[
       })) return false;
       if (types.length && !types.includes(baseType(c.type))) return false;
       if (sizes.length && !sizes.includes(c.size)) return false;
-      return !needle || c.name.toLowerCase().includes(needle) || c.type.toLowerCase().includes(needle);
+      // Every tag picked (Homebrew and Ero: the ones with both).
+      if (tags.length && !tags.every((t) => c.tags?.includes(t))) return false;
+      return !needle || c.name.toLowerCase().includes(needle) || c.type.toLowerCase().includes(needle) || !!c.tags?.some((t) => t.toLowerCase().includes(needle));
     })
     .sort((a, b) => (sort === "cr" ? a.cr - b.cr || a.name.localeCompare(b.name) : a.name.localeCompare(b.name)));
-  const active = crs.length + types.length + sizes.length;
+  const active = crs.length + types.length + sizes.length + tags.length;
   const clear = () => {
     setCrs([]);
     setTypes([]);
     setSizes([]);
+    setTags([]);
   };
   const LIMIT = 150;
   return (
@@ -149,11 +188,14 @@ function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[
       </div>
       {err && <p className="note warn">Your stat blocks couldn't be loaded: {err}</p>}
       {tab === "yours" && (
-        <button className="big primary wide" onClick={make}>
-          + New monster
-        </button>
+        <>
+          <button className="big primary wide" onClick={make}>
+            + New monster
+          </button>
+          <ImportBlocks done={imported} />
+        </>
       )}
-      <input className="search" type="search" placeholder={`Search ${tab === "yours" ? "your monsters" : "the Bestiary"}: name or type`} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search monsters" style={{ marginTop: tab === "yours" ? 10 : 0 }} />
+      <input className="search" type="search" placeholder={`Search ${tab === "yours" ? "your monsters" : "the Bestiary"}: name, type or tag`} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search monsters" style={{ marginTop: tab === "yours" ? 10 : 0 }} />
       <div className="spell-filter admin-tools">
         <button className={`filter-toggle${active ? " active" : ""}`} aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
           <span aria-hidden="true">⚲</span> {active ? `Filters (${active})` : "Filters"}
@@ -168,7 +210,7 @@ function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[
         </label>
         {active > 0 && !filterOpen && (
           <div className="filter-active">
-            {[...crs.map((v) => ({ v, l: CR_BANDS.find((b) => b.id === v)!.label, set: setCrs })), ...types.map((v) => ({ v, l: v, set: setTypes })), ...sizes.map((v) => ({ v, l: v, set: setSizes }))].map((x) => (
+            {[...crs.map((v) => ({ v, l: CR_BANDS.find((b) => b.id === v)!.label, set: setCrs })), ...types.map((v) => ({ v, l: v, set: setTypes })), ...sizes.map((v) => ({ v, l: v, set: setSizes })), ...tags.map((v) => ({ v, l: v, set: setTags }))].map((x) => (
               <button key={x.v} className="chip small" onClick={() => toggle(x.set, x.v)} aria-label={`Remove ${x.l}`}>
                 {x.l} ✕
               </button>
@@ -204,6 +246,18 @@ function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[
                 </button>
               ))}
             </div>
+            {allTags.length > 0 && (
+              <>
+                <p className="filter-head">Tag</p>
+                <div className="filter-chips">
+                  {allTags.map((t) => (
+                    <button key={t} className="chip" aria-pressed={tags.includes(t)} onClick={() => toggle(setTags, t)}>
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <div className="filter-actions">
               <button className="link" onClick={clear} disabled={!active}>
                 Clear all
@@ -226,6 +280,7 @@ function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[
                 <div className="row-sub">
                   {c.size} {c.type} · AC {c.ac} · HP {c.hp}
                 </div>
+                {c.tags?.length ? <TagChips tags={c.tags} /> : null}
               </div>
               <span className="monster-cr">CR {crText(c.cr)}</span>
               <span className="chev" aria-hidden="true">›</span>
@@ -235,6 +290,19 @@ function MonsterList({ yours, bestiary, err, open, make }: { yours: CreatureDef[
       )}
       {shown.length > LIMIT && <p className="note">Showing {LIMIT} of {shown.length}: search or filter to narrow it.</p>}
     </>
+  );
+}
+
+/** A stat block's tags, as small chips. */
+export function TagChips({ tags }: { tags: string[] }) {
+  return (
+    <span className="tag-chips">
+      {tags.map((t) => (
+        <span key={t} className="tag-chip">
+          {t}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -253,7 +321,7 @@ export function StatBlockView({ c }: { c: CreatureDef }) {
   const acts = (title: string, xs?: CreatureAction[]) =>
     xs?.length ? (
       <>
-        <h4 className="stat-head">{title}</h4>
+        {title && <h4 className="stat-head">{title}</h4>}
         {xs.map((a) => (
           <p key={a.name}>
             <b>
@@ -271,6 +339,7 @@ export function StatBlockView({ c }: { c: CreatureDef }) {
         {c.size} {c.type}
         {c.alignment ? `, ${c.alignment}` : ""}
       </p>
+      {c.tags?.length ? <TagChips tags={c.tags} /> : null}
       <div className="stat-rule" />
       {line("Armor Class", `${c.ac}${c.acNote ? ` (${c.acNote})` : ""}`)}
       {line("Hit Points", `${c.hp}${c.hitDice ? ` (${c.hitDice})` : ""}`)}
@@ -307,6 +376,13 @@ export function StatBlockView({ c }: { c: CreatureDef }) {
       {acts("Actions", c.actions)}
       {acts("Bonus Actions", c.bonusActions)}
       {acts("Reactions", c.reactions)}
+      {c.legendary && (
+        <>
+          <h4 className="stat-head">Legendary Actions</h4>
+          <p>{c.legendary.text || `It can take ${c.legendary.count} legendary actions, one at a time, at the end of another creature's turn; spent ones come back at the start of its turn.`}</p>
+          {acts("", c.legendary.actions)}
+        </>
+      )}
     </div>
   );
 }

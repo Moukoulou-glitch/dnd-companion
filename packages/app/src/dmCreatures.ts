@@ -52,3 +52,28 @@ export async function deleteDmCreature(id: string): Promise<string> {
 
 /** A new id for one of the DM's stat blocks. */
 export const newDmCreatureId = () => `creature:dm-${crypto.randomUUID()}`;
+
+/**
+ * Stat blocks from a file: one, a list, or a content pack's `definitions`. Each gets an id of the DM's own (a new one,
+ * unless it already has one: importing the same file again replaces it, not a copy), is checked, and saved.
+ */
+export async function importDmCreatures(text: string): Promise<{ saved: string[]; failed: string[] }> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { saved: [], failed: ["the file isn't JSON"] };
+  }
+  const list: unknown[] = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { definitions?: unknown }).definitions) ? (raw as { definitions: unknown[] }).definitions : [raw];
+  const saved: string[] = [];
+  const failed: string[] = [];
+  for (const x of list) {
+    if (!x || typeof x !== "object" || (x as { kind?: unknown }).kind !== "creature") continue;
+    const c = x as CreatureDef;
+    const id = typeof c.id === "string" && /^creature:dm-[A-Za-z0-9_-]{1,80}$/.test(c.id) ? c.id : newDmCreatureId();
+    const e = await saveDmCreature({ ...c, id, source: { ...(c.source ?? {}), pack: "dm-creatures" } });
+    if (e) failed.push(`${c.name ?? "a stat block"}: ${e}`);
+    else saved.push(c.name);
+  }
+  return { saved, failed };
+}

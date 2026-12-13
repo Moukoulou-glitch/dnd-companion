@@ -8,6 +8,7 @@ import { MAX_ROLLS, type RollRecord } from "./rolls";
 import { CommitGuard } from "./commitGuard";
 import { lastBackup, markBackup } from "./backup";
 import { dmToast } from "./dmOps";
+import { sentEvent } from "./crossEvents";
 import { cachedMe, Cloud, mergeCopies, reconcile, toCloud, type CampaignClock, type CloudData, type Me, type ServerCharacter } from "./cloud";
 
 export { lastBackup };
@@ -406,6 +407,15 @@ export function useCharacters() {
     }
     const r = await cloud.current.partySend(targetId, fromId, [...l.operations]);
     if ("error" in r) return r.error;
+    // V1: kept in the sender's Recent rolls too (no roll in it): "To Δέος: healed 8".
+    const ev = sentEvent(m.character.name, [...l.operations], {
+      effectName: (e) => registry.find(registry.effectId(e), "effect")?.name,
+      endedName: (i) => {
+        const e = m.character.effects.find((x) => x.id === i);
+        return e ? (e.custom?.name ?? registry.find(registry.effectId(e.effect), "effect")?.name) : undefined;
+      },
+    });
+    if (ev) addRollTo(fromId, ev);
     // Our copy shows it at once; the next sync brings theirs.
     setParty((ps) => ps.map((p) => (p.id === targetId ? mate(p.id, p.name, p.with, l.character, p.active, p.friendlyFire) : p)));
     return undefined;
