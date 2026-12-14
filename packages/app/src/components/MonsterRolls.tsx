@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, type CreatureDef, type Skill } from "@dnd/schema";
 import { AdminApi, type EffectMods, type Encounter, type EncounterEntry, type MonsterEffect } from "../cloud";
 import { registry } from "../content";
-import { afterDamage, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, monsterRoll, monsterSheet, rollDice, type Mode } from "../monsterAsks";
+import { afterDamage, changeSave, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, lrLeftOf, monsterRoll, monsterSheet, rollDice, type Mode } from "../monsterAsks";
+import { SaveChange } from "./SaveChange";
 import type { MonsterAsks } from "./MonsterActs";
 
 const admin = new AdminApi();
@@ -27,7 +28,9 @@ function ModePick({ mode, set }: { mode: Mode; set: (m: Mode) => void }) {
  * M1: the monster's own checks and saves, rolled here with how each came (its bonus, Magic Resistance against
  * magic, its conditions), against a DC when one is given.
  */
-export function MonsterRolls({ m, def }: { m: EncounterEntry; def: CreatureDef | undefined }) {
+export function MonsterRolls({ m, def, patch }: { m: EncounterEntry; def: CreatureDef | undefined; /** L1: Legendary Resistance spent. */ patch?: (p: Record<string, unknown>) => Promise<void> }) {
+  // L1: the last save against a DC: its roll can change (Portent, Bane); failed, Legendary Resistance is offered.
+  const [last, setLast] = useState<{ label: string; dc: number; r: { total: number; natural: number; success: boolean; text: string; autoFail?: string }; resisted?: boolean } | null>(null);
   const ms = monsterSheet(m as never, def as never);
   const [mode, setMode] = useState<Mode>("normal");
   const [magic, setMagic] = useState(false);
@@ -39,6 +42,7 @@ export function MonsterRolls({ m, def }: { m: EncounterEntry; def: CreatureDef |
     const r = monsterRoll(ms, { kind, ability, ...(skill ? { skill } : {}) }, { mode, magic, conditions: m.conditions ?? [], effects: m.effects ?? [], ...(dcN !== undefined && Number.isFinite(dcN) ? { dc: dcN } : {}) });
     const label = kind === "save" ? `${ABILITY_NAMES[ability]} save` : skill ? `${SKILL_NAMES[skillOf(skill) ?? ("perception" as Skill)] ?? skill} check` : `${ABILITY_NAMES[ability]} check`;
     setOut((was) => [`${label}: ${r.text}`, ...was].slice(0, 6));
+    setLast(kind === "save" && r.success !== undefined && dcN !== undefined ? { label, dc: dcN, r: { total: r.total, natural: r.natural, success: r.success, text: r.text, ...(r.autoFail ? { autoFail: r.autoFail } : {}) } } : null);
   };
   const own = Object.keys(ms.skills ?? {});
   const checkBonus = (a: Ability) => (ms.abilities?.[a] !== undefined ? Math.floor((ms.abilities[a]! - 10) / 2) : a === "dex" ? ms.saves.dex.bonus : 0);
@@ -103,6 +107,39 @@ export function MonsterRolls({ m, def }: { m: EncounterEntry; def: CreatureDef |
           ))}
         </ul>
       )}
+      {last && !last.resisted && (
+        <>
+          <SaveChange
+            onChange={(c) => {
+              const r = changeSave(last.r, last.dc, c);
+              setLast({ ...last, r });
+              setOut((was) => [`${last.label}: ${r.text}`, ...was].slice(0, 6));
+            }}
+          />
+          {!last.r.success && lrLeftOf(m) > 0 && patch && (
+            <div className="lr-ask" role="group" aria-label="Legendary Resistance">
+              <p>
+                <b>{m.name} fails the {last.label}.</b> Use Legendary Resistance to succeed instead? ({lrLeftOf(m)} of {m.lrMax} left today)
+              </p>
+              <div className="enc-actions">
+                <button
+                  className="big gold-btn"
+                  onClick={() => {
+                    setLast({ ...last, resisted: true });
+                    setOut((was) => [`${last.label}: Legendary Resistance, it succeeds instead (${lrLeftOf(m) - 1} of ${m.lrMax} left).`, ...was].slice(0, 6));
+                    void patch({ lrUsed: (m.lrUsed ?? 0) + 1 });
+                  }}
+                >
+                  Yes: succeed
+                </button>
+                <button className="big" onClick={() => setLast({ ...last, resisted: true })}>
+                  No: it fails
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -120,6 +157,13 @@ interface GroupLine {
   conc?: { holds: boolean; text: string };
   lrLeft: number;
   useLr: boolean;
+  /** L1: the roll's numbers (to change it: Portent, Bane), and Legendary Resistance on its concentration save. */
+  total: number;
+  natural: number;
+  autoFail?: string;
+  concLr?: boolean;
+  /** Its concentration save failed (before Legendary Resistance). */
+  concFailed?: boolean;
 }
 
 /**
@@ -158,7 +202,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
       const ms = monsterSheet(m as never, def as never);
       const sk = kind === "check" && skill ? (Object.keys(ms.skills ?? {}).find((k) => k.replace(/\s+/g, "").toLowerCase() === skill.toLowerCase()) ?? undefined) : undefined;
       const r = monsterRoll(ms, { kind, ability: kind === "check" && skill ? SKILL_ABILITY[skill as Skill] : ability, ...(sk ? { skill: sk } : {}) }, { mode, magic, conditions: m.conditions ?? [], effects: m.effects ?? [], ...(Number.isFinite(dcN) ? { dc: dcN } : {}) });
-      out.push({ key, name: m.name, text: r.text, ...(r.success !== undefined ? { success: r.success } : {}), lands: 0, why: "", lrLeft: (m.lrMax ?? 0) - (m.lrUsed ?? 0), useLr: false });
+      out.push({ key, name: m.name, text: r.text, ...(r.success !== undefined ? { success: r.success } : {}), lands: 0, why: "", lrLeft: lrLeftOf(m), useLr: false, total: r.total, natural: r.natural, ...(r.autoFail ? { autoFail: r.autoFail } : {}) });
     }
     setLines(out.map((l) => land(l, dmg)));
   };
@@ -173,8 +217,13 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
     const lands = d?.total ?? 0;
     const c = !ok && cond ? conditionFrom({ effect: `condition:${cond}`, name: cond }, ms) : {};
     const after = afterDamage(m.hp ?? 0, m.temp ?? 0, lands);
-    const conc = m.concentration && lands > 0 ? (after.hp === 0 ? { holds: false, text: "drops to 0: concentration ends" } : concentrationSave(ms, lands, 1 + Math.floor(Math.random() * 20), m.conditions ?? [], m.effects ?? [])) : undefined;
-    return { ...l, lands, why: d?.parts[0]?.why ?? "", ...(c.chip ? { chip: c.chip } : {}), ...(c.immune ? { immune: c.immune } : {}), ...(conc ? { conc: { holds: conc.holds, text: conc.text } } : {}) };
+    const down = after.hp === 0;
+    const rawConc: { holds: boolean; text: string } | undefined = !!m.concentration && lands > 0 ? (down ? { holds: false, text: "drops to 0: concentration ends" } : concentrationSave(ms, lands, 1 + Math.floor(Math.random() * 20), m.conditions ?? [], m.effects ?? [])) : undefined;
+    const concFailed = !!rawConc && !rawConc.holds && !down;
+    // L1: Legendary Resistance keeps it (not at 0 hit points).
+    const conc = rawConc && concFailed && l.concLr ? { holds: true, text: `${rawConc.text}; Legendary Resistance: it holds` } : rawConc;
+    const { chip: _c, immune: _i, conc: _k, ...rest } = l;
+    return { ...rest, lands, why: d?.parts[0]?.why ?? "", ...(c.chip ? { chip: c.chip } : {}), ...(c.immune ? { immune: c.immune } : {}), ...(conc ? { conc: { holds: conc.holds, text: conc.text } } : {}), concFailed };
   };
   const apply = async () => {
     if (!lines) return;
@@ -185,7 +234,8 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
       const after = afterDamage(m.hp ?? 0, m.temp ?? 0, l.lands);
       const conditions = l.chip && !(m.conditions ?? []).includes(l.chip) ? [...(m.conditions ?? []), l.chip] : undefined;
       const lost = m.concentration && l.conc && !l.conc.holds ? m.concentration : undefined;
-      const patch = { ...(l.lands > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(l.useLr ? { lrUsed: (m.lrUsed ?? 0) + 1 } : {}), ...(lost ? { concentration: null } : {}) };
+      const spent = (l.useLr ? 1 : 0) + (l.concLr && l.concFailed ? 1 : 0);
+      const patch = { ...(l.lands > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(spent ? { lrUsed: Math.min(m.lrMax ?? 0, (m.lrUsed ?? 0) + spent) } : {}), ...(lost ? { concentration: null } : {}) };
       if (Object.keys(patch).length) await admin.combatDo(e.id, "monster", { key: m.key, ...patch });
       const label = kind === "save" ? `${ABILITY_NAMES[ability]} save` : `${skill ? SKILL_NAMES[skill as Skill] : ABILITY_NAMES[ability]} check`;
       const health = healthOf(l.lands > 0 ? after.hp : (m.hp ?? 0), m.maxHp ?? m.hp ?? 1);
@@ -313,10 +363,30 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
                 {l.chip && <small className="note">{l.chip[0]!.toUpperCase() + l.chip.slice(1)}.</small>}
                 {l.immune && <small className="note">Immune to {l.immune}.</small>}
                 {l.conc && <small className={l.conc.holds ? "note" : "warn"}>Concentration: {l.conc.text}</small>}
+                {l.concFailed && l.lrLeft - (l.useLr ? 1 : 0) > 0 && (
+                  <label className="check lr-conc">
+                    <input type="checkbox" checked={!!l.concLr} onChange={() => setLines(lines.map((x, j) => (j === i ? { ...x, concLr: !x.concLr, conc: !x.concLr ? { holds: true, text: `${x.conc?.text ?? ""}; Legendary Resistance: it holds` } : { holds: false, text: (x.conc?.text ?? "").replace(/; Legendary Resistance: it holds$/, "") } } : x)))} /> Legendary Resistance: keep concentration
+                  </label>
+                )}
                 {l.success === false && l.lrLeft > 0 && (
-                  <button className="link" onClick={() => setLines(lines.map((x, j) => (j === i ? land({ ...x, useLr: !x.useLr }, rolled) : x)))}>
-                    {l.useLr ? "Don't use Legendary Resistance" : `Legendary Resistance: succeed instead (${l.lrLeft} left)`}
-                  </button>
+                  <div className={l.useLr ? "" : "lr-ask"}>
+                    {!l.useLr && (
+                      <p>
+                        <b>{l.name} fails.</b> Use Legendary Resistance to succeed instead? ({l.lrLeft} left today)
+                      </p>
+                    )}
+                    <button className={l.useLr ? "link" : "big gold-btn"} onClick={() => setLines(lines.map((x, j) => (j === i ? land({ ...x, useLr: !x.useLr }, rolled) : x)))}>
+                      {l.useLr ? "Don't use Legendary Resistance" : "Yes: Legendary Resistance"}
+                    </button>
+                  </div>
+                )}
+                {kind === "save" && l.success !== undefined && Number.isFinite(dcN) && (
+                  <SaveChange
+                    onChange={(c) => {
+                      const r = changeSave({ total: l.total, natural: l.natural, success: !!l.success, text: l.text, ...(l.autoFail ? { autoFail: l.autoFail } : {}) }, dcN, c);
+                      setLines(lines.map((x, j) => (j === i ? land({ ...x, total: r.total, natural: r.natural, success: r.success, text: r.text, useLr: false }, rolled) : x)));
+                    }}
+                  />
                 )}
               </li>
             ))}

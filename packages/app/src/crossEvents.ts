@@ -82,9 +82,14 @@ const whoOf = (author: string) => (author.startsWith("party:") ? author.slice("p
  * effect's caster. With a key that keeps one sender's changes together.
  */
 function senderOf(op: Operation, n: Named): { who: string; key: string } | undefined {
-  const sent = whoOf(op.author);
-  if (sent) return CROSS.has(op.type) ? { who: sent, key: op.author } : undefined;
   const p = op.payload as { source?: unknown; from?: unknown; companion?: unknown };
+  const sent = whoOf(op.author);
+  if (sent) {
+    if (!CROSS.has(op.type)) return undefined;
+    // The DM's monster's damage (sent by the DM's phone): by the monster's name.
+    const by = op.type === "damage" && typeof p.source === "string" && p.source.startsWith("m:") ? n.sourceName?.(p.source) : undefined;
+    return by ? { who: by, key: `src:${by}` } : { who: sent, key: op.author };
+  }
   if (op.type === "damage" && typeof p.source === "string" && p.source && p.source !== n.self?.id && !p.companion) {
     const name = n.sourceName?.(p.source) ?? (p.source.startsWith("m:") ? "a monster" : undefined);
     return name ? { who: name, key: `src:${name}` } : undefined;

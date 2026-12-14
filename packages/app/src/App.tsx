@@ -97,6 +97,7 @@ import { encounterApi, joinedKey, useEncounters } from "./encounter";
 import { DmCombat } from "./components/DmCombat";
 import { CombatBubble } from "./components/CombatBubble";
 import { withReceived } from "./crossEvents";
+import { answerTurnEnd, noteTurns, stillToAsk, useTurnEnds } from "./legendaryTurns";
 import type { DmTools } from "./components/MonsterActs";
 import type { TargetSheet } from "./monsterAsks";
 import { DmSend } from "./components/DmSend";
@@ -255,6 +256,32 @@ export function App() {
   const joinCombat = useRef<(() => void) | undefined>(undefined);
   const encsLive = useRef(encs);
   encsLive.current = encs;
+  // L1: for the DM, a turn that ended with a legendary creature in the fight: the combat bubble says so.
+  const turnEndsNow = useTurnEnds();
+  const [legendAlert, setLegendAlert] = useState("");
+  useEffect(() => {
+    if (isDm) noteTurns(encs.encounters);
+  }, [isDm, encs.encounters]);
+  useEffect(() => {
+    const ids = Object.keys(turnEndsNow);
+    if (!isDm || !ids.length) return setLegendAlert("");
+    let off = false;
+    // Their legendary actions are the DM's numbers: from the DM's own view of the combats.
+    void messagesAdminApi.combats().then((r) => {
+      if (off || "error" in r) return;
+      const names: string[] = [];
+      for (const id of ids) {
+        const e = r.encounters.find((x) => x.id === id);
+        const who = e ? stillToAsk(e, turnEndsNow[id]) : [];
+        if (!who.length) answerTurnEnd(id);
+        else names.push(...who.map((w) => w.name));
+      }
+      setLegendAlert(names.length ? `Legendary action? ${names.join(", ")}` : "");
+    });
+    return () => {
+      off = true;
+    };
+  }, [isDm, turnEndsNow]);
   /** C4: the DM's monsters in the open character's combat, still standing (players see their names and how hurt). */
   const foes = () => {
     const ch = live.current.character;
@@ -926,7 +953,7 @@ export function App() {
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} encounters={isDm ? encs.encounters : []} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} encounters={isDm ? encs.encounters : []} legendAlert={legendAlert} />;
 
   const { character: c, sheet } = s;
 
@@ -7389,7 +7416,7 @@ export function App() {
         </div>
       </nav>
 
-      {isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} />}
+      {isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} {...(legendAlert ? { alert: legendAlert } : {})} />}
 
       {panel && (
         <BottomSheet title={panel.title} onClose={back} {...(panels.length > 1 ? { onBack: back } : {})}>
@@ -7617,7 +7644,10 @@ function Welcome({
   dmTools,
   readers,
   encounters,
+  legendAlert,
 }: {
+  /** L1: a legendary creature to ask (the bubble says so). */
+  legendAlert: string;
   /** V1: the combats running (the DM's): a bubble opens the Combat section. */
   encounters: Encounter[];
   dmTools: DmTools;
@@ -7719,6 +7749,7 @@ function Welcome({
       {!combatOpen && (
         <CombatBubble
           encounters={encounters}
+          {...(legendAlert ? { alert: legendAlert } : {})}
           onOpen={() => {
             const d = combatBox.current;
             if (!d) return;

@@ -29,16 +29,19 @@ type Act = (type: OperationType, payload: unknown, label: string) => unknown;
 
 /** The DM's turn order (C1): everyone in the fight, highest initiative first, whose turn now; you marked. */
 function PartyOrder({ encounter, me }: { encounter: Encounter; me: string }) {
+  const sitting = encounter.order.some((x) => x.characterId === me && x.out);
   return (
     <div className="party-order" aria-label="The DM's turn order">
       <small>
         {encounter.turn ? `Round ${encounter.round}` : "Rolling initiative"} · {encounter.campaign}
       </small>
+      {sitting && <p className="note sitting-out">You're sitting out for now: your DM skips your turns until you're back in.</p>}
       <ol>
         {encounter.order.map((x) => (
-          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me ? " me" : ""}${x.kind === "monster" ? ` foe health-${(x.health ?? "unhurt").replace(" ", "-")}` : ""}`}>
+          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me ? " me" : ""}${x.out ? " out" : ""}${x.kind === "monster" ? ` foe health-${(x.health ?? "unhurt").replace(" ", "-")}` : ""}`}>
             <b>{x.init ?? "?"}</b> {x.name}
             {x.kind === "monster" && x.health && x.health !== "unhurt" && <em> · {x.health}</em>}
+            {x.out && <em> · sitting out</em>}
           </li>
         ))}
       </ol>

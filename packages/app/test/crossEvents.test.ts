@@ -48,6 +48,11 @@ describe("V1: what one character does to another, in both characters' Recent rol
     b.record("damage", { amount: 1 });
     b.record("addEffect", { instanceId: "own", effect: "effect:bless", from: "Brin's Bless" });
     expect(receivedEvents(b.history, n).map((r) => r.title)).toEqual(["From Dire Wolf: 3 piercing damage", "From Aria: 5 radiant damage, Bless"]);
+    // The DM's phone sends a monster's damage: by the monster's name.
+    const dm = new CharacterLog(b.character, reg, clock(), "dm");
+    dm.record("damage", { amount: 4, damageType: "slashing", source: "m:wolf" });
+    b.merge([...dm.operations]);
+    expect(receivedEvents(b.history, n)[0]!.title).toBe("From Dire Wolf: 4 slashing damage");
   });
 
   it("the one who did it: a record of what they sent (nothing for a change that isn't between characters)", () => {

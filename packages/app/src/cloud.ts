@@ -352,6 +352,8 @@ export interface EncounterEntry {
   characterId?: string;
   name: string;
   init: number | null;
+  /** L1: a character sitting out for now: in the order, its turns skipped. */
+  out?: boolean;
   // C2: a monster. The DM sees its numbers; players only how hurt it is (`health`).
   creature?: string;
   ac?: number;
@@ -507,8 +509,9 @@ export class AdminApi {
   creatures = () => this.call<{ creatures: unknown[] }>("/api/admin/creatures");
   saveCreature = (creature: { id: string }) => this.call<{ ok: true }>(`/api/admin/creatures/${creature.id}`, { method: "PUT", body: JSON.stringify({ creature }) });
   deleteCreature = (id: string) => this.call<{ ok: true }>(`/api/admin/creatures/${id}`, { method: "DELETE" });
-  startCombat = (campaign: string) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign }) });
-  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init" | "add" | "monster" | "remove" | "log", extra: Record<string, unknown> = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
+  /** L1: `exclude`: characters of the campaign left out of it. */
+  startCombat = (campaign: string, exclude: string[] = []) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign, ...(exclude.length ? { exclude } : {}) }) });
+  combatDo = (id: string, action: "next" | "prev" | "begin" | "end" | "init" | "add" | "monster" | "remove" | "log" | "pc", extra: Record<string, unknown> = {}) => this.call<Encounter | { ended: true }>(`/api/admin/combat/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
   sendMessage = (to: { players?: string[]; characters?: string[]; campaign?: string }, body: string, language?: string) => this.call<{ sent: string[] }>("/api/admin/messages", { method: "POST", body: JSON.stringify({ ...to, body, ...(language ? { language } : {}) }) });
   campaigns = () => this.call<{ campaigns: AdminCampaign[] }>("/api/admin/campaigns");
   setClock = (name: string, clock: CampaignClock) => this.call<{ name: string; clock: CampaignClock }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(clock) });

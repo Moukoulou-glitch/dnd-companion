@@ -437,6 +437,59 @@ describe("29d: campaigns in session", () => {
   });
 });
 
+describe("L1: who is in the combat", () => {
+  it("characters left out at the start, sitting out (turns skipped, place kept), taken out, and joining", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    // Leaving everyone out: no combat.
+    expect((await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω", exclude: ["e1", "k1"] })).status).toBe(400);
+    const started = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω", exclude: ["k1"] })).data;
+    expect(started.order.map((x: { characterId?: string }) => x.characterId)).toEqual(["e1"]);
+    const id = started.id as string;
+    // Kostas joins; one from another campaign can't, nor twice.
+    await call("PUT", "/api/admin/players/maria@gmail.com", ADMIN, {});
+    await save("maria@gmail.com", "m1");
+    await call("PUT", "/api/admin/characters/m1/tags", ADMIN, { campaign: "Άλλη" });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "join", characterId: "m1" })).status).toBe(404);
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "join", characterId: "k1" })).status).toBe(200);
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "join", characterId: "k1" })).status).toBe(409);
+    // Only the DM.
+    expect((await call("POST", `/api/admin/combat/${id}`, "eleni@gmail.com", { action: "pc", op: "out", key: "pc:k1" })).status).toBe(403);
+    const g = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Goblin", ac: 15, hp: 7, dex: 2, init: 15 }] })).data.order.find((x: { kind: string }) => x.kind === "monster").key as string;
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "init", key: "pc:e1", init: 20 });
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "init", key: "pc:k1", init: 10 });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" })).data.turn).toBe("pc:e1");
+    // Eleni sits out while it's her turn: the turn moves on to the goblin, and her turns are skipped.
+    const out = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "out", key: "pc:e1" })).data;
+    expect(out.turn).toBe(g);
+    expect(out.order.find((x: { key: string }) => x.key === "pc:e1")).toMatchObject({ out: true, init: 20 });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).data.turn).toBe("pc:k1");
+    const r2 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).data;
+    expect(r2).toMatchObject({ turn: g, round: 2 });
+    // Her own view says so.
+    expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === "pc:e1")).toMatchObject({ out: true });
+    // Back in: her place and initiative as they were; her turn comes at the top of the next round.
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "in", key: "pc:e1" })).data.order.find((x: { key: string }) => x.key === "pc:e1").out).toBeUndefined();
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).data).toMatchObject({ turn: "pc:e1", round: 3 });
+    // Taken out: gone from the order (and can join again).
+    const left = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "leave", key: "pc:k1" })).data;
+    expect(left.order.map((x: { key: string }) => x.key)).toEqual(["pc:e1", g]);
+    // (His campaign's combat, still in his list: without him in it.)
+    expect((await call("GET", "/api/combat", "kostas@gmail.com")).data.encounters[0].order.some((x: { characterId?: string }) => x.characterId === "k1")).toBe(false);
+    expect((await call("POST", `/api/combat/${id}`, "kostas@gmail.com", { characterId: "k1", action: "init", init: 12 })).status).toBe(403);
+    // In the log.
+    const log = (await call("GET", `/api/combat/${id}/log`, ADMIN)).data;
+    expect(JSON.stringify(log)).toContain("sits out for now");
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "end" });
+  });
+});
+
 describe("C3: the DM's monsters ask players", () => {
   it("only the DM, from a monster in a combat, of a character in its campaign; the player answers; the DM moves for them once the time is up", async () => {
     await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});

@@ -161,14 +161,15 @@ export function autoMove(a: Ask, sheet: TargetSheet | undefined, rng: () => numb
 type Op = { type: string; payload: Record<string, unknown> };
 
 /** Damage as the ops that record it (a monster's: magical only when the DM says so). */
-export function damageOps(parts: { amount: number; type?: string }[], magical = false): Op[] {
-  return parts.filter((p) => p.amount > 0).map((p) => ({ type: "damage", payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}) } }));
+export function damageOps(parts: { amount: number; type?: string }[], magical = false, source?: string): Op[] {
+  // `source`: the monster's key (L1: its name in the character's Recent rolls).
+  return parts.filter((p) => p.amount > 0).map((p) => ({ type: "damage", payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(magical ? { magical: true } : {}), ...(source ? { source } : {}) } }));
 }
 
 /** What a save ask's answer puts on the character, when the DM's app ended it (the player's app does it otherwise). */
-export function saveOps(b: AskSave, success: boolean, evasion = false): Op[] {
+export function saveOps(b: AskSave, success: boolean, evasion = false, source?: string): Op[] {
   const parts = saveDamage(b, success, evasion);
-  const dmg = parts.filter((p) => p.amount > 0).map((p) => ({ type: "damage", payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(b.magical ? { magical: true } : {}), ...saveDamageRules(b, success) } }));
+  const dmg = parts.filter((p) => p.amount > 0).map((p) => ({ type: "damage", payload: { amount: p.amount, ...(p.type ? { damageType: p.type } : {}), ...(b.magical ? { magical: true } : {}), ...saveDamageRules(b, success), ...(source ? { source } : {}) } }));
   return [...dmg, ...(success ? [] : effectOps(b))];
 }
 
@@ -512,3 +513,27 @@ export function effectDefense(entry: { effects?: MonsterEffect[]; conditions?: s
   const m = modes.length ? combineModes(...modes) : "normal";
   return { ac, acWhy, ...(m !== "normal" ? { attackers: m as "advantage" | "disadvantage" } : {}), why };
 }
+
+/* ───────────────────────── L1: a save's roll changed after it was made; Legendary Resistance on any failure ───────────────────────── */
+
+/** How a roll changed: its d20 replaced (Portent, Silvery Barbs' reroll) and/or a number added or taken away (Bane, Cutting Words). */
+export interface RollChange {
+  d20?: number;
+  plus?: number;
+  why: string;
+}
+
+/**
+ * The save with its roll changed: the d20 it kept replaced (its bonuses stay), a number on top, then success
+ * against the DC again (an automatic failure, paralyzed on a Strength or Dexterity save, stays one).
+ */
+export function changeSave<T extends { total: number; natural: number; success: boolean; text: string; autoFail?: string }>(r: T, dc: number, ch: RollChange): T {
+  const d20 = ch.d20 !== undefined ? Math.max(1, Math.min(20, Math.trunc(ch.d20))) : undefined;
+  const total = (d20 !== undefined ? r.total - r.natural + d20 : r.total) + Math.trunc(ch.plus ?? 0);
+  const bits = [d20 !== undefined ? `d20 ${r.natural} → ${d20}` : "", ch.plus ? `${ch.plus > 0 ? "+" : "−"}${Math.abs(Math.trunc(ch.plus))}` : ""].filter(Boolean).join(", ");
+  const success = !r.autoFail && total >= dc;
+  return { ...r, total, natural: d20 ?? r.natural, success, text: `${r.text} · ${ch.why.trim() || "Changed"}: ${bits} = ${total} vs DC ${dc}: ${success ? "success" : "failure"}` };
+}
+
+/** Legendary Resistance it has left (its uses a day, less those spent). */
+export const lrLeftOf = (m: { lrMax?: number; lrUsed?: number }) => Math.max(0, (m.lrMax ?? 0) - (m.lrUsed ?? 0));

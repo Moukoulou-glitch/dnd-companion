@@ -3,7 +3,10 @@ import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDe
 import { AdminApi, Cloud, type EncounterEntry, type Encounter } from "../cloud";
 import { registry } from "../content";
 import { ASK_GRACE_MS, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
+import { SaveChange } from "./SaveChange";
 import {
+  changeSave,
+  lrLeftOf,
   afterDamage,
   conditionFrom,
   damageOnMonster,
@@ -172,11 +175,11 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       const b = done.body;
       const ans = done.answer as { success?: boolean; evasion?: boolean; taken?: { amount: number; type?: string }[] } | undefined;
       if (b.kind === "save" && ans?.success !== undefined) {
-        const ops = saveOps(b, ans.success, ans.evasion);
+        const ops = saveOps(b, ans.success, ans.evasion, a.fromId);
         if (ops.length) await tools.send([a.targetId], ops as never);
       }
       if (b.kind === "damage") {
-        const ops = damageOps(ans?.taken ?? b.parts, !!b.magical);
+        const ops = damageOps(ans?.taken ?? b.parts, !!b.magical, a.fromId);
         if (ops.length) await tools.send([a.targetId], ops as never);
       }
     },
@@ -524,7 +527,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
       ma.keep(made.id, { damageText: text });
       setSaid(backSaid.trim());
     } else {
-      const r = await ma.send(a.targetId, damageOps(parts));
+      const r = await ma.send(a.targetId, damageOps(parts, false, m.key));
       setSaid(`${r}${backSaid}`.trim());
       if (!r) void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total2} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total2 } });
     }
@@ -835,7 +838,17 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const [react, setReact] = useState<{ name: string; ac?: number } | null>(null);
   // C5: its concentration save's d20, rolled once; the DC follows the damage as it stands.
   const [concD20] = useState(() => 1 + Math.floor(Math.random() * 20));
-  const conc = (amount: number) => (m.concentration && amount > 0 ? concentrationSave(ms, amount, concD20, m.conditions ?? [], m.effects ?? []) : undefined);
+  // L1: Legendary Resistance on a failed save: asked before the failure lands; on a failed concentration save, a tick.
+  const [lrAsk, setLrAsk] = useState(false);
+  const [concLr, setConcLr] = useState(false);
+  const rawConc = (amount: number) => (m.concentration && amount > 0 ? concentrationSave(ms, amount, concD20, m.conditions ?? [], m.effects ?? []) : undefined);
+  /** Its concentration save as it stands: kept by Legendary Resistance when the DM ticked it. */
+  const conc = (amount: number) => {
+    const c = rawConc(amount);
+    return c && !c.holds && concLr ? { ...c, holds: true, text: `${c.text}; Legendary Resistance: it holds` } : c;
+  };
+  /** Legendary Resistance spent on its concentration save (it failed, it didn't drop to 0, the DM ticked it). */
+  const concLrSpent = (amount: number) => concLr && !!rawConc(amount) && !rawConc(amount)!.holds && afterDamage(m.hp ?? 0, m.temp ?? 0, amount).hp > 0;
 
   /**
    * Damage (and a condition) on the monster, with what else changes on it (its reaction used, Legendary Resistance,
@@ -850,7 +863,9 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     // Concentration: lost on a failed save, or at 0 hit points.
     const c = conc(amount);
     const lost = m.concentration && amount > 0 && (after.hp === 0 || (c && !c.holds)) ? m.concentration : undefined;
-    const patch = { ...(amount > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(lost ? { concentration: null } : {}), ...extra };
+    // Legendary Resistance: on the save (in `extra`) and on the concentration save, each one use.
+    const lrUsed = concLrSpent(amount) ? Math.min(m.lrMax ?? 0, Number(extra.lrUsed ?? m.lrUsed ?? 0) + 1) : undefined;
+    const patch = { ...(amount > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(lost ? { concentration: null } : {}), ...extra, ...(lrUsed !== undefined ? { lrUsed } : {}) };
     if (Object.keys(patch).length) {
       const r = await admin.combatDo(e.id, "monster", { key: m.key, ...patch });
       if ("error" in r) {
@@ -887,7 +902,19 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const c = conc(amount);
     if (!m.concentration || amount <= 0) return null;
     const down = afterDamage(m.hp ?? 0, m.temp ?? 0, amount).hp === 0;
-    return <small className={c?.holds && !down ? "note" : "warn"}>Concentration ({m.concentration}): {down ? "it drops to 0, concentration ends" : c!.text}.</small>;
+    const raw = rawConc(amount);
+    return (
+      <>
+        <small className={c?.holds && !down ? "note" : "warn"}>
+          Concentration ({m.concentration}): {down ? "it drops to 0, concentration ends" : c!.text}.
+        </small>
+        {!down && raw && !raw.holds && lrLeftOf(m) > 0 && (
+          <label className="check lr-conc">
+            <input type="checkbox" checked={concLr} onChange={() => setConcLr(!concLr)} /> Legendary Resistance: keep concentration ({lrLeftOf(m)} of {m.lrMax} left)
+          </label>
+        )}
+      </>
+    );
   };
   if (b.kind === "attack") {
     const st = attackState(a);
@@ -989,8 +1016,10 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
       const n = land(success);
       return `${success ? "Saved" : "Failed"}${b.damage?.length ? `: ${n} damage` : ""}${!success && cond.chip ? `, ${cond.chip}` : ""}${!success && preset ? `, ${preset.name}` : ""}`;
     };
-    // C5: Legendary Resistance turns a failure into a success.
-    const lrLeft = (m.lrMax ?? 0) - (m.lrUsed ?? 0);
+    // C5, L1: Legendary Resistance turns a failure into a success: asked whenever it fails (the roll, a changed roll, the DM's say).
+    const lrLeft = lrLeftOf(m);
+    const fail = () => void settle(land(false), { success: false }, cond.chip, fxOn, { dmText: `${save.text}: failed` });
+    const resist = () => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { lrUsed: (m.lrUsed ?? 0) + 1 }, { dmText: `${save.text}: failed; Legendary Resistance (${lrLeft - 1} of ${m.lrMax} left)` });
     return (
       <li className="ask-line incoming">
         {head}
@@ -1002,22 +1031,40 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         {cond.immune && <small className="note">Immune to {cond.immune}: no condition.</small>}
         {concLine(land(save.success))}
         {err && <small className="warn">{err}</small>}
-        <div className="enc-actions wrap">
-          <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => void settle(land(false), { success: false }, cond.chip, fxOn, { dmText: `${save.text}: failed` })}>
-            {label(false)}
-          </button>
-          <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true }, undefined, {}, { dmText: `${save.text}: saved` })}>
-            {label(true)}
-          </button>
-          {lrLeft > 0 && !save.success && (
-            <button className="big gold-btn" disabled={busy} onClick={() => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { lrUsed: (m.lrUsed ?? 0) + 1 }, { dmText: `${save.text}: Legendary Resistance (${lrLeft - 1} of ${m.lrMax} left)` })}>
-              Legendary Resistance: succeed instead ({lrLeft} of {m.lrMax} left)
+        {lrAsk ? (
+          <div className="lr-ask" role="group" aria-label="Legendary Resistance">
+            <p>
+              <b>{m.name} fails the save.</b> Use Legendary Resistance to succeed instead? ({lrLeft} of {m.lrMax} left today)
+            </p>
+            <div className="enc-actions wrap">
+              <button className="big gold-btn" disabled={busy} onClick={resist}>
+                Yes: {label(true)}
+              </button>
+              <button className="big" disabled={busy} onClick={fail}>
+                No: {label(false)}
+              </button>
+            </div>
+            <button className="link" disabled={busy} onClick={() => setLrAsk(false)}>
+              Back
             </button>
-          )}
-          <button className="link" disabled={busy} onClick={() => setSave(rollSave())}>
-            Roll again
-          </button>
-        </div>
+          </div>
+        ) : (
+          <>
+            {!b.careful && <SaveChange onChange={(c) => setSave(changeSave(save, b.dc, c))} />}
+            <div className="enc-actions wrap">
+              <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => (lrLeft > 0 ? setLrAsk(true) : fail())}>
+                {label(false)}
+              </button>
+              <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true }, undefined, {}, { dmText: `${save.text}: saved` })}>
+                {label(true)}
+              </button>
+              <button className="link" disabled={busy} onClick={() => setSave(rollSave())}>
+                Roll again
+              </button>
+            </div>
+            {lrLeft > 0 && !save.success && <small className="note">It failed: tap "{label(false)}" and you'll be asked about Legendary Resistance ({lrLeft} of {m.lrMax} left).</small>}
+          </>
+        )}
       </li>
     );
   }

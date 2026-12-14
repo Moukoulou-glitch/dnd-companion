@@ -207,6 +207,8 @@ interface CombatEntry {
   name: string;
   init: number | null;
   dex: number | null;
+  /** L1: a character sitting out (for now): kept in the order with its initiative, its turns skipped. */
+  out?: boolean;
   // C2: a monster: its creature (the DM's bestiary id, when from one), AC, hit points, conditions, used recharge
   // actions, the group it was added with, how its initiative was rolled; or the DM's own creature's text.
   creature?: string;
@@ -373,8 +375,8 @@ function combatOrder(entries: CombatEntry[]): CombatEntry[] {
 }
 /** The next (or previous) turn: past the last one, a new round (before the first, the round before). */
 function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round: number } {
-  // A monster at 0 hit points has no turn.
-  const order = combatOrder((JSON.parse(row.entries) as CombatEntry[]).filter((e) => e.kind !== "monster" || (e.hp ?? 0) > 0 || e.key === row.turn));
+  // A monster at 0 hit points has no turn; nor a character sitting out (L1).
+  const order = combatOrder((JSON.parse(row.entries) as CombatEntry[]).filter((e) => e.key === row.turn || (e.kind === "monster" ? (e.hp ?? 0) > 0 : !e.out)));
   if (!order.length) return { turn: null, round: row.round };
   const i = row.turn ? order.findIndex((e) => e.key === row.turn) : -1;
   if (i < 0) return { turn: order[0]!.key, round: row.round };
@@ -398,7 +400,7 @@ function encounterOut(row: EncounterRow, viewer?: string) {
         ? e
         : e.kind === "monster"
           ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e) }
-          : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer },
+          : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer, ...(e.out ? { out: true } : {}) },
     ),
   };
 }
@@ -1016,7 +1018,10 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       const campaign = typeof body.value.campaign === "string" ? body.value.campaign.trim() : "";
       if (!campaign || !(await activeCampaigns(env)).has(campaign)) return fail(403, "Start the campaign's session first.", { code: "not-in-session" });
       if (await env.DB.prepare("SELECT id FROM encounters WHERE campaign = ?").bind(campaign).first()) return fail(409, "That campaign is already in combat.");
-      const chars = ((await env.DB.prepare("SELECT c.id, c.name, c.owner, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; name: string; owner: string; tags: string }>()).results ?? []).filter((c) => campaignOf(c.tags) === campaign);
+      // L1: the characters the DM left out of it (not in the fight at all; added later if they join).
+      const leftOut = new Set(Array.isArray(body.value.exclude) ? (body.value.exclude as unknown[]).filter((x): x is string => typeof x === "string") : []);
+      const chars = ((await env.DB.prepare("SELECT c.id, c.name, c.owner, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; name: string; owner: string; tags: string }>()).results ?? []).filter((c) => campaignOf(c.tags) === campaign && !leftOut.has(c.id));
+      if (!chars.length && leftOut.size) return fail(400, "Pick at least one character for the combat.");
       const entries: CombatEntry[] = chars.map((c) => ({ key: `pc:${c.id}`, kind: "pc", characterId: c.id, name: c.name, owner: c.owner, init: null, dex: null }));
       const id = crypto.randomUUID();
       await env.DB.prepare("INSERT INTO encounters (id, campaign, round, turn, entries, started_at, seq) VALUES (?, ?, 1, NULL, ?, ?, 1)").bind(id, campaign, JSON.stringify(entries), now).run();
@@ -1066,6 +1071,36 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         else if (Number.isInteger(Number(v)) && Number(v) >= -20 && Number(v) <= 99) e.init = Number(v);
         else return fail(400, "That initiative isn't a whole number.");
         await env.DB.prepare("UPDATE encounters SET entries = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), row.id).run();
+      } else if (action === "pc") {
+        // L1: a character sits out (its turns skipped, its place kept), comes back in, leaves the combat, or joins it.
+        const entries = JSON.parse(row.entries) as CombatEntry[];
+        let turn = row.turn;
+        let round = row.round;
+        const op = body.value.op;
+        if (op === "join") {
+          const id = typeof body.value.characterId === "string" ? body.value.characterId : "";
+          await tagsTable(env);
+          const c = await env.DB.prepare("SELECT c.id, c.name, c.owner, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.id = ?").bind(id).first<{ id: string; name: string; owner: string; tags: string }>();
+          if (!c || campaignOf(c.tags) !== row.campaign) return fail(404, "That character isn't in this campaign.");
+          if (entries.some((x) => x.characterId === id)) return fail(409, "Already in this combat.");
+          entries.push({ key: `pc:${c.id}`, kind: "pc", characterId: c.id, name: c.name, owner: c.owner, init: null, dex: null });
+          await logLine(env, row.id, now, "note", `${c.name} joins the combat.`);
+        } else {
+          const e = entries.find((x) => x.key === body.value.key && x.kind === "pc");
+          if (!e) return fail(404, "That character isn't in this combat.");
+          if (op === "out" || op === "leave") {
+            // Their turn moves on first.
+            if (turn === e.key) ({ turn, round } = stepTurn(row, 1));
+            if (turn === e.key) turn = null;
+            if (op === "out") e.out = true;
+            else entries.splice(entries.indexOf(e), 1);
+            await logLine(env, row.id, now, "note", op === "out" ? `${e.name} sits out for now.` : `${e.name} leaves the combat.`);
+          } else if (op === "in") {
+            delete e.out;
+            await logLine(env, row.id, now, "note", `${e.name} is back in the fight.`);
+          } else return fail(400, "Not something a character in a combat does.");
+        }
+        await env.DB.prepare("UPDATE encounters SET entries = ?, turn = ?, round = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), turn, round, row.id).run();
       } else if (action === "add" || action === "monster" || action === "remove") {
         // C2: monsters added (several at once, one group), changed (hit points, conditions, recharges, name,
         // initiative) or taken out.

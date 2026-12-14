@@ -6356,3 +6356,23 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 @media (prefers-reduced-motion: reduce) { .combat-bubble, .combat-bubble-icon { animation: none; } }
 /* V1: a change between characters in Recent rolls (no roll). */
 .event-mark { color: var(--muted); font-weight: 700; }
+/* L1: characters left out of a combat, sitting out of it, or joining it. */
+.enc-row.out { opacity: 0.55; }
+.enc-row.out .enc-init { text-decoration: line-through; }
+.enc-pc-help { grid-column: 1 / -1; margin: 0; }
+.start-who { margin: 4px 0 10px; }
+.enc-join { margin: 8px 0; }
+.party-order li.out { opacity: 0.5; }
+.party-order .sitting-out { margin: 4px 0; }
+/* L1: a save's roll changed; Legendary Resistance asked on a failure. */
+.save-change { margin: 6px 0; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; }
+.save-change input[type="number"], .save-change label input { width: 64px; }
+.lr-ask { margin: 6px 0; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 12px; background: color-mix(in srgb, var(--gold) 10%, transparent); }
+.lr-ask p { margin: 0 0 8px; }
+/* L1: the bubble when a legendary creature is to be asked; the question on the Combat page. */
+.combat-bubble.alert { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 22%, var(--panel-raised)); max-width: min(300px, 80vw); }
+.combat-bubble.alert .combat-bubble-text { white-space: normal; line-height: 1.2; }
+.legendary-ask { margin-bottom: 10px; }
+.legendary-options .row { text-align: left; }
+.legendary-options .row .num { font-weight: 800; color: var(--gold); }
+.legendary-options .row:disabled { opacity: 0.45; }
