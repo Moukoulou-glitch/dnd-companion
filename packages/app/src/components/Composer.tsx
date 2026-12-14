@@ -1,7 +1,8 @@
 import { RichText } from "./Conditions";
 import { HealTargets, type HealTarget } from "./HealTargets";
 import { pickHint, togglePick } from "./Party";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AttackResumeContext } from "../attackResume";
 import { rollThrown } from "../dice3d";
 import { NoWebGLError, SkipError, skipThrow, throwDice } from "../diceBox";
 import { myDieLook } from "../dice/mine";
@@ -168,6 +169,14 @@ export interface OptionInfo {
     /** Called when the damage is rolled with this option on: spends the slot. */
     onSpend: (key: string) => void;
   };
+}
+
+/** L2: the roll window's state kept for a resumed attack. */
+interface ResumeState {
+  stage: Stage;
+  vs: string | null;
+  vsAsk: { rec: string; id?: string } | null;
+  damageChoices: ComposerChoices;
 }
 
 type Stage =
@@ -599,8 +608,11 @@ export interface AfterRollResult {
 }
 
 export function Composer({ title, base: baseIn, attack, physical, onPhysicalChange, onRolled, onResolved, damageOnly, healing, onHealSelf, healTargets, dc, dcLabel, reaction, onSpend, onCheck, notes, header, typeChoices, portent, onOptionsUsed, optionInfo, onCommit, repeat, darts, onDamageOptions, afterRoll, onDone, diceSource, afterD20, onTempHp, weaponDice, saveRoll, checkRoll, vsTargets, askSave, askMissile, localDamage }: Props) {
+  // L2: an attack that hit, its damage not rolled, closed and opened again from its bubble: it starts where it was.
+  const resumeSlot = useContext(AttackResumeContext);
+  const resumeIn = attack && !damageOnly && resumeSlot?.resume?.attackId === attack.attackId ? (resumeSlot.resume.state as ResumeState) : undefined;
   /** The party member the attack is against (none: someone the app doesn't track), and whether reach and sight were confirmed. */
-  const [vs, setVs] = useState<string | null>(null);
+  const [vs, setVs] = useState<string | null>(resumeIn?.vs ?? null);
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
   const [vsSent, setVsSent] = useState<string | null>(null);
   const vsTargetRaw = vsTargets?.targets.find((t) => t.id === vs);
@@ -611,7 +623,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   /** The target locked before the roll, and the exchange opened for it (when they had something for before the roll). */
   const [lock, setLock] = useState<{ target: string; askId?: string; pending: boolean } | null>(null);
   /** The exchange this attack roll goes on in (by the roll's id). */
-  const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(null);
+  const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(resumeIn?.vsAsk ?? null);
   const [askPick, setAskPick] = useState<string[]>([]);
   const [askSent, setAskSent] = useState<string | null>(null);
   // Local targets already given this roll's damage: their id, with the roll's id and how the save went.
@@ -699,7 +711,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
       </button>
     ) : null;
   // Straight to the damage (a spell's healing, a potion): the options that start ticked are ticked (Beacon of Hope when you're under it).
-  const [damageChoices, setDamageChoices] = useState<ComposerChoices>(() => ({
+  const [damageChoices, setDamageChoices] = useState<ComposerChoices>(() => resumeIn?.damageChoices ?? ({
     enabled: damageOnly && attack ? attack.damage.bonus.suggestions.filter((x) => optionInfo?.[x.label]?.preselect || x.preset === "always").map((x) => x.label) : [],
     manual: "none",
     extra: 0,
@@ -711,7 +723,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [rerolledOne, setRerolledOne] = useState(false);
   /** The target's hit point maximum, typed in on a critical hit with Wave (half of it as necrotic damage). */
   const [targetMax, setTargetMax] = useState("");
-  const [stage, setStage] = useState<Stage>(damageOnly ? { step: "damage-setup", crit: false } : { step: "setup" });
+  const [stage, setStage] = useState<Stage>(resumeIn?.stage ?? (damageOnly ? { step: "damage-setup", crit: false } : { step: "setup" }));
   // The attack roll on a party member: it goes on in the exchange (their reactions), when there is one to have.
   const stageRec = stage.step === "d20-result" ? stage.record : undefined;
   const rollInfo = (r: RollRecord) => ({ total: r.total, natural: r.natural ?? 0, d20s: r.d20s ?? (r.natural !== undefined ? [r.natural] : []), crit: r.crit, critAt: r.critAt ?? 20 });
@@ -741,6 +753,18 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const holdRoll = !!vsTarget && !!lock && lock.target === vsTarget.id && (lock.pending || (!!lockView && (!lockView.canRoll || !!lockView.stop)));
   const portentFixed = lockView?.imposed.portent;
   const vsView = vsAsk?.id && vsTargets?.view ? vsTargets.view(vsAsk.id, stageRec ?? (stage.step === "damage-result" || stage.step === "damage-setup" ? stage.attackRecord : undefined)) : undefined;
+
+  // L2: how this attack stands, for its panel: one that hit (the Hit button pressed, or the target's answer) with its
+  // damage not rolled is kept when the window closes; anything else isn't.
+  const hitKnown = stage.step === "d20-result" && !!vsView?.final?.hit;
+  useEffect(() => {
+    if (!resumeSlot || !attack || damageOnly) return;
+    if (stage.step === "damage-setup" || hitKnown) {
+      const state: ResumeState = { stage, vs, vsAsk, damageChoices };
+      resumeSlot.report({ attackId: attack.attackId, title, crit: stage.step === "damage-setup" ? stage.crit : stage.step === "d20-result" ? !!stage.record.crit : false, state });
+    } else resumeSlot.report(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, hitKnown, damageChoices, vs, vsAsk]);
 
   const [entering, setEntering] = useState(false);
   /** Your own d20s are in; the roll's other dice (Bless's d4, a die added by hand) wait for their total. */
@@ -847,7 +871,10 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     try {
       // Raging: your dice are thrown with Rage's force.
       const opts = currentDiceState().raging && !options?.strong ? { ...options, strong: true } : options;
-      r = await rollThrown(c, throwDice, undefined, (label, _sides, source) => myDieLook(label, source, keysFor(source)), opts);
+      const thrown = await rollThrown(c, throwDice, undefined, (label, _sides, source) => myDieLook(label, source, keysFor(source)), opts);
+      r = thrown;
+      // L2: some dice landed where they couldn't be read: the app rolled just those.
+      if (thrown.unread && alive.current) setThrowNote(`${thrown.unread === 1 ? "One die" : `${thrown.unread} dice`} couldn't be read where ${thrown.unread === 1 ? "it" : "they"} landed, so the app rolled ${thrown.unread === 1 ? "it" : "them"}.`);
     } catch (e) {
       if (alive.current)
         setThrowNote(
@@ -855,7 +882,9 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             ? "Skipped: the app rolled."
             : e instanceof NoWebGLError
               ? "3D dice can't be drawn on this device, so the app rolled."
-              : "The 3D dice didn't work this time, so the app rolled.",
+              : /could be read/.test(String((e as Error)?.message))
+                ? "The 3D dice landed but couldn't be read this time, so the app rolled."
+                : "The 3D dice didn't work this time, so the app rolled.",
         );
     }
     inAir.current = false;
@@ -934,6 +963,8 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     // Wave's critical hit: its necrotic tide, with what it added.
     const half = stage.crit && Number(targetMax) > 0 ? attack?.damage.critRiders?.find((r) => r.halfMax) : undefined;
     if (half && !rec.twenty) rec.twenty = { motif: "tide", label: `${half.label} · +${Math.floor(Number(targetMax) / 2)} ${half.halfMax}` };
+    // L2: rolled: nothing left to keep for this attack (said at once: its window may close right after).
+    resumeSlot?.report(null);
     onRolled(rec);
     // A 20's temporary hit points (Life Stealing): yours now (Undo in the toast if the target was a construct or an undead).
     if (stage.crit && stage.twenty && onTempHp) for (const r of attack?.damage.critRiders ?? []) if (r.tempHp) onTempHp(r.tempHp, r.label);

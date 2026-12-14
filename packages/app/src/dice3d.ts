@@ -42,7 +42,14 @@ export type DieLookOf = (label: string | undefined, sides: number, source?: stri
  * a second throw for all of them at once; they never chain, so there are at
  * most two throws. Dice the 3D set doesn't have are rolled by the app.
  */
-export async function rollThrown(c: Composed, toss: Thrower, appRng: Rng = secureRng, colourOf?: DieLookOf, options?: ThrowOptions): Promise<ComposedRoll & { thrown: number }> {
+export async function rollThrown(c: Composed, toss: Thrower, appRng: Rng = secureRng, colourOf?: DieLookOf, options?: ThrowOptions): Promise<ComposedRoll & { thrown: number; unread?: number }> {
+  // L2: dice whose face couldn't be read: the app rolls just those (the rest stay as thrown).
+  let unread = 0;
+  const check = (sides: number[], faces: number[]) => {
+    const r = readFaces(sides, faces, appRng);
+    unread += r.unread;
+    return r.faces;
+  };
   // Each die's group, in the order the dice are rolled (term by term), for its colour.
   const groups: { sides: number; label: string | undefined; source: string | undefined; max: boolean }[] = [];
   c.terms.forEach((t, ti) => {
@@ -86,21 +93,29 @@ export async function rollThrown(c: Composed, toss: Thrower, appRng: Rng = secur
   };
   const wanted: number[] = [];
   const once = play(undefined, wanted);
-  if (!wanted.length) return { ...once, thrown: first.length };
+  if (!wanted.length) return { ...once, thrown: first.length, ...(unread ? { unread } : {}) };
   // Rerolled dice (Great Weapon Fighting) keep the colour of the dice they replace: the first die of that size thrown.
   const again = check(wanted, await (colourOf ? toss(wanted, wanted.map((s) => firstColours[first.indexOf(s)])) : toss(wanted)));
-  return { ...play(again, []), thrown: first.length + wanted.length };
+  return { ...play(again, []), thrown: first.length + wanted.length, ...(unread ? { unread } : {}) };
 }
 
-/** A thrown face that isn't on that die (a d10's 0 counts as 10): fixed, or refused. */
-function check(sides: number[], faces: number[]): number[] {
+/**
+ * The thrown faces: a d10's 0 counts as 10. A face that isn't on that die (the dice couldn't read it: a 0) is rolled
+ * by the app instead, that die alone (L2), and counted. A throw that came back short is refused (the app rolls it all).
+ */
+export function readFaces(sides: number[], faces: number[], appRng: Rng = secureRng): { faces: number[]; unread: number } {
   if (faces.length !== sides.length) throw new Error(`Threw ${sides.length} dice, read ${faces.length}`);
-  return faces.map((v, i) => {
+  let unread = 0;
+  const out = faces.map((v, i) => {
     const s = sides[i]!;
     const n = s === 10 && v === 0 ? 10 : v;
-    if (!Number.isInteger(n) || n < 1 || n > s) throw new Error(`${v} isn't a face of a d${s}`);
-    return n;
+    if (Number.isInteger(n) && n >= 1 && n <= s) return n;
+    unread++;
+    return appRng(s);
   });
+  // None read at all: the box is broken this time (the app rolls the whole thing, and says so).
+  if (unread === faces.length && faces.length > 0) throw new Error(`None of the ${faces.length} dice could be read`);
+  return { faces: out, unread };
 }
 
 /** How many dice a roll throws (for the button's words). */

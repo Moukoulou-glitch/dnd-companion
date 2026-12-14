@@ -113,7 +113,7 @@ export function createThrower(getBox: () => Promise<Box>, opts: { container?: ()
     if (hideTimer) clearTimeout(hideTimer);
     opts.container?.()?.classList.add("on");
     // While dice are in the air, lighter effects hide the ongoing loops (less for the GPU next to the dice's WebGL).
-    if (typeof document !== "undefined") document.documentElement.classList.add("dice-air");
+    if (typeof document !== "undefined") document.documentElement.classList.add("dice-throwing");
     box.show();
     const dice = sides.map((s, i) => ({ sides: s, i, look: looks?.[i] }));
     emit({ type: "start", dice: dice.map((d) => ({ sides: d.sides, ...(d.look ? { look: d.look } : {}) })), strong, ...(options?.crit ? { crit: true } : {}), mode });
@@ -146,7 +146,7 @@ export function createThrower(getBox: () => Promise<Box>, opts: { container?: ()
       skipNow = undefined;
       const clear = () => {
         opts.container?.()?.classList.remove("on");
-        if (typeof document !== "undefined") document.documentElement.classList.remove("dice-air");
+        if (typeof document !== "undefined") document.documentElement.classList.remove("dice-throwing");
         box.clear();
         // Hidden between throws: nothing is drawn while no dice are out. Not on iPhones and iPads: a WebGL canvas
         // set to display:none there can come back blank (the dice roll unseen); the container's opacity hides it.

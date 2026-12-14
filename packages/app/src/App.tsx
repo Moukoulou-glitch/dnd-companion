@@ -97,6 +97,7 @@ import { encounterApi, joinedKey, useEncounters } from "./encounter";
 import { DmCombat } from "./components/DmCombat";
 import { CombatBubble } from "./components/CombatBubble";
 import { withReceived } from "./crossEvents";
+import { AttackResumeContext, type AttackResume, type AttackResumeSlot } from "./attackResume";
 import { answerTurnEnd, noteTurns, stillToAsk, useTurnEnds } from "./legendaryTurns";
 import type { DmTools } from "./components/MonsterActs";
 import type { TargetSheet } from "./monsterAsks";
@@ -418,16 +419,58 @@ export function App() {
   // Panels stack: a condition opened from inside another panel goes back to it when closed.
   const [panels, setPanels] = useState<{ title: string; body: ReactNode | (() => ReactNode) }[]>([]);
   const panel = panels.at(-1) ?? null;
+  // L2: an attack that hit with its damage not rolled, in a panel: kept (a bubble) when the panel goes, to open again.
+  const panelsNow = useRef(panels);
+  panelsNow.current = panels;
+  const resumes = useRef(new WeakMap<object, AttackResume>());
+  const [parked, setParked] = useState<{ id: string; title: string; body: ReactNode | (() => ReactNode); resume: AttackResume }[]>([]);
+  const park = (gone: { title: string; body: ReactNode | (() => ReactNode) }[]) => {
+    const kept = gone.flatMap((p) => {
+      const r = resumes.current.get(p);
+      return r ? [{ id: `${Date.now()}-${Math.random()}`, title: p.title, body: p.body, resume: r }] : [];
+    });
+    if (kept.length) setParked((was) => [...was.filter((x) => !kept.some((k) => k.body === x.body)), ...kept].slice(-4));
+  };
+  const slots = useRef(new WeakMap<object, AttackResumeSlot>());
+  const slotFor = (p: object): AttackResumeSlot => {
+    let sl = slots.current.get(p);
+    if (!sl) {
+      const resume = resumes.current.get(p);
+      sl = { ...(resume ? { resume } : {}), report: (r) => (r ? resumes.current.set(p, r) : resumes.current.delete(p)) };
+      slots.current.set(p, sl);
+    }
+    return sl;
+  };
   // A step opened from inside a panel (an item's use, a summoned creature's hit points): it goes on top, with a
   // back button to the panel it came from. Anything else opened replaces what's shown.
   const stepping = useRef(false);
   const open = useCallback((title: string, body: ReactNode | (() => ReactNode)) => {
     const onTop = stepping.current;
+    if (!(onTop && panelsNow.current.length)) park(panelsNow.current);
     setPanels((p) => (onTop && p.length ? [...p, { title, body }] : [{ title, body }]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const push = useCallback((title: string, body: ReactNode | (() => ReactNode)) => setPanels((p) => [...p, { title, body }]), []);
-  const close = useCallback(() => setPanels([]), []);
-  const back = useCallback(() => setPanels((p) => p.slice(0, -1)), []);
+  const close = useCallback(() => {
+    park(panelsNow.current);
+    setPanels([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const back = useCallback(() => {
+    park(panelsNow.current.slice(-1));
+    setPanels((p) => p.slice(0, -1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** L2: a kept attack opened again, where it was (the panels shown now are kept too, if they hold one). */
+  const reopenParked = (id: string) => {
+    const k = parked.find((x) => x.id === id);
+    if (!k) return;
+    park(panelsNow.current);
+    setParked((was) => was.filter((x) => x.id !== id));
+    const np = { title: k.title, body: k.body };
+    resumes.current.set(np, k.resume);
+    setPanels([np]);
+  };
   /** Opens what `go` opens as a step on top of the panel shown now (with a back button to it). */
   const sub = (go: () => void) => {
     stepping.current = true;
@@ -6065,11 +6108,11 @@ export function App() {
   }
   /**
    * Party members in session who can be harmed: friendly fire on in their campaign (the DM can turn it off: then
-   * attacks, damage spells and forced saves can't pick them; healing and buffs still can). The DM's own are exempt.
+   * attacks, damage spells and forced saves can't pick them; healing and buffs still can). The DM's own characters
+   * too (L2): only the DM's monsters may.
    */
   function harmable() {
-    const isDm = live.current.account.kind === "cloud" && !!live.current.account.me?.admin;
-    return inSession().filter((p) => isDm || p.friendlyFire);
+    return inSession().filter((p) => p.friendlyFire);
   }
   /** Who a save can be asked of: the DM's monsters in this character's combat (C4: the DM settles theirs), then party members. */
   function saveTargetList() {
@@ -7416,11 +7459,31 @@ export function App() {
         </div>
       </nav>
 
+      {parked.length > 0 && (
+        <div className="damage-bubbles">
+          {parked.map((k) => (
+            <div key={k.id} className="damage-bubble">
+              <button className="damage-bubble-open" onClick={() => reopenParked(k.id)} aria-label={`${k.title}: roll the damage`}>
+                <span className="damage-bubble-icon" aria-hidden="true">
+                  🗡
+                </span>
+                <span className="damage-bubble-text">
+                  {k.title}
+                  <small>{k.resume.crit ? "Critical hit: roll the damage" : "Hit: roll the damage"}</small>
+                </span>
+              </button>
+              <button className="damage-bubble-x" aria-label={`Dismiss ${k.title}'s damage`} onClick={() => setParked((was) => was.filter((x) => x.id !== k.id))}>
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} {...(legendAlert ? { alert: legendAlert } : {})} />}
 
       {panel && (
         <BottomSheet title={panel.title} onClose={back} {...(panels.length > 1 ? { onBack: back } : {})}>
-          {typeof panel.body === "function" ? panel.body() : panel.body}
+          <AttackResumeContext.Provider value={slotFor(panel)}>{typeof panel.body === "function" ? panel.body() : panel.body}</AttackResumeContext.Provider>
         </BottomSheet>
       )}
 

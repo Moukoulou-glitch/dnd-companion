@@ -5756,7 +5756,7 @@ html.light-fx *::after {
   will-change: auto !important;
 }
 html.light-fx .sfx-ongoing > span:nth-child(n + 4) { display: none; }
-html.light-fx.dice-air .sfx-ongoing { visibility: hidden; }
+html.light-fx.dice-throwing .sfx-ongoing { visibility: hidden; }
 
 /* Play → who you are, at a glance: classes, DCs, passives, saves and three skills to roll. */
 .glance { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); }
@@ -6376,3 +6376,14 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .legendary-options .row { text-align: left; }
 .legendary-options .row .num { font-weight: 800; color: var(--gold); }
 .legendary-options .row:disabled { opacity: 0.45; }
+/* L2: while dice are in the air, the combat bubble keeps still (nothing extra for the GPU next to the dice). */
+html.dice-throwing .combat-bubble, html.dice-throwing .combat-bubble-icon { animation: none; }
+/* L2: an attack that hit, its damage not rolled: a bubble (bottom left) opens it again where it was. */
+.damage-bubbles { position: fixed; left: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 31; display: flex; flex-direction: column; gap: 8px; max-width: min(250px, 58vw); }
+.damage-bubble { display: flex; align-items: center; border-radius: 999px; border: 1px solid var(--accent); background: var(--panel-raised); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5); animation: bubble-in 0.2s ease-out; }
+.damage-bubble-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 6px 4px 6px 6px; background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.damage-bubble-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; background: var(--accent); font-size: 17px; }
+.damage-bubble-text { display: flex; flex-direction: column; min-width: 0; font-weight: 700; font-size: 13px; line-height: 1.15; }
+.damage-bubble-text, .damage-bubble-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.damage-bubble-text small { font-weight: 500; color: var(--muted); font-size: 11px; }
+.damage-bubble-x { flex: 0 0 auto; width: 34px; height: 34px; margin-right: 4px; border-radius: 50%; border: 0; background: none; color: var(--muted); font-size: 20px; cursor: pointer; }

@@ -74,6 +74,14 @@ describe("3D dice: the thrown faces are the roll, the engine does the rest", () 
     await expect(rollThrown(c("2d6"), tosser([3]).toss)).rejects.toThrow();
   });
 
+  it("L2: a die the 3D set couldn't read (a 0) is rolled by the app, that die alone; none read: the app rolls it all", async () => {
+    const r = await rollThrown(c("3d6"), tosser([4, 0, 5]).toss, () => 2);
+    expect(r.result.total).toBe(11);
+    expect(r.unread).toBe(1);
+    expect((await rollThrown(c("1d6"), tosser([6]).toss)).unread).toBeUndefined();
+    await expect(rollThrown(c("2d20kh1"), tosser([0, 0]).toss)).rejects.toThrow("None of the 2 dice could be read");
+  });
+
   it("the engine's own rolls are unchanged by the reroll flag", () => {
     // Same seed, same results as before the flag existed: rerolls still take the next value.
     const a = roll("4d6r<=2", seededRng(7)).total;

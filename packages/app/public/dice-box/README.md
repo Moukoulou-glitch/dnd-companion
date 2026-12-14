@@ -18,3 +18,8 @@ Patch 2 (25a): in the worker's `initScene`, the OffscreenCanvas is kept as `self
 `webglcontextlost` / `webglcontextrestored` events are posted to the page as `{ action: "dnd-context-lost" }` /
 `"dnd-context-restored"` (dice-box ignores unknown actions). `src/diceBox.ts` watches the box's workers and
 rebuilds the box on the next throw when the context is lost. Cache name now `dice-box-3`.
+
+Patch 3 (L2): `__dndRead`, called in `handleAsleep` right after `getRollResult`. When the upward ray found no face
+(dice-box then reports 0, which no die but a d10 or d100 has), the face is read from how the die lies instead: the
+collider triangle whose normal, turned by the die's rotation, points most nearly up (down for a d4 read from below),
+through the theme's `colliderFaceMap`. Each such read counts in the worker's `self.__dndReads`. Cache name now `dice-box-4`.

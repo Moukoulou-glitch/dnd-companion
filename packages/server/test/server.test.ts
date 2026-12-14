@@ -827,7 +827,7 @@ describe("29v: gifts are the DM's; versions with the asks", () => {
 });
 
 describe("29af: friendly fire", () => {
-  it("on by default; off, a player's attack or save on another player is refused, help still goes, the DM is exempt", async () => {
+  it("on by default; off, a player's attack or save on another player is refused, help still goes, the DM's characters too (L2)", async () => {
     for (const p of ["eleni", "kostas"]) await call("PUT", `/api/admin/players/${p}@gmail.com`, ADMIN, {});
     await save("eleni@gmail.com", "e1");
     await save("kostas@gmail.com", "k1");
@@ -850,8 +850,8 @@ describe("29af: friendly fire", () => {
     // A helper's moment (Aura of the Guardian) and healing sent still go.
     expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "help", body: { kind: "help", forName: "Hero", options: [] } })).status).toBe(201);
     expect((await call("POST", "/api/party/k1", "eleni@gmail.com", { from: "e1", ops: [{ id: "h1", at: "5", type: "heal", payload: { amount: 5 } }] })).status).toBe(200);
-    // The DM's own characters aren't held back.
-    expect((await call("POST", "/api/asks", ADMIN, { from: "e1", target: "k1", kind: "save", body })).status).toBe(201);
+    // L2: a character the DM plays (or opened) is held back too; only the DM's monsters aren't.
+    expect((await call("POST", "/api/asks", ADMIN, { from: "e1", target: "k1", kind: "save", body })).status).toBe(403);
     // On again.
     await call("PUT", `/api/admin/campaigns/${camp}/friendly-fire`, ADMIN, { on: true });
     expect((await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "k1", kind: "save", body })).status).toBe(201);
