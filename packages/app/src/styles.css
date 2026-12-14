@@ -6387,3 +6387,8 @@ html.dice-throwing .combat-bubble, html.dice-throwing .combat-bubble-icon { anim
 .damage-bubble-text, .damage-bubble-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .damage-bubble-text small { font-weight: 500; color: var(--muted); font-size: 11px; }
 .damage-bubble-x { flex: 0 0 auto; width: 34px; height: 34px; margin-right: 4px; border-radius: 50%; border: 0; background: none; color: var(--muted); font-size: 20px; cursor: pointer; }
+/* L3: a monster's attacks this round, its reaction, its legendary actions. */
+.act-counter { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.act-count b { color: var(--text); }
+.act-count.full { color: var(--gold); }
+.act-btn.over { opacity: 0.75; }

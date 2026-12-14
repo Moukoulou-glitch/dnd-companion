@@ -191,7 +191,8 @@ let stale = false;
 let workers: Worker[] = [];
 /** How many times the box was rebuilt this session (for the settings line and tests). */
 export let diceRebuilds = 0;
-const BACKGROUND_MS = 60_000;
+// L3: phones can take a page's WebGL away after a short while in the background too (Android): rebuilt sooner.
+const BACKGROUND_MS = 20_000;
 
 /** The dice are drawn afresh on the next throw. */
 export function resetDiceBox(why = "by hand"): void {
@@ -326,7 +327,12 @@ export function loadDiceBox(): Promise<Box> {
 /** Whether the library has already been loaded this session (nothing is fetched to answer). */
 export const diceBoxLoaded = () => loading !== undefined;
 
-const real = createThrower(loadDiceBox, { container: () => document.getElementById(ID), onStuck: () => resetDiceBox("stuck throw"), keepShown: isAppleTouch });
+/**
+ * L3: on touch phones (Android too, not only iPhones and iPads) the dice canvas stays in place between throws, hidden by
+ * its container's opacity: a WebGL canvas set to display:none can come back blank, the dice then landing unseen.
+ */
+const touchPhone = () => isAppleTouch() || (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches);
+const real = createThrower(loadDiceBox, { container: () => document.getElementById(ID), onStuck: () => resetDiceBox("stuck throw"), keepShown: touchPhone });
 
 /** Throws these dice and returns each one's face, in the order asked. */
 export const throwDice: Thrower = real.throwDice;

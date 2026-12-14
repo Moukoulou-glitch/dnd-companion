@@ -4,6 +4,7 @@ import { AdminApi, Cloud, type EncounterEntry, type Encounter } from "../cloud";
 import { registry } from "../content";
 import { ASK_GRACE_MS, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
 import { SaveChange } from "./SaveChange";
+import { diceOf, multiattackCount, thrownRng } from "../monsterDice";
 import {
   changeSave,
   lrLeftOf,
@@ -158,7 +159,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         const dis = before.some((m) => m.disadvantage);
         // Disadvantage from their reaction: with advantage too, the two cancel out.
         const mode: Mode = dis ? (k.mode === "advantage" ? "normal" : "disadvantage") : (k.mode ?? "normal");
-        const r = rollAttack(k.attack.toHit, combineModes(mode, ...targetModes(sheet)), Math.random, portent);
+        const md = combineModes(mode, ...targetModes(sheet));
+        const r = rollAttack(k.attack.toHit, md, await thrownRng(portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), portent);
         keep(a.id, { rollText: r.text });
         const rm = rollMove(r.roll, sheet);
         // After the roll the player may still answer it (Shield); the DM's own side has nothing more.
@@ -352,6 +354,8 @@ export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 const ABILITY_SHORT = (a: Ability) => ABILITY_NAMES[a].slice(0, 3);
 /** M1: the target that isn't in the app. */
 const OTHER = "__someone-else";
+/** L3: each monster's attacks this round (on this phone), by combat, monster and round. */
+const attacksMade = new Map<string, number>();
 
 /** The monster's attacks from its stat block (structured), or none for the DM's own (typed below). */
 function attacksOf(def: CreatureDef | undefined): MonsterAttack[] {
@@ -403,17 +407,37 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
   const mine = ma.asks.filter((a) => a.fromId === m.key);
   const now = Date.now() + ma.skew;
 
+  // L3: its attacks this round, against what its Multiattack allows: past that, asked once more (warned, not stopped).
+  const roundKey = `${e.id}:${m.key}:${e.round}`;
+  const [, bump] = useState(0);
+  const made = attacksMade.get(roundKey) ?? 0;
+  const allowed = multiattackCount(def?.actions);
+  const [overAsk, setOverAsk] = useState<MonsterAttack | null>(null);
+  const tryAttack = (at: MonsterAttack) => {
+    const n = targets.length || 1;
+    if (made + n > allowed && overAsk?.name !== at.name) return setOverAsk(at);
+    setOverAsk(null);
+    attacksMade.set(roundKey, made + n);
+    bump((x) => x + 1);
+    void attack(at);
+  };
+
   const attack = async (at: MonsterAttack) => {
-    if (!targets.length) return setSaid("Pick who it attacks first.");
-    const lines: string[] = [];
-    for (const id of targets) {
+    // L3: no one picked: rolled against someone not in the app (the DM reads it), and said so.
+    const picked = targets.length ? targets : [OTHER];
+    const lines: string[] = targets.length ? [] : ["No one picked: rolled against someone not in the app (pick a character to ask them)."];
+    for (const id of picked) {
       if (id === OTHER) {
         // Someone not in the app: the roll against the AC given (or for the DM to read), and the damage on a hit.
         const fx = effectRoll(m, "attack");
-        const r = rollAttack(at.toHit, combineModes(mode, ...fx.modes), Math.random, undefined, rollTerms(fx.terms));
+        const md = combineModes(mode, ...fx.modes);
+        const r = rollAttack(at.toHit, md, await thrownRng(md === "normal" ? [20] : [20, 20]), undefined, rollTerms(fx.terms));
         const ac = otherAc.trim() ? Math.trunc(Number(otherAc)) : undefined;
         const hit = r.roll.crit || (r.roll.natural !== 1 && ac !== undefined && r.roll.total >= ac);
-        const rolls = [{ dice: at.dice, bonus: at.bonus, type: at.type }, ...(at.extra ?? [])].map((p) => ({ ...rollDice(p.dice, p.bonus, r.roll.crit), type: p.type }));
+        // Its damage (thrown too) when it may land: a hit, or no AC given.
+        const parts = [{ dice: at.dice, bonus: at.bonus, type: at.type }, ...(at.extra ?? [])];
+        const drng = ac === undefined || hit ? await thrownRng(parts.flatMap((p) => diceOf(p.dice, r.roll.crit))) : Math.random;
+        const rolls = parts.map((p) => ({ ...rollDice(p.dice, p.bonus, r.roll.crit, drng), type: p.type }));
         const dmg = rolls.map((x) => `${x.text} = ${x.amount}${x.type ? ` ${x.type}` : ""}`).join("; ");
         const total = rolls.reduce((n, x) => n + x.amount, 0);
         const verdict = ac === undefined ? (r.roll.crit ? "a critical hit" : r.roll.natural === 1 ? "a natural 1: a miss" : "") : hit ? (r.roll.crit ? "a critical hit" : "it hits") : "it misses";
@@ -443,7 +467,8 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
       // M2: its effects and conditions (Bless +1d4, Bane −1d4; poisoned or prone: disadvantage).
       const fx = effectRoll(m, "attack");
       // The target's own doing: reckless (advantage), dodging (disadvantage).
-      const r = rollAttack(at.toHit, combineModes(modeNow, ...fx.modes, ...targetModes(sheet)), Math.random, undefined, rollTerms(fx.terms));
+      const md = combineModes(modeNow, ...fx.modes, ...targetModes(sheet));
+      const r = rollAttack(at.toHit, md, await thrownRng(md === "normal" ? [20] : [20, 20]), undefined, rollTerms(fx.terms));
       // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
       const plain = rollMove(r.roll, sheet);
       const acNow = sheet.ac.total + (plain.cover ?? 0);
@@ -482,7 +507,10 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     if (!k?.attack) return;
     const o = attackOutcome(a);
     // Each part its own type (a bite's piercing, and its poison); a critical hit rolls all their dice twice.
-    const rolls = [{ dice: k.attack.dice, bonus: k.attack.bonus, type: k.attack.type }, ...(k.attack.extra ?? [])].map((p) => ({ ...rollDice(p.dice, p.bonus, o.crit), type: p.type }));
+    const dparts = [{ dice: k.attack.dice, bonus: k.attack.bonus, type: k.attack.type }, ...(k.attack.extra ?? [])];
+    // L3: thrown as 3D dice (this phone's setting).
+    const drng = await thrownRng(dparts.flatMap((p) => diceOf(p.dice, o.crit)));
+    const rolls = dparts.map((p) => ({ ...rollDice(p.dice, p.bonus, o.crit, drng), type: p.type }));
     let parts: { amount: number; type?: string }[] = rolls.map((r) => ({ amount: r.amount, ...(r.type ? { type: r.type } : {}) }));
     const raw = parts.reduce((n, p) => n + p.amount, 0);
     if (o.halve) parts = attackDamage(parts, true);
@@ -536,7 +564,8 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
 
   const sendSaves = async () => {
     if (!save) return;
-    if (!targets.length) return setSaid("Pick who makes the save first.");
+    // L3: no one picked: for someone not in the app (the DM tells them).
+    const picked = targets.length ? targets : [OTHER];
     const dc = Math.trunc(Number(save.dc));
     if (!Number.isFinite(dc) || dc < 1) return setSaid("The DC is a number.");
     const rolled = save.dice.trim() ? rollDice(save.dice, Math.trunc(Number(save.bonus)) || 0) : undefined;
@@ -544,7 +573,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     // Held by its concentration: the spell it concentrates on (started now, named as the save, when it isn't yet).
     const spell = save.concentrate && save.condition ? (m.concentration ?? (save.name.trim() || "its spell")) : undefined;
     if (spell && !m.concentration && patch) await patch({ concentration: spell });
-    for (const id of targets) {
+    for (const id of picked) {
       if (id === OTHER) {
         lines.push(`Someone else: a DC ${dc} ${ABILITY_NAMES[save.ability]} save, they roll it${rolled ? `; on a failure ${rolled.amount}${save.type ? ` ${save.type}` : ""} damage${save.onSuccess === "half" ? `, on a success ${Math.floor(rolled.amount / 2)}` : ", none on a success"}` : ""}${save.condition ? `; ${save.condition} on a failure` : ""}.`);
         continue;
@@ -593,6 +622,31 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
   return (
     <div className="monster-acts">
       <p className="sub-head">{m.name} acts</p>
+      <div className="act-counter" role="status">
+        <span className={made >= allowed ? "act-count full" : "act-count"}>
+          Attacks this round: <b>{made}</b> of {allowed}
+          {allowed > 1 ? " (Multiattack)" : ""}
+        </span>
+        <span className={m.reactionUsed ? "act-count full" : "act-count"}>Reaction: {m.reactionUsed ? "used" : "ready"}</span>
+        {(m.laMax ?? 0) > 0 && (
+          <span className="act-count">
+            Legendary: {m.laLeft ?? 0} of {m.laMax}
+          </span>
+        )}
+        {made > 0 && (
+          <button
+            className="link"
+            onClick={() => {
+              attacksMade.delete(roundKey);
+              setOverAsk(null);
+              bump((x) => x + 1);
+            }}
+          >
+            Reset
+          </button>
+        )}
+      </div>
+      {!targets.length && <small className="note">No one picked: an attack is rolled against someone not in the app.</small>}
       <div className="chips" role="group" aria-label="Targets">
         {pcs.map((p) => {
           const on = targets.includes(p.characterId!);
@@ -622,8 +676,23 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
           </button>
         ))}
       </div>
+      {overAsk && (
+        <div className="lr-ask" role="group" aria-label="More attacks than its Multiattack">
+          <p>
+            <b>{m.name} has made {made} of {allowed} attack{allowed === 1 ? "" : "s"} this round.</b> {overAsk.name} anyway? (A legendary action, a reaction, or something of your own.)
+          </p>
+          <div className="enc-actions">
+            <button className="big primary" onClick={() => tryAttack(overAsk)}>
+              {overAsk.name} anyway
+            </button>
+            <button className="big" onClick={() => setOverAsk(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {attacks.map((at) => (
-        <button key={at.name} className="big wide act-btn" disabled={!targets.length} onClick={() => void attack(at)}>
+        <button key={at.name} className={`big wide act-btn${made >= allowed ? " over" : ""}`} onClick={() => tryAttack(at)}>
           ⚔ {at.name} <small>{at.toHit >= 0 ? "+" : ""}{at.toHit} · {at.dice}{at.bonus ? `${at.bonus > 0 ? "+" : "−"}${Math.abs(at.bonus)}` : ""} {at.type}</small>
         </button>
       ))}
@@ -646,8 +715,8 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
           </select>
           <button
             className="big wide act-btn"
-            disabled={!targets.length || !/^\s*\d*d\d+/.test(own.dice)}
-            onClick={() => void attack({ name: own.name.trim() || "Attack", kind: own.kind, toHit: Math.trunc(Number(own.toHit)) || 0, dice: own.dice, bonus: Math.trunc(Number(own.bonus)) || 0, ...(own.type.trim() ? { type: own.type.trim().toLowerCase() } : {}) })}
+            disabled={!/^\s*\d*d\d+/.test(own.dice)}
+            onClick={() => tryAttack({ name: own.name.trim() || "Attack", kind: own.kind, toHit: Math.trunc(Number(own.toHit)) || 0, dice: own.dice, bonus: Math.trunc(Number(own.bonus)) || 0, ...(own.type.trim() ? { type: own.type.trim().toLowerCase() } : {}) })}
           >
             ⚔ Attack
           </button>
@@ -721,7 +790,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
             <button className="big" onClick={() => setSave(null)}>
               Cancel
             </button>
-            <button className="big primary" disabled={!targets.length} onClick={() => void sendSaves()}>
+            <button className="big primary" onClick={() => void sendSaves()}>
               Ask {targets.length > 1 ? `${targets.length} saves` : "the save"}
             </button>
           </div>
