@@ -1024,6 +1024,10 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
         <button className="big" disabled={!n} onClick={() => (void patch({ temp: Math.max(temp, n) }), setAmount(""))}>
           Temp
         </button>
+        {/* L4: its hit points set to the number typed (0 too), up to its maximum. */}
+        <button className="big" disabled={amount.trim() === "" || !Number.isFinite(Number(amount))} onClick={() => (void patch({ hp: Math.max(0, Math.min(m.maxHp ?? n, Math.trunc(Number(amount)) || 0)) }), setAmount(""))}>
+          Set
+        </button>
       </div>
       <p className="sub-head">Conditions</p>
       <div className="chips">

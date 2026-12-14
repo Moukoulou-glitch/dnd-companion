@@ -11,6 +11,8 @@ export function HpPad({
   onHeal,
   onTemp,
   temp = 0,
+  onSet,
+  max,
   sourceToggles = false,
   spellToggle = false,
   boundTo,
@@ -39,6 +41,10 @@ export function HpPad({
   below?: ReactNode;
   onHeal: (amount: number) => void;
   onTemp: (amount: number) => void;
+  /** L4: hit points set to the number typed (0 too), whatever they were. */
+  onSet?: (amount: number) => void;
+  /** The maximum, for the Set button's limit. */
+  max?: number;
   /** Current temporary HP, to offer removing them. */
   temp?: number;
 }) {
@@ -53,7 +59,8 @@ export function HpPad({
   const [bound, setBound] = useState(true);
   const physical = type === "slashing" || type === "piercing" || type === "bludgeoning";
   const amount = Number(value || 0);
-  const press = (d: string) => setValue((v) => (v.length >= 3 ? v : (v + d).replace(/^0+/, "")));
+  // A lone 0 stays (Set to 0); a 0 in front of other digits goes.
+  const press = (d: string) => setValue((v) => (v.length >= 3 ? v : (v + d).replace(/^0+(?=\d)/, "")));
 
   return (
     <div>
@@ -144,6 +151,11 @@ export function HpPad({
         <button className="big" disabled={!amount} onClick={() => onTemp(amount)}>
           Temp HP
         </button>
+        {onSet && (
+          <button className="big set-hp" disabled={value === ""} onClick={() => onSet(max !== undefined ? Math.min(max, amount) : amount)}>
+            Set{value !== "" ? ` to ${max !== undefined ? Math.min(max, amount) : amount}` : ""}
+          </button>
+        )}
       </div>
       {temp > 0 && (
         <button className="link" onClick={() => onTemp(0)}>

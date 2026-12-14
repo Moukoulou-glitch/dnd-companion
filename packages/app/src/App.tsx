@@ -1121,6 +1121,12 @@ export function App() {
           s.act("setTempHp", { amount }, amount ? `${amount} temporary HP.` : "Temporary HP removed.");
           close();
         }}
+        onSet={(n) => {
+          const was = live.current.character?.hp.current ?? 0;
+          s.act("setHp", { current: n }, `Hit points set to ${n} (were ${was}).`);
+          close();
+        }}
+        {...(live.current.sheet ? { max: live.current.sheet.hpMax.total } : {})}
         temp={live.current.character?.hp.temp ?? 0}
         below={
           live.current.character && live.current.sheet ? <MaxHpPanel character={live.current.character} sheet={live.current.sheet} reg={registry} act={live.current.act} /> : null
@@ -2754,6 +2760,11 @@ export function App() {
             if (m) live.current.act("summonHp", { id, hp: Math.min(max, m.hp + amount) }, `Healed ${amount}.`);
             back();
           }}
+          onSet={(n) => {
+            if (m) live.current.act("summonHp", { id, hp: n }, `Hit points set to ${n}.`);
+            back();
+          }}
+          max={max}
           onTemp={() => back()}
           temp={0}
         />
@@ -7469,7 +7480,7 @@ export function App() {
                 </span>
                 <span className="damage-bubble-text">
                   {k.title}
-                  <small>{k.resume.crit ? "Critical hit: roll the damage" : "Hit: roll the damage"}</small>
+                  <small>{!k.resume.hit ? `Rolled${k.resume.against ? ` against ${k.resume.against}` : ""}: hit or miss?` : k.resume.crit ? "Critical hit: roll the damage" : "Hit: roll the damage"}</small>
                 </span>
               </button>
               <button className="damage-bubble-x" aria-label={`Dismiss ${k.title}'s damage`} onClick={() => setParked((was) => was.filter((x) => x.id !== k.id))}>

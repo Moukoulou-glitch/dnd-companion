@@ -757,14 +757,18 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   // L2: how this attack stands, for its panel: one that hit (the Hit button pressed, or the target's answer) with its
   // damage not rolled is kept when the window closes; anything else isn't.
   const hitKnown = stage.step === "d20-result" && !!vsView?.final?.hit;
+  // L4: rolled against a creature that answers (a party member, the DM's monster): kept while the answer is awaited
+  // too, so the window can close (the DM answering on this same phone) and come back once it has hit.
+  const missKnown = stage.step === "d20-result" && !!vsView?.final && !vsView.final.hit;
+  const awaiting = stage.step === "d20-result" && !!vsAsk?.id && !vsView?.final;
   useEffect(() => {
     if (!resumeSlot || !attack || damageOnly) return;
-    if (stage.step === "damage-setup" || hitKnown) {
+    if (stage.step === "damage-setup" || hitKnown || awaiting) {
       const state: ResumeState = { stage, vs, vsAsk, damageChoices };
-      resumeSlot.report({ attackId: attack.attackId, title, crit: stage.step === "damage-setup" ? stage.crit : stage.step === "d20-result" ? !!stage.record.crit : false, state });
+      resumeSlot.report({ attackId: attack.attackId, title, crit: stage.step === "damage-setup" ? stage.crit : stage.step === "d20-result" ? !!stage.record.crit : false, ...(stage.step === "damage-setup" || hitKnown ? { hit: true } : {}), ...(awaiting && vsTarget ? { against: vsTarget.name } : {}), state });
     } else resumeSlot.report(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, hitKnown, damageChoices, vs, vsAsk]);
+  }, [stage, hitKnown, missKnown, awaiting, damageChoices, vs, vsAsk]);
 
   const [entering, setEntering] = useState(false);
   /** Your own d20s are in; the roll's other dice (Bless's d4, a die added by hand) wait for their total. */

@@ -9,6 +9,10 @@ export interface AttackResume {
   attackId: string;
   title: string;
   crit: boolean;
+  /** It hit (the Hit button, or the answer); without: rolled, the answer still awaited (L4). */
+  hit?: boolean;
+  /** Who it was rolled against, while their answer is awaited. */
+  against?: string;
   /** The roll window's state as it stood. */
   state: unknown;
 }

@@ -6379,7 +6379,7 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 /* L2: while dice are in the air, the combat bubble keeps still (nothing extra for the GPU next to the dice). */
 html.dice-throwing .combat-bubble, html.dice-throwing .combat-bubble-icon { animation: none; }
 /* L2: an attack that hit, its damage not rolled: a bubble (bottom left) opens it again where it was. */
-.damage-bubbles { position: fixed; left: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 31; display: flex; flex-direction: column; gap: 8px; max-width: min(250px, 58vw); }
+.damage-bubbles { position: fixed; left: 14px; bottom: calc(140px + env(safe-area-inset-bottom)); z-index: 31; display: flex; flex-direction: column; gap: 8px; max-width: min(250px, 58vw); }
 .damage-bubble { display: flex; align-items: center; border-radius: 999px; border: 1px solid var(--accent); background: var(--panel-raised); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5); animation: bubble-in 0.2s ease-out; }
 .damage-bubble-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 6px 4px 6px 6px; background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .damage-bubble-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; background: var(--accent); font-size: 17px; }
@@ -6392,3 +6392,6 @@ html.dice-throwing .combat-bubble, html.dice-throwing .combat-bubble-icon { anim
 .act-count b { color: var(--text); }
 .act-count.full { color: var(--gold); }
 .act-btn.over { opacity: 0.75; }
+/* L4: Set hit points: a fourth button (the pad's row wraps it to a full line); the monster's quick row gets a fifth. */
+.pad-actions .set-hp { grid-column: 1 / -1; }
+.hp-quick { grid-template-columns: 1.2fr 1fr 1fr 1fr 1fr; }
