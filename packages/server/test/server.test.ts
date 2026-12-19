@@ -437,6 +437,39 @@ describe("29d: campaigns in session", () => {
   });
 });
 
+describe("L5: a campaign's sessions and their notes", () => {
+  it("numbered in turn (or by hand), public notes for its players, the DM's notes for the DM only", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", "/api/admin/characters/k1/tags", ADMIN, { campaign: "Άλλη" });
+    const url = `/api/admin/campaigns/${encodeURIComponent("Έρω")}/sessions`;
+    const s1 = (await call("POST", url, ADMIN, { title: "The pond", inGame: "12 Αραχνή 321", playedOn: "2026-12-19", publicNotes: "# Η λιμνούλα\nThey found it.", gmNotes: "The boss is **Ελπιδώρα**." })).data;
+    expect(s1).toMatchObject({ number: 1, title: "The pond", gmNotes: "The boss is **Ελπιδώρα**." });
+    expect((await call("POST", url, ADMIN, {})).data.number).toBe(2);
+    expect((await call("POST", url, ADMIN, { number: 10 })).data.number).toBe(10);
+    expect((await call("POST", url, ADMIN, {})).data.number).toBe(11);
+    expect((await call("POST", url, ADMIN, { number: -1 })).status).toBe(400);
+    // Changed: its number and its notes.
+    const ch = (await call("PUT", `/api/admin/sessions/${s1.id}`, ADMIN, { number: 0, gmNotes: "Secret." })).data;
+    expect(ch).toMatchObject({ number: 0, gmNotes: "Secret.", publicNotes: "# Η λιμνούλα\nThey found it." });
+    // Players: only their campaign's, only the public notes; only the DM changes them.
+    const el = (await call("GET", "/api/sessions", "eleni@gmail.com")).data;
+    expect(el.campaigns.map((c: { campaign: string }) => c.campaign)).toEqual(["Έρω"]);
+    expect(el.campaigns[0].sessions.map((x: { number: number }) => x.number)).toEqual([11, 10, 2, 0]);
+    expect(JSON.stringify(el)).not.toContain("Secret");
+    expect(el.campaigns[0].sessions[3]).not.toHaveProperty("gmNotes");
+    expect((await call("GET", "/api/sessions", "kostas@gmail.com")).data.campaigns[0].sessions).toEqual([]);
+    expect((await call("PUT", `/api/admin/sessions/${s1.id}`, "eleni@gmail.com", { publicNotes: "x" })).status).toBe(403);
+    expect((await call("GET", url, "eleni@gmail.com")).status).toBe(403);
+    // Deleted.
+    expect((await call("DELETE", `/api/admin/sessions/${s1.id}`, ADMIN)).data.deleted).toBe(true);
+    expect((await call("GET", url, ADMIN)).data.sessions.map((x: { number: number }) => x.number)).toEqual([11, 10, 2]);
+  });
+});
+
 describe("L1: who is in the combat", () => {
   it("characters left out at the start, sitting out (turns skipped, place kept), taken out, and joining", async () => {
     await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});

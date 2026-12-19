@@ -1,3 +1,4 @@
+import { PlayerSessions } from "./components/Sessions";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
@@ -2287,6 +2288,22 @@ export function App() {
           live.current.act("useAction", { action: "favored-by-the-gods", rolled: r.total }, `Favored by the Gods: +${r.total}.`);
           playFx({ kind: "favored", amount: r.total });
           return { value: r.total, detail: `2d4 [${r.total}]` };
+        },
+      });
+    }
+    // Guided Strike (War Domain, Oath of Conquest): after seeing an attack roll, before knowing whether it hits, +10
+    // for a use of Channel Divinity (spent then).
+    for (const gs of sh.actions.filter((x) => x.id === "guided-strike" || x.id === "guided-strike-paladin")) {
+      const left = gs.cost?.remaining ?? 0;
+      out.push({
+        label: "Guided Strike +10",
+        group: "Guided Strike",
+        on: "attack",
+        sub: left > 0 ? `spend Channel Divinity (${left} left) · before you know if it hits` : "no Channel Divinity left until a rest",
+        warn: left <= 0,
+        run: async () => {
+          live.current.act("useAction", { action: gs.id }, `Guided Strike: +10 to the attack roll (Channel Divinity spent).`);
+          return { value: 10, detail: "Guided Strike" };
         },
       });
     }
@@ -7009,6 +7026,11 @@ export function App() {
         {isDm && (
           <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Send to players", () => <DmSend send={live.current.dmSend} />))}>
             DM: send spells, effects, damage
+          </button>
+        )}
+        {s.account.kind === "cloud" && (
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Sessions", () => <PlayerSessions {...(live.current.character ? { characterId: live.current.character.id } : {})} />))}>
+            Sessions: notes of the campaign
           </button>
         )}
         {s.account.kind === "cloud" && (

@@ -93,6 +93,54 @@ async function tagsTable(env: Env): Promise<void> {
 async function clocksTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_clocks (name TEXT PRIMARY KEY, clock TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
 }
+/**
+ * L5: a campaign's sessions: their number (editable), a title, the real date played, the in-game date, and notes in
+ * markdown: public ones (its players read them) and the DM's own (never sent to a player).
+ */
+async function sessionsTable(env: Env): Promise<void> {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS campaign_sessions (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', played_on TEXT NOT NULL DEFAULT '', in_game TEXT NOT NULL DEFAULT '', public_notes TEXT NOT NULL DEFAULT '', gm_notes TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+  ).run();
+}
+interface SessionRow {
+  id: string;
+  campaign: string;
+  number: number;
+  title: string;
+  played_on: string;
+  in_game: string;
+  public_notes: string;
+  gm_notes: string;
+  created_at: number;
+  updated_at: number;
+}
+/** A session as sent: the DM's notes only to the DM. */
+function sessionOut(r: SessionRow, dm: boolean) {
+  return { id: r.id, campaign: r.campaign, number: r.number, title: r.title, playedOn: r.played_on, inGame: r.in_game, publicNotes: r.public_notes, ...(dm ? { gmNotes: r.gm_notes } : {}), createdAt: r.created_at, updatedAt: r.updated_at };
+}
+/** Notes up to 100,000 characters; the short fields up to 200. */
+const NOTES_MAX = 100_000;
+function sessionFields(v: Record<string, unknown>): Partial<{ number: number; title: string; played_on: string; in_game: string; public_notes: string; gm_notes: string }> | string {
+  const out: Partial<{ number: number; title: string; played_on: string; in_game: string; public_notes: string; gm_notes: string }> = {};
+  if (v.number !== undefined) {
+    if (typeof v.number !== "number" || !Number.isInteger(v.number) || v.number < 0 || v.number > 100000) return "A session number is a whole number.";
+    out.number = v.number;
+  }
+  const short: [string, "title" | "played_on" | "in_game"][] = [["title", "title"], ["playedOn", "played_on"], ["inGame", "in_game"]];
+  for (const [k, col] of short) {
+    if (v[k] === undefined) continue;
+    if (typeof v[k] !== "string") return `${k}: text.`;
+    out[col] = (v[k] as string).slice(0, 200);
+  }
+  for (const [k, col] of [["publicNotes", "public_notes"], ["gmNotes", "gm_notes"]] as const) {
+    if (v[k] === undefined) continue;
+    if (typeof v[k] !== "string") return `${k}: text.`;
+    if ((v[k] as string).length > NOTES_MAX) return "Those notes are too long (100,000 characters at most).";
+    out[col] = v[k] as string;
+  }
+  return out;
+}
+
 /** Campaigns the DM has put in session: only then can its characters target each other. */
 /** Campaigns with friendly fire off: their players can't attack each other or force saves on each other. */
 async function peacefulTable(env: Env): Promise<void> {
@@ -909,6 +957,20 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     return fail(405, "Not allowed.");
   }
 
+  // L5: the sessions of my characters' campaigns, newest first: public notes only (the DM's notes stay the DM's).
+  if (path === "/api/sessions" && req.method === "GET") {
+    await tagsTable(env);
+    await sessionsTable(env);
+    const mine = ((await env.DB.prepare("SELECT c.id, c.name, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; name: string; tags: string }>()).results ?? []).map((r) => ({ id: r.id, camp: campaignOf(r.tags) }));
+    const camps = [...new Set(mine.flatMap((m) => (m.camp ? [m.camp] : [])))];
+    const out: { campaign: string; characters: string[]; sessions: ReturnType<typeof sessionOut>[] }[] = [];
+    for (const camp of camps) {
+      const rows = (await env.DB.prepare("SELECT * FROM campaign_sessions WHERE campaign = ? ORDER BY number DESC, created_at DESC").bind(camp).all<SessionRow>()).results ?? [];
+      out.push({ campaign: camp, characters: mine.filter((m) => m.camp === camp).map((m) => m.id), sessions: rows.map((r) => sessionOut(r, false)) });
+    }
+    return json({ campaigns: out });
+  }
+
   // C1: the combats my characters are in, and which of my characters are in a campaign in session (their own
   // Start combat gives way to the DM's there).
   if (path === "/api/combat" && req.method === "GET") {
@@ -1359,6 +1421,53 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (body.value.on === false) await env.DB.prepare("INSERT OR REPLACE INTO campaign_peaceful (name, since) VALUES (?, ?)").bind(name, now).run();
       else await env.DB.prepare("DELETE FROM campaign_peaceful WHERE name = ?").bind(name).run();
       return json({ name, friendlyFire: body.value.on !== false });
+    }
+    // L5: a campaign's sessions (the DM's view, with the DM's notes), a new one, one changed or deleted.
+    const cs = /^\/api\/admin\/campaigns\/([^/]+)\/sessions$/.exec(path);
+    if (cs) {
+      const name = decodeURIComponent(cs[1]!).trim().slice(0, 200);
+      if (!name) return fail(400, "Which campaign?");
+      await sessionsTable(env);
+      if (req.method === "GET") {
+        const rows = (await env.DB.prepare("SELECT * FROM campaign_sessions WHERE campaign = ? ORDER BY number DESC, created_at DESC").bind(name).all<SessionRow>()).results ?? [];
+        return json({ campaign: name, sessions: rows.map((r) => sessionOut(r, true)) });
+      }
+      if (req.method === "POST") {
+        const body = await readBody(req);
+        if (!body.ok) return body.res;
+        const f = sessionFields(body.value);
+        if (typeof f === "string") return fail(400, f);
+        // The next number, unless one is given.
+        const last = await env.DB.prepare("SELECT MAX(number) AS n FROM campaign_sessions WHERE campaign = ?").bind(name).first<{ n: number | null }>();
+        const row: SessionRow = { id: crypto.randomUUID(), campaign: name, number: f.number ?? (last?.n ?? 0) + 1, title: f.title ?? "", played_on: f.played_on ?? "", in_game: f.in_game ?? "", public_notes: f.public_notes ?? "", gm_notes: f.gm_notes ?? "", created_at: now, updated_at: now };
+        await env.DB.prepare("INSERT INTO campaign_sessions (id, campaign, number, title, played_on, in_game, public_notes, gm_notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(row.id, row.campaign, row.number, row.title, row.played_on, row.in_game, row.public_notes, row.gm_notes, row.created_at, row.updated_at)
+          .run();
+        return json(sessionOut(row, true), 201);
+      }
+      return fail(405, "Not allowed.");
+    }
+    const se = /^\/api\/admin\/sessions\/([A-Za-z0-9-]{1,64})$/.exec(path);
+    if (se) {
+      await sessionsTable(env);
+      const row = await env.DB.prepare("SELECT * FROM campaign_sessions WHERE id = ?").bind(se[1]!).first<SessionRow>();
+      if (!row) return fail(404, "No such session.");
+      if (req.method === "PUT") {
+        const body = await readBody(req);
+        if (!body.ok) return body.res;
+        const f = sessionFields(body.value);
+        if (typeof f === "string") return fail(400, f);
+        const next: SessionRow = { ...row, ...f, updated_at: now };
+        await env.DB.prepare("UPDATE campaign_sessions SET number = ?, title = ?, played_on = ?, in_game = ?, public_notes = ?, gm_notes = ?, updated_at = ? WHERE id = ?")
+          .bind(next.number, next.title, next.played_on, next.in_game, next.public_notes, next.gm_notes, now, row.id)
+          .run();
+        return json(sessionOut(next, true));
+      }
+      if (req.method === "DELETE") {
+        await env.DB.prepare("DELETE FROM campaign_sessions WHERE id = ?").bind(row.id).run();
+        return json({ id: row.id, deleted: true });
+      }
+      return fail(405, "Not allowed.");
     }
     const cc = /^\/api\/admin\/campaigns\/([^/]+)$/.exec(path);
     if (cc) {

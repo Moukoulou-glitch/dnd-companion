@@ -106,6 +106,7 @@ function PickList<T extends { id: string; name: string }>({
   group,
   unavailable,
   search,
+  tags,
 }: {
   /** A search box over the names (and family names), with this placeholder. */
   search?: string;
@@ -116,6 +117,8 @@ function PickList<T extends { id: string; name: string }>({
   onPick: (item: T) => void;
   sub?: (item: T) => ReactNode;
   group?: (item: T) => string | undefined;
+  /** L5: small tags under an item (a background's skills). */
+  tags?: (item: T) => string[];
 }) {
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
@@ -128,6 +131,15 @@ function PickList<T extends { id: string; name: string }>({
         <div className="row-title">{it.name}</div>
         {unavailable?.(it) && selected !== it.id && <div className="row-sub">{unavailable(it)}</div>}
         {sub && <div className="row-sub">{sub(it)}</div>}
+        {tags && tags(it).length > 0 && (
+          <div className="pick-tags">
+            {tags(it).map((t) => (
+              <span key={t} className="pick-tag">
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
       {selected === it.id && <span className="tag adv">chosen</span>}
     </button>
@@ -167,6 +179,33 @@ function PickList<T extends { id: string; name: string }>({
     </div>
     </>
   );
+}
+
+/** "sleightOfHand" → "Sleight of Hand". */
+const skillWords = (id: string) =>
+  id
+    .replace(/([A-Z])/g, " $1")
+    .split(" ")
+    .map((w, i) => (i > 0 && ["Of", "And", "The"].includes(w) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
+
+/**
+ * L5: the skills a background makes you proficient in, as tags: its own ("Athletics"), and its choices ("2 skills of
+ * your choice", or "Insight or Medicine" from a short list).
+ */
+export function backgroundSkills(b: { grant?: { proficiencies?: { kind: string; target: unknown }[] }; choices?: { id: string; kind: string; count?: number; from?: string[] }[] }): string[] {
+  const out: string[] = [];
+  for (const p of b.grant?.proficiencies ?? []) {
+    if (p.kind !== "skill") continue;
+    if (typeof p.target === "string") out.push(skillWords(p.target));
+    else if (p.target && typeof p.target === "object" && "choice" in p.target) {
+      const c = b.choices?.find((x) => x.id === (p.target as { choice: string }).choice);
+      const n = c?.count ?? 1;
+      if (c?.from?.length && c.from.length <= 4) out.push(c.from.map(skillWords).join(" or ") + (n > 1 ? ` (${n})` : ""));
+      else out.push(`${n} skill${n === 1 ? "" : "s"} of your choice`);
+    }
+  }
+  return [...new Set(out)];
 }
 
 /** Ability scores: standard array, point buy, rolled, or typed in. */
@@ -575,6 +614,7 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
               next();
             }}
             sub={(b) => ("summary" in b ? b.summary : undefined) ?? ("text" in b ? shortText(b.text) : "")}
+            tags={(b) => backgroundSkills(b as Parameters<typeof backgroundSkills>[0])}
           />
         </>
       )}

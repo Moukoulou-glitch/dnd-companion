@@ -417,6 +417,8 @@ export class MessagesApi {
     return body;
   }
   list = () => this.call<{ messages: Message[] }>("/api/messages");
+  /** L5: the sessions of my characters' campaigns, newest first (public notes only). */
+  mySessions = () => this.call<{ campaigns: { campaign: string; characters: string[]; sessions: CampaignSession[] }[] }>("/api/sessions");
   /** C1: my characters' combats, and which of my characters are in a campaign in session. */
   combats = () => this.call<{ encounters: Encounter[]; session: string[] }>("/api/combat");
   combatInit = (id: string, characterId: string, init: number, dex: number) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "init", characterId, init, dex }) });
@@ -432,6 +434,21 @@ export class MessagesApi {
 }
 
 // ---- The admin page ----
+
+/** L5: one session of a campaign: its number, title, dates and notes (markdown; the DM's own only to the DM). */
+export interface CampaignSession {
+  id: string;
+  campaign: string;
+  number: number;
+  title: string;
+  playedOn: string;
+  inGame: string;
+  publicNotes: string;
+  gmNotes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+export type SessionFields = Partial<Pick<CampaignSession, "number" | "title" | "playedOn" | "inGame" | "publicNotes" | "gmNotes">>;
 
 export interface AdminCampaign {
   name: string;
@@ -518,6 +535,11 @@ export class AdminApi {
   removeClock = (name: string) => this.call<{ removed: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}`, { method: "DELETE" });
   /** Puts a campaign in session (its characters can target each other) or out of it. */
   setFriendlyFire = (name: string, on: boolean) => this.call<{ name: string; friendlyFire: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}/friendly-fire`, { method: "PUT", body: JSON.stringify({ on }) });
+  /** L5: a campaign's sessions (with the DM's notes), a new one (the next number unless given), one changed or deleted. */
+  sessions = (name: string) => this.call<{ campaign: string; sessions: CampaignSession[] }>(`/api/admin/campaigns/${encodeURIComponent(name)}/sessions`);
+  newSession = (name: string, fields: SessionFields) => this.call<CampaignSession>(`/api/admin/campaigns/${encodeURIComponent(name)}/sessions`, { method: "POST", body: JSON.stringify(fields) });
+  saveSession = (id: string, fields: SessionFields) => this.call<CampaignSession>(`/api/admin/sessions/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(fields) });
+  deleteSession = (id: string) => this.call<{ id: string; deleted: boolean }>(`/api/admin/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   setActive = (name: string, active: boolean) => this.call<{ name: string; active: boolean }>(`/api/admin/campaigns/${encodeURIComponent(name)}/active`, { method: "PUT", body: JSON.stringify({ active }) });
   setTags = (id: string, tags: Partial<Record<TagKind, string>>) => this.call<{ id: string; tags: Partial<Record<TagKind, string>> }>(`/api/admin/characters/${encodeURIComponent(id)}/tags`, { method: "PUT", body: JSON.stringify(tags) });
 }

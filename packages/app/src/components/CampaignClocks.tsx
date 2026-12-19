@@ -3,6 +3,7 @@ import { AdminApi, type AdminCampaign, type CampaignClock } from "../cloud";
 import { calendarName, formatWorld, fromDate, hoursPerDay, MITHIOLOGIO, toDate } from "../calendar";
 import { fileOf } from "../useCharacters";
 import { DatePicker } from "./BackstoryTab";
+import { CampaignSessions } from "./Sessions";
 
 const api = new AdminApi();
 
@@ -69,6 +70,7 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
               <div className="row-main">
                 <div className="row-title">{cp.name}</div>
                 <div className="row-sub">{cp.characters.map((c) => c.name).join(", ") || "No characters tagged now"}</div>
+                <CampaignSessions campaign={cp.name} {...(ck ? { clock: ck } : {})} />
                 <label className="row check session-switch">
                   <input
                     type="checkbox"

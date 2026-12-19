@@ -1164,18 +1164,6 @@
             },
             "note": "+10 to an attack roll you just made, before you know if it hits."
           }
-        ],
-        "modifiers": [
-          {
-            "selector": "roll.attack.*",
-            "op": "add",
-            "value": 10,
-            "mode": "suggested",
-            "when": {
-              "text": "spend Channel Divinity"
-            },
-            "label": "Guided Strike"
-          }
         ]
       }
     },
