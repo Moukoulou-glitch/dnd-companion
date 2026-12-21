@@ -402,6 +402,97 @@ export function PlayTab({
   // Stable at 0 HP: the effect counting down to 1 HP.
   const stable = down ? character.effects.find((e) => e.effect === "other:stable") : undefined;
   const slotsUsed = (level: number) => character.slotsUsed[String(level)] ?? 0;
+  // Death saves sit below the spell slots (they come up rarely); at 0 HP they move to the top, where they're needed.
+  const dying = down;
+  const deathSaves = (
+    <section>
+      <h2>Death saving throws</h2>
+      <div className={`group death-saves${down ? " down" : ""}`}>
+        {(["successes", "failures"] as const).map((k) => {
+          const n = character.deathSaves[k];
+          const set = (v: number) => {
+            const prompts = act("setDeathSaves", { ...character.deathSaves, [k]: v }, `${k === "successes" ? "Successes" : "Failures"}: ${v}.`);
+            if (k === "successes" && v === 3) onDeathSavesMarked(prompts);
+          };
+          return (
+            <div className="row" key={k}>
+              <div className="row-main">
+                <div className="row-title">{k === "successes" ? "Successes" : "Failures"}</div>
+              </div>
+              <div className="ds-marks" role="group" aria-label={k}>
+                {[0, 1, 2].map((i) => (
+                  <button
+                    key={i}
+                    className={`ds-mark ${k}${i < n ? " on" : ""}`}
+                    aria-label={i < n ? `Clear ${k === "successes" ? "success" : "failure"} ${i + 1}` : `Mark ${k === "successes" ? "success" : "failure"} ${i + 1}`}
+                    onClick={() => set(i < n ? i : i + 1)}
+                  >
+                    {k === "successes" ? (
+                      // A heart: hollow until the save is made, then it beats.
+                      <svg viewBox="0 0 32 32" aria-hidden="true">
+                        <path className="ds-heart" d="M16 27 C9 21 4 17 4 11.5 C4 7.6 7 5 10.4 5 C12.8 5 14.8 6.4 16 8.4 C17.2 6.4 19.2 5 21.6 5 C25 5 28 7.6 28 11.5 C28 17 23 21 16 27 Z" />
+                        <path className="ds-shine" d="M9 10.5 C9.4 9 10.6 8 12 8" />
+                      </svg>
+                    ) : (
+                      // A skull: a pale outline until the save fails, then bone with red-lit eyes.
+                      <svg viewBox="0 0 32 32" aria-hidden="true">
+                        <path className="ds-skull" d="M16 3.5 C9.6 3.5 5.5 8 5.5 13.6 C5.5 17.2 7.2 19.6 9.6 21 V25.5 H12.6 V23.4 H14.4 V26 H17.6 V23.4 H19.4 V25.5 H22.4 V21 C24.8 19.6 26.5 17.2 26.5 13.6 C26.5 8 22.4 3.5 16 3.5 Z" />
+                        <path className="ds-eye" d="M9.8 13.8 C9.8 11.8 11.6 11 13 11.8 C14.2 12.6 14 14.8 12.6 15.8 C11.2 16.6 9.8 15.6 9.8 13.8 Z M22.2 13.8 C22.2 11.8 20.4 11 19 11.8 C17.8 12.6 18 14.8 19.4 15.8 C20.8 16.6 22.2 15.6 22.2 13.8 Z" />
+                        <path className="ds-nose" d="M16 16.6 L14.8 19.2 H17.2 Z" />
+                      </svg>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        <div className="row">
+          <div className="row-main">
+            <div className="row-sub">
+              {down
+                ? "At 0 HP: roll at the start of each turn. 10 or higher succeeds; a 1 counts twice; a 20 brings you back with 1 HP. Damage at 0 HP is a failure (a critical, two)."
+                : "At 0 HP you roll these at the start of each turn."}
+            </div>
+          </div>
+        </div>
+        {stable && (
+          <div className="row stable-row" role="status">
+            <div className="row-main">
+              <div className="row-title">Stable{stable.from ? `: ${stable.from}` : ""}</div>
+              <div className="row-sub">
+                {stable.minutes !== undefined
+                  ? `Unconscious, no death saves. 1 HP in ${stable.minutes >= 60 ? `${Math.floor(stable.minutes / 60)} h${stable.minutes % 60 ? ` ${stable.minutes % 60} min` : ""}` : `${stable.minutes} min`} unless you're healed sooner; "Time passes" and rests count it down. Damage starts the death saves again.`
+                  : "Unconscious, no death saves. Roll 1d4 for the hours until you regain 1 HP."}
+              </div>
+            </div>
+            {stable.minutes === undefined && (
+              <button className="tag" onClick={() => openStable(stable.from)}>
+                Roll 1d4
+              </button>
+            )}
+          </div>
+        )}
+        <div className="big-actions" style={{ padding: "0 10px 10px" }}>
+          {!stable && (
+            <button className={`big${down ? " primary" : ""}`} onClick={openDeathSave}>
+              Roll a death save
+            </button>
+          )}
+          {down && !stable && (
+            <button className="big" onClick={() => openStable()}>
+              I'm stable
+            </button>
+          )}
+          {(character.deathSaves.successes > 0 || character.deathSaves.failures > 0) && (
+            <button className="big" onClick={() => act("setDeathSaves", { successes: 0, failures: 0 }, "Death saves cleared.")}>
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <main>
@@ -499,93 +590,7 @@ export function PlayTab({
         </button>
       )}
 
-      <section>
-        <h2>Death saving throws</h2>
-        <div className={`group death-saves${down ? " down" : ""}`}>
-          {(["successes", "failures"] as const).map((k) => {
-            const n = character.deathSaves[k];
-            const set = (v: number) => {
-              const prompts = act("setDeathSaves", { ...character.deathSaves, [k]: v }, `${k === "successes" ? "Successes" : "Failures"}: ${v}.`);
-              if (k === "successes" && v === 3) onDeathSavesMarked(prompts);
-            };
-            return (
-              <div className="row" key={k}>
-                <div className="row-main">
-                  <div className="row-title">{k === "successes" ? "Successes" : "Failures"}</div>
-                </div>
-                <div className="ds-marks" role="group" aria-label={k}>
-                  {[0, 1, 2].map((i) => (
-                    <button
-                      key={i}
-                      className={`ds-mark ${k}${i < n ? " on" : ""}`}
-                      aria-label={i < n ? `Clear ${k === "successes" ? "success" : "failure"} ${i + 1}` : `Mark ${k === "successes" ? "success" : "failure"} ${i + 1}`}
-                      onClick={() => set(i < n ? i : i + 1)}
-                    >
-                      {k === "successes" ? (
-                        // A heart: hollow until the save is made, then it beats.
-                        <svg viewBox="0 0 32 32" aria-hidden="true">
-                          <path className="ds-heart" d="M16 27 C9 21 4 17 4 11.5 C4 7.6 7 5 10.4 5 C12.8 5 14.8 6.4 16 8.4 C17.2 6.4 19.2 5 21.6 5 C25 5 28 7.6 28 11.5 C28 17 23 21 16 27 Z" />
-                          <path className="ds-shine" d="M9 10.5 C9.4 9 10.6 8 12 8" />
-                        </svg>
-                      ) : (
-                        // A skull: a pale outline until the save fails, then bone with red-lit eyes.
-                        <svg viewBox="0 0 32 32" aria-hidden="true">
-                          <path className="ds-skull" d="M16 3.5 C9.6 3.5 5.5 8 5.5 13.6 C5.5 17.2 7.2 19.6 9.6 21 V25.5 H12.6 V23.4 H14.4 V26 H17.6 V23.4 H19.4 V25.5 H22.4 V21 C24.8 19.6 26.5 17.2 26.5 13.6 C26.5 8 22.4 3.5 16 3.5 Z" />
-                          <path className="ds-eye" d="M9.8 13.8 C9.8 11.8 11.6 11 13 11.8 C14.2 12.6 14 14.8 12.6 15.8 C11.2 16.6 9.8 15.6 9.8 13.8 Z M22.2 13.8 C22.2 11.8 20.4 11 19 11.8 C17.8 12.6 18 14.8 19.4 15.8 C20.8 16.6 22.2 15.6 22.2 13.8 Z" />
-                          <path className="ds-nose" d="M16 16.6 L14.8 19.2 H17.2 Z" />
-                        </svg>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-          <div className="row">
-            <div className="row-main">
-              <div className="row-sub">
-                {down
-                  ? "At 0 HP: roll at the start of each turn. 10 or higher succeeds; a 1 counts twice; a 20 brings you back with 1 HP. Damage at 0 HP is a failure (a critical, two)."
-                  : "At 0 HP you roll these at the start of each turn."}
-              </div>
-            </div>
-          </div>
-          {stable && (
-            <div className="row stable-row" role="status">
-              <div className="row-main">
-                <div className="row-title">Stable{stable.from ? `: ${stable.from}` : ""}</div>
-                <div className="row-sub">
-                  {stable.minutes !== undefined
-                    ? `Unconscious, no death saves. 1 HP in ${stable.minutes >= 60 ? `${Math.floor(stable.minutes / 60)} h${stable.minutes % 60 ? ` ${stable.minutes % 60} min` : ""}` : `${stable.minutes} min`} unless you're healed sooner; "Time passes" and rests count it down. Damage starts the death saves again.`
-                    : "Unconscious, no death saves. Roll 1d4 for the hours until you regain 1 HP."}
-                </div>
-              </div>
-              {stable.minutes === undefined && (
-                <button className="tag" onClick={() => openStable(stable.from)}>
-                  Roll 1d4
-                </button>
-              )}
-            </div>
-          )}
-          <div className="big-actions" style={{ padding: "0 10px 10px" }}>
-            {!stable && (
-              <button className={`big${down ? " primary" : ""}`} onClick={openDeathSave}>
-                Roll a death save
-              </button>
-            )}
-            {down && !stable && (
-              <button className="big" onClick={() => openStable()}>
-                I'm stable
-              </button>
-            )}
-            {(character.deathSaves.successes > 0 || character.deathSaves.failures > 0) && (
-              <button className="big" onClick={() => act("setDeathSaves", { successes: 0, failures: 0 }, "Death saves cleared.")}>
-                Clear
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
+      {dying && deathSaves}
 
       {rolls.length > 0 && (
         <section>
@@ -706,6 +711,8 @@ export function PlayTab({
           </div>
         </section>
       )}
+
+      {!dying && deathSaves}
 
       <section>
         <h2>Inspiration</h2>

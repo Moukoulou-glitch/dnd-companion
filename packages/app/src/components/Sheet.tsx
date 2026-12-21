@@ -5,9 +5,59 @@ import { signed, signedDice, type Breakdown, type RollBreakdown } from "@dnd/eng
 /** Open bottom sheets: html.sheet-open while any is (toasts move up). A class, not `.app:has(.scrim)`, which Safari re-checks on every change. */
 let openSheets = 0;
 
-/** A bottom sheet over the current screen. Closes on the scrim, Escape, or `onClose`. */
+/**
+ * The phone's back button (L6): while a sheet is open, one history entry of ours sits on top, so Back closes the
+ * sheet (or steps back inside it) instead of leaving the app. Closed any other way, the entry is taken off again.
+ */
+const backStack: { current: () => void }[] = [];
+let guarded = false;
+let ignorePops = 0;
+function guard() {
+  if (guarded || typeof window === "undefined") return;
+  window.history.pushState({ ...(window.history.state ?? {}), dndSheet: true }, "");
+  guarded = true;
+}
+/** After React has settled (a sheet replaced by another unmounts and mounts in the same commit). */
+function settle() {
+  setTimeout(() => {
+    if (backStack.length) return guard();
+    if (!guarded) return;
+    guarded = false;
+    ignorePops++;
+    window.history.back();
+  }, 0);
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    if (ignorePops > 0) {
+      ignorePops--;
+      return;
+    }
+    if (!guarded) return;
+    guarded = false;
+    backStack[backStack.length - 1]?.current();
+    settle();
+  });
+}
+/** For tests: what Back would do now. */
+export const sheetBackDepth = () => backStack.length;
+
+/** A bottom sheet over the current screen. Closes on the scrim, Escape, the phone's Back button, or `onClose`. */
 export function BottomSheet({ title, onClose, onBack, children }: { title: string; onClose: () => void; onBack?: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Back: a step back inside the sheet if it has one, else closed.
+  const onPhoneBack = useRef(onBack ?? onClose);
+  onPhoneBack.current = onBack ?? onClose;
+  useEffect(() => {
+    const entry = { current: () => onPhoneBack.current() };
+    backStack.push(entry);
+    settle();
+    return () => {
+      const i = backStack.indexOf(entry);
+      if (i >= 0) backStack.splice(i, 1);
+      settle();
+    };
+  }, []);
   useEffect(() => {
     openSheets++;
     document.documentElement.classList.add("sheet-open");
