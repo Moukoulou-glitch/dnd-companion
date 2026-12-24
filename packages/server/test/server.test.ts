@@ -470,6 +470,48 @@ describe("L5: a campaign's sessions and their notes", () => {
   });
 });
 
+describe("L7: recaps sent to a whole campaign", () => {
+  it("a draft is the DM's only; sent, every player of the campaign gets it; the DM sees every campaign", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await save("kostas@gmail.com", "k1");
+    for (const id of ["e1", "k1"]) await call("PUT", `/api/admin/characters/${id}/tags`, ADMIN, { campaign: "Έρω" });
+    const url = `/api/admin/campaigns/${encodeURIComponent("Έρω")}/sessions`;
+    const d = (await call("POST", url, ADMIN, { publicNotes: "Half written", gmNotes: "Secret", draft: true })).data;
+    expect(d).toMatchObject({ draft: true });
+    const mine = async (who: string) => (await call("GET", "/api/sessions", who)).data;
+    expect((await mine("eleni@gmail.com")).campaigns[0].sessions).toEqual([]);
+    const had = await mine("eleni@gmail.com");
+    // The same still: nothing is sent again (and a draft changing doesn't count).
+    await call("PUT", `/api/admin/sessions/${d.id}`, ADMIN, { publicNotes: "Half written, more" });
+    expect((await call("GET", `/api/sessions?v=${had.v}`, "eleni@gmail.com")).data).toEqual({ v: had.v, same: true });
+    // Sent: both players have it, without the DM's notes.
+    await call("PUT", `/api/admin/sessions/${d.id}`, ADMIN, { publicNotes: "Α".repeat(35000), draft: false });
+    for (const who of ["eleni@gmail.com", "kostas@gmail.com"]) {
+      const r = await call("GET", `/api/sessions?v=${had.v}`, who);
+      expect(r.data.campaigns[0].sessions[0].publicNotes).toHaveLength(35000);
+      expect(JSON.stringify(r.data)).not.toMatch(/Secret|gmNotes|members/);
+    }
+    expect((await call("PUT", `/api/admin/sessions/${d.id}`, ADMIN, { publicNotes: "Α".repeat(35001) })).status).toBe(400);
+    // The DM, with no character in it: every campaign, its members, the DM's notes.
+    const dm = await mine(ADMIN);
+    expect(dm.campaigns[0]).toMatchObject({ campaign: "Έρω", members: [{ id: "e1" }, { id: "k1" }] });
+    expect(dm.campaigns[0].sessions[0].gmNotes).toBe("Secret");
+    // Taken back.
+    await call("PUT", `/api/admin/sessions/${d.id}`, ADMIN, { draft: true });
+    expect((await mine("kostas@gmail.com")).campaigns[0].sessions).toEqual([]);
+  });
+  it("sessions written before (no draft column) stay with their players", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Παλιά" });
+    await env.DB.prepare("CREATE TABLE campaign_sessions (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', played_on TEXT NOT NULL DEFAULT '', in_game TEXT NOT NULL DEFAULT '', public_notes TEXT NOT NULL DEFAULT '', gm_notes TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+    await env.DB.prepare("INSERT INTO campaign_sessions (id, campaign, number, public_notes, created_at, updated_at) VALUES ('old', 'Παλιά', 1, 'From before', 5, 5)").run();
+    expect((await call("GET", "/api/sessions", "eleni@gmail.com")).data.campaigns[0].sessions[0]).toMatchObject({ id: "old", publicNotes: "From before", sentAt: 5 });
+  });
+});
+
 describe("L1: who is in the combat", () => {
   it("characters left out at the start, sitting out (turns skipped, place kept), taken out, and joining", async () => {
     await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});

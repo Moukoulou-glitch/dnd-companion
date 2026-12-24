@@ -3656,7 +3656,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
     case "addNote": {
       const at = new Date(Number(op.at.slice(0, 13)) || Date.now()).toISOString();
       const { title, body, category, pinned, session, gameDate, gameMinutes, fromDm } = op.payload;
-      c.notes.unshift({ id: op.id, title, body, category, pinned: !!pinned, createdAt: at, updatedAt: at, ...(session !== undefined ? { session } : {}), ...(gameDate ? { gameDate } : {}), ...(gameMinutes !== undefined ? { gameMinutes } : {}), ...(fromDm ? { fromDm: true } : {}) });
+      c.notes.unshift({ id: op.id, title, body, category, pinned: !!pinned, createdAt: at, updatedAt: at, ...(session !== undefined ? { session } : {}), ...(gameDate ? { gameDate } : {}), ...(gameMinutes !== undefined ? { gameMinutes } : {}), ...(fromDm ? { fromDm: true } : {}), ...(op.author === "dm" ? { byDm: true } : {}) });
       break;
     }
 

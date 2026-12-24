@@ -8,6 +8,8 @@
  * - `**bold**` or `__bold__`, `*italic*` or `_italic_`, `` `code` ``
  * - lists: `- item`, `* item`, `1. item`; indent by two spaces for a list inside a list
  * - `> quote`, and `---` for a line across
+ * - Obsidian's callouts: `> [!tip] Title` with the text in the `>` lines under it; `[!tip]-` starts folded,
+ *   `[!tip]+` open but foldable; one inside another with `> >`
  * - links: `[text](https://…)` and bare `https://…` or `www.…` addresses;
  *   only http, https and mailto open, any other link stays plain text
  * - `\*` for a star that isn't formatting
@@ -37,7 +39,20 @@ export type Block =
   | { t: "ul"; items: ListItem[] }
   | { t: "ol"; start: number; items: ListItem[] }
   | { t: "quote"; c: Block[] }
+  /** An Obsidian callout: `kind` is one of CALLOUTS (its colour and icon); `fold`: folded or open at first, when it can fold. */
+  | { t: "callout"; kind: Callout; title: Inline[]; fold?: "open" | "closed"; c: Block[] }
   | { t: "hr" };
+
+export type Callout = "note" | "abstract" | "info" | "todo" | "tip" | "success" | "question" | "warning" | "failure" | "danger" | "bug" | "example" | "quote";
+/** Obsidian's callout types and their other names. Any type it doesn't know looks like a note. */
+const CALLOUTS: Record<string, Callout> = {
+  note: "note", abstract: "abstract", summary: "abstract", tldr: "abstract", info: "info", todo: "todo",
+  tip: "tip", hint: "tip", important: "tip", success: "success", check: "success", done: "success",
+  question: "question", help: "question", faq: "question", warning: "warning", caution: "warning", attention: "warning",
+  failure: "failure", fail: "failure", missing: "failure", danger: "danger", error: "danger", bug: "bug",
+  example: "example", quote: "quote", cite: "quote",
+};
+const CALLOUT = /^\[!([^\]|]+)(?:\|[^\]]*)?\]([+-]?)\s*(.*)$/;
 
 /** The links that may open: http(s) web pages and email addresses. Anything else: undefined. */
 export function safeHref(raw: string): string | undefined {
@@ -232,6 +247,15 @@ function parseBlocks(lines: string[]): Block[] {
     if (QUOTE.test(l)) {
       const q: string[] = [];
       while (i < lines.length && QUOTE.test(lines[i]!)) q.push(lines[i++]!.replace(/^ {0,3}>\s?/, ""));
+      const co = CALLOUT.exec(q[0]!.trim());
+      if (co) {
+        const type = co[1]!.trim().toLowerCase();
+        // No title of its own: the type's name ("Tip"), as Obsidian does.
+        const title = co[3]!.trim() || type.replace(/-/g, " ").replace(/^./u, (x) => x.toUpperCase());
+        const fold = co[2] === "-" ? "closed" : co[2] === "+" ? "open" : undefined;
+        out.push({ t: "callout", kind: CALLOUTS[type] ?? "note", title: parseInline(title), ...(fold ? { fold } : {}), c: parseBlocks(q.slice(1)) } as Block);
+        continue;
+      }
       out.push({ t: "quote", c: parseBlocks(q) });
       continue;
     }
@@ -256,6 +280,6 @@ export function parseMarkdown(src: string): Block[] {
 export function plainText(src: string): string {
   const inl = (xs: Inline[]): string => xs.map((x) => (x.t === "text" || x.t === "code" ? x.v : x.t === "br" ? " " : "c" in x ? inl(x.c) : "")).join("");
   const blk = (b: Block): string =>
-    b.t === "h" || b.t === "p" ? inl(b.c) : b.t === "ul" || b.t === "ol" ? b.items.map((it) => [inl(it.c), it.sub ? blk(it.sub) : ""].join(" ")).join(" ") : b.t === "quote" ? b.c.map(blk).join(" ") : "";
+    b.t === "h" || b.t === "p" ? inl(b.c) : b.t === "ul" || b.t === "ol" ? b.items.map((it) => [inl(it.c), it.sub ? blk(it.sub) : ""].join(" ")).join(" ") : b.t === "quote" ? b.c.map(blk).join(" ") : b.t === "callout" ? [inl(b.title), ...b.c.map(blk)].join(" ") : "";
   return parseMarkdown(src).map(blk).join(" ").replace(/\s+/g, " ").trim();
 }

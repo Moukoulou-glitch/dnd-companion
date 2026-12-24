@@ -18,6 +18,9 @@ export const OperationBase = z.object({
   at: z.string(),
 });
 
+/** A note's longest text, and a session recap's (in characters). */
+export const NOTE_MAX = 35_000;
+
 export const OPERATION_PAYLOADS = {
   /** Damage of one type; resistances, temp HP and 0 HP are handled when applied. */
   /** `companion` sends it to a companion instead of the character. */
@@ -535,8 +538,8 @@ export const OPERATION_PAYLOADS = {
   /** A concentration spell's effect put on a party member (`add`), or those links gone (`clear`: the spells whose links end). */
   partyLink: z.object({ add: z.object({ target: z.string(), instance: z.string(), spell: z.string(), name: z.string().max(200) }).strict().optional(), clear: z.array(z.string()).optional() }).strict(),
   /** A note; it is dated with the real time it was written. */
-  addNote: z.object({ title: z.string().max(200), body: z.string().max(20000), category: z.string().default("none"), pinned: z.boolean().optional(), session: z.number().int().min(0).optional(), gameDate: z.string().max(120).optional(), gameMinutes: z.number().int().min(0).optional(), fromDm: z.boolean().optional() }).strict(),
-  updateNote: z.object({ id: z.string(), title: z.string().max(200).optional(), body: z.string().max(20000).optional(), category: z.string().optional(), pinned: z.boolean().optional(), session: z.number().int().min(0).nullable().optional(),
+  addNote: z.object({ title: z.string().max(200), body: z.string().max(NOTE_MAX), category: z.string().default("none"), pinned: z.boolean().optional(), session: z.number().int().min(0).optional(), gameDate: z.string().max(120).optional(), gameMinutes: z.number().int().min(0).optional(), fromDm: z.boolean().optional() }).strict(),
+  updateNote: z.object({ id: z.string(), title: z.string().max(200).optional(), body: z.string().max(NOTE_MAX).optional(), category: z.string().optional(), pinned: z.boolean().optional(), session: z.number().int().min(0).nullable().optional(),
     /** The in-world date it's about: shown text and calendar minutes together; null clears both. */
     gameDate: z.string().max(120).nullable().optional(),
     gameMinutes: z.number().int().min(0).nullable().optional() }).strict(),

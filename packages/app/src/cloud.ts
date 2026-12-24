@@ -418,7 +418,9 @@ export class MessagesApi {
   }
   list = () => this.call<{ messages: Message[] }>("/api/messages");
   /** L5: the sessions of my characters' campaigns, newest first (public notes only). */
-  mySessions = () => this.call<{ campaigns: { campaign: string; characters: string[]; sessions: CampaignSession[] }[] }>("/api/sessions");
+  mySessions = () => this.call<{ v: string; campaigns: SessionCampaign[] }>("/api/sessions");
+  /** L7: the same, or only "the same still" when nothing changed since `v`. */
+  sessionsSince = (v?: string) => this.call<{ v: string; same?: true; campaigns?: SessionCampaign[] }>(`/api/sessions${v ? `?v=${encodeURIComponent(v)}` : ""}`);
   /** C1: my characters' combats, and which of my characters are in a campaign in session. */
   combats = () => this.call<{ encounters: Encounter[]; session: string[] }>("/api/combat");
   combatInit = (id: string, characterId: string, init: number, dex: number) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "init", characterId, init, dex }) });
@@ -445,10 +447,21 @@ export interface CampaignSession {
   inGame: string;
   publicNotes: string;
   gmNotes?: string;
+  /** L7: still being written: only the DM has it. */
+  draft?: boolean;
+  /** When it was sent to the campaign's characters. */
+  sentAt?: number;
   createdAt: number;
   updatedAt: number;
 }
-export type SessionFields = Partial<Pick<CampaignSession, "number" | "title" | "playedOn" | "inGame" | "publicNotes" | "gmNotes">>;
+export type SessionFields = Partial<Pick<CampaignSession, "number" | "title" | "playedOn" | "inGame" | "publicNotes" | "gmNotes" | "draft">>;
+/** A campaign with its sessions: my characters in it (the DM: every character in it, with names). */
+export interface SessionCampaign {
+  campaign: string;
+  characters: string[];
+  members?: { id: string; name: string }[];
+  sessions: CampaignSession[];
+}
 
 export interface AdminCampaign {
   name: string;

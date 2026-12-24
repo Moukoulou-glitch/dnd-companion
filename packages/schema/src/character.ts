@@ -219,6 +219,8 @@ export const Note = z
     gameMinutes: z.number().int().min(0).optional(),
     /** Written by the app from the DM's Sending: its title (who it's from) and words can't be changed. */
     fromDm: z.boolean().optional(),
+    /** The DM put it on this character's page (shown as "by DM"; the player keeps its words as they are). */
+    byDm: z.boolean().optional(),
   })
   .strict();
 

@@ -6414,3 +6414,87 @@ html.dice-throwing .combat-bubble, html.dice-throwing .combat-bubble-icon { anim
 .session-preview { border: 1px dashed var(--line, #444); border-radius: 8px; padding: 8px; }
 .player-sessions .session-card { border: 1px solid var(--line, #444); border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
 .player-sessions .session-card > summary { cursor: pointer; }
+
+/* L7: reading notes, the DM's recaps, Obsidian's callouts. */
+.note-card:not(.editing) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.note-open { font: inherit; font-weight: inherit; text-align: left; color: inherit; }
+.by-dm { color: var(--recap); font-weight: 700; }
+.note-new { font-size: 0.75rem; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--recap); color: var(--bg); }
+.count-line { text-align: right; font-variant-numeric: tabular-nums; }
+.note-view .note-meta { margin: 2px 0 14px; }
+.note-reading { font-size: 1.12rem; line-height: 1.62; }
+.note-reading p { margin-bottom: 0.9em; }
+.note-reading .md-h1 { font-size: 1.4rem; }
+.note-reading .md-h2 { font-size: 1.22rem; }
+.note-reading .md-h3 { font-size: 1.08rem; }
+/* Edit stays at hand however long the note is. */
+.note-view-bar, .session-send { position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); display: grid; gap: 8px; margin: 14px -16px 0; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); z-index: 1; }
+.note-view-bar { grid-auto-flow: column; grid-auto-columns: 1fr; }
+.session-editor .session-send { margin: 0 -10px -10px; padding: 10px; border-radius: 0 0 10px 10px; }
+.session-list { display: grid; gap: 8px; }
+.session-list .session-row { width: 100%; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-m); }
+.session-state { margin-left: auto; white-space: nowrap; font-size: 0.85rem; color: var(--good); }
+.session-state.draft { color: var(--gold); }
+.gm-notes > summary { cursor: pointer; padding: 6px 0; }
+
+/* A recap: sepia, a colour none of the notes' own six is. */
+:root { --recap: #dc9468; --recap-bg: #2b221f; --recap-title: #f6dcc3; --seal: #a5313c; }
+@media (prefers-color-scheme: light) { :root { --recap: #a04f22; --recap-bg: #fbf1e3; --recap-title: #6b3211; } }
+.note-card.recap { --note: var(--recap); background: linear-gradient(160deg, var(--recap-bg), var(--panel) 130%); border-color: var(--recap); }
+.note-card.recap .note-head b { color: var(--recap-title); font-size: 1.12rem; }
+.recap-chip { border-color: var(--recap); color: var(--recap); }
+.big.recap-send { border: 1px solid var(--recap); color: var(--recap); background: var(--recap-bg); }
+.notes-list .recap-send { width: 100%; }
+.quill-line { position: relative; height: 34px; margin: 0 0 6px; }
+.quill-ink { position: absolute; left: 0; bottom: 4px; width: calc(100% - 44px); height: 14px; overflow: visible; }
+.quill-ink path { fill: none; stroke: var(--recap); stroke-width: 1.8; stroke-linecap: round; vector-effect: non-scaling-stroke; stroke-dasharray: 1; stroke-dashoffset: 1; }
+/* The track is as wide as the line and slides along it, so the quill's tip follows the ink at any width. */
+.quill-track { position: absolute; left: 0; bottom: 8px; width: calc(100% - 44px); height: 26px; transform: translateX(0); opacity: 0; pointer-events: none; }
+.quill { width: 26px; height: 26px; position: absolute; left: -2px; bottom: 0; overflow: visible; }
+.quill-feather { fill: var(--recap-title); opacity: 0.9; }
+.quill-shaft { fill: none; stroke: var(--recap); stroke-width: 1.6; stroke-linecap: round; }
+.wax-seal { position: absolute; right: 0; bottom: 0; width: 34px; height: 34px; display: grid; place-items: center; font-size: 0.72rem; font-weight: 800; color: #ffe9dc; background: radial-gradient(circle at 35% 30%, #cc5560, var(--seal) 60%, #7c1f29); border-radius: 48% 52% 50% 50% / 52% 47% 53% 48%; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.12), 0 2px 5px rgba(0, 0, 0, 0.4); transform: scale(0); }
+.quill-line.on .quill-ink path { animation: ink-write 2.2s 0.2s cubic-bezier(0.45, 0.1, 0.5, 1) forwards; }
+.quill-line.on .quill-track { animation: quill-go 2.2s 0.2s cubic-bezier(0.45, 0.1, 0.5, 1) both; }
+.quill-line.on .quill { animation: quill-scratch 0.24s 0.2s ease-in-out 9 alternate; transform-origin: 10% 95%; }
+.quill-line.on .wax-seal { animation: seal-press 0.45s 2.25s cubic-bezier(0.2, 1.3, 0.5, 1) forwards; }
+@keyframes ink-write { to { stroke-dashoffset: 0; } }
+@keyframes quill-go { 0% { opacity: 0; transform: translateX(0); } 6% { opacity: 1; } 92% { opacity: 1; } 100% { opacity: 0; transform: translateX(100%); } }
+@keyframes quill-scratch { from { transform: rotate(-4deg); } to { transform: rotate(7deg) translateY(-1px); } }
+@keyframes seal-press { 0% { transform: scale(2.2) rotate(-18deg); opacity: 0; } 55% { transform: scale(0.88) rotate(-6deg); opacity: 1; } 100% { transform: scale(1) rotate(-6deg); opacity: 1; } }
+/* Not read yet: candlelight on its edge. */
+.note-card.recap.unread { animation: candle 3s ease-in-out infinite; }
+@keyframes candle { 0%, 100% { box-shadow: 0 0 4px rgba(220, 148, 104, 0.25); } 50% { box-shadow: 0 0 16px rgba(220, 148, 104, 0.55); } }
+html.calm .note-card.recap.unread { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .quill-line .quill-track { display: none; }
+  .quill-line .quill-ink path, .quill-line.on .quill-ink path { animation: none; stroke-dashoffset: 0; }
+  .quill-line .wax-seal, .quill-line.on .wax-seal { animation: none; transform: rotate(-6deg); }
+  .note-card.recap.unread { animation: none; box-shadow: 0 0 10px rgba(220, 148, 104, 0.4); }
+}
+
+.callout { --co: 125, 164, 232; margin: 0 0 0.8em; padding: 8px 12px; border-radius: 8px; border-left: 3px solid rgb(var(--co)); background: rgba(var(--co), 0.1); }
+.callout.abstract, .callout.tip { --co: 83, 204, 205; }
+.callout.success { --co: 92, 194, 122; }
+.callout.question, .callout.warning { --co: 233, 151, 63; }
+.callout.failure, .callout.danger, .callout.bug { --co: 240, 100, 108; }
+.callout.example { --co: 169, 139, 240; }
+.callout.quote { --co: 158, 158, 158; }
+@media (prefers-color-scheme: light) {
+  .callout { --co: 8, 90, 190; }
+  .callout.abstract, .callout.tip { --co: 0, 120, 125; }
+  .callout.success { --co: 25, 120, 55; }
+  .callout.question, .callout.warning { --co: 165, 85, 0; }
+  .callout.failure, .callout.danger, .callout.bug { --co: 185, 30, 45; }
+  .callout.example { --co: 105, 70, 200; }
+  .callout.quote { --co: 95, 95, 95; }
+}
+.callout-title { display: flex; align-items: flex-start; gap: 8px; font-weight: 700; color: rgb(var(--co)); }
+summary.callout-title { cursor: pointer; list-style: none; }
+summary.callout-title::-webkit-details-marker { display: none; }
+summary.callout-title::after { content: "›"; margin-left: auto; font-size: 1.3em; line-height: 1; transition: transform 0.15s; }
+details.callout[open] > summary.callout-title::after { transform: rotate(90deg); }
+.callout-icon { flex: none; width: 1.15em; height: 1.15em; margin-top: 0.15em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.callout-body { margin-top: 6px; }
+.callout-body > :last-child { margin-bottom: 0; }
+.session-send .admin-row { display: flex; flex-wrap: wrap; gap: 8px; }

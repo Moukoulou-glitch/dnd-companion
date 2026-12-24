@@ -1,4 +1,5 @@
-import { PlayerSessions } from "./components/Sessions";
+import { DmSessions, PlayerSessions, SessionEditor } from "./components/Sessions";
+import { isRecap, recapNotes, sessionIdOf, useRecaps } from "./recaps";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
@@ -60,7 +61,7 @@ import { ToolCheck } from "./components/ToolCheck";
 import { DefensesPanel } from "./components/Defenses";
 import { IdentityPanel } from "./components/PlayTab";
 import { HealerPanel } from "./components/Healer";
-import { BackstoryTab } from "./components/BackstoryTab";
+import { NoteView, BackstoryTab } from "./components/BackstoryTab";
 import { CUSTOM_BG, CustomBackgroundWizard } from "./components/CustomBackground";
 import { HpPad } from "./components/HpPad";
 import { PbPanel, CritPanel, AbilityAdjustPanel, MaxHpPanel, SummonMaxHp } from "./components/Adjust";
@@ -252,6 +253,13 @@ export function App() {
   const inbox = useInbox(s.account.kind === "cloud" && s.account.online && !s.account.signedOut, isDm);
   // Panels opened earlier read the latest state through this ref, never a stale copy.
   const live = useRef(s);
+  // L7: the DM's session recaps, in the notes of every character of their campaign.
+  const recaps = useRecaps(s.account.kind === "cloud" && s.account.online && !s.account.signedOut, s.account.kind === "cloud" ? s.account.me.email : undefined, isDm, (fresh) =>
+    s.setToast({ id: Date.now(), text: `📜 ${fresh.length === 1 ? `Your DM's recap of session ${fresh[0]!.number} is here` : `${fresh.length} recaps from your DM are here`}: Backstory, Notes.`, canUndo: false }),
+  );
+  const recapsNow = useRef(recaps);
+  recapsNow.current = recaps;
+  const [noteEdit, setNoteEdit] = useState<{ id: string; at: number }>();
   // C1: the DM's combats. The selected character joins the one it's in (surprised? initiative), sends its
   // initiative, follows the DM's turn order (its turn starts and ends with it), and ends with it.
   const encs = useEncounters(s.account.kind === "cloud" && s.account.online && !s.account.signedOut);
@@ -6099,6 +6107,53 @@ export function App() {
   const openDeleted = () => open("Deleted characters", () => <DeletedPanel list={live.current.deleted} restore={async (id) => { await live.current.restore(id); close(); }} purge={live.current.purge} />);
 
   const playerOwner = s.playerOf(s.selectedId);
+  /** L7: the DM: the campaign a character is in, with its sessions and members. */
+  const campOf = (id: string) => recapsNow.current.campaigns.find((x) => x.characters.includes(id));
+  /** L7: a recap opened to change (the DM), from the notes or while reading it. */
+  const editRecap = (noteId: string) => {
+    const at = recapsNow.current.campaigns.flatMap((x) => x.sessions.map((ses) => ({ x, ses }))).find(({ ses }) => ses.id === sessionIdOf({ id: noteId }));
+    if (!at) return;
+    const told = (text: string) => {
+      live.current.setToast({ id: Date.now(), text, canUndo: false });
+      close();
+    };
+    open(`Recap of session ${at.ses.number}`, <SessionEditor campaign={at.x.campaign} members={at.x.members ?? []} s={at.ses} onDone={(_, said) => told(said)} onDeleted={() => told("The recap is deleted.")} onClose={close} />);
+  };
+  /** L7: a note open to read; Edit from there. */
+  const openNote = (id: string) => {
+    const find = () => {
+      const ch = live.current.character;
+      return ch ? [...ch.notes, ...recapNotes(recapsNow.current.campaigns, ch.id)].find((x) => x.id === id) : undefined;
+    };
+    const n0 = find();
+    if (!n0) return;
+    if (isRecap(n0)) recaps.markRead(id);
+    open(n0.title || "Untitled", () => {
+      const n = find();
+      const ch = live.current.character;
+      if (!n || !ch) return <p className="note">This note is gone.</p>;
+      const camp = isDm ? campOf(ch.id) : undefined;
+      const edit = isRecap(n)
+        ? isDm
+          ? () => editRecap(id)
+          : undefined
+        : () => {
+            close();
+            setNoteEdit({ id, at: Date.now() });
+          };
+      return (
+        <NoteView
+          n={n}
+          {...(edit ? { edit } : {})}
+          {...(camp ? { camp } : {})}
+          onSent={(text) => {
+            live.current.setToast({ id: Date.now(), text, canUndo: false });
+            close();
+          }}
+        />
+      );
+    });
+  };
 
   /** V1: the rolls with what other characters (and the DM) did to this one, newest first. */
   const shownRolls = () => {
@@ -7029,8 +7084,8 @@ export function App() {
           </button>
         )}
         {s.account.kind === "cloud" && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Sessions", () => <PlayerSessions {...(live.current.character ? { characterId: live.current.character.id } : {})} />))}>
-            Sessions: notes of the campaign
+          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Sessions", () => (isDm ? <DmSessions {...(live.current.character ? { characterId: live.current.character.id } : {})} /> : <PlayerSessions {...(live.current.character ? { characterId: live.current.character.id } : {})} />)))}>
+            {isDm ? "Sessions: write and send recaps" : "Sessions: notes of the campaign"}
           </button>
         )}
         {s.account.kind === "cloud" && (
@@ -7477,7 +7532,21 @@ export function App() {
           openCrit={() => open("Critical hit", () => (live.current.character && live.current.sheet ? <CritPanel character={live.current.character} sheet={live.current.sheet} act={live.current.act} /> : null))}
           openPb={() => open("Proficiency bonus", () => (live.current.character && live.current.sheet ? <PbPanel character={live.current.character} sheet={live.current.sheet} act={live.current.act} /> : null))}
           openAdjust={(k) => open(k === "save" ? "Saving throws: bonus or penalty" : k === "skill" ? "Skills: bonus or penalty" : "Passive senses: bonus or penalty", () => (live.current.character ? <RollAdjustPanel kind={k} c={live.current.character} act={live.current.act} /> : null))} />}
-      {tab === "story" && <BackstoryTab c={c} act={s.act} />}
+      {tab === "story" && (
+        <BackstoryTab
+          key={c.id}
+          c={c}
+          act={s.act}
+          recaps={recapNotes(recaps.campaigns, c.id)}
+          unread={recaps.unread}
+          dm={isDm}
+          {...(isDm && campOf(c.id) ? { camp: campOf(c.id)! } : {})}
+          openNote={openNote}
+          editRecap={editRecap}
+          {...(noteEdit ? { editAsked: noteEdit } : {})}
+          onSaid={(text) => s.setToast({ id: Date.now(), text, canUndo: false })}
+        />
+      )}
       {tab === "inventory" && (
         <InventoryTab character={c} registry={withCustom(registry, c)} openItem={openItem} openAdd={openAdd} openCoin={openCoin} sheet={sheet} act={s.act} />
       )}

@@ -70,7 +70,7 @@ export function CampaignClocks({ onChanged }: { onChanged?: () => void }) {
               <div className="row-main">
                 <div className="row-title">{cp.name}</div>
                 <div className="row-sub">{cp.characters.map((c) => c.name).join(", ") || "No characters tagged now"}</div>
-                <CampaignSessions campaign={cp.name} {...(ck ? { clock: ck } : {})} />
+                <CampaignSessions campaign={cp.name} members={cp.characters} {...(ck ? { clock: ck } : {})} />
                 <label className="row check session-switch">
                   <input
                     type="checkbox"

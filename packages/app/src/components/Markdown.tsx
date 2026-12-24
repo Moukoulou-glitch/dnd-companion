@@ -1,5 +1,22 @@
 import { Fragment, useMemo, type ReactNode } from "react";
-import { parseMarkdown, type Block, type Inline } from "../markdown";
+import { parseMarkdown, type Block, type Callout, type Inline } from "../markdown";
+
+/** The callouts' icons, drawn with a line. */
+const CALLOUT_ICONS: Record<Callout, string> = {
+  note: "M4 20l1-4L16 5l3 3L8 19l-4 1M14 7l3 3",
+  abstract: "M7 4h10v16H7zM10 8h4M10 12h4M10 16h2",
+  info: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 11v5M12 8v.01",
+  todo: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M8 12l3 3l5-6",
+  tip: "M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4c0 2 1 3 2 3c1-2 0-5 1-9",
+  success: "M5 13l4 4L19 7",
+  question: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17v.01",
+  warning: "M12 4L2.5 20h19zM12 10v4M12 17v.01",
+  failure: "M6 6l12 12M18 6L6 18",
+  danger: "M13 2L5 14h6l-1 8l8-12h-6z",
+  bug: "M8 9a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0zM8 11H4M20 11h-4M8 15l-3 3M16 15l3 3M9 6L7 3M15 6l2-3",
+  example: "M9 6h11M9 12h11M9 18h11M4 6v.01M4 12v.01M4 18v.01",
+  quote: "M5 17c3-1 4-3 4-6V7H4v5h5M15 17c3-1 4-3 4-6V7h-5v5h5",
+};
 
 /** `text` with `q` marked (search results). */
 function marked(text: string, q: string | undefined, key: string): ReactNode {
@@ -63,6 +80,31 @@ function block(b: Block, q: string | undefined, key: string): ReactNode {
       return <hr key={key} />;
     case "quote":
       return <blockquote key={key}>{b.c.map((x, i) => block(x, q, `${key}.${i}`))}</blockquote>;
+    case "callout": {
+      const head = (
+        <>
+          <svg className="callout-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d={CALLOUT_ICONS[b.kind]} />
+          </svg>
+          <span>{inlines(b.title, q, `${key}.t`)}</span>
+        </>
+      );
+      const body = b.c.length > 0 && <div className="callout-body">{b.c.map((x, i) => block(x, q, `${key}.${i}`))}</div>;
+      // One that folds: open while searching, so what's found shows.
+      return b.fold && body ? (
+        <details key={key} className={`callout ${b.kind}`} open={b.fold === "open" || !!q}>
+          <summary className="callout-title" onClick={(e) => e.stopPropagation()}>
+            {head}
+          </summary>
+          {body}
+        </details>
+      ) : (
+        <div key={key} className={`callout ${b.kind}`}>
+          <div className="callout-title">{head}</div>
+          {body}
+        </div>
+      );
+    }
     case "ul":
     case "ol": {
       const items = b.items.map((it, i) => (
@@ -118,6 +160,10 @@ export function MarkdownHelp() {
           <tr>
             <td><code>&gt; quote</code>, <code>---</code></td>
             <td>a quote, a line across</td>
+          </tr>
+          <tr>
+            <td><code>&gt; [!tip] Title</code></td>
+            <td>an Obsidian callout, its text in the &gt; lines under it (note, info, tip, success, question, warning, danger, quote…); <code>[!tip]-</code> folds</td>
           </tr>
         </tbody>
       </table>

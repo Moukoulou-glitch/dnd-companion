@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CalendarDef, Character, Note, OperationType } from "@dnd/schema";
+import { NOTE_MAX, type CalendarDef, type Character, type Note, type OperationType } from "@dnd/schema";
 import { MITHIOLOGIO, MITHIOLOGIO_URL, calendarName, formatReal, formatWorld, formatWorldDay, fromDate, hoursPerDay, monthsOf, parseWorld, toDate, type CalendarKind } from "../calendar";
+import type { SessionCampaign } from "../cloud";
+import { useLongPress } from "../longPress";
 import { plainText } from "../markdown";
+import { isRecap, replaces, sendRecap, withRecaps, type RecapDraft } from "../recaps";
+import { CountLine, today } from "./Sessions";
 import { NumberStep } from "./Adjust";
 import { Markdown, MarkdownHelp } from "./Markdown";
 
@@ -122,7 +126,24 @@ function Mark({ text, q }: { text: string; q: string }) {
  * The Backstory page: who you are (traits, ideals, bonds, flaws), your story,
  * notes by session with colours and real dates, and the in-world date.
  */
-export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
+export function BackstoryTab({ c, act, recaps = [], unread, dm, camp, openNote, editRecap, editAsked, onSaid }: {
+  c: Character;
+  act: Act;
+  /** L7: the DM's session recaps for this character's campaign, shown among the notes. */
+  recaps?: Note[];
+  unread?: Set<string>;
+  /** The DM is looking. */
+  dm?: boolean;
+  /** The DM: the character's campaign, to send a recap to all of it. */
+  camp?: SessionCampaign;
+  /** A note opened to read. */
+  openNote: (id: string) => void;
+  /** The DM: a recap opened to change. */
+  editRecap: (id: string) => void;
+  /** "Edit" pressed while reading a note: that note opens here to change. */
+  editAsked?: { id: string; at: number };
+  onSaid?: (text: string) => void;
+}) {
   const story = c.story;
   const cal = story.calendar;
   const [q, setQ] = useState("");
@@ -132,17 +153,31 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [order, setOrder] = useState<NoteOrder>("written");
   const [editStory, setEditStory] = useState(false);
+  const every = useMemo(() => withRecaps(c.notes, recaps), [c.notes, recaps]);
+  const list = useRef<HTMLDivElement>(null);
+  const edit = (id: string) => setEditing(id);
+  const askedAt = editAsked?.at;
+  useEffect(() => {
+    if (!editAsked || Date.now() - editAsked.at > 3000) return;
+    setQ("");
+    setColour("all");
+    setSessionOnly(false);
+    setEditing(editAsked.id);
+    const t = setTimeout(() => list.current?.querySelector(".editing")?.scrollIntoView({ block: "center" }), 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedAt]);
 
   const notes = useMemo(
     // Dates count for the search too: "Δανάη", "Session 4" or "Oct 2026" finds the notes of that day.
     () =>
-      c.notes.filter(
+      every.filter(
         (n) =>
           (colour === "all" || n.category === colour) &&
           (!sessionOnly || n.session === story.session) &&
-          (!needle || [n.title, n.body, n.gameDate ?? "", n.session !== undefined ? `session ${n.session}` : "", formatReal(n.createdAt)].join("\n").toLowerCase().includes(needle)),
+          (!needle || [n.title, n.body, n.gameDate ?? "", n.session !== undefined ? `session ${n.session}` : "", formatReal(n.createdAt), n.byDm ? "by DM" : "", isRecap(n) ? "recap" : ""].join("\n").toLowerCase().includes(needle)),
       ),
-    [c.notes, colour, sessionOnly, needle, story.session],
+    [every, colour, sessionOnly, needle, story.session],
   );
   const groups = useMemo(() => groupNotes(notes, order, cal), [notes, order, cal]);
 
@@ -160,7 +195,7 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
             ["bs-world", "In the world"],
             ["bs-who", "Who you are"],
             ["bs-story", "Backstory"],
-            ["bs-notes", `Notes${c.notes.length ? ` (${c.notes.length})` : ""}`],
+            ["bs-notes", `Notes${every.length ? ` (${every.length})` : ""}`],
           ].map(([id, label]) => (
             <button key={id} className="chip" onClick={() => document.getElementById(id!)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
               {label}
@@ -240,6 +275,11 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
           <button className="chip" aria-pressed={sessionOnly} onClick={() => setSessionOnly(!sessionOnly)}>
             Session {story.session}
           </button>
+          {recaps.length > 0 && (
+            <button className="chip recap-chip" aria-pressed={colour === "recap"} onClick={() => setColour(colour === "recap" ? "all" : "recap")}>
+              Recaps
+            </button>
+          )}
           {NOTE_COLORS.filter((x) => x.id !== "none").map((x) => (
             <button key={x.id} className={`chip swatch ${x.id}`} aria-label={x.label} aria-pressed={colour === x.id} onClick={() => setColour(colour === x.id ? "all" : x.id)} />
           ))}
@@ -258,21 +298,21 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
           ))}
         </div>
         {editing === "new" ? (
-          <NoteEditor c={c} act={act} done={() => setEditing(null)} />
+          <NoteEditor c={c} act={act} dm={!!dm} {...(camp ? { camp } : {})} {...(onSaid ? { onSaid } : {})} done={() => setEditing(null)} />
         ) : (
           <button className="big primary wide" onClick={() => setEditing("new")}>
             New note
           </button>
         )}
-        <div className="notes-list">
+        <div className="notes-list" ref={list}>
           {groups.map((g) => (
             <div className="note-group" key={g.label || "all"}>
               {g.label && <h3 className="note-group-head">{g.label}</h3>}
               {g.notes.map((n) =>
                 editing === n.id ? (
-                  <NoteEditor key={n.id} c={c} act={act} note={n} done={() => setEditing(null)} />
+                  <NoteEditor key={n.id} c={c} act={act} dm={!!dm} note={n} done={() => setEditing(null)} />
                 ) : (
-                  <NoteCard key={n.id} n={n} needle={needle} edit={() => setEditing(n.id)} />
+                  <NoteCard key={n.id} n={n} needle={needle} isNew={!!unread?.has(n.id)} read={() => openNote(n.id)} {...(isRecap(n) ? (dm ? { edit: () => editRecap(n.id) } : {}) : { edit: () => edit(n.id) })} />
                 ),
               )}
             </div>
@@ -284,49 +324,144 @@ export function BackstoryTab({ c, act }: { c: Character; act: Act }) {
   );
 }
 
+/** The quill that writes a line under a recap's title, and the DM's wax seal pressed at its end (once, as it comes into view). */
+function QuillAndSeal() {
+  const box = useRef<HTMLDivElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!box.current || typeof IntersectionObserver === "undefined") return setOn(true);
+    const o = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && (setOn(true), o.disconnect()), { threshold: 0.6 });
+    o.observe(box.current);
+    return () => o.disconnect();
+  }, []);
+  return (
+    <div className={`quill-line${on ? " on" : ""}`} ref={box} aria-hidden="true">
+      <svg className="quill-ink" viewBox="0 0 300 16" preserveAspectRatio="none">
+        <path pathLength={1} d="M2 10C30 3 44 14 72 9S118 4 140 9s34 5 60 1s44-6 62-1s22 3 34-1" />
+      </svg>
+      <span className="quill-track">
+        <svg className="quill" viewBox="0 0 32 32">
+          <path className="quill-feather" d="M5 27C9 14 17 5 29 3c1 9-6 18-17 20z" />
+          <path className="quill-shaft" d="M3 30C8 21 15 13 24 8" />
+        </svg>
+      </span>
+      <span className="wax-seal">DM</span>
+    </div>
+  );
+}
+
+/** Its dates and who it's from. */
+function NoteMeta({ n }: { n: Note }) {
+  return (
+    <div className="note-meta">
+      {n.byDm && <span className="by-dm">by DM</span>}
+      {n.gameDate && <span>In the world: {n.gameDate}</span>}
+      {n.session !== undefined && <span>Session {n.session}</span>}
+      {n.createdAt && <span>{formatReal(n.createdAt)}</span>}
+      {n.updatedAt && n.updatedAt !== n.createdAt && <span>edited {formatReal(n.updatedAt)}</span>}
+    </div>
+  );
+}
+
 /**
- * One note: its text formatted (links open), its dates. A tap on the card
- * (not on a link) opens it to edit; so does its Edit button, for keyboards.
+ * One note: the start of its text formatted (links open), its dates. A tap opens it to read; holding it (or a
+ * right-click) opens it to change, and so does its Edit button.
  */
-function NoteCard({ n, needle, edit }: { n: Note; needle: string; edit: () => void }) {
+function NoteCard({ n, needle, isNew, read, edit }: { n: Note; needle: string; isNew: boolean; read: () => void; edit?: () => void }) {
   // A long note fades out at the bottom (open it for the rest); a short one doesn't.
   const box = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
+  const recap = isRecap(n);
+  const press = useLongPress(read, edit ?? read);
   useLayoutEffect(() => {
     const el = box.current?.querySelector(".note-body");
     setCut(!!el && el.scrollHeight > el.clientHeight + 2);
   }, [n.body, needle]);
   return (
-    <article className={`note-card ${n.category}`} onClick={edit} ref={box}>
+    <article className={`note-card ${n.category}${isNew ? " unread" : ""}`} ref={box} {...press}>
       <div className="note-head">
         {n.pinned && <span aria-label="Pinned">📌 </span>}
         <b>
-          <Mark text={n.title || "Untitled"} q={needle} />
+          <button className="note-open" aria-label={`Read ${n.title || "note"}`}>
+            <Mark text={n.title || "Untitled"} q={needle} />
+          </button>
         </b>
-        <button
-          className="link note-edit"
-          onClick={(e) => {
-            e.stopPropagation();
-            edit();
-          }}
-          aria-label={`Edit ${n.title || "note"}`}
-        >
-          Edit
-        </button>
+        {isNew && <span className="note-new">New</span>}
+        {edit && (
+          <button
+            className="link note-edit"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              edit();
+            }}
+            aria-label={`Edit ${n.title || "note"}`}
+          >
+            Edit
+          </button>
+        )}
       </div>
+      {recap && <QuillAndSeal />}
       {n.body && <Markdown className={`note-body${needle ? "" : " clamp"}${cut ? " cut" : ""}`} text={n.body} highlight={needle} />}
-      <div className="note-meta">
-        {n.gameDate && <span>In the world: {n.gameDate}</span>}
-        {n.session !== undefined && <span>Session {n.session}</span>}
-        {n.createdAt && <span>{formatReal(n.createdAt)}</span>}
-        {n.updatedAt && n.updatedAt !== n.createdAt && <span>edited {formatReal(n.updatedAt)}</span>}
-      </div>
+      <NoteMeta n={n} />
     </article>
   );
 }
 
+/**
+ * A note open to read, in its own panel: the whole text, larger; Edit at hand at the bottom. The DM can send one
+ * of a campaign's character to the whole campaign as that session's recap.
+ */
+export function NoteView({ n, edit, camp, onSent }: { n: Note; edit?: () => void; camp?: SessionCampaign; onSent: (said: string) => void }) {
+  const recap = isRecap(n);
+  return (
+    <div className={`note-view ${n.category}`}>
+      {recap && <QuillAndSeal />}
+      <NoteMeta n={n} />
+      {n.body.trim() ? <Markdown className="note-reading" text={n.body} /> : <p className="note">Nothing written in it.</p>}
+      {(edit || (camp && !recap)) && (
+        <div className="note-view-bar">
+          {camp && !recap && n.body.trim() && (
+            <SendToAll camp={camp} draft={{ title: n.title.trim(), body: n.body, session: n.session ?? 1, ...(n.gameDate ? { inGame: n.gameDate } : {}), ...(n.createdAt ? { playedOn: n.createdAt.slice(0, 10) } : {}) }} onSent={onSent} />
+          )}
+          {edit && (
+            <button className="big primary" onClick={edit}>
+              Edit
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Send to all 4": the words as the session's recap, in the notes of the whole campaign. Asks first if one is there already. */
+function SendToAll({ camp, draft, onSent }: { camp: SessionCampaign; draft: RecapDraft; onSent: (said: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [err, setErr] = useState<string>();
+  const old = replaces(camp, draft);
+  const n = camp.characters.length;
+  const go = async () => {
+    if (old && !sure) return setSure(true);
+    setBusy(true);
+    const e = await sendRecap(camp, draft);
+    setBusy(false);
+    if (e) return setErr(e);
+    onSent(`The recap of session ${draft.session} is in the notes of ${n} character${n === 1 ? "" : "s"} (${camp.campaign}).`);
+  };
+  return (
+    <button className="big recap-send" disabled={busy || !draft.body.trim() || draft.body.length > NOTE_MAX} onClick={() => void go()}>
+      {busy ? "Sending…" : sure ? `Replace session ${draft.session}'s recap` : `Send to all ${n} as recap`}
+      <span className="sub">{err ?? (sure ? `“${old?.title || `Session ${draft.session}`}” is there now` : `${camp.campaign}, session ${draft.session}`)}</span>
+    </button>
+  );
+}
+
 /** Writing or changing a note. New notes get the real date and time, the session and the in-world date. */
-function NoteEditor({ c, act, note, done }: { c: Character; act: Act; note?: Note; done: () => void }) {
+function NoteEditor({ c, act, note, dm, camp, onSaid, done }: { c: Character; act: Act; note?: Note; dm: boolean; camp?: SessionCampaign; onSaid?: (text: string) => void; done: () => void }) {
+  // The DM's words stay as the DM wrote them (the DM can change them).
+  const fixed = !!note && (!!note.fromDm || (!!note.byDm && !dm));
   const [title, setTitle] = useState(note?.title ?? "");
   const [body, setBody] = useState(note?.body ?? "");
   const [category, setCategory] = useState(note?.category ?? "none");
@@ -343,7 +478,7 @@ function NoteEditor({ c, act, note, done }: { c: Character; act: Act; note?: Not
     if (note) {
       const moved = when !== startMinutes || dateText !== note.gameDate;
       const date = moved ? (when !== undefined ? { gameDate: formatWorld(when, cal.kind, cal.custom), gameMinutes: when } : dateText ? {} : { gameDate: null, gameMinutes: null }) : {};
-      act("updateNote", { id: note.id, ...(note.fromDm ? {} : { title: title.trim(), body }), category, pinned, ...date }, "Note saved.");
+      act("updateNote", { id: note.id, ...(fixed ? {} : { title: title.trim(), body }), category, pinned, ...date }, "Note saved.");
     } else
       act(
         "addNote",
@@ -354,15 +489,16 @@ function NoteEditor({ c, act, note, done }: { c: Character; act: Act; note?: Not
   };
   return (
     <div className={`note-card editing ${category}`}>
-      {note?.fromDm ? (
+      {note && fixed ? (
         <>
           <div className="row-title">{note.title}</div>
-          <p className="note">From your DM's Sending: its words can't be changed. Colour, pin and date are yours.</p>
+          <p className="note">{note.fromDm ? "From your DM's Sending" : "Written by your DM"}: its words can't be changed. Colour, pin and date are yours.</p>
         </>
       ) : (
         <>
           <input className="search" placeholder="Title" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} aria-label="Note title" autoFocus={!note} />
           <textarea className="story-text" rows={6} placeholder="What happened, who you met, what to remember…" value={body} onChange={(e) => setBody(e.target.value)} aria-label="Note" />
+          {body.length > 1000 && <CountLine n={body.length} max={NOTE_MAX} />}
           <MarkdownHelp />
         </>
       )}
@@ -433,10 +569,20 @@ function NoteEditor({ c, act, note, done }: { c: Character; act: Act; note?: Not
         <button className="big" onClick={done}>
           Cancel
         </button>
-        <button className="big primary" onClick={save}>
-          Save
+        <button className="big primary" onClick={save} disabled={!fixed && body.length > NOTE_MAX}>
+          {camp ? `Save for ${c.name} only` : "Save"}
         </button>
       </div>
+      {camp && (
+        <SendToAll
+          camp={camp}
+          draft={{ title: title.trim(), body, session: c.story.session, ...(when !== undefined ? { inGame: formatWorld(when, cal.kind, cal.custom) } : {}), playedOn: today() }}
+          onSent={(said) => {
+            onSaid?.(said);
+            done();
+          }}
+        />
+      )}
     </div>
   );
 }
