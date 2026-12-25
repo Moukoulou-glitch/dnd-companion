@@ -18,6 +18,11 @@ describe("29c: party asks", () => {
     expect(attackHits({ total: 18, crit: false, natural: 12 }, 23)).toBe(false);
     expect(attackHits({ total: 25, crit: false, natural: 1 }, 10)).toBe(false);
     expect(attackHits({ total: 21, crit: true, natural: 20 }, 30)).toBe(true);
+    // N1: a critical on a 19 must still reach the AC; a 20 made a normal hit still hits; a critical said without its die hits.
+    expect(attackHits({ total: 21, crit: true, natural: 19 }, 30)).toBe(false);
+    expect(attackHits({ total: 21, crit: true, natural: 19 }, 21)).toBe(true);
+    expect(attackHits({ total: 21, crit: false, natural: 20 }, 30)).toBe(true);
+    expect(attackHits({ crit: true }, 30)).toBe(true);
     expect(attackDamage([{ amount: 9, type: "slashing" }], true)).toEqual([{ amount: 4, type: "slashing" }]);
     expect(attackDamage([{ amount: 9, type: "slashing" }], false)).toEqual([{ amount: 9, type: "slashing" }]);
   });

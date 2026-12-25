@@ -501,9 +501,9 @@ export function hasEvasion(sheet: { saves: { dex: { notes?: string[] } } }): boo
   return (sheet.saves.dex.notes ?? []).some((n) => /^Evasion\b/.test(n));
 }
 
-/** Whether an attack hits against this AC: a 20 always does, a 1 never. */
+/** Whether an attack hits against this AC: a 20 on the die always does, a 1 never; a critical on a 19 (Improved Critical) still has to reach it. */
 export function attackHits(a: { total?: number; crit?: boolean; natural?: number }, ac: number): boolean {
-  if (a.crit) return true;
+  if (a.natural === 20 || (a.crit && !a.natural)) return true;
   if (a.natural === 1) return false;
   return (a.total ?? 0) >= ac;
 }

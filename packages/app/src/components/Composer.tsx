@@ -31,7 +31,7 @@ import {
 import { signed, type WeaponAttack } from "@dnd/engine";
 import { recordOf, withDarts, type RollRecord } from "../rolls";
 import { Countdown } from "./AskPrompt";
-import { attackDamage } from "../partyAsks";
+import { attackDamage, attackHits } from "../partyAsks";
 import { usedUpBy, withoutUsedUp, type UsedUp } from "../oneTime";
 import { damageFor, twentyLabel, twentyMotif } from "../crit";
 import { playFx } from "../fx/FxLayer";
@@ -1292,10 +1292,10 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
           </p>
         )}
         {attack && vsTarget && vsView?.node}
-        {attack && vsTarget && !vsView && vsTarget.foe && <p className="note">{r.crit ? `A natural 20 against ${vsTarget.name}!` : `Your DM says if it hits ${vsTarget.name}.`}</p>}
+        {attack && vsTarget && !vsView && vsTarget.foe && <p className="note">{r.natural === 20 || (r.crit && !r.natural) ? `A natural 20 against ${vsTarget.name}!` : r.crit ? `A critical hit on ${vsTarget.name} if it reaches its AC: your DM says.` : `Your DM says if it hits ${vsTarget.name}.`}</p>}
         {attack && vsTarget && !vsView && !vsTarget.foe && (
-          <p className={r.crit || (r.natural !== 1 && r.total >= vsTarget.ac) ? "pass" : "warn"}>
-            {r.crit ? `A critical hit on ${vsTarget.name}!` : r.natural !== 1 && r.total >= vsTarget.ac ? `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
+          <p className={attackHits(r, vsTarget.ac) ? "pass" : "warn"}>
+            {attackHits(r, vsTarget.ac) ? r.crit ? `A critical hit on ${vsTarget.name}!` : `Hits ${vsTarget.name} (AC ${vsTarget.ac}).` : `Misses ${vsTarget.name} (AC ${vsTarget.ac}).`}
           </p>
         )}
         {saveAfter.length > 0 && (

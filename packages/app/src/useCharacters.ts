@@ -364,13 +364,13 @@ export function useCharacters() {
   // (replaying a whole character is slow on a phone), and the party isn't redrawn when nothing changed.
   const partyCache = useRef(new Map<string, { key: string; mate: PartyMate }>());
   const refreshParty = async () => {
-    const r = await cloud.current.party();
+    const r = await cloud.current.party([...partyCache.current].map(([id, x]) => [id, Number(x.key.split("|")[0])]));
     if (typeof r !== "object") return;
     const out: PartyMate[] = [];
     let changed = r.length !== partyCache.current.size;
     const keep = new Map<string, { key: string; mate: PartyMate }>();
     for (const m of r) {
-      const key = `${m.version}|${m.name}|${m.with.join(",")}|${m.active !== false}|${m.friendlyFire !== false}`;
+      const key = `${m.version}|${m.name}|${m.with.join(",")}|${m.active !== false}|${m.friendlyFire !== false}|${m.campaign ?? ""}|${m.owner ?? ""}`;
       const was = partyCache.current.get(m.id);
       if (was && was.key === key) {
         out.push(was.mate);
@@ -379,8 +379,11 @@ export function useCharacters() {
       }
       changed = true;
       try {
-        stubMissing(referencesOf(m.data.snapshot, m.data.ops));
-        const one = mate(m.id, m.name, m.with, new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character, m.active !== false, m.friendlyFire !== false);
+        if (m.data) stubMissing(referencesOf(m.data.snapshot, m.data.ops));
+        // No data: only what's around it changed (its campaign in session, say).
+        const its = m.data ? new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character : was?.mate.character;
+        if (!its) continue;
+        const one: PartyMate = { ...mate(m.id, m.name, m.with, its, m.active !== false, m.friendlyFire !== false), ...(m.campaign ? { campaign: m.campaign } : {}), ...(m.owner ? { owner: m.owner } : {}) };
         out.push(one);
         keep.set(m.id, { key, mate: one });
       } catch {
@@ -646,10 +649,13 @@ export function useCharacters() {
     const a = acct.current;
     if (a.kind !== "cloud" || !a.me.admin) return "Only the DM can open a player's character.";
     if (!a.online) return "Opening a player's character needs a connection.";
-    if (logs.current.has(id) && !isPlayers(id)) {
+    if (logs.current.has(id)) {
+      // Open already: shown at once, what changed on its account coming in behind.
       select(id);
+      if (isPlayers(id)) void pullPlayers(id).then((n) => n && setVersion((v) => v + 1));
       return undefined;
     }
+    const first = ![...logs.current.keys()].some(isPlayers);
     const r = await cloud.current.get(id);
     if (r === "offline") return "No connection.";
     if (r === "signed-out") return "Sign in again first.";
@@ -662,7 +668,8 @@ export function useCharacters() {
     meta.current.set(id, { serverVersion: r.version, rev: 0, player: r.owner });
     select(id);
     setVersion((v) => v + 1);
-    setToast({ id: Date.now(), text: `${l.character.name} (${r.owner}) open: your changes go to their account.`, canUndo: false });
+    // Said for the first one opened; going from one to the next, the banner says whose each is.
+    if (first) setToast({ id: Date.now(), text: `${l.character.name} (${r.owner}) open: your changes go to their account.`, canUndo: false });
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1002,6 +1009,9 @@ export interface PartyMate {
   active: boolean;
   /** Friendly fire in their campaign: off, they can be helped (healed, buffed) but not attacked or made to save. */
   friendlyFire: boolean;
+  /** For the DM: its campaign, and its player's account. */
+  campaign?: string;
+  owner?: string;
 }
 function mate(id: string, name: string, withIds: string[], character: Character, active: boolean, friendlyFire = true): PartyMate {
   const sheet = derive(character, registry);

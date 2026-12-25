@@ -1,3 +1,4 @@
+import { pcLine, type DmPc } from "./DmCharacters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type CreatureDef, type Skill } from "@dnd/schema";
 import { AdminApi, MessagesApi, type CombatHistoryItem, type Encounter, type EncounterEntry } from "../cloud";
@@ -60,7 +61,7 @@ function saveMyCreatures(list: MyCreature[]) {
  * roll initiative, which arrives here in turn order. The DM begins the first round and moves the turn on (a player
  * ending their turn moves it on too); ending the combat ends it on every phone.
  */
-export function DmCombat({ tools, openSheet, send }: { tools?: DmTools; /** V1: a player's character opened on this device (its sheet, in the fight). */ openSheet?: (id: string) => Promise<string | undefined>; /** V1: effects, damage and healing sent to characters. */ send?: Parameters<typeof DmSend>[0]["send"] } = {}) {
+export function DmCombat({ tools, openSheet, send, pc }: { tools?: DmTools; /** V1: a player's character opened on this device (its sheet, in the fight). */ openSheet?: (id: string) => Promise<string | undefined>; /** V1: effects, damage and healing sent to characters. */ send?: Parameters<typeof DmSend>[0]["send"]; /** N1: a character as it is now (hit points, AC, conditions). */ pc?: (id: string) => DmPc | undefined } = {}) {
   // C3: the monsters' asks of the players, followed while this page is open.
   const ma = useMonsterAsks(tools);
   const [data, setData] = useState<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] } | null>(null);
@@ -180,6 +181,7 @@ export function DmCombat({ tools, openSheet, send }: { tools?: DmTools; /** V1: 
           key={e.id}
           e={e}
           run={run}
+          {...(pc ? { look: pc } : {})}
           {...(tools ? { tools, ma } : {})}
           onAdd={() => setView({ kind: "add", enc: e.id })}
           onMonster={(key) => setView({ kind: "monster", enc: e.id, key })}
@@ -385,7 +387,7 @@ function Sessions({ fighting, changed }: { fighting: Set<string>; changed: () =>
   );
 }
 
-function EncounterCard({ e, run, onAdd, onMonster, onSheet, onSend, tools, ma, missing = [] }: { e: Encounter; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; onSheet?: (id: string) => void; onSend?: (id: string, name: string) => void; tools?: DmTools; ma?: MonsterAsks; /** L1: the campaign's characters not in this combat (left out at the start, or taken out). */ missing?: { id: string; name: string; owner: string }[] }) {
+function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools, ma, missing = [] }: { e: Encounter; look?: (id: string) => DmPc | undefined; run: (p: Promise<unknown>) => Promise<void>; onAdd: () => void; onMonster: (key: string) => void; onSheet?: (id: string) => void; onSend?: (id: string, name: string) => void; tools?: DmTools; ma?: MonsterAsks; /** L1: the campaign's characters not in this combat (left out at the start, or taken out). */ missing?: { id: string; name: string; owner: string }[] }) {
   const [joining, setJoining] = useState(false);
   const [leaving, setLeaving] = useState<string | null>(null);
   const pc = (op: "out" | "in" | "leave" | "join", extra: Record<string, unknown>) => {
@@ -431,7 +433,7 @@ function EncounterCard({ e, run, onAdd, onMonster, onSheet, onSend, tools, ma, m
   const [lairNow, setLairNow] = useState(false);
   const next = async (action: "next" | "begin") => {
     const before = e.order.find((x) => x.key === e.turn);
-    const r = await api.combatDo(e.id, action);
+    const r = await api.combatDo(e.id, action, action === "next" && e.turn ? { from: e.turn, round: e.round } : {});
     if ("error" in r || "ended" in r) return run(Promise.resolve(r));
     const now = r.order.find((x) => x.key === r.turn);
     // Initiative 20 passed: before the first one below it this round, or at the top of a round that starts below it.
@@ -545,7 +547,22 @@ function EncounterCard({ e, run, onAdd, onMonster, onSheet, onSend, tools, ma, m
                   {x.name}
                   {x.out && <em> · sitting out</em>}
                 </span>
-                {x.owner && <small>{x.owner}</small>}
+                {(() => {
+                  const p = look?.(x.characterId);
+                  return p ? (
+                    <>
+                      <small>
+                        {pcLine(p)}
+                        {p.hp <= 0 ? " · down" : ""}
+                      </small>
+                      <span className="enc-hp pc" aria-hidden="true">
+                        <i style={{ width: `${Math.max(0, Math.min(100, (100 * p.hp) / Math.max(1, p.max)))}%` }} />
+                      </span>
+                    </>
+                  ) : (
+                    x.owner && <small>{x.owner}</small>
+                  );
+                })()}
               </button>
             ) : (
               <span className="enc-name">
@@ -554,13 +571,13 @@ function EncounterCard({ e, run, onAdd, onMonster, onSheet, onSend, tools, ma, m
               </span>
             )}
             {x.key === e.turn && <span className="enc-now">now</span>}
+            {x.kind === "pc" && x.characterId && onSheet && (
+              <button className="chip enc-sheet" onClick={() => onSheet(x.characterId!)} aria-label={`Open ${x.name}'s sheet`}>
+                Sheet
+              </button>
+            )}
             {pcMenu === x.key && x.characterId && (
               <div className="enc-pc-menu">
-                {onSheet && (
-                  <button className="big" onClick={() => onSheet(x.characterId!)}>
-                    Open the sheet
-                  </button>
-                )}
                 {onSend && (
                   <button className="big" onClick={() => onSend(x.characterId!, x.name)}>
                     Effects, damage, healing
@@ -626,7 +643,7 @@ function EncounterCard({ e, run, onAdd, onMonster, onSheet, onSend, tools, ma, m
       {group && <GroupRoll e={e} {...(ma ? { ma } : {})} run={run} onClose={() => setGroup(false)} />}
       {e.turn ? (
         <div className="enc-actions">
-          <button className="big" onClick={() => void run(api.combatDo(e.id, "prev"))}>
+          <button className="big" onClick={() => void run(api.combatDo(e.id, "prev", e.turn ? { from: e.turn, round: e.round } : {}))}>
             ◂ Back
           </button>
           <button className="big primary" onClick={() => void next("next")}>

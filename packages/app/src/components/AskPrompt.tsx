@@ -142,8 +142,8 @@ export function AskPrompt({
   const opts = exchangeOptions(sheet, ask, side);
   const target = counterable(ask, side);
   const counterspell = sheet.spells.find((sp) => sp.id === "spell:counterspell");
-  // Reaction spells to cast now (once each, however many lists or objects have it); Absorb Elements comes when damage lands.
-  const reactionSpells = [...new Map(sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && !["spell:counterspell", "spell:shield", "spell:absorb-elements"].includes(sp.id) && castLevels(sheet, sp.id).length > 0).map((sp) => [sp.id, sp])).values()];
+  // Reaction spells to cast now (once each, however many lists or objects have it); Absorb Elements and Hellish Rebuke come when damage lands.
+  const reactionSpells = [...new Map(sheet.spells.filter((sp) => /^1 reaction/i.test(sp.castingTime) && !["spell:counterspell", "spell:shield", "spell:absorb-elements", "spell:hellish-rebuke"].includes(sp.id) && castLevels(sheet, sp.id).length > 0).map((sp) => [sp.id, sp])).values()];
   const reactionActions = sheet.actions.filter((a) => a.economy === "reaction" && !a.id.startsWith("common-") && !a.spells?.length && ![...Object.keys(DAMAGE_REDUCE), ...HIT_BACK, ...ON_DAMAGE_OTHER, ...BEFORE_DISADVANTAGE, ...Object.keys(AFTER_AC), ...Object.keys(AFTER_MISS), ...AFTER_MINUS, "sentinel-at-deaths-door", "uncanny-dodge", "cutting-words", "lucky"].includes(a.id) && (!a.cost || a.cost.remaining >= a.cost.amount));
   const preview = st && phase === "after" ? attackState(withMove(ask, "target", pending)) : st;
   const usedNow = pending.used ?? [];
@@ -359,7 +359,7 @@ export function AskPrompt({
                         }}
                       >
                         Shield
-                        <small>{isUsed("spell:shield") ? "used" : `${b.kind === "attack" && b.missile ? "stops all the darts" : `+5 AC: ${(preview?.ac ?? 0) + 5}`}${o.using === "scroll" ? ` · ${o.label.toLowerCase()}` : ""}`}</small>
+                        <small>{isUsed("spell:shield") ? "used" : `${b.kind === "attack" && b.missile ? "stops all the darts" : `+5 AC: ${(preview?.ac ?? 0) + 5}${preview?.natural === 20 ? " · a natural 20 still hits" : ""}`}${o.using === "scroll" ? ` · ${o.label.toLowerCase()}` : ""}`}</small>
                       </button>
                     ))}
                   {opts.includes("lucky") && lucky === null && (

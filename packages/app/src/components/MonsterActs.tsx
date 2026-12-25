@@ -433,7 +433,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
         const md = combineModes(mode, ...fx.modes);
         const r = rollAttack(at.toHit, md, await thrownRng(md === "normal" ? [20] : [20, 20]), undefined, rollTerms(fx.terms));
         const ac = otherAc.trim() ? Math.trunc(Number(otherAc)) : undefined;
-        const hit = r.roll.crit || (r.roll.natural !== 1 && ac !== undefined && r.roll.total >= ac);
+        const hit = ac === undefined ? r.roll.crit : attackHits(r.roll, ac);
         // Its damage (thrown too) when it may land: a hit, or no AC given.
         const parts = [{ dice: at.dice, bonus: at.bonus, type: at.type }, ...(at.extra ?? [])];
         const drng = ac === undefined || hit ? await thrownRng(parts.flatMap((p) => diceOf(p.dice, r.roll.crit))) : Math.random;
@@ -679,7 +679,12 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
       {overAsk && (
         <div className="lr-ask" role="group" aria-label="More attacks than its Multiattack">
           <p>
-            <b>{m.name} has made {made} of {allowed} attack{allowed === 1 ? "" : "s"} this round.</b> {overAsk.name} anyway? (A legendary action, a reaction, or something of your own.)
+            <b>
+              {(targets.length || 1) > 1
+                ? `${targets.length} targets are ${targets.length} attacks: ${m.name} has ${Math.max(0, allowed - made)} of ${allowed} left this round.`
+                : `${m.name} has made ${made} of ${allowed} attack${allowed === 1 ? "" : "s"} this round.`}
+            </b>{" "}
+            {overAsk.name} anyway? (A legendary action, a reaction, or something of your own.)
           </p>
           <div className="enc-actions">
             <button className="big primary" onClick={() => tryAttack(overAsk)}>
@@ -992,7 +997,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     // M2: its effects on its AC (Slow −2, Shield of Faith +2), and what attacks against it have (Faerie Fire, prone).
     const def2 = effectDefense(m);
     const ac = ms.ac + cover + def2.ac + (react?.ac ?? 0);
-    const hits = (with_: number) => st.crit || (st.natural !== 1 && st.total >= with_);
+    const hits = (with_: number) => attackHits(st, with_);
     const suggests = hits(ac);
     const reactions = monsterReactions(def as never);
     const used = (react ? [{ id: "monster-reaction", name: react.name }] : []) as { id: string; name: string }[];

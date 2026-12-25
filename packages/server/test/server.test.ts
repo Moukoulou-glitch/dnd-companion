@@ -20,6 +20,8 @@ function token(email: string, opts: { aud?: string; exp?: number; key?: typeof p
 }
 
 let env: Env;
+/** How long the database takes to answer, at most (0: at once). */
+const lag = { ms: 0 };
 const ADMIN = "micyemail@gmail.com";
 const call = async (method: string, path: string, as?: string | null, body?: unknown, headers: Record<string, string> = {}) => {
   const h: Record<string, string> = { ...headers };
@@ -37,7 +39,8 @@ const save = (as: string, id: string, baseVersion?: number) => call("PUT", `/api
 
 beforeAll(() => clearKeyCache());
 beforeEach(() => {
-  env = { DB: d1(), ADMIN_EMAIL: ADMIN, TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, DEFAULT_LIMIT: "6", ASSETS: { fetch: async () => new Response("<app>") } as unknown as Fetcher };
+  lag.ms = 0;
+  env = { DB: d1(lag), ADMIN_EMAIL: ADMIN, TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, DEFAULT_LIMIT: "6", ASSETS: { fetch: async () => new Response("<app>") } as unknown as Fetcher };
 });
 
 describe("21a: who is signed in", () => {
@@ -340,6 +343,27 @@ describe("29a: the DM's party view", () => {
     const op = { id: "r1", at: "9", type: "removeEffect", payload: { instanceId: "i" } };
     expect((await call("POST", "/api/party/k1", ADMIN, { from: "e1", ops: [op] })).status).toBe(200);
   });
+
+  it("N1: only what changed comes with its data; a character alone in its campaign is the DM's to see, not a player's", async () => {
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    for (const [id, who, camp] of [["e1", "eleni@gmail.com", "Έρω"], ["k1", "kostas@gmail.com", "Έρω"], ["k2", "kostas@gmail.com", "Πάτο"]] as const) {
+      expect((await call("PUT", `/api/characters/${id}`, who, { name: id, data: { id, snapshot: { id, name: id, notes: [], story: {} }, ops: [] } })).status).toBeLessThan(300);
+      await call("PUT", `/api/admin/characters/${id}/tags`, ADMIN, { campaign: camp });
+    }
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    type P = { id: string; version: number; data?: unknown; campaign?: string; owner?: string };
+    const get = async (as: string, known = "") => (await call("GET", `/api/party${known && `?known=${known}`}`, as)).data.party as P[];
+    const all = await get(ADMIN);
+    expect(all.map((p) => [p.id, p.campaign, p.owner, !!p.data]).sort()).toEqual([["e1", "Έρω", "eleni@gmail.com", true], ["k1", "Έρω", "kostas@gmail.com", true], ["k2", "Πάτο", "kostas@gmail.com", true]]);
+    const known = all.map((p) => `${p.id}:${p.version}`).join(",");
+    expect((await get(ADMIN, known)).map((p) => !!p.data)).toEqual([false, false, false]);
+    expect((await call("POST", "/api/party/k1", ADMIN, { from: "e1", ops: [{ id: "x1", at: "9", type: "damage", payload: { amount: 1 } }] })).status).toBe(200);
+    expect((await get(ADMIN, known)).filter((p) => p.data).map((p) => p.id)).toEqual(["k1"]);
+    // A player isn't told whose the others are, nor of one alone elsewhere; nonsense in `known` is ignored.
+    const kostas = await get("eleni@gmail.com", "k1:abc,;drop,k1");
+    expect(kostas.map((p) => [p.id, p.owner, !!p.data])).toEqual([["k1", undefined, true]]);
+  });
 });
 
 describe("29c: asks between party members", () => {
@@ -513,6 +537,69 @@ describe("L7: recaps sent to a whole campaign", () => {
     await env.DB.prepare("CREATE TABLE campaign_sessions (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', played_on TEXT NOT NULL DEFAULT '', in_game TEXT NOT NULL DEFAULT '', public_notes TEXT NOT NULL DEFAULT '', gm_notes TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
     await env.DB.prepare("INSERT INTO campaign_sessions (id, campaign, number, public_notes, created_at, updated_at) VALUES ('old', 'Παλιά', 1, 'From before', 5, 5)").run();
     expect((await call("GET", "/api/sessions", "eleni@gmail.com")).data.campaigns[0].sessions[0]).toMatchObject({ id: "old", publicNotes: "From before", sentAt: 5 });
+  });
+});
+
+describe("N1: a combat with everyone at it at once", () => {
+  const who = ["a", "b", "c", "d", "e"];
+  const start = async () => {
+    for (const w of who) {
+      await call("PUT", `/api/admin/players/${w}@gmail.com`, ADMIN, {});
+      await save(`${w}@gmail.com`, `pc-${w}`);
+      await call("PUT", `/api/admin/characters/pc-${w}/tags`, ADMIN, { campaign: "Έρω" });
+    }
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    return (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id as string;
+  };
+  const now = async () => (await call("GET", "/api/admin/combat", ADMIN)).data.encounters[0];
+  it("five initiatives and the DM's monsters at the same moment: none is lost", async () => {
+    const id = await start();
+    lag.ms = 8;
+    const all = await Promise.all([
+      ...who.map((w, i) => call("POST", `/api/combat/${id}`, `${w}@gmail.com`, { action: "init", characterId: `pc-${w}`, init: 10 + i, dex: 1 })),
+      call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Goblin", hp: 7, init: 5 }] }),
+      call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "Orc", hp: 15, init: 4 }] }),
+    ]);
+    expect(all.map((r) => r.status)).toEqual([200, 200, 200, 200, 200, 200, 200]);
+    expect((await now()).order.map((x: { name: string; init: number }) => x.init)).toEqual([14, 13, 12, 11, 10, 5, 4]);
+  });
+  it("a player ends their turn as the DM presses Next: one turn on, not two; the same for Next pressed twice", async () => {
+    const id = await start();
+    for (const [i, w] of who.entries()) await call("POST", `/api/combat/${id}`, `${w}@gmail.com`, { action: "init", characterId: `pc-${w}`, init: 20 - i });
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" });
+    expect((await now()).turn).toBe("pc:pc-a");
+    lag.ms = 8;
+    await Promise.all([call("POST", `/api/combat/${id}`, "a@gmail.com", { action: "end-turn", characterId: "pc-a" }), call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next", from: "pc:pc-a", round: 1 })]);
+    expect((await now()).turn).toBe("pc:pc-b");
+    await Promise.all([1, 2].map(() => call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next", from: "pc:pc-b", round: 1 })));
+    expect((await now()).turn).toBe("pc:pc-c");
+    // Late: the player's ended it already.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next", from: "pc:pc-b", round: 1 });
+    expect((await now()).turn).toBe("pc:pc-c");
+    // An app from before sends no "from": it moves on as it did.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" });
+    expect((await now()).turn).toBe("pc:pc-d");
+  });
+  it("two monsters changed at once both keep their change; a down one's turn moves on; everyone down or out doesn't break it", async () => {
+    const id = await start();
+    const e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "add", monsters: [{ name: "G1", hp: 7, init: 9 }, { name: "G2", hp: 7, init: 8 }] })).data;
+    const [g1, g2] = ["G1", "G2"].map((n) => e.order.find((x: { name: string }) => x.name === n).key);
+    lag.ms = 8;
+    await Promise.all([call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: g1, hp: 3 }), call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: g2, conditions: ["prone"] })]);
+    const o = (await now()).order;
+    expect(o.find((x: { key: string }) => x.key === g1).hp).toBe(3);
+    expect(o.find((x: { key: string }) => x.key === g2).conditions).toEqual(["prone"]);
+    for (const w of who) await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "pc", op: "out", key: `pc:pc-${w}` });
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "begin" });
+    for (const k of [g1, g2]) await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: k, hp: 0 });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).status).toBe(200);
+  });
+  it("the DM's page has every tagged character, one alone in its campaign too; a player's doesn't", async () => {
+    await call("PUT", "/api/admin/players/a@gmail.com", ADMIN, {});
+    await save("a@gmail.com", "solo");
+    await call("PUT", "/api/admin/characters/solo/tags", ADMIN, { campaign: "Μόνος" });
+    expect((await call("GET", "/api/party", ADMIN)).data.party.map((x: { id: string }) => x.id)).toEqual(["solo"]);
+    expect((await call("GET", "/api/party", "a@gmail.com")).data.party).toEqual([]);
   });
 });
 

@@ -158,8 +158,8 @@ export class Cloud {
   }
 
   /** My campaigns' other characters (no notes or story), each with which of mine shares its campaign. */
-  async party(): Promise<PartyMember[] | "offline" | "signed-out"> {
-    const res = await this.call("/api/party");
+  async party(known: [id: string, version: number][] = []): Promise<PartyMember[] | "offline" | "signed-out"> {
+    const res = await this.call(`/api/party${known.length ? `?known=${known.map(([id, v]) => `${encodeURIComponent(id)}:${v}`).join(",")}` : ""}`);
     if (res === "offline" || res === "signed-out") return res;
     if (res === "not-cloud" || !res.ok) return "offline";
     return ((await res.json()) as { party: PartyMember[] }).party;
@@ -277,7 +277,11 @@ export interface PartyMember {
   version: number;
   /** My characters in the same campaign. */
   with: string[];
-  data: CloudData;
+  /** Not sent when this device has this version already. */
+  data?: CloudData;
+  /** For the DM: its campaign and its player's account. */
+  campaign?: string;
+  owner?: string;
   /** Their campaign is in session (older servers don't say: taken as yes). */
   active?: boolean;
   /** Friendly fire in their campaign: off, they can be helped but not attacked or made to save (older servers: on). */

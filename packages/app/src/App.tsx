@@ -1,7 +1,9 @@
+import { turnSeen, turnSteps, type TurnSeen } from "./turnFollow";
+import { DmBar, DmCharacters, type DmFight, type DmPc } from "./components/DmCharacters";
 import { DmSessions, PlayerSessions, SessionEditor } from "./components/Sessions";
 import { isRecap, recapNotes, sessionIdOf, useRecaps } from "./recaps";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown } from "@dnd/engine";
+import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, derive, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
 import type { RollRecord } from "./rolls";
@@ -51,7 +53,7 @@ import { HP_TIER_WORDS, hpBlinks, hpTier } from "./hp";
 import { mostlyTwilight, strikeFx } from "./fx/triggers";
 import { CustomActionForm, CustomItemForm, CustomSpellForm } from "./components/CustomForms";
 import { CompanionBuilder } from "./components/CompanionBuilder";
-import { RosterList } from "./components/Roster";
+import { RosterList, rosterLines } from "./components/Roster";
 import { CREST_LEVEL, Crest, CrestSigil, GLIMPSE_MS, characterLevel, crestFor, raceCrest, rollsGlimpse } from "./fx/crest";
 import { RollAdjustPanel } from "./components/RollAdjust";
 import { DurablePanel } from "./components/Durable";
@@ -298,7 +300,7 @@ export function App() {
     const e = ch ? encsLive.current.encounters.find((x) => x.order.some((o) => o.characterId === ch.id)) : undefined;
     return e ? e.order.filter((o) => o.kind === "monster" && o.health !== "down") : [];
   };
-  const lastTurn = useRef<Record<string, string>>({});
+  const lastTurn = useRef<Record<string, TurnSeen>>({});
   const sentInit = useRef<Record<string, string>>({});
   useEffect(() => {
     const ch = s.character;
@@ -318,6 +320,8 @@ export function App() {
       if (joined) {
         try {
           localStorage.removeItem(joinedKey(ch.id));
+          localStorage.removeItem(`dnd-combat-turn:${ch.id}`);
+          localStorage.removeItem(`dnd-combat-init:${ch.id}`);
         } catch {
           /* fine */
         }
@@ -339,19 +343,57 @@ export function App() {
     // Initiative rolled on this phone, not on the DM's page yet: sent (once for each value).
     const init = ch.combat?.initiative;
     const sentKey = `${e.id}:${init}`;
+    const sentAt = `dnd-combat-init:${ch.id}`;
+    if (sentInit.current[ch.id] === undefined) {
+      // N1: remembered past a reload, or the app would undo the DM's correction with the old roll.
+      try {
+        sentInit.current[ch.id] = localStorage.getItem(sentAt) ?? "";
+      } catch {
+        /* fine */
+      }
+    }
     if (init !== undefined && entry.init !== init && sentInit.current[ch.id] !== sentKey) {
       sentInit.current[ch.id] = sentKey;
-      void encounterApi.combatInit(e.id, ch.id, init, sh.abilities.dex.modifier).then(() => encs.refresh());
+      void encounterApi.combatInit(e.id, ch.id, init, sh.abilities.dex.modifier).then((r) => {
+        try {
+          if (!("error" in r)) localStorage.setItem(sentAt, sentKey);
+        } catch {
+          /* fine */
+        }
+        void encs.refresh();
+      });
     }
     // The turn: the DM's order leads.
-    const now = `${e.round}:${e.turn ?? ""}`;
-    const was = lastTurn.current[`${ch.id}|${e.id}`];
-    lastTurn.current[`${ch.id}|${e.id}`] = now;
-    if (was !== now && ch.combat) {
-      const mine = e.turn === entry.key;
-      if (mine && !ch.combat.myTurn) s.act("startTurn", {}, "Your turn (the DM's turn order).");
-      else if (!mine && ch.combat.myTurn && was !== undefined) s.act("endTurn", {}, "Turn ended: the DM moved on.");
+    // N1: turns that came and went while this phone slept (or between two looks) count too: turnFollow.ts.
+    if (!ch.combat || entry.out) return;
+    const seenKey = `dnd-combat-turn:${ch.id}`;
+    const now = turnSeen(e, entry.key);
+    let was = lastTurn.current[ch.id];
+    if (!was) {
+      try {
+        was = JSON.parse(localStorage.getItem(seenKey) ?? "null") ?? undefined;
+      } catch {
+        /* fine */
+      }
     }
+    if (was?.e === now.e && was.now === now.now) return;
+    lastTurn.current[ch.id] = now;
+    try {
+      localStorage.setItem(seenKey, JSON.stringify(now));
+    } catch {
+      /* fine */
+    }
+    const steps = turnSteps(was, now, ch.combat.myTurn, ch.combat.hadTurn ? ch.combat.round : 0);
+    const quiet = steps.missed > 0 || steps.start;
+    if (steps.end && !quiet) s.act("endTurn", {}, "Turn ended: the DM moved on.");
+    else if (steps.end) s.actOn(ch.id, "endTurn", {});
+    for (let i = 0; i < steps.missed; i++) {
+      s.actOn(ch.id, "startTurn", {});
+      s.actOn(ch.id, "endTurn", {});
+    }
+    const missed = steps.missed ? `${steps.missed === 1 ? "A turn of yours" : `${steps.missed} turns of yours`} passed while this app wasn't looking: counted.` : "";
+    if (steps.start) s.act("startTurn", {}, [missed, "Your turn (the DM's turn order)."].filter(Boolean).join(" "));
+    else if (missed) s.setToast({ id: Date.now(), text: missed, canUndo: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encs.encounters, encs.loaded, s.character?.id, s.character?.combat?.initiative, !!s.character?.combat, s.character?.combat?.myTurn]);
   // Ending your turn in the DM's combat moves it on to the next in the order.
@@ -1000,12 +1042,64 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.history.length, s.selectedId]);
 
+  // N1: the DM: every character of the campaigns (and their own), as it is now, for the bar at the top and the lists.
+  // Each open character's sheet is worked out once per change, not on every drawing.
+  const sheetsHere = useRef(new WeakMap<Character, DerivedSheet>());
+  const dmPcs = (): DmPc[] => {
+    if (!isDm) return [];
+    const now = live.current;
+    const sheetHere = (id: string) => {
+      const character = now.roster.find((r) => r.id === id)?.character;
+      if (!character) return undefined;
+      const sheet = sheetsHere.current.get(character) ?? derive(character, registry);
+      sheetsHere.current.set(character, sheet);
+      return { character, sheet };
+    };
+    const one = (id: string, name: string, ch: Character, sh: DerivedSheet, more: Partial<DmPc>): DmPc => ({
+      id,
+      name,
+      campaign: "",
+      active: false,
+      classes: rosterLines(ch, registry).classes.split(" / ").map((x) => x.split(" · ")[0]).join(" / "),
+      hp: sh.shape ? sh.shape.hp.current : ch.hp.current,
+      max: sh.shape ? sh.shape.hp.max : sh.hpMax.total,
+      temp: ch.hp.temp,
+      ac: sh.shape ? sh.shape.ac : sh.ac.total,
+      conditions: ch.effects.flatMap((e) => (e.effect.startsWith("condition:") ? [(registry.find(e.effect, "effect")?.name ?? e.effect.slice(10)).toLowerCase()] : [])),
+      ...(ch.concentration ? { concentration: ch.concentration.name } : {}),
+      ...more,
+    });
+    const out = now.party.flatMap((p) => {
+      if (!p.campaign) return [];
+      // One open here is shown as it is here (a change of the DM's shows at once).
+      const open = sheetHere(p.id);
+      return [one(p.id, open?.character.name ?? p.name, open?.character ?? p.character, open?.sheet ?? p.sheet, { campaign: p.campaign, active: p.active, ...(p.owner && (s.account.kind !== "cloud" || p.owner !== s.account.me.email) ? { owner: p.owner } : {}) })];
+    });
+    for (const r of now.roster) {
+      if (out.some((x) => x.id === r.id)) continue;
+      const sh = sheetHere(r.id);
+      if (sh) out.push(one(r.id, r.name, sh.character, sh.sheet, r.player ? { owner: r.player } : {}));
+    }
+    return out;
+  };
+  const dmFights = (): DmFight[] => (isDm ? encsLive.current.encounters.map((e) => ({ campaign: e.campaign, order: e.order.flatMap((o) => (o.characterId ? [o.characterId] : [])), ...(e.turn?.startsWith("pc:") ? { turn: e.turn.slice(3) } : {}) })) : []);
+  // While a fight runs, the DM's view of everyone is kept fresh (only what changed is sent).
+  const fighting = isDm && encs.encounters.length > 0;
+  const freshParty = useRef(s.refreshParty);
+  freshParty.current = s.refreshParty;
+  useEffect(() => {
+    if (!fighting) return;
+    freshParty.current();
+    const t = setInterval(() => document.visibilityState === "visible" && freshParty.current(), 5000);
+    return () => clearInterval(t);
+  }, [fighting]);
   if (!s.ready) return null;
+
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
-  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} encounters={isDm ? encs.encounters : []} legendAlert={legendAlert} />;
+  if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} dmPcs={dmPcs} dmFights={dmFights} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} encounters={isDm ? encs.encounters : []} legendAlert={legendAlert} />;
 
   const { character: c, sheet } = s;
 
@@ -6214,8 +6308,20 @@ export function App() {
     });
   };
 
+  /** N1: one of the DM's characters by id (worked out once a drawing). */
+  const dmPcOf = () => {
+    const all = new Map(dmPcs().map((p) => [p.id, p]));
+    return (id: string) => all.get(id);
+  };
+  /** N1: every campaign's characters, one tap each (from the bar's ☰). */
+  const openDmCharacters = () => open("Characters", () => <DmCharacters list={dmPcs()} currentId={live.current.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} />);
+  const pickDm = async (id: string) => {
+    const err = await openPlayers(id);
+    if (err) live.current.setToast({ id: Date.now(), text: err, canUndo: false });
+  };
+
   /** V1: the DM's Combat page (from the menu or the combat bubble): a character's sheet opens from it. */
-  const openCombat = () => open("Combat", () => <DmCombat tools={dmTools} openSheet={openPlayers} send={live.current.dmSend} />);
+  const openCombat = () => open("Combat", () => <DmCombat tools={dmTools} openSheet={openPlayers} send={live.current.dmSend} pc={dmPcOf()} />);
 
   /** The DM opens a player's character from the admin page: all sheets close on it. */
   const openPlayers = async (id: string) => {
@@ -7108,15 +7214,19 @@ export function App() {
     open(
       "Characters",
       () => <>
-        <RosterList
-          roster={s.roster}
-          selectedId={s.selectedId}
-          reg={effReg()}
-          onSelect={(id) => {
-            s.select(id);
-            close();
-          }}
-        />
+        {isDm ? (
+          <DmCharacters list={dmPcs()} currentId={live.current.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} />
+        ) : (
+          <RosterList
+            roster={s.roster}
+            selectedId={s.selectedId}
+            reg={effReg()}
+            onSelect={(id) => {
+              s.select(id);
+              close();
+            }}
+          />
+        )}
         {s.account.kind === "cloud" && <AccountLine account={s.account} onRetry={s.retrySync} />}
         {isDm && (
           <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(openCombat)}>
@@ -7331,8 +7441,8 @@ export function App() {
       {helpWait && <div className="message-banner ask-banner">⚔ {helpWait}</div>}
       {playerOwner && (
         <div className="dm-banner">
-          <span>
-            DM: <b>{c.name}</b> is {playerOwner}'s. Your changes go to their account.
+          <span className="dm-banner-who">
+            DM · <b>{playerOwner}</b>
           </span>
           <button className="chip" onClick={() => void s.closePlayers(c.id)}>
             Close
@@ -7347,6 +7457,7 @@ export function App() {
       {grey > 0 && <div className="grey-veil" aria-hidden="true" style={{ backdropFilter: `grayscale(${grey})`, WebkitBackdropFilter: `grayscale(${grey})` }} />}
       {/* A glimpse doesn't make room above the name: the page doesn't jump for a moment's crest. */}
       <header className={`strip${crest && !glimpse ? " has-crest" : ""}${crest && glimpse ? " crest-glimpse" : ""}`}>
+        {isDm && <DmBar list={dmPcs()} currentId={s.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} onAll={openDmCharacters} />}
         <button className={`who${crest ? " has-crest" : ""}`} onClick={openRoster} aria-label={`${c.name}. Switch character`}>
           <NameFx name={c.name} sheet={sheet} />
           {crest && !glimpse && <CrestSigil key={crestKey} spec={crest} />}
@@ -7855,7 +7966,12 @@ function Welcome({
   readers,
   encounters,
   legendAlert,
+  dmPcs,
+  dmFights,
 }: {
+  /** N1: the DM's characters, by campaign: opened from here. */
+  dmPcs: () => DmPc[];
+  dmFights: () => DmFight[];
   /** L1: a legendary creature to ask (the bubble says so). */
   legendAlert: string;
   /** V1: the combats running (the DM's): a bubble opens the Combat section. */
@@ -7881,10 +7997,19 @@ function Welcome({
   /** The send panel reads the characters and campaigns afresh each time it's opened. */
   const [sendKey, setSendKey] = useState(0);
   const [msg, setMsg] = useState("");
+  const [openErr, setOpenErr] = useState("");
+  const theirs = account.kind === "cloud" && account.me.admin ? dmPcs() : [];
   return (
     <main style={{ padding: 16 }}>
       {/* A Sending's words float in here too (the DM with no characters of their own). */}
       <FxLayer school={() => undefined} />
+      {theirs.length > 0 && !making && (
+        <>
+          <h2>Your players' characters</h2>
+          {openErr && <p className="note danger-text">{openErr}</p>}
+          <DmCharacters list={theirs} currentId={null} fights={dmFights()} onPick={(id) => void openCharacter(id).then((e) => setOpenErr(e ?? ""))} />
+        </>
+      )}
       <h2>Your characters</h2>
       {making ? (
         <NewCharacterPanel reg={registry} onCreate={(input) => void create(newCharacter({ ...input, id: crypto.randomUUID() }, registry))} />
@@ -7902,7 +8027,7 @@ function Welcome({
           {account.kind === "cloud" && account.me.admin && (
             <details ref={combatBox} style={{ marginTop: 8 }} onToggle={(e) => setCombatOpen((e.currentTarget as HTMLDetailsElement).open)}>
               <summary className="big">⚔ Combat</summary>
-              {combatOpen && <DmCombat tools={dmTools} openSheet={openCharacter} send={dmSend} />}
+              {combatOpen && <DmCombat tools={dmTools} openSheet={openCharacter} send={dmSend} pc={(id) => theirs.find((p) => p.id === id)} />}
             </details>
           )}
           {account.kind === "cloud" && account.me.admin && (

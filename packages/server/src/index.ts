@@ -429,6 +429,20 @@ interface EncounterRow {
 function combatOrder(entries: CombatEntry[]): CombatEntry[] {
   return [...entries].sort((a, b) => (b.init ?? -999) - (a.init ?? -999) || (b.dex ?? -99) - (a.dex ?? -99) || a.name.localeCompare(b.name));
 }
+/**
+ * N1: a change to a combat written only if nobody changed it meanwhile (five players rolling initiative together):
+ * false, and the caller works it out again on the combat as it is now.
+ */
+async function writeCombat(env: Env, row: EncounterRow, to: { turn?: string | null; round?: number; entries?: string }): Promise<boolean> {
+  const res = await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ? AND seq = ?")
+    .bind(to.turn === undefined ? row.turn : to.turn, to.round ?? row.round, to.entries ?? row.entries, row.id, row.seq)
+    .run();
+  return res.meta.changes > 0;
+}
+/** Tried this many times before giving up (the app says so, and the button can be pressed again). */
+const COMBAT_TRIES = 25;
+const COMBAT_BUSY = "The combat is changing too fast. Try again.";
+
 /** The next (or previous) turn: past the last one, a new round (before the first, the round before). */
 function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round: number } {
   // A monster at 0 hit points has no turn; nor a character sitting out (L1).
@@ -656,7 +670,9 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   // My campaigns' other characters (each with which of mine shares its campaign), for targeting them.
   if (path === "/api/party" && req.method === "GET") {
     await tagsTable(env);
-    const rows = (await env.DB.prepare("SELECT c.id, c.owner, c.name, c.data, c.version, c.updated_at, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<Row & { tags: string }>()).results ?? [];
+    const rows = (await env.DB.prepare("SELECT c.id, c.owner, c.name, c.version, t.tags FROM characters c JOIN character_tags t ON t.id = c.id").all<{ id: string; owner: string; name: string; version: number; tags: string }>()).results ?? [];
+    // N1: `?known=<id>:<version>,…`: what the app has; those still at that version come without their data (it asks often).
+    const known = new Map((url.searchParams.get("known") ?? "").split(",").flatMap((x) => (/^[A-Za-z0-9_-]+:\d+$/.test(x) ? [[x.slice(0, x.lastIndexOf(":")), Number(x.slice(x.lastIndexOf(":") + 1))] as [string, number]] : [])));
     // The DM sees every campaign: any character they open has its party.
     const mine = u.admin ? rows : rows.filter((r) => r.owner === u.email);
     const active = await activeCampaigns(env);
@@ -666,8 +682,11 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       if (!u.admin && r.owner === u.email) continue;
       const camp = campaignOf(r.tags);
       const with_ = mine.filter((m) => m.id !== r.id && camp && campaignOf(m.tags) === camp).map((m) => m.id);
-      if (!with_.length) continue;
-      party.push({ id: r.id, name: r.name, version: r.version, with: with_, data: forParty(r.data), active: !!camp && active.has(camp), friendlyFire: !camp || !peaceful.has(camp) });
+      // (The DM has each of them, one alone in its campaign too.)
+      if (!with_.length && !(u.admin && camp)) continue;
+      const full = known.get(r.id) === r.version ? undefined : await env.DB.prepare("SELECT data, version FROM characters WHERE id = ?").bind(r.id).first<{ data: string; version: number }>();
+      if (full === null) continue;
+      party.push({ id: r.id, name: r.name, version: full?.version ?? r.version, with: with_, ...(full ? { data: forParty(full.data) } : {}), ...(u.admin ? { campaign: camp, owner: r.owner } : {}), active: !!camp && active.has(camp), friendlyFire: !camp || !peaceful.has(camp) });
     }
     return json({ party });
   }
@@ -1033,30 +1052,31 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const body = await readBody(req);
     if (!body.ok) return body.res;
     await encountersTable(env);
-    const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(cb[1]!).first<EncounterRow>();
-    if (!row) return fail(404, "That combat is over.");
-    const entries = JSON.parse(row.entries) as CombatEntry[];
-    const cid = String(body.value.characterId ?? "");
-    const e = entries.find((x) => x.kind === "pc" && x.characterId === cid);
-    if (!e || (e.owner !== u.email && !u.admin)) return fail(403, "That character isn't yours, or isn't in this combat.");
-    if (body.value.action === "init") {
-      const init = Number(body.value.init);
-      if (!Number.isInteger(init) || init < -20 || init > 99) return fail(400, "That initiative isn't a whole number.");
-      e.init = init;
-      const dex = Number(body.value.dex);
-      if (Number.isInteger(dex) && dex >= -10 && dex <= 20) e.dex = dex;
-      await env.DB.prepare("UPDATE encounters SET entries = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), row.id).run();
-      return json({ ok: true });
+    for (let n = 0; n < COMBAT_TRIES; n++) {
+      const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(cb[1]!).first<EncounterRow>();
+      if (!row) return fail(404, "That combat is over.");
+      const entries = JSON.parse(row.entries) as CombatEntry[];
+      const cid = String(body.value.characterId ?? "");
+      const e = entries.find((x) => x.kind === "pc" && x.characterId === cid);
+      if (!e || (e.owner !== u.email && !u.admin)) return fail(403, "That character isn't yours, or isn't in this combat.");
+      if (body.value.action === "init") {
+        const init = Number(body.value.init);
+        if (!Number.isInteger(init) || init < -20 || init > 99) return fail(400, "That initiative isn't a whole number.");
+        e.init = init;
+        const dex = Number(body.value.dex);
+        if (Number.isInteger(dex) && dex >= -10 && dex <= 20) e.dex = dex;
+        if (await writeCombat(env, row, { entries: JSON.stringify(entries) })) return json({ ok: true });
+      } else if (body.value.action === "end-turn") {
+        // Ending my turn moves the combat on (only while it is my turn).
+        if (row.turn !== e.key) return json({ ok: false });
+        const next = stepTurn(row, 1);
+        if (await writeCombat(env, row, { ...next, entries: startTurnOf(row.entries, next.turn) })) {
+          if (next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
+          return json({ ok: true });
+        }
+      } else return fail(400, "Not something a combat does.");
     }
-    // Ending my turn moves the combat on (only while it is my turn).
-    if (body.value.action === "end-turn") {
-      if (row.turn !== e.key) return json({ ok: false });
-      const next = stepTurn(row, 1);
-      const res = await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ? AND seq = ?").bind(next.turn, next.round, startTurnOf(row.entries, next.turn), row.id, row.seq).run();
-      if (res.meta.changes && next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
-      return json({ ok: true });
-    }
-    return fail(400, "Not something a combat does.");
+    return fail(409, COMBAT_BUSY);
   }
 
   // The admin's page.
@@ -1118,8 +1138,12 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       const body = await readBody(req);
       if (!body.ok) return body.res;
       await encountersTable(env);
+      for (let tries = 0; tries < COMBAT_TRIES; tries++) {
       const row = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(ac[1]!).first<EncounterRow>();
       if (!row) return fail(404, "That combat is over.");
+      // What the log says of a change is written once the change is.
+      const lines: [kind: string, text: string][] = [];
+      let wrote: boolean;
       const action = body.value.action;
       if (action === "end") {
         // C5b: its summary (worked out on the DM's phone) kept for the characters in it; its log goes with it.
@@ -1143,10 +1167,12 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         return json({ ok: true });
       }
       if (action === "next" || action === "prev" || action === "begin") {
+        // The turn the DM saw has ended already (its player ended it, or Next was pressed twice): it moves on once.
+        if (action !== "begin" && ((typeof body.value.from === "string" && body.value.from !== row.turn) || (typeof body.value.round === "number" && body.value.round !== row.round))) return json(encounterOut(row));
         const next = action === "begin" ? stepTurn({ ...row, turn: null }, 1) : stepTurn(row, action === "next" ? 1 : -1);
-        await env.DB.prepare("UPDATE encounters SET turn = ?, round = ?, entries = ?, seq = seq + 1 WHERE id = ?").bind(next.turn, action === "begin" ? 1 : next.round, action === "prev" ? row.entries : startTurnOf(row.entries, next.turn), row.id).run();
-        if (action === "begin") await logLine(env, row.id, now, "round", "Round 1: the fight begins.");
-        else if (action === "next" && next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
+        wrote = await writeCombat(env, row, { turn: next.turn, round: action === "begin" ? 1 : next.round, entries: action === "prev" ? row.entries : startTurnOf(row.entries, next.turn) });
+        if (action === "begin") lines.push(["round", "Round 1: the fight begins."]);
+        else if (action === "next" && next.round !== row.round) lines.push(["round", `Round ${next.round}.`]);
       } else if (action === "init") {
         const entries = JSON.parse(row.entries) as CombatEntry[];
         const e = entries.find((x) => x.key === body.value.key);
@@ -1155,7 +1181,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         if (v === null) e.init = null;
         else if (Number.isInteger(Number(v)) && Number(v) >= -20 && Number(v) <= 99) e.init = Number(v);
         else return fail(400, "That initiative isn't a whole number.");
-        await env.DB.prepare("UPDATE encounters SET entries = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), row.id).run();
+        wrote = await writeCombat(env, row, { entries: JSON.stringify(entries) });
       } else if (action === "pc") {
         // L1: a character sits out (its turns skipped, its place kept), comes back in, leaves the combat, or joins it.
         const entries = JSON.parse(row.entries) as CombatEntry[];
@@ -1169,7 +1195,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
           if (!c || campaignOf(c.tags) !== row.campaign) return fail(404, "That character isn't in this campaign.");
           if (entries.some((x) => x.characterId === id)) return fail(409, "Already in this combat.");
           entries.push({ key: `pc:${c.id}`, kind: "pc", characterId: c.id, name: c.name, owner: c.owner, init: null, dex: null });
-          await logLine(env, row.id, now, "note", `${c.name} joins the combat.`);
+          lines.push(["note", `${c.name} joins the combat.`]);
         } else {
           const e = entries.find((x) => x.key === body.value.key && x.kind === "pc");
           if (!e) return fail(404, "That character isn't in this combat.");
@@ -1179,13 +1205,13 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
             if (turn === e.key) turn = null;
             if (op === "out") e.out = true;
             else entries.splice(entries.indexOf(e), 1);
-            await logLine(env, row.id, now, "note", op === "out" ? `${e.name} sits out for now.` : `${e.name} leaves the combat.`);
+            lines.push(["note", op === "out" ? `${e.name} sits out for now.` : `${e.name} leaves the combat.`]);
           } else if (op === "in") {
             delete e.out;
-            await logLine(env, row.id, now, "note", `${e.name} is back in the fight.`);
+            lines.push(["note", `${e.name} is back in the fight.`]);
           } else return fail(400, "Not something a character in a combat does.");
         }
-        await env.DB.prepare("UPDATE encounters SET entries = ?, turn = ?, round = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), turn, round, row.id).run();
+        wrote = await writeCombat(env, row, { entries: JSON.stringify(entries), turn, round });
       } else if (action === "add" || action === "monster" || action === "remove") {
         // C2: monsters added (several at once, one group), changed (hit points, conditions, recharges, name,
         // initiative) or taken out.
@@ -1212,8 +1238,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
             const was = e.hp ?? 0;
             if (hp !== undefined) e.hp = Math.min(hp, e.maxHp ?? hp);
             // C5b: in the log when it falls (or is back up).
-            if (hp !== undefined && was > 0 && e.hp === 0) await logLine(env, row.id, now, "down", `${e.name} is down.`);
-            if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) await logLine(env, row.id, now, "up", `${e.name} is back up.`);
+            if (hp !== undefined && was > 0 && e.hp === 0) lines.push(["down", `${e.name} is down.`]);
+            if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) lines.push(["up", `${e.name} is back up.`]);
             const temp = int(p.temp, 0, 5000);
             if (temp !== undefined) e.temp = temp;
             if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
@@ -1242,10 +1268,14 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         let turn = row.turn;
         let round = row.round;
         if (action === "remove" && turn === body.value.key) ({ turn, round } = stepTurn(row, 1));
-        await env.DB.prepare("UPDATE encounters SET entries = ?, turn = ?, round = ?, seq = seq + 1 WHERE id = ?").bind(JSON.stringify(entries), turn, round, row.id).run();
+        wrote = await writeCombat(env, row, { entries: JSON.stringify(entries), turn, round });
       } else return fail(400, "Not something a combat does.");
+      if (!wrote) continue;
+      for (const [kind, text] of lines) await logLine(env, row.id, now, kind, text);
       const after = await env.DB.prepare("SELECT * FROM encounters WHERE id = ?").bind(row.id).first<EncounterRow>();
-      return json(encounterOut(after!));
+      return after ? json(encounterOut(after)) : fail(404, "That combat is over.");
+      }
+      return fail(409, COMBAT_BUSY);
     }
 
     if (path === "/api/admin/players" && req.method === "GET") {
