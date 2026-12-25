@@ -20,3 +20,12 @@ COMPANION_URL = "http://localhost:8788/"
 binding = "COMPANION"
 service = "dnd-companion-local"
 entrypoint = "VttBridge"
+
+# A room for each campaign: its scenes and maps, in the room's own database.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

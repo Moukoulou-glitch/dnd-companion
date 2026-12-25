@@ -3,11 +3,14 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, type Bridge } from "@dnd/vtt-contract";
+import { BATCH_BYTES, CONTRACT_VERSION, NewMap, SceneChange, type Bridge } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
+import type { RoomAnswer, RoomApi } from "./room";
 
 export interface Env extends AuthEnv {
   COMPANION: Bridge;
+  /** One room for each campaign, by its id. */
+  ROOMS: { idFromName(name: string): unknown; get(id: never): RoomApi };
   ASSETS?: Fetcher;
   /** The companion's address, for the page's link to it. */
   COMPANION_URL: string;
@@ -21,6 +24,59 @@ const page = (status: number, title: string, text: string) =>
     status,
     headers: { ...GUARD, "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
+
+/** The DM's campaigns this Worker has checked lately: a map's tiles don't ask the companion again each time. */
+const checked = new Map<string, number>();
+const CHECKED_MS = 5 * 60_000;
+async function isCampaign(env: Env, email: string, campaign: string): Promise<boolean> {
+  const key = `${email} ${campaign}`;
+  if ((checked.get(key) ?? 0) > Date.now()) return true;
+  const r = await env.COMPANION.campaigns(email);
+  if (!r.ok || !r.value.some((c) => c.id === campaign)) return false;
+  if (checked.size > 1000) checked.clear();
+  checked.set(key, Date.now() + CHECKED_MS);
+  return true;
+}
+
+/** Scenes and maps: the DM's alone until there's a view for each player (phase 3). */
+async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string): Promise<Response> {
+  if (!dm || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
+  const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
+  const answer = <T>(r: RoomAnswer<T>, status = 200) =>
+    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : fail(400, "That can't be read.", "bad-request");
+  const body = async () => (await req.json().catch(() => undefined)) as unknown;
+  const at = `${req.method} ${rest}`;
+  if (what === "scenes") {
+    if (at === "GET ") return json(await room.scenes());
+    const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
+    if (one && req.method === "PATCH") {
+      const change = SceneChange.safeParse(await body());
+      return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "A scene needs a name of up to 80 characters.", "bad-request");
+    }
+    if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
+  } else {
+    if (at === "POST ") {
+      const map = NewMap.safeParse(await body());
+      return map.success ? json(await room.startMap(map.data), 201) : fail(400, "That map is too big, or has no name.", "bad-request");
+    }
+    const one = /^\/([0-9a-f-]{36})\/(tiles|done)$/.exec(rest);
+    if (one && req.method === "POST" && one[2] === "done") return answer(await room.finishMap(one[1]!), 201);
+    if (one && req.method === "POST") {
+      if (Number(req.headers.get("content-length") ?? 0) > BATCH_BYTES + 400_000) return fail(413, "Too much at once.", "bad-request");
+      const batch = await req.arrayBuffer();
+      if (batch.byteLength > BATCH_BYTES + 400_000) return fail(413, "Too much at once.", "bad-request");
+      return answer(await room.addTiles(one[1]!, batch));
+    }
+    const t = /^\/([0-9a-f-]{36})\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    if (t && req.method === "GET") {
+      const tile = await room.tile(t[1]!, Number(t[2]), Number(t[3]), Number(t[4]));
+      if (!tile) return fail(404, "No such tile.", "not-found");
+      // A map's tiles never change: kept by this browser (never by anything in between).
+      return new Response(tile.body, { headers: { ...GUARD, "content-type": tile.type, "cache-control": "private, max-age=31536000, immutable" } });
+    }
+  }
+  return fail(405, "Not allowed.", "bad-request");
+}
 
 export async function handle(req: Request, env: Env, ctx?: AccessContext, fetcher?: (u: string) => Promise<Response>): Promise<Response> {
   const path = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
@@ -37,9 +93,13 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       for (const [k, v] of Object.entries(GUARD)) out.headers.set(k, v);
       return out;
     }
-    if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");
+    // A change comes from this page only: another site's can't use someone's sign-in to make one.
+    if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
     // An older companion than this tabletop needs: said, never guessed around.
     if ((await env.COMPANION.contract()) < CONTRACT_VERSION) return fail(503, "The companion is being updated. Try again in a few minutes.", "version-mismatch");
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps)(\/.*)?$/.exec(path);
+    if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");
+    if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");
     if (path === "/api/me") return json({ email, dm: me.admin, companion: env.COMPANION_URL });
     if (path === "/api/campaigns") {
       const r = await env.COMPANION.campaigns(email);

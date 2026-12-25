@@ -1,5 +1,7 @@
-import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
-import type { z } from "zod";
+import { MapStarted, Ok, Scene, Scenes, VttCampaign, VttCampaigns, VttMe, type NewMap } from "@dnd/vtt-contract";
+import { z } from "zod";
+
+const Added = z.object({ added: z.number() });
 
 export class ApiError extends Error {
   constructor(
@@ -10,10 +12,11 @@ export class ApiError extends Error {
   }
 }
 
-async function get<S extends z.ZodTypeAny>(path: string, schema: S, signal?: AbortSignal): Promise<z.infer<S>> {
+async function call<S extends z.ZodTypeAny>(method: string, path: string, schema: S, signal?: AbortSignal, sent?: unknown): Promise<z.infer<S>> {
+  const raw = sent instanceof Uint8Array;
   let res: Response;
   try {
-    res = await fetch(path, { credentials: "same-origin", redirect: "manual", cache: "no-store", ...(signal ? { signal } : {}) });
+    res = await fetch(path, { method, ...(sent === undefined ? {} : { body: raw ? (sent as Uint8Array<ArrayBuffer>) : JSON.stringify(sent), headers: { "content-type": raw ? "application/octet-stream" : "application/json" } }), credentials: "same-origin", redirect: "manual", cache: "no-store", ...(signal ? { signal } : {}) });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new ApiError("No connection. Check your internet and try again.", "offline");
@@ -30,8 +33,18 @@ async function get<S extends z.ZodTypeAny>(path: string, schema: S, signal?: Abo
   return read.data as z.infer<S>;
 }
 
+const get = <S extends z.ZodTypeAny>(path: string, schema: S, signal?: AbortSignal) => call("GET", path, schema, signal);
+const of = (campaign: string) => `/api/campaigns/${encodeURIComponent(campaign)}`;
+
 export const api = {
   me: (s?: AbortSignal) => get("/api/me", VttMe, s),
   campaigns: (s?: AbortSignal) => get("/api/campaigns", VttCampaigns, s),
-  campaign: (id: string, s?: AbortSignal) => get(`/api/campaigns/${encodeURIComponent(id)}`, VttCampaign, s),
+  campaign: (id: string, s?: AbortSignal) => get(of(id), VttCampaign, s),
+  scenes: (c: string, s?: AbortSignal) => get(`${of(c)}/scenes`, Scenes, s),
+  renameScene: (c: string, id: string, name: string) => call("PATCH", `${of(c)}/scenes/${id}`, Scene, undefined, { name }),
+  deleteScene: (c: string, id: string) => call("DELETE", `${of(c)}/scenes/${id}`, Ok),
+  startMap: (c: string, map: NewMap, s?: AbortSignal) => call("POST", `${of(c)}/maps`, MapStarted, s, map),
+  sendTiles: (c: string, map: string, batch: Uint8Array, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/tiles`, Added, s, batch),
+  finishMap: (c: string, map: string, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/done`, Scene, s),
 };
+export const tileUrl = (campaign: string, map: string, z: number, x: number, y: number) => `${of(campaign)}/maps/${map}/${z}/${x}/${y}`;

@@ -4,6 +4,7 @@ import { handle as companion, type Env as CompanionEnv } from "../../server/src/
 import { bridge } from "../../server/src/vtt.js";
 import { d1 } from "../../server/test/d1.js";
 import { handle, type Env } from "../src/index.js";
+import { rooms } from "./fakes.js";
 
 const DM = "dm@example.com";
 const signedAs = (email: string | undefined, aud: string) => ({ access: { aud, getIdentity: async () => (email ? { email } : undefined) } });
@@ -25,7 +26,7 @@ const hero = async (owner: string, id: string, name: string, campaign?: string) 
 
 beforeEach(async () => {
   home = { DB: d1(), ADMIN_EMAIL: DM, TEAM_DOMAIN: "t.example", ACCESS_AUD: "home", DEFAULT_LIMIT: "6" };
-  env = { COMPANION: bridge(home), TEAM_DOMAIN: "t.example", ACCESS_AUD: "vtt", COMPANION_URL: "https://app.example/", ASSETS: { fetch: async () => new Response("<vtt>") } as unknown as Fetcher };
+  env = { COMPANION: bridge(home), ROOMS: rooms(), TEAM_DOMAIN: "t.example", ACCESS_AUD: "vtt", COMPANION_URL: "https://app.example/", ASSETS: { fetch: async () => new Response("<vtt>") } as unknown as Fetcher };
   for (const p of ["eleni", "kostas", "maria"]) await put(DM, `/api/admin/players/${p}@example.com`, {});
   await hero("eleni@example.com", "e1", "Lyra", "Red");
   await hero("kostas@example.com", "k1", "Thorn", "Red");

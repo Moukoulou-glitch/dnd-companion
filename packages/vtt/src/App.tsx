@@ -1,48 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
-import type { BridgeCampaign, VttMe } from "@dnd/vtt-contract";
-import { api, ApiError } from "./api";
+import { Suspense, lazy, useEffect, useState } from "react";
+import type { VttMe } from "@dnd/vtt-contract";
+import { api } from "./api";
+import { useLoaded } from "./useLoaded";
+import { Trouble } from "./Trouble";
+import { Scenes } from "./Scenes";
 
-type Loaded<T> = { is: "loading" } | { is: "ready"; value: T } | { is: "failed"; error: ApiError };
+// The drawing engine comes only with the first map opened.
+const SceneScreen = lazy(() => import("./SceneScreen"));
 
-/** Something read from the server; read again when `key` changes, or on `again`. */
-function useLoaded<T>(read: (s: AbortSignal) => Promise<T>, key: string): [Loaded<T>, () => void] {
-  const [state, setState] = useState<Loaded<T>>({ is: "loading" });
-  const [turn, setTurn] = useState(0);
+/** What's open is in the address (#/c/<campaign>, #/c/<campaign>/s/<scene>): links to it and the Back button work. */
+function usePlace(): { campaign?: string; scene?: string } {
+  const read = () => {
+    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36}))?$/.exec(location.hash);
+    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}) };
+  };
+  const [place, setPlace] = useState(read);
   useEffect(() => {
-    const stop = new AbortController();
-    setState({ is: "loading" });
-    read(stop.signal).then(
-      (value) => !stop.signal.aborted && setState({ is: "ready", value }),
-      (e) => !stop.signal.aborted && setState({ is: "failed", error: e instanceof ApiError ? e : new ApiError(String(e), "error") }),
-    );
-    return () => stop.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, turn]);
-  return [state, useCallback(() => setTurn((t) => t + 1), [])];
-}
-
-/** The open campaign is in the address (#/c/<id>): a link to it, and the Back button, work. */
-function useCampaignId(): string | undefined {
-  const read = () => /^#\/c\/([0-9a-f-]{36})$/.exec(location.hash)?.[1];
-  const [id, setId] = useState(read);
-  useEffect(() => {
-    const h = () => setId(read());
+    const h = () => setPlace(read());
     window.addEventListener("hashchange", h);
     return () => window.removeEventListener("hashchange", h);
   }, []);
-  return id;
-}
-
-function Trouble({ error, again }: { error: ApiError; again: () => void }) {
-  const out = error.code === "signed-out";
-  return (
-    <div className="trouble" role="alert">
-      <p>{error.message}</p>
-      <button className="btn" onClick={out ? () => location.reload() : again}>
-        {out ? "Sign in again" : "Try again"}
-      </button>
-    </div>
-  );
+  return place;
 }
 
 const count = (n: number) => `${n} ${n === 1 ? "character" : "characters"}`;
@@ -95,7 +73,8 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
         ← All campaigns
       </a>
       <h1>{campaign.name}</h1>
-      <p className="muted">{campaign.active ? "In session now." : "Not in session."} Maps and tokens come next.</p>
+      <p className="muted">{campaign.active ? "In session now." : "Not in session."}</p>
+      {dm && <Scenes campaign={campaign.id} />}
       <h2>{dm ? "Characters" : "The party"}</h2>
       <ul className="characters">
         {characters.map((c) => (
@@ -111,7 +90,13 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
 
 export function App() {
   const [me, again] = useLoaded<VttMe>((s) => api.me(s), "me");
-  const id = useCampaignId();
+  const { campaign: id, scene } = usePlace();
+  if (id && scene && me.is === "ready" && me.value.dm)
+    return (
+      <Suspense fallback={<p className="page muted">Opening the scene…</p>}>
+        <SceneScreen campaign={id} id={scene} />
+      </Suspense>
+    );
   return (
     <div className="page">
       <header>

@@ -1,0 +1,257 @@
+import { Application, Container, Sprite, Texture } from "pixi.js";
+import { TILE, levelsOf, tilesAt } from "@dnd/vtt-contract";
+import { tileUrl } from "./api";
+
+interface Tile {
+  z: number;
+  sprite?: Sprite;
+  texture?: Texture;
+  stop: AbortController;
+  /** When it was last on the screen: the longest unseen go first. */
+  seen: number;
+  failed?: number;
+}
+const KEEP = 400;
+const AT_ONCE = 8;
+const MAX_ZOOM = 4;
+
+/**
+ * The map on the screen: drawn by the graphics card, tile by tile, at the level that fits the zoom. Coordinates are
+ * the map's own pixels, whatever the zoom. It draws only when something changed.
+ */
+export class MapView {
+  private readonly app = new Application();
+  private readonly world = new Container();
+  private readonly levels: Container[] = [];
+  private readonly tiles = new Map<string, Tile>();
+  private readonly off = new AbortController();
+  private waiting: { key: string; z: number; x: number; y: number }[] = [];
+  private loading = 0;
+  private drawn = 0;
+  private asked = 0;
+  private scale = 1;
+  private left = 0;
+  private top = 0;
+  private fitted = true;
+  private ready = false;
+  private gone = false;
+  private sizes?: ResizeObserver;
+
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly campaign: string,
+    private readonly map: { id: string; width: number; height: number },
+    private readonly zoomed: (percent: number) => void,
+    private readonly trouble: (some: boolean) => void,
+  ) {}
+
+  async start(): Promise<void> {
+    await this.app.init({ preference: "webgl", backgroundAlpha: 0, antialias: false, autoStart: false, sharedTicker: false, autoDensity: true, resolution: Math.min(window.devicePixelRatio || 1, 2), width: Math.max(1, this.host.clientWidth), height: Math.max(1, this.host.clientHeight) });
+    // Left while it was starting.
+    if (this.gone) return this.app.destroy(true, { children: true });
+    this.ready = true;
+    this.app.ticker.stop();
+    this.host.appendChild(this.app.canvas);
+    // The coarsest below: what's seen while the sharper tiles come.
+    for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
+    this.app.stage.addChild(this.world);
+    this.listen();
+    this.sizes = new ResizeObserver(() => {
+      this.app.renderer.resize(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight));
+      if (this.fitted) this.fit();
+      else this.move();
+    });
+    this.sizes.observe(this.host);
+    this.fit();
+  }
+
+  destroy() {
+    this.gone = true;
+    this.off.abort();
+    this.sizes?.disconnect();
+    cancelAnimationFrame(this.asked);
+    for (const t of this.tiles.values()) {
+      t.stop.abort();
+      t.texture?.destroy(true);
+    }
+    this.tiles.clear();
+    if (this.ready) this.app.destroy(true, { children: true });
+  }
+
+  /** The whole map, in the middle. */
+  fit() {
+    const { clientWidth: w, clientHeight: h } = this.host;
+    this.scale = this.smallest();
+    this.left = (w - this.map.width * this.scale) / 2;
+    this.top = (h - this.map.height * this.scale) / 2;
+    this.move();
+    this.fitted = true;
+  }
+  zoomBy(by: number, at = { x: this.host.clientWidth / 2, y: this.host.clientHeight / 2 }) {
+    const next = Math.min(MAX_ZOOM, Math.max(this.smallest() / 2, this.scale * by));
+    // What's under the pointer stays under it.
+    this.left = at.x - ((at.x - this.left) * next) / this.scale;
+    this.top = at.y - ((at.y - this.top) * next) / this.scale;
+    this.scale = next;
+    this.move();
+  }
+  panBy(x: number, y: number) {
+    this.left += x;
+    this.top += y;
+    this.move();
+  }
+  retry() {
+    for (const [key, t] of this.tiles) if (t.failed) this.tiles.delete(key);
+    this.move();
+  }
+
+  private smallest() {
+    return Math.min(1, (this.host.clientWidth / this.map.width) * 0.96, (this.host.clientHeight / this.map.height) * 0.96) || 1;
+  }
+  private move() {
+    this.fitted = false;
+    // Some of the map always stays in sight.
+    const { clientWidth: w, clientHeight: h } = this.host;
+    const edge = 80;
+    this.left = Math.min(w - edge, Math.max(edge - this.map.width * this.scale, this.left));
+    this.top = Math.min(h - edge, Math.max(edge - this.map.height * this.scale, this.top));
+    this.zoomed(Math.round(this.scale * 100));
+    this.ask();
+  }
+  private ask() {
+    if (!this.asked && !this.gone) this.asked = requestAnimationFrame(() => this.draw());
+  }
+  private draw() {
+    this.asked = 0;
+    this.drawn++;
+    this.world.scale.set(this.scale);
+    this.world.position.set(Math.round(this.left), Math.round(this.top));
+    this.want();
+    this.app.render();
+  }
+
+  /** Which tiles this view needs: the coarsest level always, and the level whose pixels match the screen's. */
+  private want() {
+    const { width, height } = this.map;
+    const last = levelsOf(width, height) - 1;
+    const sharp = Math.min(last, Math.max(0, Math.floor(Math.log2(1 / (this.scale * this.app.renderer.resolution)) + 0.01)));
+    const need: { key: string; z: number; x: number; y: number }[] = [];
+    for (const z of new Set([last, sharp])) {
+      const side = TILE * 2 ** z * this.scale;
+      const { across, down } = tilesAt(width, height, z);
+      const from = (v: number) => Math.max(0, Math.floor(-v / side));
+      const to = (v: number, screen: number, n: number) => Math.min(n - 1, Math.floor((screen - v) / side));
+      for (let y = from(this.top); y <= to(this.top, this.host.clientHeight, down); y++) for (let x = from(this.left); x <= to(this.left, this.host.clientWidth, across); x++) need.push({ key: `${z}/${x}/${y}`, z, x, y });
+    }
+    const keys = new Set(need.map((n) => n.key));
+    // Sharper than the screen can show: hidden, not dropped (zooming back in shows it at once).
+    this.levels.forEach((c, z) => (c.visible = z >= sharp));
+    for (const [key, t] of this.tiles) {
+      if (keys.has(key)) t.seen = this.drawn;
+      else if (!t.sprite && !t.failed) {
+        // Not here yet, and scrolled past.
+        t.stop.abort();
+        this.tiles.delete(key);
+      }
+    }
+    // The middle of the screen first.
+    const mid = (n: { z: number; x: number; y: number }) => Math.hypot(((n.x + 0.5) * TILE * 2 ** n.z) * this.scale + this.left - this.host.clientWidth / 2, ((n.y + 0.5) * TILE * 2 ** n.z) * this.scale + this.top - this.host.clientHeight / 2);
+    this.waiting = need.filter((n) => !this.tiles.has(n.key)).sort((a, b) => b.z - a.z || mid(a) - mid(b));
+    this.load();
+    if (this.tiles.size > KEEP) {
+      const old = [...this.tiles].filter(([key, t]) => t.sprite && !keys.has(key)).sort((a, b) => a[1].seen - b[1].seen);
+      for (const [key, t] of old.slice(0, this.tiles.size - KEEP)) {
+        t.sprite!.destroy();
+        t.texture!.destroy(true);
+        this.tiles.delete(key);
+      }
+    }
+  }
+  private load() {
+    while (this.loading < AT_ONCE && this.waiting.length) {
+      const n = this.waiting.shift()!;
+      const t: Tile = { z: n.z, stop: new AbortController(), seen: this.drawn };
+      this.tiles.set(n.key, t);
+      this.loading++;
+      void this.fetchTile(n, t).finally(() => {
+        this.loading--;
+        if (!this.gone) this.load();
+      });
+    }
+  }
+  private async fetchTile(n: { key: string; z: number; x: number; y: number }, t: Tile) {
+    try {
+      const res = await fetch(tileUrl(this.campaign, this.map.id, n.z, n.x, n.y), { credentials: "same-origin", redirect: "manual", signal: t.stop.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bitmap = await createImageBitmap(await res.blob());
+      if (this.gone || t.stop.signal.aborted) return bitmap.close();
+      t.texture = Texture.from(bitmap);
+      t.sprite = new Sprite(t.texture);
+      const by = 2 ** n.z;
+      t.sprite.position.set(n.x * TILE * by, n.y * TILE * by);
+      t.sprite.scale.set(by);
+      this.levels[n.z]!.addChild(t.sprite);
+      this.ask();
+    } catch {
+      if (this.gone || t.stop.signal.aborted) return;
+      t.failed = Date.now();
+      this.trouble(true);
+    }
+  }
+
+  private listen() {
+    const { host } = this;
+    const on = { signal: this.off.signal };
+    const at = (e: { clientX: number; clientY: number }) => {
+      const r = host.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    host.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        // Lines or pages on some mice; pixels on the rest. A pinch on a touchpad comes as a wheel with Ctrl.
+        const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+        this.zoomBy(Math.exp(-Math.max(-240, Math.min(240, pixels)) * (e.ctrlKey ? 0.01 : 0.0016)), at(e));
+      },
+      { ...on, passive: false },
+    );
+    const down = new Map<number, { x: number; y: number }>();
+    host.addEventListener("pointerdown", (e) => {
+      if (e.button > 1) return;
+      e.preventDefault();
+      host.focus({ preventScroll: true });
+      host.setPointerCapture(e.pointerId);
+      down.set(e.pointerId, at(e));
+      host.classList.add("moving");
+    }, on);
+    host.addEventListener("pointermove", (e) => {
+      const was = down.get(e.pointerId);
+      if (!was) return;
+      const now = at(e);
+      const other = [...down].find(([id]) => id !== e.pointerId)?.[1];
+      if (other) {
+        // Two fingers: the middle between them moves the map, the distance zooms it.
+        const mid = { x: (now.x + other.x) / 2, y: (now.y + other.y) / 2 };
+        this.panBy((now.x - was.x) / 2, (now.y - was.y) / 2);
+        this.zoomBy(Math.hypot(now.x - other.x, now.y - other.y) / Math.max(1, Math.hypot(was.x - other.x, was.y - other.y)), mid);
+      } else this.panBy(now.x - was.x, now.y - was.y);
+      down.set(e.pointerId, now);
+    }, on);
+    const up = (e: PointerEvent) => {
+      down.delete(e.pointerId);
+      if (!down.size) host.classList.remove("moving");
+    };
+    host.addEventListener("pointerup", up, on);
+    host.addEventListener("pointercancel", up, on);
+    host.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const step = 80;
+      const act: Record<string, () => void> = { ArrowLeft: () => this.panBy(step, 0), ArrowRight: () => this.panBy(-step, 0), ArrowUp: () => this.panBy(0, step), ArrowDown: () => this.panBy(0, -step), "+": () => this.zoomBy(1.25), "=": () => this.zoomBy(1.25), "-": () => this.zoomBy(0.8), "0": () => this.fit() };
+      const f = act[e.key];
+      if (!f) return;
+      e.preventDefault();
+      f();
+    }, on);
+  }
+}

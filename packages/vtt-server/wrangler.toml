@@ -1,7 +1,7 @@
 # Cloudflare Worker for the tabletop: serves its page and /api. Nothing secret lives here.
 # Deploy the companion first: this one needs its VttBridge.
 name = "dnd-vtt"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2026-10-19"
 workers_dev = true
 preview_urls = false
@@ -22,3 +22,12 @@ COMPANION_URL = "https://dnd-companion.micyemail.workers.dev/"
 binding = "COMPANION"
 service = "dnd-companion"
 entrypoint = "VttBridge"
+
+# A room for each campaign: its scenes and maps, in the room's own database.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

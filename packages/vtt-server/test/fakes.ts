@@ -1,0 +1,40 @@
+import { createRequire } from "node:module";
+import type { NewMap, SceneChange } from "@dnd/vtt-contract";
+import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+/** A Durable Object's SQL over an in-memory SQLite: blobs come back as ArrayBuffers, as the real one gives them. */
+export function sql(): Sql {
+  const db = new DatabaseSync(":memory:");
+  return {
+    exec: (query, ...values) => {
+      const rows = db.prepare(query).all(...(values.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v)) as never[])) as Record<string, unknown>[];
+      return { toArray: () => rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v instanceof Uint8Array ? v.slice().buffer : v]))) };
+    },
+  };
+}
+
+/** Rooms in memory, made when first asked for. */
+export function rooms() {
+  const made = new Map<string, RoomApi>();
+  return {
+    made,
+    idFromName: (name: string) => name,
+    get: (name: never) => {
+      if (!made.has(name)) {
+        const s = new RoomStore(sql());
+        made.set(name, {
+          scenes: async () => s.scenes(0),
+          startMap: async (m: NewMap) => s.startMap(m),
+          addTiles: async (m: string, b: ArrayBuffer) => s.addTiles(m, new Uint8Array(b)),
+          finishMap: async (m: string) => s.finishMap(m),
+          changeScene: async (id: string, c: SceneChange) => s.changeScene(id, c),
+          deleteScene: async (id: string) => s.deleteScene(id),
+          tile: async (m: string, z: number, x: number, y: number) => s.tile(m, z, x, y),
+        });
+      }
+      return made.get(name)!;
+    },
+  };
+}
