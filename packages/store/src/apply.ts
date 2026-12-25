@@ -42,6 +42,8 @@ export interface ApplyResult {
 function endConcentration(c: Character, notes: string[], why: string) {
   if (!c.concentration) return;
   notes.push(`${why} Concentration on ${c.concentration.name} ended.`);
+  // An elemental held by it doesn't leave: it's still there, and no longer yours.
+  if (/elemental/.test(c.concentration.spell) && c.summons.some((x) => !x.concentration && /elemental/.test(x.spell))) notes.push("The elemental doesn't vanish: it turns hostile. Remove it by hand when it's dealt with (it's gone an hour after it came).");
   delete c.concentration;
   // What it held on you ends, with the states it switched on (Mantle of Majesty).
   const off = new Set(c.effects.filter((e) => e.concentration).flatMap((e) => e.toggles ?? []));
@@ -1854,10 +1856,12 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
       if (a.concentration) {
         const spell = `feature:${a.id}`;
         if (c.concentration) endConcentration(c, notes, c.concentration.spell === spell ? "A new target." : `${a.name} takes your concentration.`);
-        c.concentration = { spell, name: a.name, rounds: a.concentration.rounds };
+        const { rounds, minutes } = a.concentration;
+        const time = { ...(rounds !== undefined ? { rounds } : {}), ...(minutes !== undefined ? { minutes } : {}) };
+        c.concentration = { spell, name: a.name, ...time };
         // The states it switched on last as long as it does.
         if (a.toggles.length) {
-          c.effects.push({ id: `${op.id}-timer`, effect: "custom", custom: { name: a.name, modifiers: [] }, from: a.source, rounds: a.concentration.rounds, concentration: true, toggles: [...a.toggles] });
+          c.effects.push({ id: `${op.id}-timer`, effect: "custom", custom: { name: a.name, modifiers: [] }, from: a.source, ...time, concentration: true, toggles: [...a.toggles] });
           c.toggles = [...new Set([...c.toggles, ...a.toggles])];
         }
       }

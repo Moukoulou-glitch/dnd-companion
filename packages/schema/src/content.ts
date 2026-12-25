@@ -792,6 +792,8 @@ export const SummonDef = z
     initiative: z.enum(["own", "shared", "yours"]).default("shared"),
     /** Gone when your concentration ends. */
     concentration: z.boolean().optional(),
+    /** Your concentration breaking doesn't end it: it stays, hostile (Conjure Elemental). */
+    staysHostile: z.boolean().optional(),
     /** Its hit point maximum is half the creature's (Simulacrum). */
     halfHp: z.boolean().optional(),
     /** A spirit whose stat block grows with the spell's level (Summon Beast): built when cast. */

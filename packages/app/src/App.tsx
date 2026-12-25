@@ -2752,7 +2752,7 @@ export function App() {
           const def = registry.find(summonId, "summon")!;
           const group = crypto.randomUUID().slice(0, 8);
           // A feature's summons (Theros) have no spell: the summon itself names the group.
-          live.current.act("summon", { spell: def.spell ?? def.id, group, creatures, ...(def.concentration ? { concentration: true } : {}) }, `${def.name}.`);
+          live.current.act("summon", { spell: def.spell ?? def.id, group, creatures, ...(def.concentration && !def.staysHostile ? { concentration: true } : {}) }, `${def.name}.`);
           openSummonGroup(group);
         }}
       />

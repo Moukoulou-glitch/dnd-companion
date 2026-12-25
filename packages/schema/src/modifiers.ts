@@ -549,10 +549,10 @@ export const ActionDef = z
     /** Its `choose` options are "+N …": only those up to the item's own bonus are offered (the Moonblade's defender rune). */
     upToItemBonus: z.boolean().optional(),
     /**
-     * Using it takes your concentration, as a spell would, for this many rounds (Favored Foe: 1 minute). It's kept as
+     * Using it takes your concentration, as a spell would, for this many rounds (Favored Foe: 10) or minutes (an elemental gem: 60). It's kept as
      * concentration on `feature:<the action's id>`; while it lasts, its damage costs no other use.
      */
-    concentration: z.object({ rounds: z.number().int().min(1) }).strict().optional(),
+    concentration: z.object({ rounds: z.number().int().min(1).optional(), minutes: z.number().int().min(1).optional() }).strict().optional(),
     /** Ends your concentration. */
     endsConcentration: z.boolean().optional(),
     /** Asks what to pick when used (Ready: which action), and names the effect after it. */

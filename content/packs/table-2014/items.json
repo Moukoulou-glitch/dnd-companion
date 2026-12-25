@@ -8438,7 +8438,10 @@
             "opensSummon": {
               "summon": "summon:elemental-water"
             },
-            "note": "Only filled with water. A water elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour."
+            "note": "Only filled with water. A water elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour.",
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8479,7 +8482,10 @@
             "opensSummon": {
               "summon": "summon:elemental-fire"
             },
-            "note": "Only with a fire burning in it. A fire elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour."
+            "note": "Only with a fire burning in it. A fire elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour.",
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8520,7 +8526,10 @@
             "opensSummon": {
               "summon": "summon:elemental-air"
             },
-            "note": "Only with incense burning in it. A air elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour."
+            "note": "Only with incense burning in it. A air elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour.",
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8561,7 +8570,10 @@
             "opensSummon": {
               "summon": "summon:elemental-earth"
             },
-            "note": "Only touching the ground. A earth elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour."
+            "note": "Only touching the ground. A earth elemental, as if you'd cast Conjure Elemental: you concentrate on it, up to 1 hour.",
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8591,7 +8603,10 @@
               "summon": "summon:elemental-air"
             },
             "note": "Break it: a air elemental appears, as if you'd cast Conjure Elemental (you concentrate, up to 1 hour). The gem's magic is gone: remove it from your items.",
-            "consumesItem": true
+            "consumesItem": true,
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8621,7 +8636,10 @@
               "summon": "summon:elemental-water"
             },
             "note": "Break it: a water elemental appears, as if you'd cast Conjure Elemental (you concentrate, up to 1 hour). The gem's magic is gone: remove it from your items.",
-            "consumesItem": true
+            "consumesItem": true,
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8651,7 +8669,10 @@
               "summon": "summon:elemental-fire"
             },
             "note": "Break it: a fire elemental appears, as if you'd cast Conjure Elemental (you concentrate, up to 1 hour). The gem's magic is gone: remove it from your items.",
-            "consumesItem": true
+            "consumesItem": true,
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -8681,7 +8702,10 @@
               "summon": "summon:elemental-earth"
             },
             "note": "Break it: a earth elemental appears, as if you'd cast Conjure Elemental (you concentrate, up to 1 hour). The gem's magic is gone: remove it from your items.",
-            "consumesItem": true
+            "consumesItem": true,
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       },
@@ -9923,7 +9947,10 @@
             "opensSummon": {
               "summon": "summon:ring-of-djinni-summoning"
             },
-            "note": "Speak its command word: a djinni appears in an unoccupied space within 120 ft. It stays as long as you concentrate (as on a spell), up to 1 hour, or until it drops to 0 hit points; friendly, it obeys your commands. Not again for 24 hours. If the djinni dies, the ring loses its magic."
+            "note": "Speak its command word: a djinni appears in an unoccupied space within 120 ft. It stays as long as you concentrate (as on a spell), up to 1 hour, or until it drops to 0 hit points; friendly, it obeys your commands. Not again for 24 hours. If the djinni dies, the ring loses its magic.",
+            "concentration": {
+              "minutes": 60
+            }
           }
         ]
       }

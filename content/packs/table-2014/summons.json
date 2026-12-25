@@ -223,7 +223,8 @@
       },
       "initiative": "own",
       "concentration": true,
-      "note": "One elemental of CR up to the slot level, from a matching source (fire, water, earth, air). If your concentration breaks it turns hostile and doesn't vanish (remove it by hand when it's dealt with)."
+      "note": "One elemental of CR up to the slot level, from a matching source (fire, water, earth, air). If your concentration breaks it turns hostile and doesn't vanish (remove it by hand when it's dealt with).",
+      "staysHostile": true
     },
     {
       "kind": "summon",
@@ -2102,7 +2103,8 @@
       },
       "initiative": "own",
       "note": "As if you'd cast Conjure Elemental: it obeys your commands while you concentrate (up to 1 hour); if your concentration breaks it turns hostile and doesn't vanish.",
-      "concentration": true
+      "concentration": true,
+      "staysHostile": true
     },
     {
       "kind": "summon",
@@ -2120,7 +2122,8 @@
       },
       "initiative": "own",
       "note": "As if you'd cast Conjure Elemental: it obeys your commands while you concentrate (up to 1 hour); if your concentration breaks it turns hostile and doesn't vanish.",
-      "concentration": true
+      "concentration": true,
+      "staysHostile": true
     },
     {
       "kind": "summon",
@@ -2138,7 +2141,8 @@
       },
       "initiative": "own",
       "note": "As if you'd cast Conjure Elemental: it obeys your commands while you concentrate (up to 1 hour); if your concentration breaks it turns hostile and doesn't vanish.",
-      "concentration": true
+      "concentration": true,
+      "staysHostile": true
     },
     {
       "kind": "summon",
@@ -2156,7 +2160,8 @@
       },
       "initiative": "own",
       "note": "As if you'd cast Conjure Elemental: it obeys your commands while you concentrate (up to 1 hour); if your concentration breaks it turns hostile and doesn't vanish.",
-      "concentration": true
+      "concentration": true,
+      "staysHostile": true
     },
     {
       "kind": "summon",

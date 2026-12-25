@@ -320,7 +320,7 @@ export interface ActionResult {
   dash?: boolean;
   untilTurnStart?: boolean;
   /** Using it takes your concentration for this many rounds (Favored Foe). */
-  concentration?: { rounds: number };
+  concentration?: { rounds?: number | undefined; minutes?: number | undefined };
   endsConcentration?: boolean;
   infoOnly?: boolean;
   /** Brings out this companion with these temporary HP (Hound of Ill Omen). */
@@ -734,6 +734,12 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   const armorWorn = equipped.find((e) => e.def.category === "armor" && e.def.armor);
   const shieldHeld = equipped.find((e) => e.def.category === "shield");
 
+  // An item that needs attunement is only its plain self until you attune to it: a +3 sword is a sword (DMG p. 136).
+  const magicBonusOf = (e: { inst: Character["inventory"][number]; def: { requiresAttunement?: boolean; magic?: { bonus?: number | undefined } | undefined } }): number => (e.def.requiresAttunement && !e.inst.attuned ? 0 : e.def.magic?.bonus ?? 0);
+  for (const e of equipped) if (e.def.magic?.bonus && !magicBonusOf(e)) warnings.push(`${e.inst.name ?? e.def.name}: not attuned, so its +${e.def.magic.bonus} doesn't apply. Attune to it in Items.`);
+  // You can't attune to two copies of one item, and their effects don't add up (DMG p. 138).
+  const copies = c.inventory.filter((i) => i.attuned && i.item !== "custom").map((i) => i.item);
+  for (const id of new Set(copies.filter((x, k) => copies.indexOf(x) !== k))) warnings.push(`${reg.find(id, "item")?.name ?? id}: attuned to more than one; you can attune to only one copy of an item.`);
   const attunedCount = c.inventory.filter((i) => i.attuned).length;
   if (attunedCount > 3) warnings.push(`${attunedCount} items attuned; the limit is 3.`);
   {
@@ -1446,7 +1452,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   if (armorWorn?.def.armor) {
     const a = armorWorn.def.armor;
     const parts: Part[] = [{ label: armorWorn.inst.name ?? armorWorn.def.name, value: a.base }];
-    if (armorWorn.def.magic?.bonus) parts.push({ label: "Magic armor", value: armorWorn.def.magic.bonus });
+    if (magicBonusOf(armorWorn)) parts.push({ label: "Magic armor", value: magicBonusOf(armorWorn) });
     if (a.category === "light") parts.push(abilityPart("dex"));
     if (a.category === "medium") {
       const caps = modsFor(["stat.ac"]).filter(
@@ -1473,7 +1479,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   const acParts = [...bestAc];
   if (shieldHeld) {
     acParts.push({ label: shieldHeld.inst.name ?? shieldHeld.def.name, value: shieldHeld.def.shieldBonus ?? 2 });
-    if (shieldHeld.def.magic?.bonus) acParts.push({ label: "Magic shield", value: shieldHeld.def.magic.bonus });
+    if (magicBonusOf(shieldHeld)) acParts.push({ label: "Magic shield", value: magicBonusOf(shieldHeld) });
   }
   acParts.push(...statAdds("stat.ac"));
   const ac = sum(acParts);
@@ -1807,7 +1813,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     const proficient = profs.weapon.has(w.category) || profs.weapon.has(w.group) || pactWeapon;
     if (!proficient) warnings.push(`${itemName}: not proficient, so no proficiency bonus on attacks.`);
     const o: Parameters<typeof buildAttacks>[1] = { attackId: def.id, name: pactWeapon && !itemName.includes("pact") ? `${itemName} (pact weapon)` : itemName, proficient, itemInstanceId: inst.id, action: "attack" };
-    if (def.magic?.bonus) o.magicBonus = def.magic.bonus;
+    if (magicBonusOf({ inst, def })) o.magicBonus = magicBonusOf({ inst, def });
     buildAttacks(w, o);
     // Every one-handed melee weapon can be the off-hand weapon of two-weapon fighting (bonus action).
     if (w.kind === "melee" && !w.properties.includes("two-handed")) buildAttacks(w, { ...o, action: "bonus", offHand: true });
