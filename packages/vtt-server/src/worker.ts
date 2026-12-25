@@ -1,6 +1,6 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
 import { DurableObject } from "cloudflare:workers";
-import type { NewMap, SceneChange } from "../../vtt/src/shared/table";
+import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { Env } from "./index";
 import { RoomStore, type RoomApi, type Sql } from "./room";
 
@@ -36,5 +36,23 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async tile(map: string, z: number, x: number, y: number) {
     return this.store.tile(map, z, x, y);
+  }
+  async tokens(scene: string) {
+    return this.store.tokens(scene);
+  }
+  async addToken(scene: string, token: NewToken) {
+    return this.whole(() => this.store.addToken(scene, token));
+  }
+  async changeToken(id: string, change: TokenChange) {
+    return this.whole(() => this.store.changeToken(id, change));
+  }
+  async deleteToken(id: string) {
+    return this.whole(() => this.store.deleteToken(id));
+  }
+  async addImage(body: ArrayBuffer) {
+    return this.whole(() => this.store.addImage(new Uint8Array(body)));
+  }
+  async image(id: string) {
+    return this.store.image(id);
   }
 }

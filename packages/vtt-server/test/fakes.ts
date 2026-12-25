@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { NewMap, SceneChange } from "../../vtt/src/shared/table.js";
+import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
 import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -32,6 +32,12 @@ export function rooms() {
           changeScene: async (id: string, c: SceneChange) => s.changeScene(id, c),
           deleteScene: async (id: string) => s.deleteScene(id),
           tile: async (m: string, z: number, x: number, y: number) => s.tile(m, z, x, y),
+          tokens: async (id: string) => s.tokens(id),
+          addToken: async (id: string, t: NewToken) => s.addToken(id, t),
+          changeToken: async (id: string, c: TokenChange) => s.changeToken(id, c),
+          deleteToken: async (id: string) => s.deleteToken(id),
+          addImage: async (b: ArrayBuffer) => s.addImage(new Uint8Array(b)),
+          image: async (id: string) => s.image(id),
         });
       }
       return made.get(name)!;

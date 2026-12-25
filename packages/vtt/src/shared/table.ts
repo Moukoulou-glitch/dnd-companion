@@ -150,3 +150,90 @@ export function gridFromBox(map: { width: number; height: number }, box: { x: nu
   }
   return at(drawn);
 }
+
+// ---- Tokens ----
+
+/** How many squares a creature takes across: Tiny, Small or Medium, Large, Huge, Gargantuan, and beyond. */
+export const SIZES = [0.5, 1, 2, 3, 4, 5, 6] as const;
+export const LABEL_MAX = 40;
+export const TOKENS_MAX = 300;
+/** A token's picture as kept: cut square in the DM's browser. */
+export const IMAGE_SIDE = 512;
+export const IMAGE_BYTES = 800_000;
+const Coordinate = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
+const Color = z.string().regex(/^#[0-9a-f]{6}$/);
+/**
+ * A token: where it stands and how it looks. Of a character it holds the companion's id and nothing else; its
+ * name and numbers are read there. `x`, `y`: its middle, in the map's pixels.
+ */
+const TokenLook = {
+  image: z.string().uuid().nullable(),
+  color: Color,
+  shape: z.enum(["circle", "square"]),
+};
+const TokenPlace = {
+  x: Coordinate,
+  y: Coordinate,
+  size: z.number().refine((n) => (SIZES as readonly number[]).includes(n)),
+  rotation: z.number().min(0).max(359),
+};
+export const TokenData = z
+  .object({
+    ...TokenLook,
+    ...TokenPlace,
+    /** The character it stands for, in the companion. */
+    character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).nullable(),
+    /** Its own label. None: the character's name. */
+    label: z.string().trim().max(LABEL_MAX).nullable(),
+    /** Only the DM sees it. */
+    hidden: z.boolean(),
+  })
+  .strict();
+export type TokenData = z.infer<typeof TokenData>;
+export const Token = TokenData.extend({ id: z.string() });
+export type Token = z.infer<typeof Token>;
+export const Tokens = z.object({ tokens: z.array(Token) });
+/** A new token: where, and what's known of it; the rest as that character looked last, or plain. */
+export const NewToken = TokenData.partial().required({ x: true, y: true }).strict();
+export type NewToken = z.infer<typeof NewToken>;
+export const TokenChange = TokenData.partial().strict().refine((c) => Object.keys(c).length > 0);
+export type TokenChange = z.infer<typeof TokenChange>;
+export const ImageKept = z.object({ image: z.string() });
+export const PLAIN_TOKEN: Omit<TokenData, "x" | "y"> = { image: null, color: "#d9a441", shape: "circle", size: 1, rotation: 0, character: null, label: null, hidden: false };
+
+/** The middle of the place a token `size` squares across belongs in, nearest to a point. No grid: the point. */
+export function snap(grid: Grid, size: number, x: number, y: number): { x: number; y: number } {
+  const s = grid.size;
+  if (grid.type === "square") {
+    // One or three squares: in the middle of a square. Two or four: on a corner. Half: in a square's quarter.
+    const [step, off] = size < 1 ? [s / 2, s / 4] : [s, size % 2 ? s / 2 : 0];
+    const to = (v: number, start: number) => start + off + Math.round((v - start - off) / step) * step;
+    return { x: to(x, grid.x), y: to(y, grid.y) };
+  }
+  if (grid.type === "none") return { x, y };
+  const rows = grid.type === "hexRows";
+  const step = hexStep(s);
+  const [u, v, u0, v0] = rows ? [x, y, grid.x, grid.y] : [y, x, grid.y, grid.x];
+  // The nearest middle is in one of the two rows around the point.
+  const near = [Math.floor((v - v0) / step), Math.ceil((v - v0) / step)].map((r) => {
+    const shift = Math.abs(r % 2) * (s / 2);
+    return { u: u0 + shift + Math.round((u - u0 - shift) / s) * s, v: v0 + r * step };
+  });
+  const best = near.sort((a, b) => Math.hypot(a.u - u, a.v - v) - Math.hypot(b.u - u, b.v - v))[0]!;
+  return rows ? { x: best.u, y: best.v } : { x: best.v, y: best.u };
+}
+/** A place near a point where a new token covers none of those there: around it in widening rings. */
+export function freePlace(grid: Grid, size: number, x: number, y: number, taken: { x: number; y: number; size: number }[]): { x: number; y: number } {
+  const s = grid.size;
+  const step = Math.max(1, size);
+  for (let ring = 0; ring < 12; ring++) {
+    for (let i = -ring; i <= ring; i++) {
+      for (let j = -ring; j <= ring; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
+        const p = snap(grid, size, x + i * step * s, y + j * step * s);
+        if (taken.every((t) => Math.max(Math.abs(t.x - p.x), Math.abs(t.y - p.y)) >= ((t.size + size) / 2) * s * 0.85)) return p;
+      }
+    }
+  }
+  return snap(grid, size, x, y);
+}

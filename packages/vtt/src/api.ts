@@ -1,5 +1,5 @@
 import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
-import { MapStarted, Ok, Scene, Scenes, type NewMap, type SceneChange } from "./shared/table";
+import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { z } from "zod";
 
 const Added = z.object({ added: z.number() });
@@ -47,5 +47,11 @@ export const api = {
   startMap: (c: string, map: NewMap, s?: AbortSignal) => call("POST", `${of(c)}/maps`, MapStarted, s, map),
   sendTiles: (c: string, map: string, batch: Uint8Array, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/tiles`, Added, s, batch),
   finishMap: (c: string, map: string, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/done`, Scene, s),
+  tokens: (c: string, scene: string, s?: AbortSignal) => get(`${of(c)}/scenes/${scene}/tokens`, Tokens, s),
+  addToken: (c: string, scene: string, token: NewToken) => call("POST", `${of(c)}/scenes/${scene}/tokens`, Token, undefined, token),
+  changeToken: (c: string, id: string, change: TokenChange) => call("PATCH", `${of(c)}/tokens/${id}`, Token, undefined, change),
+  deleteToken: (c: string, id: string) => call("DELETE", `${of(c)}/tokens/${id}`, Ok),
+  addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),
 };
+export const imageUrl = (campaign: string, image: string) => `${of(campaign)}/images/${image}`;
 export const tileUrl = (campaign: string, map: string, z: number, x: number, y: number) => `${of(campaign)}/maps/${map}/${z}/${x}/${y}`;

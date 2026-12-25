@@ -1,19 +1,33 @@
 import { useEffect, useRef, useState } from "react";
-import type { Grid, Scene } from "./shared/table";
+import type { BridgeCharacter } from "@dnd/vtt-contract";
+import { freePlace, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
 import { MapView } from "./MapView";
 import { GridPanel } from "./GridPanel";
+import { TokenPanel, TokensPanel } from "./TokenPanels";
+import { nextName, useTokens } from "./useTokens";
+
+const SNAP = "tabletop-snap";
+/** This viewer's own choice, in this browser; on unless they turned it off. */
+const snapKept = () => {
+  try {
+    return localStorage.getItem(SNAP) !== "off";
+  } catch {
+    return true;
+  }
+};
 
 /** A scene, over the whole window. */
 export default function SceneScreen({ campaign, id }: { campaign: string; id: string }) {
   const [state, again] = useLoaded(async (s) => {
-    const scene = (await api.scenes(campaign, s)).scenes.find((x) => x.id === id);
+    const [{ scenes }, { characters }] = await Promise.all([api.scenes(campaign, s), api.campaign(campaign, s)]);
+    const scene = scenes.find((x) => x.id === id);
     if (!scene) throw new ApiError("This scene isn't here any more.", "not-found");
-    return scene;
+    return { scene, characters };
   }, `${campaign}/${id}`);
-  if (state.is === "ready") return <Table key={id} campaign={campaign} scene={state.value} />;
+  if (state.is === "ready") return <Table key={id} campaign={campaign} {...state.value} />;
   return (
     <div className="page">
       <a className="back" href={`#/c/${campaign}`}>
@@ -24,7 +38,7 @@ export default function SceneScreen({ campaign, id }: { campaign: string; id: st
   );
 }
 
-function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
+function Table({ campaign, scene, characters }: { campaign: string; scene: Scene; characters: BridgeCharacter[] }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
@@ -33,10 +47,31 @@ function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [setting, setSetting] = useState(false);
+  const [panel, setPanel] = useState<"grid" | "tokens">();
+  const [selected, setSelected] = useState<string>();
+  const [asking, setAsking] = useState<string>();
+  const [snapping, setSnapping] = useState(snapKept);
+  const { tokens, change, add, remove } = useTokens(campaign, scene.id, characters, setError);
+  const chosen = tokens.find((t) => t.id === selected);
+  const back = () => host.current?.focus({ preventScroll: true });
+  /** In the middle of what's on the screen, or beside those standing there. */
+  const place = async (t: Omit<NewToken, "x" | "y">, near = view.current!.middle(), others = tokens) => {
+    const size = t.size ?? 1;
+    return add({ ...t, ...freePlace(grid, size, near.x, near.y, others) });
+  };
+  // Several added in a row: each beside the ones before it.
+  const latest = useRef(tokens);
+  latest.current = tokens;
+  // The view tells what happens on the map; what to do about it is always the latest.
+  const on = useRef({ select: setSelected, move: (id: string, x: number, y: number) => change(id, { x, y }), remove: setAsking });
+  on.current = { select: setSelected, move: (id, x, y) => change(id, { x, y }), remove: setAsking };
   useEffect(() => {
     document.title = `${scene.name} · Tabletop`;
-    const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing));
+    const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing, {
+      select: (id) => on.current.select(id),
+      move: (id, x, y) => on.current.move(id, x, y),
+      remove: (id) => on.current.remove(id),
+    }));
     v.setGrid(scene.grid);
     v.start().then(
       () => host.current?.focus({ preventScroll: true }),
@@ -50,6 +85,15 @@ function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
       v.destroy();
     };
   }, [campaign, scene]);
+  useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected]);
+  useEffect(() => {
+    if (view.current) view.current.snapping = snapping;
+    try {
+      localStorage.setItem(SNAP, snapping ? "on" : "off");
+    } catch {
+      /* the choice just won't be remembered */
+    }
+  }, [snapping]);
   const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch((e) => setError(asError(e)));
   return (
     <div className="table" ref={frame}>
@@ -71,26 +115,92 @@ function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
         <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
           Whole map
         </button>
-        <button aria-expanded={setting} onClick={() => setSetting((x) => !x)}>
+        <button
+          aria-expanded={panel === "tokens" && !chosen}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(panel === "tokens" && !chosen ? undefined : "tokens");
+          }}
+        >
+          Tokens
+        </button>
+        <button
+          aria-expanded={panel === "grid" && !chosen}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(panel === "grid" && !chosen ? undefined : "grid");
+          }}
+        >
           Grid
         </button>
         <button onClick={() => void fullscreen()}>{full ? "Exit full screen" : "Full screen"}</button>
       </div>
-      {setting && view.current && (
+      {chosen && (
+        <TokenPanel
+          key={chosen.id}
+          campaign={campaign}
+          token={chosen}
+          characters={characters}
+          // Another size belongs elsewhere on the grid: a Large one stands on a corner.
+          change={(c) => change(chosen.id, c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
+          copy={() => {
+            const { id: _, name, x, y, ...look } = chosen;
+            void place({ ...look, character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+          }}
+          remove={() => setAsking(chosen.id)}
+          close={() => {
+            setSelected(undefined);
+            back();
+          }}
+        />
+      )}
+      {!chosen && panel === "tokens" && (
+        <TokensPanel
+          campaign={campaign}
+          tokens={tokens}
+          characters={characters}
+          snapping={snapping}
+          setSnapping={setSnapping}
+          add={async (t) => {
+            const made = await place(t, undefined, latest.current);
+            latest.current = [...latest.current, { ...made, name: "" }];
+          }}
+          select={setSelected}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {!chosen && panel === "grid" && view.current && (
         <GridPanel
           view={view.current}
           map={scene.map}
           saved={grid}
           save={async (g) => setGrid((await api.changeScene(campaign, scene.id, { grid: g })).grid)}
           close={() => {
-            setSetting(false);
-            host.current?.focus({ preventScroll: true });
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {asking && tokens.some((t) => t.id === asking) && (
+        <DeleteToken
+          name={tokens.find((t) => t.id === asking)!.name}
+          go={async () => {
+            await remove(asking);
+            setSelected(undefined);
+          }}
+          close={() => {
+            setAsking(undefined);
+            back();
           }}
         />
       )}
       {(missing || error) && (
         <div className="bar note" role="alert">
           <span>{error?.message ?? "Some of the map didn't load."}</span>
+          {!missing && error?.code !== "no-webgl" && <button onClick={() => (error?.code === "signed-out" ? location.reload() : setError(undefined))}>{error?.code === "signed-out" ? "Sign in again" : "OK"}</button>}
           {missing && (
             <button
               onClick={() => {
@@ -104,5 +214,30 @@ function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
         </div>
       )}
     </div>
+  );
+}
+
+function DeleteToken({ name, go, close }: { name: string; go: () => Promise<void>; close: () => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState<ApiError>();
+  useEffect(() => box.current?.showModal(), []);
+  return (
+    <dialog ref={box} onClose={close} aria-labelledby="delete-token">
+      <h2 id="delete-token">Delete {name}'s token?</h2>
+      <p>It goes from this scene. A character stays as it is in the Companion.</p>
+      {error && (
+        <p className="problem" role="alert">
+          {error.message}
+        </p>
+      )}
+      <div className="ask-do">
+        <button className="plain" onClick={close}>
+          Keep it
+        </button>
+        <button className="btn danger" onClick={() => void go().then(close, (e) => setError(asError(e)))}>
+          Delete token
+        </button>
+      </div>
+    </dialog>
   );
 }
