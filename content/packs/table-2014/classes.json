@@ -367,11 +367,8 @@
             "cost": {
               "resource": "favored-foe"
             },
-            "toggles": [
-              "favored-foe"
-            ],
-            "note": "When you hit: mark the target for 1 minute (concentration). Once per turn, your first hit on it adds the Favored Foe die.",
-            "duration": {
+            "note": "When you hit: mark the target for 1 minute (concentration). The first hit on it each turn, this one included, adds the Favored Foe die; those hits spend no other use.",
+            "concentration": {
               "rounds": 10
             }
           }
@@ -383,8 +380,7 @@
             "value": "scale.die",
             "label": "Favored Foe",
             "when": {
-              "toggle": "favored-foe",
-              "text": "first hit on the marked target this turn"
+              "text": "first hit this turn on your marked foe"
             },
             "oncePerTurn": true
           }

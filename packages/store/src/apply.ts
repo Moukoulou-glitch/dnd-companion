@@ -1834,6 +1834,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
           // Action Surge: one more action, with its own Attack action.
           cb.extraActions += 1;
           cb.attacks = 0;
+          // The extra attack of the first turn is part of the Attack action: this one has its own.
+          if (sheet.firstTurnAttacks) cb.onceUsed = cb.onceUsed.filter((l) => l !== sheet.firstTurnAttacks!.label);
           notes.push("One more action this turn.");
         }
         // Step of the Wind: Dash only when that's the pick; Disengage otherwise.
@@ -1845,6 +1847,12 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         if (a.stopsMovement) cb.speedZero = a.name;
         cb.usedThisTurn = [...cb.usedThisTurn, a.id];
       });
+      // Its hold on you is concentration, as on a spell (Favored Foe): what you were concentrating on ends.
+      if (a.concentration) {
+        const spell = `feature:${a.id}`;
+        if (c.concentration) endConcentration(c, notes, c.concentration.spell === spell ? "A new target." : `${a.name} takes your concentration.`);
+        c.concentration = { spell, name: a.name, rounds: a.concentration.rounds };
+      }
       if (a.endsConcentration) {
         if (c.concentration) endConcentration(c, notes, "");
         else notes.push("You weren't concentrating on anything.");
@@ -1960,7 +1968,8 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
           c.effects.push({ id: `${op.id}-held-${a.id}`, effect: "custom", custom: { name: `Tale held: ${title}`, modifiers: [], text: line }, untilRest: "short", from: a.source });
         }
       }
-      if (a.duration && !a.selfEffect) {
+      // (One held by concentration has its time there: no second tag.)
+      if (a.duration && !a.selfEffect && !a.concentration) {
         const rolledN = op.payload.rolled;
         const d = a.duration;
         const entry: Character["effects"][number] = { id: `${op.id}-timer`, effect: "custom", custom: { name: a.name, modifiers: [] }, from: a.source };

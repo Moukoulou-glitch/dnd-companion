@@ -159,6 +159,8 @@ export interface ExchangeView {
   final?: { hit: boolean; halve: boolean; note: string };
 }
 export interface OptionInfo {
+  /** Said instead of the option's own line (Favored Foe: whether ticking it spends a use now). */
+  sub?: string;
   warning?: string;
   preselect?: boolean;
   slots?: {
@@ -213,8 +215,11 @@ function Options({
   withManual,
   usedGroups = [],
   carried = [],
+  info,
 }: {
   base: ComposerBase;
+  /** What the app says about an option now, instead of its own line. */
+  info?: Record<string, OptionInfo> | undefined;
   choices: ComposerChoices;
   setChoices: (c: ComposerChoices) => void;
   withManual: boolean;
@@ -257,7 +262,7 @@ function Options({
                 </b>
               </div>
             ))}
-            {base.suggestions.map((s) => (
+            {base.suggestions.map((sg) => (info?.[sg.label]?.sub ? { ...sg, reason: info[sg.label]!.sub! } : sg)).map((s) => (
               <label className={`row check opt-row${choices.enabled.includes(s.label) ? " on" : ""}`} key={s.label}>
                 <input type="checkbox" checked={choices.enabled.includes(s.label)} onChange={() => toggle(s.label)} />
                 <div className="row-main">
@@ -1466,7 +1471,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             {tc.note && <p className="note">{tc.note}</p>}
           </div>
         ))}
-        <Options base={{ ...damageBase, suggestions: damageBase.suggestions.filter(fits) }} choices={damageChoices} setChoices={setDamageChoices} withManual={false} {...(stage.usedGroups ? { usedGroups: stage.usedGroups } : {})} {...(stage.carried ? { carried: stage.carried } : {})} />
+        <Options base={{ ...damageBase, suggestions: damageBase.suggestions.filter(fits) }} choices={damageChoices} setChoices={setDamageChoices} info={optionInfo} withManual={false} {...(stage.usedGroups ? { usedGroups: stage.usedGroups } : {})} {...(stage.carried ? { carried: stage.carried } : {})} />
         {smites.map(([label, info]) => {
           const p = pickFor(label);
           const s = info.slots!;

@@ -64,6 +64,8 @@ export const Condition = z
     notIncapacitated: z.boolean().optional(),
     /** Only on a turn you've attacked with the Attack action (Blade Flourish's +10 ft walking speed). */
     attackAction: z.boolean().optional(),
+    /** Only on your first turn of a combat (Dread Ambusher). With `text` and no combat tracked, it's offered. */
+    firstTurn: z.boolean().optional(),
     /** Only with the weapon held in one hand, or in two (Dueling, Great Weapon Fighting): the roll knows, the sheet doesn't. */
     hands: z.enum(["one", "two"]).optional(),
     /** Human-readable condition the engine cannot verify. */
@@ -546,6 +548,11 @@ export const ActionDef = z
     choiceTempHp: z.object({ each: z.number().int().min(1), upToMod: Ability.optional() }).strict().optional(),
     /** Its `choose` options are "+N …": only those up to the item's own bonus are offered (the Moonblade's defender rune). */
     upToItemBonus: z.boolean().optional(),
+    /**
+     * Using it takes your concentration, as a spell would, for this many rounds (Favored Foe: 1 minute). It's kept as
+     * concentration on `feature:<the action's id>`; while it lasts, its damage costs no other use.
+     */
+    concentration: z.object({ rounds: z.number().int().min(1) }).strict().optional(),
     /** Ends your concentration. */
     endsConcentration: z.boolean().optional(),
     /** Asks what to pick when used (Ready: which action), and names the effect after it. */
@@ -743,6 +750,8 @@ export const Grant = z
     companions: z.array(CompanionDef).optional(),
     /** Attacks per Attack action (Extra Attack: 2; a fighter's 3 at 11th level and 4 at 20th). */
     extraAttacks: ValueExpr.optional(),
+    /** More attacks with the Attack action on your first turn of a combat (Dread Ambusher: 1). */
+    firstTurnAttacks: z.number().int().min(1).optional(),
     /** When you roll initiative with none of this resource left, you regain `amount` (Relentless: a superiority die; Perfect Self: 4 ki). */
     initiativeRegain: z.object({ resource: z.string(), amount: z.number().int().min(1).default(1) }).strict().optional(),
     /** An effect put on you when you finish a long rest (Tranquility: Sanctuary), for `minutes` or until the next long rest, with its save DC when it has one. */

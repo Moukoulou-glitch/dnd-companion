@@ -319,6 +319,8 @@ export interface ActionResult {
   withAttackAction?: boolean;
   dash?: boolean;
   untilTurnStart?: boolean;
+  /** Using it takes your concentration for this many rounds (Favored Foe). */
+  concentration?: { rounds: number };
   endsConcentration?: boolean;
   infoOnly?: boolean;
   /** Brings out this companion with these temporary HP (Hound of Ill Omen). */
@@ -592,6 +594,8 @@ export interface DerivedSheet {
   components: { spell: string; spellName: string; material: string; costly: boolean; consumed: boolean; have: boolean; count: number }[];
   /** Attacks per Attack action: 2 with Extra Attack. */
   attacksPerAction: number;
+  /** More of them now, on your first turn of the combat (Dread Ambusher), counted in attacksPerAction. */
+  firstTurnAttacks?: { count: number; label: string };
   /** Carried weight and the encumbrance rule picked ("none": not tracked). */
   encumbrance: {
     rule: "standard" | "variant" | "none";
@@ -684,6 +688,9 @@ export function itemWeight(def: { weight?: number | undefined; measure?: { per: 
   const w = (def?.weight ?? 0) * inst.quantity;
   return def?.measure && inst.amount !== undefined ? (w * inst.amount) / def.measure.per : w;
 }
+
+/** Your own first turn of this combat, while it lasts. */
+export const onFirstTurn = (c: Character): boolean => !!c.combat && c.combat.round === 1 && c.combat.myTurn;
 
 export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   // The character's own actions and spells join the content for this character.
@@ -1058,6 +1065,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     if (when.notFeature && sources.some((x) => x.id === when.notFeature)) return "fail";
     if (when.toggleOff && c.toggles.includes(when.toggleOff)) return "fail";
     if (when.attackAction && !(c.combat && c.combat.attacks > 0)) return "fail";
+    // Your first turn: known in a combat; with none tracked, a benefit you tick yourself is offered, others stay off.
+    if (when.firstTurn && (c.combat ? !onFirstTurn(c) : !when.text)) return "fail";
     if (when.text || when.hands) return "unknown";
     return "pass";
   };
@@ -2523,6 +2532,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       }
       if (s.common) entry.common = true;
       for (const k of ["asAttack", "withAttackAction", "dash", "untilTurnStart", "endsConcentration", "infoOnly"] as const) if (a[k]) entry[k] = true;
+      if (a.concentration) entry.concentration = a.concentration;
       if (a.check) entry.check = a.check;
       if (a.choose) entry.choose = a.choose;
       if (a.beforeFirstAttack) entry.beforeFirstAttack = true;
@@ -3152,6 +3162,12 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     ),
     warnings,
   };
+  const first = onFirstTurn(c) ? sources.filter((s) => s.grant.firstTurnAttacks) : [];
+  if (first.length) {
+    const count = first.reduce((n, s) => n + s.grant.firstTurnAttacks!, 0);
+    sheet.attacksPerAction += count;
+    sheet.firstTurnAttacks = { count, label: first.map((s) => s.label).join(", ") };
+  }
   if (slots.pact) sheet.pactSlots = { ...slots.pact, used: Math.min(slots.pact.count, c.pactSlotsUsed) };
   if (c.concentration) sheet.concentration = c.concentration;
   // Wild Shape and Polymorph.
@@ -3179,7 +3195,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     const kept = shape.kind === "wildshape" || shape.kind === "shapechange" ? sheet.initiative.parts.filter((p) => !/dexterity/i.test(p.label)) : [];
     const parts = [{ label: `${shape.name}'s Dexterity modifier`, value: dexMod }, ...kept];
     sheet.initiative = { ...sheet.initiative, parts, total: parts.reduce((t, p) => t + p.value, 0) };
-    sheet.attacksPerAction = shape.attacksPerAction;
+    sheet.attacksPerAction = shape.attacksPerAction + (sheet.firstTurnAttacks?.count ?? 0);
     // Its walking speed replaces yours (Haste and the like still apply).
     if (shape.walk !== undefined) sheet.speed = statWith("stat.speed.walk", [{ label: `${shape.name}'s speed`, value: shape.walk }]);
     // A form's own speeds come with its stat block; yours don't carry over.

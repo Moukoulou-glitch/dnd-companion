@@ -183,11 +183,23 @@
             "value": "1d8",
             "mode": "suggested",
             "when": {
+              "firstTurn": true,
               "text": "the extra attack on your first turn of combat"
             },
-            "label": "Dread Ambusher"
+            "label": "Dread Ambusher",
+            "oncePerTurn": true
+          },
+          {
+            "selector": "stat.speed.walk",
+            "op": "add",
+            "value": 10,
+            "when": {
+              "firstTurn": true
+            },
+            "label": "Dread Ambusher (first turn)"
           }
-        ]
+        ],
+        "firstTurnAttacks": 1
       }
     },
     {

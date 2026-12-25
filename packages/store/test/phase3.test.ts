@@ -49,12 +49,13 @@ describe("using features", () => {
     expect(log.character.resourcesUsed["fey-step"]).toBe(1);
   });
 
-  it("Favored Foe marks a target and then offers +1d4 on damage", () => {
+  it("Favored Foe: offered on every hit; marking takes concentration for 10 rounds", () => {
     const log = logFor("beren");
     const bow = () => sheetOf(log).attacks.find((a) => a.name === "Vicious Longbow")!;
-    expect(bow().damage.bonus.suggestions.map((s) => s.label)).not.toContain("Favored Foe");
+    expect(bow().damage.bonus.suggestions).toContainEqual(expect.objectContaining({ label: "Favored Foe", effect: "+1d4", oncePerTurn: true }));
     log.record("useAction", { action: "favored-foe" });
-    expect(bow().damage.bonus.suggestions).toContainEqual(expect.objectContaining({ label: "Favored Foe", effect: "+1d4" }));
+    expect(log.character.concentration).toEqual({ spell: "feature:favored-foe", name: "Favored Foe", rounds: 10 });
+    expect(log.character.resourcesUsed["favored-foe"]).toBe(1);
   });
 
   it("igniting the Flame Tongue costs nothing and adds its fire", () => {

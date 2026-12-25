@@ -2041,7 +2041,7 @@ export function App() {
       if (once.length && live.current.character?.combat) live.current.act("markOnce", { labels: once }, `${once.join(", ")} used this turn.`);
       for (const l of used) {
         const f = live.current.sheet?.actions.find((x) => x.name === l && x.cost && x.economy === "free");
-        if (f) live.current.act("useAction", { action: f.id }, `${f.name}: ${f.cost!.amount} ${f.cost!.name.toLowerCase()} spent.`);
+        if (f && !holdingOn(f)) live.current.act("useAction", { action: f.id }, `${f.name}: ${f.cost!.amount} ${f.cost!.name.toLowerCase()} spent.`);
       }
     };
     openRoll(`${spellName}: ${a.name}`, a.attack, a, {
@@ -2977,7 +2977,7 @@ export function App() {
           for (const l of labels) {
             const f = live.current.sheet?.actions.find((x) => x.name === l && x.cost && x.economy === "free");
             // Flurry of Healing and Harm (11th): Hand of Harm costs no ki in a Flurry.
-            if (f && !(both && f.id === "hand-of-harm")) live.current.act("useAction", { action: f.id }, `${f.name}: ${f.cost!.amount} ki spent.`);
+            if (f && !holdingOn(f) && !(both && f.id === "hand-of-harm")) live.current.act("useAction", { action: f.id }, `${f.name}: ${f.cost!.amount} ki spent.`);
           }
         },
         ...(n > 1 ? { repeat: { count: n, what: "unarmed strikes" } } : {}),
@@ -3559,6 +3559,9 @@ export function App() {
     return sh ? 8 + sh.proficiencyBonus + sh.abilities.wis.modifier : undefined;
   };
 
+  /** Concentrating on it already (a foe marked with Favored Foe): its damage costs no other use. */
+  const holdingOn = (f: ActionResult) => !!f.concentration && live.current.character?.concentration?.spell === `feature:${f.id}`;
+
   const optionInfoFor = (a: WeaponAttack) => {
     const cur = live.current;
     const cb = cur.character?.combat;
@@ -3582,8 +3585,25 @@ export function App() {
       if (sg.oncePerTurn && cb?.onceUsed.includes(sg.label)) warnings.push(`You've already used ${sg.label} this turn: it works once per turn.`);
       // Options that cost a resource (Stunning Strike, Hand of Harm: 1 ki).
       const costed = cur.sheet?.actions.find((x) => x.name === sg.label && x.cost);
-      if (costed?.cost && costed.cost.remaining < costed.cost.amount) warnings.push(`No ${costed.cost.name} left.`);
-      if (warnings.length || preselect) info[sg.label] = { ...(warnings.length ? { warning: `${warnings.join(" ")} Keep it only if your DM allows.` } : {}), ...(preselect ? { preselect } : {}) };
+      let sub: string | undefined;
+      const holding = !!costed && holdingOn(costed);
+      if (costed?.cost && costed.concentration) {
+        // Favored Foe: marked already, and it costs nothing more; else ticking it marks the target.
+        const conc = cur.character?.concentration;
+        sub = holding
+          ? `your marked foe, ${conc?.rounds ?? 0} rounds left: no use spent (a new target: mark it first, in Actions)`
+          : `marks the target for 1 minute: spends 1 of ${costed.cost.remaining}, takes your concentration`;
+        if (!holding && conc) warnings.push(`It ends your concentration on ${conc.name}.`);
+        if (cb && !cb.myTurn) warnings.push(`${sg.label}'s damage is for hits on your own turn.`);
+      }
+      // Dread Ambusher: its die goes on the extra attack, the last of this Attack action, once.
+      const first = cur.sheet?.firstTurnAttacks;
+      if (cb && first?.label === sg.label && !cb.onceUsed.includes(sg.label)) {
+        if (a.action !== "attack") warnings.push(`${sg.label}'s extra attack is part of the Attack action, not a ${a.action === "bonus" ? "bonus action" : a.action}.`);
+        else if (cb.attacks >= (cur.sheet?.attacksPerAction ?? 1)) preselect = true;
+      }
+      if (costed?.cost && !holding && costed.cost.remaining < costed.cost.amount) warnings.push(`No ${costed.cost.name} left.`);
+      if (warnings.length || preselect || sub) info[sg.label] = { ...(sub ? { sub } : {}), ...(warnings.length ? { warning: `${warnings.join(" ")} Keep it only if your DM allows.` } : {}), ...(preselect ? { preselect } : {}) };
       const slots = smiteSlots(sg.label);
       if (slots) info[sg.label] = { ...info[sg.label], slots };
     }
@@ -3732,9 +3752,9 @@ export function App() {
       // Options that cost something are spent when the damage is rolled (Stunning Strike, Hand of Harm: 1 ki).
       for (const l of labels) {
         const f = live.current.sheet?.actions.find((x) => x.name === l && x.cost && x.economy === "free");
-        if (!f) continue;
+        if (!f || holdingOn(f)) continue;
         const dc = l === "Stunning Strike" ? kiDc() : undefined;
-        live.current.act("useAction", { action: f.id }, `${f.name}: ${f.cost!.amount} ${f.cost!.name.toLowerCase()} spent.${dc ? ` The target makes a DC ${dc} Constitution save or is stunned until the end of your next turn.` : ""}`);
+        live.current.act("useAction", { action: f.id }, `${f.concentration ? `${f.name}: marked for 1 minute, one use spent (concentration).` : `${f.name}: ${f.cost!.amount} ${f.cost!.name.toLowerCase()} spent.`}${dc ? ` The target makes a DC ${dc} Constitution save or is stunned until the end of your next turn.` : ""}`);
       }
     };
     askEndsOn("attack", () =>

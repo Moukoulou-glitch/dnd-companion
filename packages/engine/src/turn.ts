@@ -161,6 +161,7 @@ export function turnWarnings(c: Character, sheet: DerivedSheet, intent: TurnInte
 export function turnReminders(c: Character, sheet: DerivedSheet): string[] {
   const out: string[] = [];
   if (c.concentration) out.push(`Concentrating on ${c.concentration.name}. Damage means a Constitution save.`);
+  if (sheet.firstTurnAttacks) out.push(`${sheet.firstTurnAttacks.label}, your first turn: ${sheet.firstTurnAttacks.count === 1 ? "one more weapon attack" : `${sheet.firstTurnAttacks.count} more weapon attacks`} with the Attack action (${sheet.attacksPerAction} in all).`);
   if (c.toggles.includes("raging")) out.push("Raging: it ends if your turn passes without attacking a hostile creature or taking damage.");
   for (const e of sheet.effects) {
     for (const r of e.reminders) out.push(`${e.name}: ${r}`);
