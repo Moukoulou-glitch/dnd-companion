@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { Scene } from "@dnd/vtt-contract";
+import type { Grid, Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
 import { MapView } from "./MapView";
+import { GridPanel } from "./GridPanel";
 
 /** A scene, over the whole window. */
 export default function SceneScreen({ campaign, id }: { campaign: string; id: string }) {
@@ -31,9 +32,12 @@ function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
+  const [grid, setGrid] = useState<Grid>(scene.grid);
+  const [setting, setSetting] = useState(false);
   useEffect(() => {
     document.title = `${scene.name} · Tabletop`;
     const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing));
+    v.setGrid(scene.grid);
     v.start().then(
       () => host.current?.focus({ preventScroll: true }),
       () => setError(new ApiError("This browser can't draw the map. Turn on hardware acceleration (WebGL), or try another browser.", "no-webgl")),
@@ -67,8 +71,23 @@ function Table({ campaign, scene }: { campaign: string; scene: Scene }) {
         <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
           Whole map
         </button>
+        <button aria-expanded={setting} onClick={() => setSetting((x) => !x)}>
+          Grid
+        </button>
         <button onClick={() => void fullscreen()}>{full ? "Exit full screen" : "Full screen"}</button>
       </div>
+      {setting && view.current && (
+        <GridPanel
+          view={view.current}
+          map={scene.map}
+          saved={grid}
+          save={async (g) => setGrid((await api.changeScene(campaign, scene.id, { grid: g })).grid)}
+          close={() => {
+            setSetting(false);
+            host.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {(missing || error) && (
         <div className="bar note" role="alert">
           <span>{error?.message ?? "Some of the map didn't load."}</span>

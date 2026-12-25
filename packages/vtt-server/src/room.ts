@@ -2,7 +2,7 @@
  * A campaign's room: its scenes and maps, in the room's own database (a Durable Object's SQLite). Nothing about a
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
-import { TILE_BYTES, levelsOf, tileCount, tilesAt, unpackTiles, type NewMap, type Scene, type SceneChange, type Scenes } from "@dnd/vtt-contract";
+import { Grid, NO_GRID, TILE_BYTES, levelsOf, tileCount, tilesAt, unpackTiles, type NewMap, type Scene, type SceneChange, type Scenes } from "../../vtt/src/shared/table";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
 export interface Sql {
@@ -36,9 +36,17 @@ export function imageType(b: Uint8Array): string | undefined {
 }
 
 type MapRow = { num: number; id: string; name: string; width: number; height: number; done: number };
-type SceneRow = { id: string; name: string; updated_at: number; map: string; width: number; height: number };
-const sceneOut = (r: SceneRow): Scene => ({ id: r.id, name: r.name, map: { id: r.map, width: r.width, height: r.height }, updatedAt: r.updated_at });
-const SCENES = "SELECT s.id, s.name, s.updated_at, m.id AS map, m.width, m.height FROM scenes s JOIN maps m ON m.num = s.map";
+type SceneRow = { id: string; name: string; updated_at: number; grid: string | null; map: string; width: number; height: number };
+/** A grid as kept; one that can't be read (or none yet) is no grid, never a scene that won't open. */
+function gridOf(text: string | null): Grid {
+  try {
+    return Grid.parse(JSON.parse(text ?? "null"));
+  } catch {
+    return NO_GRID;
+  }
+}
+const sceneOut = (r: SceneRow): Scene => ({ id: r.id, name: r.name, map: { id: r.map, width: r.width, height: r.height }, grid: gridOf(r.grid), updatedAt: r.updated_at });
+const SCENES = "SELECT s.id, s.name, s.updated_at, s.grid, m.id AS map, m.width, m.height FROM scenes s JOIN maps m ON m.num = s.map";
 
 export class RoomStore {
   constructor(
@@ -47,6 +55,8 @@ export class RoomStore {
   ) {
     sql.exec("CREATE TABLE IF NOT EXISTS maps (num INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, name TEXT NOT NULL, map INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+    // 2b: rooms from before grids.
+    if (!this.rows<{ name: string }>("PRAGMA table_info(scenes)").some((c) => c.name === "grid")) sql.exec("ALTER TABLE scenes ADD COLUMN grid TEXT");
     sql.exec("CREATE TABLE IF NOT EXISTS tiles (key INTEGER PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL)");
   }
   private rows<T>(query: string, ...values: unknown[]): T[] {
@@ -106,7 +116,9 @@ export class RoomStore {
   }
   changeScene(id: string, change: SceneChange): RoomAnswer<Scene> {
     if (!this.scene(id)) return { ok: false, error: "not-found" };
-    this.sql.exec("UPDATE scenes SET name = ?, updated_at = ? WHERE id = ?", change.name, this.now(), id);
+    if (change.name !== undefined) this.sql.exec("UPDATE scenes SET name = ? WHERE id = ?", change.name, id);
+    if (change.grid !== undefined) this.sql.exec("UPDATE scenes SET grid = ? WHERE id = ?", JSON.stringify(change.grid), id);
+    this.sql.exec("UPDATE scenes SET updated_at = ? WHERE id = ?", this.now(), id);
     return { ok: true, value: sceneOut(this.scene(id)!) };
   }
   deleteScene(id: string): RoomAnswer<{ ok: true }> {

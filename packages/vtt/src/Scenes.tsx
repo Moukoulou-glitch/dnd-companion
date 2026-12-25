@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { NAME_MAX, levelsOf, type Scene } from "@dnd/vtt-contract";
+import { NAME_MAX, levelsOf, type Scene } from "./shared/table";
 import { api, tileUrl, type ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -133,7 +133,7 @@ function Ask({ what, scene, campaign, close }: { what: "rename" | "delete"; scen
   const go = async () => {
     setBusy(true);
     try {
-      if (what === "rename") await api.renameScene(campaign, scene.id, name.trim());
+      if (what === "rename") await api.changeScene(campaign, scene.id, { name: name.trim() });
       else await api.deleteScene(campaign, scene.id);
       close(true);
     } catch (e) {

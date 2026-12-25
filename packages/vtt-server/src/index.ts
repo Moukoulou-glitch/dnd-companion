@@ -3,7 +3,8 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { BATCH_BYTES, CONTRACT_VERSION, NewMap, SceneChange, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, type Bridge } from "@dnd/vtt-contract";
+import { BATCH_BYTES, NewMap, SceneChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
 
@@ -51,7 +52,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
     if (one && req.method === "PATCH") {
       const change = SceneChange.safeParse(await body());
-      return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "A scene needs a name of up to 80 characters.", "bad-request");
+      return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "That name or grid can't be kept.", "bad-request");
     }
     if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
   } else {

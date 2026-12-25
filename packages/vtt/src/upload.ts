@@ -1,4 +1,4 @@
-import { BATCH_BYTES, BATCH_TILES, MAP_PIXELS, MAP_SIDE, NAME_MAX, TILE, levelsOf, packTiles, sizeAt, tileCount, tilesAt, type Scene, type TileOf } from "@dnd/vtt-contract";
+import { BATCH_BYTES, BATCH_TILES, NAME_MAX, TILE, fitSize, levelsOf, packTiles, sizeAt, tileCount, tilesAt, type Scene, type TileOf } from "./shared/table";
 import { api, ApiError } from "./api";
 
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -19,14 +19,18 @@ export async function uploadMap(campaign: string, file: File, progress: (done: n
   } catch {
     throw refuse("This picture can't be opened. It may be damaged, or too big for this browser.");
   }
-  const { width, height } = picture;
-  if (Math.max(width, height) > MAP_SIDE || width * height > MAP_PIXELS) {
-    picture.close();
-    throw refuse(`This map is ${width.toLocaleString("en")} × ${height.toLocaleString("en")} pixels. At most ${MAP_PIXELS / 1e6} million pixels, and ${MAP_SIDE.toLocaleString("en")} on a side.`);
-  }
-  // A picture with see-through parts keeps them (WebP does; a browser that can't make WebP makes PNG).
+  // More than a map may be: brought down here, its shape kept, instead of sent back to the DM.
+  const { width, height } = fitSize(picture.width, picture.height);
   let level: ImageBitmap | OffscreenCanvas = picture;
   try {
+    if (width !== picture.width) {
+      level = new OffscreenCanvas(width, height);
+      const c = level.getContext("2d");
+      if (!c) throw refuse("This map is too big for this browser. Try Chrome on a computer, or a smaller copy of it.");
+      c.imageSmoothingQuality = "high";
+      c.drawImage(picture, 0, 0, width, height);
+      picture.close();
+    }
     const { map } = await api.startMap(campaign, { name: nameOf(file.name), width, height }, signal);
     const all = tileCount(width, height);
     let sent = 0;

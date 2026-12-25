@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { NewMap, SceneChange } from "@dnd/vtt-contract";
+import type { NewMap, SceneChange } from "../../vtt/src/shared/table.js";
 import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");

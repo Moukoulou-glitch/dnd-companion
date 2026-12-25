@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { BATCH_TILES, NewMap, levelsOf, packTiles, sizeAt, tileCount, tilesAt, unpackTiles, type Bridge, type Scene } from "@dnd/vtt-contract";
+import { BATCH_TILES, NewMap, levelsOf, packTiles, sizeAt, tileCount, tilesAt, unpackTiles, type Scene } from "../../vtt/src/shared/table.js";
+import type { Bridge } from "@dnd/vtt-contract";
 import { RoomStore, type Sql } from "../src/room.js";
 import { handle, type Env } from "../src/index.js";
 import { rooms, sql } from "./fakes.js";

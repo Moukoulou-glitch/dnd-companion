@@ -1,5 +1,6 @@
-import { Application, Container, Sprite, Texture } from "pixi.js";
-import { TILE, levelsOf, tilesAt } from "@dnd/vtt-contract";
+import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { drawGrid } from "./drawGrid";
+import { NO_GRID, TILE, levelsOf, tilesAt, type Grid } from "./shared/table";
 import { tileUrl } from "./api";
 
 interface Tile {
@@ -10,6 +11,13 @@ interface Tile {
   /** When it was last on the screen: the longest unseen go first. */
   seen: number;
   failed?: number;
+}
+/** A box on the map, in its pixels. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 const KEEP = 400;
 const AT_ONCE = 8;
@@ -23,6 +31,11 @@ export class MapView {
   private readonly app = new Application();
   private readonly world = new Container();
   private readonly levels: Container[] = [];
+  private readonly gridLines = new Graphics();
+  private readonly box = new Graphics();
+  private grid: Grid = NO_GRID;
+  private gridDrawn = "";
+  private boxing?: (box: Box) => void;
   private readonly tiles = new Map<string, Tile>();
   private readonly off = new AbortController();
   private waiting: { key: string; z: number; x: number; y: number }[] = [];
@@ -54,6 +67,7 @@ export class MapView {
     this.host.appendChild(this.app.canvas);
     // The coarsest below: what's seen while the sharper tiles come.
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
+    this.world.addChild(this.gridLines, this.box);
     this.app.stage.addChild(this.world);
     this.listen();
     this.sizes = new ResizeObserver(() => {
@@ -105,6 +119,19 @@ export class MapView {
     this.move();
   }
 
+  setGrid(grid: Grid) {
+    this.grid = grid;
+    this.gridDrawn = "";
+    this.ask();
+  }
+  /** The next drag draws a box and tells it (nothing: back to moving the map). What was drawn stays until then. */
+  drawBox(done?: (box: Box) => void) {
+    this.boxing = done;
+    this.host.classList.toggle("boxing", !!done);
+    if (!done) this.box.clear();
+    this.ask();
+  }
+
   private smallest() {
     return Math.min(1, (this.host.clientWidth / this.map.width) * 0.96, (this.host.clientHeight / this.map.height) * 0.96) || 1;
   }
@@ -119,7 +146,7 @@ export class MapView {
     this.ask();
   }
   private ask() {
-    if (!this.asked && !this.gone) this.asked = requestAnimationFrame(() => this.draw());
+    if (this.ready && !this.asked && !this.gone) this.asked = requestAnimationFrame(() => this.draw());
   }
   private draw() {
     this.asked = 0;
@@ -127,7 +154,20 @@ export class MapView {
     this.world.scale.set(this.scale);
     this.world.position.set(Math.round(this.left), Math.round(this.top));
     this.want();
+    this.lines();
     this.app.render();
+  }
+
+  /** The grid's lines in sight; drawn again only when the view or the grid changed. */
+  private lines() {
+    const { width, height } = this.map;
+    const from = (v: number, side: number) => Math.max(0, Math.min(side, -v / this.scale));
+    const to = (v: number, screen: number, side: number) => Math.max(0, Math.min(side, (screen - v) / this.scale));
+    const view = { x: from(this.left, width), y: from(this.top, height), right: to(this.left, this.host.clientWidth, width), bottom: to(this.top, this.host.clientHeight, height) };
+    const key = `${this.scale} ${view.x} ${view.y} ${view.right} ${view.bottom}`;
+    if (key === this.gridDrawn) return;
+    this.gridDrawn = key;
+    drawGrid(this.gridLines, this.grid, view, this.scale);
   }
 
   /** Which tiles this view needs: the coarsest level always, and the level whose pixels match the screen's. */
@@ -216,16 +256,33 @@ export class MapView {
       },
       { ...on, passive: false },
     );
+    /** Where on the map a point of the screen is. */
+    const onMap = (p: { x: number; y: number }) => ({ x: Math.max(0, Math.min(this.map.width, (p.x - this.left) / this.scale)), y: Math.max(0, Math.min(this.map.height, (p.y - this.top) / this.scale)) });
+    let corner: { x: number; y: number; id: number } | undefined;
+    const boxTo = (e: PointerEvent): Box => {
+      const p = onMap(at(e));
+      return { x: Math.min(p.x, corner!.x), y: Math.min(p.y, corner!.y), width: Math.abs(p.x - corner!.x), height: Math.abs(p.y - corner!.y) };
+    };
     const down = new Map<number, { x: number; y: number }>();
     host.addEventListener("pointerdown", (e) => {
       if (e.button > 1) return;
       e.preventDefault();
       host.focus({ preventScroll: true });
       host.setPointerCapture(e.pointerId);
+      // Drawing a box: the first finger or the left button (the middle one still moves the map).
+      if (this.boxing && e.button === 0 && !corner && !down.size) {
+        corner = { ...onMap(at(e)), id: e.pointerId };
+        return;
+      }
       down.set(e.pointerId, at(e));
       host.classList.add("moving");
     }, on);
     host.addEventListener("pointermove", (e) => {
+      if (corner?.id === e.pointerId) {
+        const b = boxTo(e);
+        this.box.clear().rect(b.x, b.y, b.width, b.height).fill({ color: 0x55bcb1, alpha: 0.18 }).stroke({ color: 0x55bcb1, width: 2 / this.scale });
+        return this.ask();
+      }
       const was = down.get(e.pointerId);
       if (!was) return;
       const now = at(e);
@@ -239,6 +296,14 @@ export class MapView {
       down.set(e.pointerId, now);
     }, on);
     const up = (e: PointerEvent) => {
+      if (corner?.id === e.pointerId) {
+        const b = boxTo(e);
+        corner = undefined;
+        // A click, or a slip: not a box.
+        if (e.type === "pointerup" && Math.min(b.width, b.height) * this.scale >= 12) this.boxing?.(b);
+        else this.box.clear();
+        return this.ask();
+      }
       down.delete(e.pointerId);
       if (!down.size) host.classList.remove("moving");
     };

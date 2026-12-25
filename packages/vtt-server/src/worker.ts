@@ -1,6 +1,6 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
 import { DurableObject } from "cloudflare:workers";
-import type { NewMap, SceneChange } from "@dnd/vtt-contract";
+import type { NewMap, SceneChange } from "../../vtt/src/shared/table";
 import type { Env } from "./index";
 import { RoomStore, type RoomApi, type Sql } from "./room";
 

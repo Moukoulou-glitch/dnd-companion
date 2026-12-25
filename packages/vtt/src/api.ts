@@ -1,4 +1,5 @@
-import { MapStarted, Ok, Scene, Scenes, VttCampaign, VttCampaigns, VttMe, type NewMap } from "@dnd/vtt-contract";
+import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
+import { MapStarted, Ok, Scene, Scenes, type NewMap, type SceneChange } from "./shared/table";
 import { z } from "zod";
 
 const Added = z.object({ added: z.number() });
@@ -41,7 +42,7 @@ export const api = {
   campaigns: (s?: AbortSignal) => get("/api/campaigns", VttCampaigns, s),
   campaign: (id: string, s?: AbortSignal) => get(of(id), VttCampaign, s),
   scenes: (c: string, s?: AbortSignal) => get(`${of(c)}/scenes`, Scenes, s),
-  renameScene: (c: string, id: string, name: string) => call("PATCH", `${of(c)}/scenes/${id}`, Scene, undefined, { name }),
+  changeScene: (c: string, id: string, change: SceneChange) => call("PATCH", `${of(c)}/scenes/${id}`, Scene, undefined, change),
   deleteScene: (c: string, id: string) => call("DELETE", `${of(c)}/scenes/${id}`, Ok),
   startMap: (c: string, map: NewMap, s?: AbortSignal) => call("POST", `${of(c)}/maps`, MapStarted, s, map),
   sendTiles: (c: string, map: string, batch: Uint8Array, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/tiles`, Added, s, batch),
