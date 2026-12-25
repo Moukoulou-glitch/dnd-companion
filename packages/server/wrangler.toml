@@ -2,7 +2,7 @@
 # Nothing secret lives here. TEAM_DOMAIN and ACCESS_AUD come from the Cloudflare Access application
 # (public identifiers, used to check sign-ins), from Workers & Pages → dnd-companion → Access.
 name = "dnd-companion"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2026-10-19"
 # The app's address: dnd-companion.micyemail.workers.dev. No per-version preview addresses.
 workers_dev = true

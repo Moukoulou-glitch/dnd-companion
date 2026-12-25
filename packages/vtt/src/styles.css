@@ -1,0 +1,167 @@
+@import "@fontsource/alegreya-sans/400.css";
+@import "@fontsource/alegreya-sans/500.css";
+@import "@fontsource/alegreya-sans/700.css";
+@import "@fontsource/alegreya-sans/800.css";
+
+/* The companion's night palette. The tabletop stays dark in a light system too: maps are lit, the room isn't. */
+:root {
+  --bg: #141a26;
+  --panel: #1d2533;
+  --panel-raised: #263042;
+  --line: #34405a;
+  --text: #e8e1cf;
+  --muted: #9aa4b8;
+  --gold: #d9a441;
+  --teal: #55bcb1;
+  --teal-soft: rgba(85, 188, 177, 0.16);
+  --good: #5cc27a;
+  --good-soft: rgba(92, 194, 122, 0.18);
+  --focus: #f2d27a;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 18px/1.4 "Alegreya Sans", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+a {
+  color: var(--teal);
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.page {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0 32px 64px;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px 24px;
+  padding: 20px 0;
+  margin-bottom: 40px;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-weight: 800;
+  font-size: 22px;
+  color: var(--text);
+  text-decoration: none;
+}
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  color: var(--muted);
+}
+h1 {
+  font-size: 40px;
+  line-height: 1.1;
+  margin: 0 0 24px;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 22px;
+  margin: 36px 0 12px;
+}
+.muted {
+  color: var(--muted);
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.campaigns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+.campaign {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  height: 100%;
+  min-height: 120px;
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  text-decoration: none;
+}
+.campaign:hover {
+  background: var(--panel-raised);
+  border-color: var(--teal);
+}
+.name {
+  font-weight: 700;
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.live,
+.yours {
+  padding: 2px 10px;
+  border-radius: 20px;
+  font-weight: 700;
+  font-size: 16px;
+}
+.live {
+  margin-top: auto;
+  background: var(--good-soft);
+  color: var(--good);
+}
+.yours {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+.characters {
+  border-top: 1px solid var(--line);
+}
+.character {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.character .name {
+  font-size: 20px;
+  font-weight: 500;
+}
+.character.mine .name {
+  font-weight: 800;
+}
+.back {
+  display: inline-block;
+  margin-bottom: 16px;
+}
+.trouble {
+  padding: 20px;
+  border: 1px solid var(--gold);
+  border-radius: 12px;
+}
+.trouble p {
+  margin: 0 0 16px;
+}
+.btn {
+  min-height: 44px;
+  padding: 0 20px;
+  font: inherit;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--teal);
+  border: 0;
+  border-radius: 12px;
+  cursor: pointer;
+}

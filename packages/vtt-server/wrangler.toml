@@ -1,0 +1,24 @@
+# Cloudflare Worker for the tabletop: serves its page and /api. Nothing secret lives here.
+# Deploy the companion first: this one needs its VttBridge.
+name = "dnd-vtt"
+main = "src/index.ts"
+compatibility_date = "2026-10-19"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "../vtt/dist"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
+[vars]
+TEAM_DOMAIN = "floral-sun-7dbe.cloudflareaccess.com"
+# From this Worker's own Access application, once it exists. Until then nobody gets in.
+ACCESS_AUD = "not-set-yet"
+COMPANION_URL = "https://dnd-companion.micyemail.workers.dev/"
+
+[[services]]
+binding = "COMPANION"
+service = "dnd-companion"
+entrypoint = "VttBridge"

@@ -6,7 +6,9 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { verifiedEmail, type AuthEnv } from "./auth";
+import { signedIn, type AccessContext, type AuthEnv } from "./auth";
+
+export type { AccessContext } from "./auth";
 
 export interface Env extends AuthEnv {
   DB: D1Database;
@@ -26,25 +28,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const fail = (status: number, error: string, more: Record<string, unknown> = {}) => json({ error, ...more }, status);
 
 const defaultLimit = (env: Env) => Math.max(0, Number(env.DEFAULT_LIMIT ?? 6) || 6);
-const isAdmin = (env: Env, email: string) => email === env.ADMIN_EMAIL.trim().toLowerCase();
-
-/**
- * What Cloudflare itself attaches to a request when the Worker is protected by Access (ctx.access): set by
- * Cloudflare's runtime, never by the browser.
- */
-export interface AccessContext {
-  access?: { aud?: string; getIdentity?: () => Promise<{ email?: string } | undefined> };
-}
-
-/** The signed-in email: from Access's signed token, or else from Cloudflare's own ctx.access for this app. */
-async function signedIn(req: Request, env: Env, ctx?: AccessContext, fetcher?: (u: string) => Promise<Response>): Promise<string | undefined> {
-  const fromToken = await verifiedEmail(req, env, fetcher);
-  if (fromToken) return fromToken;
-  const a = ctx?.access;
-  if (!a || a.aud !== env.ACCESS_AUD || !a.getIdentity) return undefined;
-  const email = (await a.getIdentity())?.email;
-  return typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : undefined;
-}
+export const isAdmin = (env: Env, email: string) => email === env.ADMIN_EMAIL.trim().toLowerCase();
 
 /** Signed in and allowed: the admin, or a player on the list. */
 async function who(req: Request, env: Env, fetcher?: (u: string) => Promise<Response>, ctx?: AccessContext): Promise<Who | Response> {
@@ -86,7 +70,7 @@ const summary = (r: Omit<Row, "data">) => ({ id: r.id, owner: r.owner, name: r.n
 const TAG_KINDS = ["player", "character", "level", "campaign", "general"] as const;
 type Tags = Partial<Record<(typeof TAG_KINDS)[number], string>>;
 /** The tags' table, made the first time it's needed (no step in Cloudflare's console). */
-async function tagsTable(env: Env): Promise<void> {
+export async function tagsTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS character_tags (id TEXT PRIMARY KEY, tags TEXT NOT NULL)").run();
 }
 /** The DM's campaign clocks, one per Campaign tag, made the first time they're needed. */
@@ -162,7 +146,7 @@ const NO_FRIENDLY_FIRE = "Friendly fire is off in this campaign: no attacks or h
 async function activeTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_active (name TEXT PRIMARY KEY, since INTEGER NOT NULL)").run();
 }
-async function activeCampaigns(env: Env): Promise<Set<string>> {
+export async function activeCampaigns(env: Env): Promise<Set<string>> {
   await activeTable(env);
   return new Set(((await env.DB.prepare("SELECT name FROM campaign_active").all<{ name: string }>()).results ?? []).map((r) => r.name));
 }
@@ -238,7 +222,7 @@ const askOut = (r: AskRow) => ({
   seq: r.seq ?? 0,
 });
 /** A character's campaign: its Campaign tag (the first, when several are typed). */
-const campaignOf = (tags: string | null | undefined): string | undefined => {
+export const campaignOf = (tags: string | null | undefined): string | undefined => {
   if (!tags) return undefined;
   try {
     const c = ((JSON.parse(tags) as Tags).campaign ?? "").split(",")[0]!.trim();

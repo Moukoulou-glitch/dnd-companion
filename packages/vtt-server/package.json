@@ -1,0 +1,15 @@
+{
+  "name": "@dnd/vtt-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The tabletop's Cloudflare Worker: sign-in, and what it reads from the companion.",
+  "main": "src/index.ts",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "table": "wrangler dev -c wrangler.local.toml --port 8789"
+  },
+  "dependencies": {
+    "@dnd/vtt-contract": "0.1.0"
+  }
+}

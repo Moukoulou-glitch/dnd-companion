@@ -5,6 +5,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { handle, type Env } from "../src/index";
 
+// For the local tabletop (packages/vtt-server), as on Cloudflare.
+export { VttBridge } from "../src/worker";
+
 const PEOPLE = ["dm", "p1", "p2", "p3", "p4", "p5", "p6", "stranger"];
 const LOCAL = new Set(["localhost", "127.0.0.1"]);
 

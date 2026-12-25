@@ -1,0 +1,22 @@
+# The local tabletop, beside the local table (packages/server, npm run table). Never deployed.
+name = "dnd-vtt-local"
+main = "dev/local.ts"
+compatibility_date = "2026-10-19"
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "../vtt/dist"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
+[vars]
+TEAM_DOMAIN = "table.test"
+ACCESS_AUD = "local-table"
+COMPANION_URL = "http://localhost:8788/"
+
+[[services]]
+binding = "COMPANION"
+service = "dnd-companion-local"
+entrypoint = "VttBridge"
