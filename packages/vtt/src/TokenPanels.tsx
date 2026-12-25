@@ -4,6 +4,7 @@ import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
 import { LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
 import { initials, type Shown } from "./TokenLayer";
+import type { Books } from "./useNumbers";
 
 const SIZE_NAMES: [number, string][] = [
   [0.5, "Tiny"],
@@ -24,7 +25,7 @@ function Face({ campaign, token }: { campaign: string; token: Pick<Shown, "image
 }
 
 /** Everyone in the scene, who could join it, and a creature of the DM's own. */
-export function TokensPanel({ campaign, tokens, characters, snapping, setSnapping, add, select, close }: { campaign: string; tokens: Shown[]; characters: BridgeCharacter[]; snapping: boolean; setSnapping: (on: boolean) => void; add: (t: Omit<NewToken, "x" | "y">) => Promise<void>; select: (id: string) => void; close: () => void }) {
+export function TokensPanel({ campaign, tokens, characters, snapping, setSnapping, books, add, select, close }: { books: Books; campaign: string; tokens: Shown[]; characters: BridgeCharacter[]; snapping: boolean; setSnapping: (on: boolean) => void; add: (t: Omit<NewToken, "x" | "y">) => Promise<void>; select: (id: string) => void; close: () => void }) {
   const [name, setName] = useState("");
   const [size, setSize] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -106,11 +107,75 @@ export function TokensPanel({ campaign, tokens, characters, snapping, setSnappin
           </ul>
         </>
       )}
+      <BookContent books={books} lacking={tokens.some((t) => t.numbers?.missing.length)} />
       <label className="row check">
         <input type="checkbox" checked={snapping} onChange={(e) => setSnapping(e.target.checked)} />
         <span>Tokens line up with the grid (hold Alt to place one freely)</span>
       </label>
     </section>
+  );
+}
+
+/** The DM's own book files, on this computer only, as in the companion: some numbers need them. */
+function BookContent({ books, lacking }: { books: Books; lacking: boolean | undefined }) {
+  const pick = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <h3>Book content</h3>
+      <p>
+        {books.files.length
+          ? `${books.files.length === 1 ? books.files[0] : `${books.files.length} files`}, kept on this computer only.`
+          : "Hit points and armor class are worked out here, on this computer. Load the same book file you use in the Companion, so that nothing from it is left out."}
+      </p>
+      {lacking && <p className="problem">Some characters use content that isn't loaded here. Their numbers may be off: select a token to see what's missing.</p>}
+      {books.note && (
+        <p role="status" className={books.bad ? "problem" : "fits"}>
+          {books.note}
+        </p>
+      )}
+      <div className="row">
+        <button className={books.files.length ? "plain" : "btn"} onClick={() => pick.current?.click()}>
+          {books.files.length ? "Load another" : "Load book file"}
+        </button>
+        {books.files.length > 0 && (
+          <button className="plain" onClick={() => void books.clear()}>
+            Remove
+          </button>
+        )}
+        <input
+          ref={pick}
+          type="file"
+          hidden
+          multiple
+          onChange={(e) => {
+            void books.load([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+      </div>
+    </>
+  );
+}
+
+function NumbersOf({ token }: { token: Shown }) {
+  const n = token.numbers;
+  if (!token.character) return null;
+  if (token.unread) return <p className="problem">Its numbers can't be read here. Reload this page; if that doesn't help, open the character in the Companion.</p>;
+  if (!n) return <p>Reading its numbers from the Companion…</p>;
+  return (
+    <div className="numbers">
+      <p className="big">
+        <strong>
+          {n.hp}
+          {n.temp > 0 && <span className="temp"> + {n.temp}</span>} / {n.max}
+        </strong>{" "}
+        HP <strong>{n.ac}</strong> AC
+      </p>
+      <p>{n.classes}</p>
+      {n.conditions.length > 0 && <p>Conditions: {n.conditions.join(", ")}</p>}
+      {n.concentration && <p>Concentrating on {n.concentration}</p>}
+      {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
+    </div>
   );
 }
 
@@ -154,6 +219,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           }}
         />
       </div>
+      <NumbersOf token={token} />
       <label className="stack">
         <span>Stands for</span>
         <select className="field" value={token.character ?? ""} onChange={(e) => change({ character: e.target.value || null })}>

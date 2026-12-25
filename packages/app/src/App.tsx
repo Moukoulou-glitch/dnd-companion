@@ -3,7 +3,7 @@ import { DmBar, DmCharacters, type DmFight, type DmPc } from "./components/DmCha
 import { DmSessions, PlayerSessions, SessionEditor } from "./components/Sessions";
 import { isRecap, recapNotes, sessionIdOf, useRecaps } from "./recaps";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, derive, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown } from "@dnd/engine";
+import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, derive, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown, glance } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
 import type { RollRecord } from "./rolls";
@@ -1061,12 +1061,7 @@ export function App() {
       campaign: "",
       active: false,
       classes: rosterLines(ch, registry).classes.split(" / ").map((x) => x.split(" · ")[0]).join(" / "),
-      hp: sh.shape ? sh.shape.hp.current : ch.hp.current,
-      max: sh.shape ? sh.shape.hp.max : sh.hpMax.total,
-      temp: ch.hp.temp,
-      ac: sh.shape ? sh.shape.ac : sh.ac.total,
-      conditions: ch.effects.flatMap((e) => (e.effect.startsWith("condition:") ? [(registry.find(e.effect, "effect")?.name ?? e.effect.slice(10)).toLowerCase()] : [])),
-      ...(ch.concentration ? { concentration: ch.concentration.name } : {}),
+      ...glance(ch, sh, registry),
       ...more,
     });
     const out = now.party.flatMap((p) => {

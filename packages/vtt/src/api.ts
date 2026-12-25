@@ -2,6 +2,13 @@ import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { z } from "zod";
 
+/** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
+const Saved = z.object({
+  active: z.boolean(),
+  versions: z.record(z.number()),
+  more: z.boolean(),
+  changed: z.array(z.object({ id: z.string(), name: z.string(), version: z.number(), data: z.object({ snapshot: z.unknown(), ops: z.array(z.unknown()), undone: z.unknown().optional() }) })),
+});
 const Added = z.object({ added: z.number() });
 
 export class ApiError extends Error {
@@ -41,6 +48,7 @@ export const api = {
   me: (s?: AbortSignal) => get("/api/me", VttMe, s),
   campaigns: (s?: AbortSignal) => get("/api/campaigns", VttCampaigns, s),
   campaign: (id: string, s?: AbortSignal) => get(of(id), VttCampaign, s),
+  saved: (c: string, known: Map<string, number>, s?: AbortSignal) => get(`${of(c)}/saved?known=${[...known].map(([id, v]) => `${encodeURIComponent(id)}:${v}`).join(",")}`, Saved, s),
   scenes: (c: string, s?: AbortSignal) => get(`${of(c)}/scenes`, Scenes, s),
   changeScene: (c: string, id: string, change: SceneChange) => call("PATCH", `${of(c)}/scenes/${id}`, Scene, undefined, change),
   deleteScene: (c: string, id: string) => call("DELETE", `${of(c)}/scenes/${id}`, Ok),

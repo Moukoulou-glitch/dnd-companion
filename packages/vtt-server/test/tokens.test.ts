@@ -105,7 +105,7 @@ describe("2c: whose tokens they are", () => {
   let scene: string;
   beforeEach(async () => {
     const red = { id: RED, name: "Red", active: true, characters: 1 };
-    const bridge: Bridge = { contract: async () => 1, me: async (e) => ({ allowed: true, admin: e === "dm@x.gr" }), campaigns: async () => ({ ok: true, value: [red] }), characters: async () => ({ ok: true, value: { campaign: red, characters: [{ id: "lyra", name: "Lyra", mine: false, version: 1 }] } }) };
+    const bridge: Bridge = { contract: async () => 2, saved: async () => ({ ok: false, error: "not-found" }), me: async (e) => ({ allowed: true, admin: e === "dm@x.gr" }), campaigns: async () => ({ ok: true, value: [red] }), characters: async () => ({ ok: true, value: { campaign: red, characters: [{ id: "lyra", name: "Lyra", mine: false, version: 1 }] } }) };
     env = { COMPANION: bridge, ROOMS: rooms(), TEAM_DOMAIN: "t", ACCESS_AUD: "vtt", COMPANION_URL: "" };
     const { map } = (await call("dm@x.gr", "POST", "maps", { name: "Mill", width: 9, height: 9 })).data;
     await call("dm@x.gr", "POST", `maps/${map}/tiles`, packTiles([{ z: 0, x: 0, y: 0, body: PICTURE }]));

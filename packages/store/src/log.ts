@@ -209,3 +209,14 @@ export class CharacterLog {
     return this.cache;
   }
 }
+
+/**
+ * Recorded changes as saved: one that can't be read (from a newer version of the app, or sent by someone
+ * else and damaged) is left out rather than stopping the character from opening.
+ */
+export function parseOps(ops: readonly unknown[]): Operation[] {
+  return ops.flatMap((o) => {
+    const r = OperationSchema.safeParse(o);
+    return r.success ? [r.data] : [];
+  });
+}

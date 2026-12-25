@@ -128,6 +128,16 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
     // An older companion than this tabletop needs: said, never guessed around.
     if ((await env.COMPANION.contract()) < CONTRACT_VERSION) return fail(503, "The companion is being updated. Try again in a few minutes.", "version-mismatch");
     const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images)(\/.*)?$/.exec(path);
+    const saved = /^\/api\/campaigns\/([0-9a-f-]{36})\/saved$/.exec(path);
+    if (saved && req.method === "GET") {
+      const known = Object.fromEntries((new URL(req.url).searchParams.get("known") ?? "").split(",").flatMap((x) => { const m = /^([A-Za-z0-9_-]{1,100}):(\d{1,12})$/.exec(x); return m ? [[m[1]!, Number(m[2])]] : []; }));
+      const r = me.admin ? await env.COMPANION.saved(email, saved[1]!, known) : undefined;
+      if (!r?.ok) return fail(404, "That campaign isn't one of yours.", "not-found");
+      // Each character is JSON already: put in as it is, not read and written again.
+      const { changed, ...rest } = r.value;
+      const list = changed.map((c) => `${JSON.stringify({ id: c.id, name: c.name, version: c.version }).slice(0, -1)},"data":${c.data}}`);
+      return new Response(`${JSON.stringify(rest).slice(0, -1)},"changed":[${list.join(",")}]}`, { headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
+    }
     if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");
     if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");
     if (path === "/api/me") return json({ email, dm: me.admin, companion: env.COMPANION_URL });

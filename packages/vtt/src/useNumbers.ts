@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "./api";
+import { bookStore } from "./bookStore";
+import type { FromRules, Numbers, SavedCharacter, ToRules } from "./shared/numbers";
+
+/** How often the companion is asked: often while the campaign is in session, seldom otherwise, never in the back. */
+const IN_SESSION_MS = 4000;
+const OTHERWISE_MS = 20_000;
+
+export interface Books {
+  files: string[];
+  note?: string;
+  bad?: boolean;
+  load(files: File[]): Promise<void>;
+  clear(): Promise<void>;
+}
+
+/** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
+export function useNumbers(campaign: string): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string } {
+  const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
+  const [late, setLate] = useState<string>();
+  const [files, setFiles] = useState<string[]>([]);
+  const [note, setNote] = useState<{ text: string; bad?: boolean }>();
+  const rules = useRef<Worker>();
+  /** The last copy of each, to work out again when the book content changes. */
+  const saved = useRef(new Map<string, SavedCharacter>());
+  const telling = useRef(false);
+  const send = (m: ToRules) => rules.current?.postMessage(m);
+
+  useEffect(() => {
+    const w = (rules.current = new Worker(new URL("./rules.worker.ts", import.meta.url), { type: "module" }));
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    let answered = Date.now();
+    saved.current = new Map();
+    setNumbers(new Map());
+    w.onmessage = (e: MessageEvent<FromRules>) => {
+      const m = e.data;
+      if (m.is === "books") {
+        if (telling.current || m.error) setNote(m.error ? { text: `That file can't be read: ${m.error}`, bad: true } : m.entries ? { text: `Loaded: ${m.entries.toLocaleString("en")} entries.` } : m.files ? { text: "No book content was found in that file. Use the one you load in the Companion.", bad: true } : undefined);
+        telling.current = false;
+      } else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
+    };
+    const ask = async () => {
+      if (busy || gone) return;
+      busy = true;
+      clearTimeout(timer);
+      let wait = IN_SESSION_MS;
+      try {
+        for (let more = true; more && !gone; ) {
+          const r = await api.saved(campaign, new Map([...saved.current].map(([id, c]) => [id, c.version])));
+          if (gone) return;
+          for (const c of r.changed) saved.current.set(c.id, c);
+          if (r.changed.length) send({ do: "numbers", characters: r.changed });
+          const left = [...saved.current.keys()].filter((id) => !(id in r.versions));
+          for (const id of left) saved.current.delete(id);
+          if (left.length) setNumbers((was) => new Map([...was].filter(([id]) => !left.includes(id))));
+          more = r.more;
+          if (!r.active) wait = OTHERWISE_MS;
+        }
+        answered = Date.now();
+        setLate(undefined);
+      } catch {
+        // Once is a hiccup; for a while, it's said, with how old the numbers are.
+        if (Date.now() - answered > 15_000) setLate(new Date(answered).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      } finally {
+        busy = false;
+        if (!gone && document.visibilityState === "visible") timer = setTimeout(() => void ask(), wait);
+      }
+    };
+    const visible = () => (document.visibilityState === "visible" ? void ask() : clearTimeout(timer));
+    document.addEventListener("visibilitychange", visible);
+    void (async () => {
+      const books = await bookStore.all().catch(() => []);
+      if (gone) return;
+      setFiles(books.map((b) => b.name));
+      if (books.length) send({ do: "books", files: books });
+      answered = Date.now();
+      await ask();
+    })();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+      w.terminate();
+      rules.current = undefined;
+    };
+  }, [campaign]);
+
+  const again = useCallback(async () => {
+    const books = await bookStore.all();
+    setFiles(books.map((b) => b.name));
+    telling.current = true;
+    send({ do: "books", files: books });
+    send({ do: "numbers", characters: [...saved.current.values()] });
+  }, []);
+  const load = useCallback(
+    async (picked: File[]) => {
+      if (!picked.length) return;
+      try {
+        const ok = picked.filter((f) => /\.(md|markdown|txt)$/i.test(f.name) || f.type.startsWith("text/"));
+        if (!ok.length) return setNote({ text: "Book files are .md or .txt files, as in the Companion.", bad: true });
+        for (const f of ok) await bookStore.put({ name: f.name, text: await f.text() });
+        await again();
+      } catch (e) {
+        setNote({ text: `Couldn't keep it: ${e instanceof Error ? e.message : String(e)}`, bad: true });
+      }
+    },
+    [again],
+  );
+  const clear = useCallback(async () => {
+    await bookStore.clear();
+    setNote(undefined);
+    await again();
+  }, [again]);
+  const books: Books = useMemo(() => ({ files, ...(note ? { note: note.text, ...(note.bad ? { bad: true } : {}) } : {}), load, clear }), [files, note, load, clear]);
+  return { numbers, books, ...(late ? { late } : {}) };
+}

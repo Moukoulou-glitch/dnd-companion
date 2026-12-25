@@ -7,6 +7,7 @@ import { Trouble } from "./Trouble";
 import { MapView } from "./MapView";
 import { GridPanel } from "./GridPanel";
 import { TokenPanel, TokensPanel } from "./TokenPanels";
+import { useNumbers } from "./useNumbers";
 import { nextName, useTokens } from "./useTokens";
 
 const SNAP = "tabletop-snap";
@@ -51,7 +52,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
-  const { tokens, change, add, remove } = useTokens(campaign, scene.id, characters, setError);
+  const { numbers, books, late } = useNumbers(campaign);
+  const { tokens, change, add, remove } = useTokens(campaign, scene.id, characters, numbers, setError);
   const chosen = tokens.find((t) => t.id === selected);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
@@ -161,6 +163,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           characters={characters}
           snapping={snapping}
           setSnapping={setSnapping}
+          books={books}
           add={async (t) => {
             const made = await place(t, undefined, latest.current);
             latest.current = [...latest.current, { ...made, name: "" }];
@@ -196,6 +199,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             back();
           }}
         />
+      )}
+      {late && !missing && !error && tokens.some((t) => t.character) && (
+        <div className="bar note" role="status">
+          <span>The Companion doesn't answer: hit points are as they were at {late}.</span>
+        </div>
       )}
       {(missing || error) && (
         <div className="bar note" role="alert">

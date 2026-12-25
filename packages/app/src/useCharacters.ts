@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { derive, partyTarget, type DerivedSheet, type FriendlyTarget } from "@dnd/engine";
-import { Character as CharacterSchema, Operation as OperationSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
-import { CharacterLog, HybridClock, type Prompt } from "@dnd/store";
+import { Character as CharacterSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
+import { CharacterLog, HybridClock, parseOps, type Prompt } from "@dnd/store";
 import { addBooks, referencesOf, registry, starterCharacters, stubMissing } from "./content";
 import { db, deviceId, requestPersistentStorage, type StoredCharacter } from "./db";
 import { MAX_ROLLS, type RollRecord } from "./rolls";
@@ -983,17 +983,6 @@ export function useCharacters() {
   );
 
   return { ready, error, character, sheet, roster, selectedId, select, act, undo, canUndo: !!log?.canUndo, toast, setToast, history: log?.history ?? [], exportSelected, exportAll, oldestUnsaved, addRoll, addRollTo, rolls: (selectedId && rolls.current.get(selectedId)) || [], create, readImport, remove, restore, purge, deleted: account.kind === "cloud" ? [] : deletedList, account, moveOver, doMoveOver, retrySync: () => void syncAll(), syncNow: syncAll, behind, sheetOf, openPlayers, closePlayers, dmSend, dmSheet, dmRaw, actOn, party, partySend, refreshParty: () => void refreshParty(), has: (id: string) => logs.current.has(id), playerOf: (id: string | null) => (id ? meta.current.get(id)?.player : undefined) };
-}
-
-/**
- * Recorded changes as saved: one that can't be read (from a newer version of the app, or sent by someone
- * else and damaged) is left out rather than stopping the character from opening.
- */
-export function parseOps(ops: readonly unknown[]): Operation[] {
-  return ops.flatMap((o) => {
-    const r = OperationSchema.safeParse(o);
-    return r.success ? [r.data] : [];
-  });
 }
 
 /** Another character of my campaigns: its sheet as the party sees it, and as a target. */

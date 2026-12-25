@@ -2,7 +2,7 @@
  * What the companion tells the tabletop (a separate Worker), and nothing else: it has no other way in. Each call
  * says who is asking, and is checked here again. Read only for now.
  */
-import { CONTRACT_VERSION, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, SAVED_BYTES, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, campaignOf, isAdmin, tagsTable, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -65,6 +65,30 @@ export function bridge(env: Env): Bridge {
       if (!campaign) return { ok: false, error: "not-found" };
       const characters = chars.filter((c) => c.campaign === campaign.name).map((c) => ({ id: c.id, name: c.name, mine: c.owner === u.email, version: c.version }));
       return { ok: true, value: { campaign, characters } };
+    },
+    saved: async (email, campaignId, known) => {
+      const u = await whoIs(email);
+      // Whole characters, notes and all: the DM's, who can open every one of them in the companion too.
+      if (!u.admin) return { ok: false, error: "denied" };
+      const { chars, campaigns } = await mayOpen(u);
+      const campaign = campaigns.find((c) => c.id === campaignId);
+      if (!campaign) return { ok: false, error: "not-found" };
+      const all = chars.filter((c) => c.campaign === campaign.name);
+      const changed: { id: string; name: string; version: number; data: string }[] = [];
+      let bytes = 0;
+      let more = false;
+      for (const c of all) {
+        if (known[c.id] === c.version) continue;
+        const row = bytes < SAVED_BYTES ? await env.DB.prepare("SELECT name, version, data FROM characters WHERE id = ?").bind(c.id).first<{ name: string; version: number; data: string }>() : undefined;
+        if (row === null) continue;
+        if (!row || (changed.length && bytes + row.data.length > SAVED_BYTES)) {
+          more = true;
+          break;
+        }
+        bytes += row.data.length;
+        changed.push({ id: c.id, name: row.name, version: row.version, data: row.data });
+      }
+      return { ok: true, value: { active: campaign.active, versions: Object.fromEntries(all.map((c) => [c.id, c.version])), changed, more } };
     },
   };
 }

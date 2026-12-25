@@ -4,7 +4,7 @@ import { z } from "zod";
  * The companion's private entry point for the tabletop (VttBridge). Adding a field keeps the version; taking one
  * away or changing it makes a new one, and the companion answers both until the tabletop has moved.
  */
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 2;
 
 /** Who someone is: decided by the companion's list of players, as in its own app. */
 export const BridgeMe = z.object({ allowed: z.boolean(), admin: z.boolean() });
@@ -18,6 +18,20 @@ export type BridgeCampaign = z.infer<typeof BridgeCampaign>;
 export const BridgeCharacter = z.object({ id: z.string(), name: z.string(), mine: z.boolean(), version: z.number().int() });
 export type BridgeCharacter = z.infer<typeof BridgeCharacter>;
 
+/**
+ * 2: the characters of a campaign that changed since a version the asker has, as the companion keeps them (a JSON
+ * text: the starting snapshot and every change), for the DM only: their browser works out the numbers with the
+ * companion's own rules. `versions`: every character's now. `more`: some didn't fit; ask again.
+ */
+export interface BridgeSaved {
+  active: boolean;
+  versions: Record<string, number>;
+  changed: { id: string; name: string; version: number; data: string }[];
+  more: boolean;
+}
+/** At most this much in one answer (one character always goes, whatever its size). */
+export const SAVED_BYTES = 2_500_000;
+
 export type BridgeError = "denied" | "not-found";
 export type BridgeResult<T> = { ok: true; value: T } | { ok: false; error: BridgeError };
 
@@ -27,6 +41,8 @@ export interface Bridge {
   me(email: string): Promise<BridgeMe>;
   campaigns(email: string): Promise<BridgeResult<BridgeCampaign[]>>;
   characters(email: string, campaignId: string): Promise<BridgeResult<{ campaign: BridgeCampaign; characters: BridgeCharacter[] }>>;
+  /** 2. */
+  saved(email: string, campaignId: string, known: Record<string, number>): Promise<BridgeResult<BridgeSaved>>;
 }
 
 /** The tabletop's own answers to its page. */

@@ -102,7 +102,7 @@ describe("2a: whose maps they are", () => {
   beforeEach(() => {
     house = rooms();
     const list = [RED, BLUE].map((id) => ({ id, name: id, active: true, characters: 1 }));
-    const bridge: Bridge = { contract: async () => 1, me: async (e) => ({ allowed: true, admin: e === "dm@x.gr" }), campaigns: async () => ({ ok: true, value: list }), characters: async () => ({ ok: false, error: "not-found" }) };
+    const bridge: Bridge = { contract: async () => 2, saved: async () => ({ ok: false, error: "not-found" }), me: async (e) => ({ allowed: true, admin: e === "dm@x.gr" }), campaigns: async () => ({ ok: true, value: list }), characters: async () => ({ ok: false, error: "not-found" }) };
     env = { COMPANION: bridge, ROOMS: house, TEAM_DOMAIN: "t", ACCESS_AUD: "vtt", COMPANION_URL: "" };
   });
   const add = async (campaign: string): Promise<Scene> => {
