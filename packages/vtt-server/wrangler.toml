@@ -14,8 +14,8 @@ not_found_handling = "single-page-application"
 
 [vars]
 TEAM_DOMAIN = "floral-sun-7dbe.cloudflareaccess.com"
-# From this Worker's own Access application, once it exists. Until then nobody gets in.
-ACCESS_AUD = "not-set-yet"
+# From this Worker's own Access application (a public identifier). Another one's sign-in doesn't count here.
+ACCESS_AUD = "288ec9b1a1e2f6d59c00951371136bc615c42d033d246df72b0e1cb669b41d84"
 COMPANION_URL = "https://dnd-companion.micyemail.workers.dev/"
 
 [[services]]
