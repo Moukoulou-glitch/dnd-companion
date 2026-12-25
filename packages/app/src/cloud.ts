@@ -7,6 +7,7 @@
  * a connection. Who is signed in is only ever decided by the server, from Cloudflare Access's sign-in.
  */
 import type { CalendarDef, Operation } from "@dnd/schema";
+import { isUndone, mergeUndone } from "@dnd/store";
 import type { StoredCharacter } from "./db";
 import { MAX_ROLLS } from "./rolls";
 
@@ -22,7 +23,7 @@ export interface Me {
 export type MeResult = { kind: "cloud"; me: Me } | { kind: "local" } | { kind: "offline" } | { kind: "signed-out" } | { kind: "no-access"; message: string };
 
 /** What a character is saved as on the server: the device's record without the device's own bookkeeping. */
-export type CloudData = Pick<StoredCharacter, "id" | "snapshot" | "ops" | "rolls" | "fixtureHash">;
+export type CloudData = Pick<StoredCharacter, "id" | "snapshot" | "ops" | "undone" | "rolls" | "fixtureHash">;
 
 export interface ServerCharacter {
   id: string;
@@ -68,20 +69,23 @@ export const toCloud = (r: StoredCharacter): CloudData => ({
   id: r.id,
   snapshot: r.snapshot,
   ops: r.ops,
+  ...(r.undone && Object.keys(r.undone).length ? { undone: r.undone } : {}),
   ...(r.rolls ? { rolls: r.rolls } : {}),
   ...(r.fixtureHash ? { fixtureHash: r.fixtureHash } : {}),
 });
 
 /**
  * Two copies of one character changed on two devices: every change from both, in time order.
+ * What was undone on either stays undone.
  * Different starting points (one was replaced from a file): the one sent last wins.
  */
 export function mergeCopies(mine: CloudData, theirs: CloudData): CloudData {
   if (JSON.stringify(mine.snapshot) !== JSON.stringify(theirs.snapshot)) return mine;
   const seen = new Set(mine.ops.map((o) => o.id));
-  const ops: Operation[] = [...mine.ops, ...theirs.ops.filter((o) => !seen.has(o.id))].sort((a, b) => a.at.localeCompare(b.at));
+  const undone = mergeUndone(mine.undone, theirs.undone);
+  const ops: Operation[] = [...mine.ops, ...theirs.ops.filter((o) => !seen.has(o.id))].filter((o) => !isUndone(undone, o.id)).sort((a, b) => a.at.localeCompare(b.at));
   const rolls = [...(mine.rolls ?? []), ...(theirs.rolls ?? []).filter((r) => !(mine.rolls ?? []).some((x) => x.id === r.id))].sort((a, b) => b.at - a.at).slice(0, MAX_ROLLS);
-  return { ...mine, ops, ...(rolls.length ? { rolls } : {}) };
+  return { ...mine, ops, ...(Object.keys(undone).length ? { undone } : {}), ...(rolls.length ? { rolls } : {}) };
 }
 
 /** What to do with each character after reading the account: take the server's, send ours, or drop ours. */

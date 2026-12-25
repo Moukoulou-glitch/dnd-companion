@@ -31,9 +31,23 @@ function entry(op: Operation, r: { notes: string[]; prompts: Prompt[]; character
  */
 const CHECKPOINT = 25;
 
+/**
+ * 0.5b: what was undone, by operation id, so that joining two copies doesn't bring it back. The number counts each
+ * undo and redo of it: odd, it's undone; even, it's back. Of two copies the higher number is the later one.
+ */
+export type Undone = Record<string, number>;
+export const isUndone = (undone: Undone | undefined, id: string): boolean => ((undone && Object.hasOwn(undone, id) ? undone[id]! : 0) & 1) === 1;
+/** Both copies' undone operations, the later word on each. */
+export function mergeUndone(a: Undone | undefined, b: Undone | undefined): Undone {
+  const out: Undone = {};
+  for (const [id, n] of [...Object.entries(a ?? {}), ...Object.entries(b ?? {})]) if (Number.isInteger(n) && n > (Object.hasOwn(out, id) ? out[id]! : 0)) out[id] = n;
+  return out;
+}
+
 export class CharacterLog {
   private ops: Operation[] = [];
   private redoStack: Operation[] = [];
+  private undoneIds: Undone;
   private cache?: { character: Character; history: HistoryEntry[] };
   /**
    * The state after every CHECKPOINT operations (index k: after k × CHECKPOINT; 0 is the snapshot), so an
@@ -49,8 +63,10 @@ export class CharacterLog {
     private readonly clock: HybridClock,
     private readonly author: string,
     ops: Operation[] = [],
+    undone?: Undone,
   ) {
-    this.ops = [...ops].sort((a, b) => a.at.localeCompare(b.at));
+    this.undoneIds = mergeUndone(undone, undefined);
+    this.ops = ops.filter((o) => !isUndone(this.undoneIds, o.id)).sort((a, b) => a.at.localeCompare(b.at));
     for (const op of this.ops) clock.observe(op.at);
   }
 
@@ -71,6 +87,11 @@ export class CharacterLog {
 
   get operations(): readonly Operation[] {
     return this.ops;
+  }
+
+  /** What was undone here or on another device (saved with the character). */
+  get undone(): Undone {
+    return { ...this.undoneIds };
   }
 
   get canUndo(): boolean {
@@ -110,6 +131,7 @@ export class CharacterLog {
     const op = this.ops.pop();
     if (op) {
       this.redoStack.push(op);
+      this.undoneIds[op.id] = (this.undoneIds[op.id] ?? 0) + 1;
       const n = this.ops.length;
       // Checkpoints past the new end no longer hold.
       this.checkpoints.length = Math.min(this.checkpoints.length, Math.floor(n / CHECKPOINT) + 1);
@@ -130,6 +152,7 @@ export class CharacterLog {
     if (op) {
       const before = this.cache;
       this.ops.push(op);
+      this.undoneIds[op.id] = (this.undoneIds[op.id] ?? 0) + 1;
       // It was the latest when it was undone, and nothing was recorded since (recording clears redo).
       if (before) {
         const r = applyOperation(before.character, op, this.reg);
@@ -143,14 +166,22 @@ export class CharacterLog {
   /**
    * Merges operations from another device. Unknown ones are added and the
    * whole log is re-sorted by clock, so both devices end at the same state.
+   * What either device undid stays undone. Returns how many changes came in or went.
    */
-  merge(remote: Operation[]): number {
+  merge(remote: Operation[], undone?: Undone): number {
+    this.undoneIds = mergeUndone(this.undoneIds, undone);
     const known = new Set(this.ops.map((o) => o.id));
-    const fresh = remote.filter((o) => !known.has(o.id));
+    const fresh = remote.filter((o) => !known.has(o.id) && !isUndone(this.undoneIds, o.id));
     for (const op of fresh) this.clock.observe(op.at);
-    this.ops = [...this.ops, ...fresh].sort((a, b) => a.at.localeCompare(b.at));
-    if (fresh.length) this.invalidate();
-    return fresh.length;
+    const kept = this.ops.filter((o) => !isUndone(this.undoneIds, o.id));
+    const changed = fresh.length + (this.ops.length - kept.length);
+    if (!changed) return 0;
+    this.ops = [...kept, ...fresh].sort((a, b) => a.at.localeCompare(b.at));
+    // One that's back already (redone on the other device) isn't there to redo here too.
+    const now = new Set(this.ops.map((o) => o.id));
+    this.redoStack = this.redoStack.filter((o) => !now.has(o.id));
+    this.invalidate();
+    return changed;
   }
 
   private invalidate() {

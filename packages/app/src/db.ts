@@ -1,4 +1,5 @@
 import type { Character, Operation } from "@dnd/schema";
+import type { Undone } from "@dnd/store";
 import type { RollRecord } from "./rolls";
 
 /** What is stored per character: the starting snapshot and every operation since. */
@@ -6,6 +7,8 @@ export interface StoredCharacter {
   id: string;
   snapshot: Character;
   ops: Operation[];
+  /** 0.5b: operations undone (here or on another device), so joining copies doesn't bring them back. */
+  undone?: Undone;
   /** Most recent rolls, newest first. */
   rolls?: RollRecord[];
   /** For the bundled reference characters: which version of the fixture the snapshot came from. */

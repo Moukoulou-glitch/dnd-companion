@@ -132,7 +132,7 @@ export function useCharacters() {
           // Re-parsing upgrades characters saved by an older version (new fields get their defaults).
           const snapshot = CharacterSchema.parse(s.snapshot);
           const ops = parseOps(s.ops);
-          logs.current.set(s.id, new CharacterLog(snapshot, registry, clock, "player", ops));
+          logs.current.set(s.id, new CharacterLog(snapshot, registry, clock, "player", ops, s.undone));
           rolls.current.set(s.id, s.rolls ?? []);
         }
         setSelectedId((cur) => (cur && logs.current.has(cur) ? cur : [...logs.current.keys()][0] ?? null));
@@ -155,7 +155,7 @@ export function useCharacters() {
 
   const persist = useCallback(async (l: CharacterLog, id: string) => {
     try {
-      const rec: StoredCharacter = { id, snapshot: l.base, ops: [...l.operations], rolls: rolls.current.get(id) ?? [] };
+      const rec: StoredCharacter = { id, snapshot: l.base, ops: [...l.operations], undone: l.undone, rolls: rolls.current.get(id) ?? [] };
       const hash = fixtureHashes.current.get(id);
       if (hash) rec.fixtureHash = hash;
       const a = acct.current;
@@ -189,7 +189,7 @@ export function useCharacters() {
   const recordOf = (id: string): StoredCharacter | undefined => {
     const l = logs.current.get(id);
     if (!l) return undefined;
-    const rec: StoredCharacter = { id, snapshot: l.base, ops: [...l.operations], rolls: rolls.current.get(id) ?? [] };
+    const rec: StoredCharacter = { id, snapshot: l.base, ops: [...l.operations], undone: l.undone, rolls: rolls.current.get(id) ?? [] };
     const hash = fixtureHashes.current.get(id);
     if (hash) rec.fixtureHash = hash;
     return rec;
@@ -200,7 +200,7 @@ export function useCharacters() {
     const a = acct.current;
     if (a.kind !== "cloud") return;
     stubMissing(referencesOf(data.snapshot, data.ops));
-    const l = new CharacterLog(CharacterSchema.parse(data.snapshot), registry, clock, "player", parseOps(data.ops));
+    const l = new CharacterLog(CharacterSchema.parse(data.snapshot), registry, clock, "player", parseOps(data.ops), data.undone);
     logs.current.set(data.id, l);
     rolls.current.set(data.id, data.rolls ?? []);
     if (data.fixtureHash) fixtureHashes.current.set(data.id, data.fixtureHash);
@@ -247,7 +247,7 @@ export function useCharacters() {
       if (r.kind === "saved") {
         // Changes from another device came along: this device's copy takes them in.
         if (r.data && r.data !== data) {
-          const added = logs.current.get(id)?.merge(parseOps(r.data.ops)) ?? 0;
+          const added = logs.current.get(id)?.merge(parseOps(r.data.ops), r.data.undone) ?? 0;
           if (r.data.rolls) rolls.current.set(id, r.data.rolls);
           if (added) {
             setVersion((v) => v + 1);
@@ -454,7 +454,7 @@ export function useCharacters() {
     if (!m?.player || !l || pushing.current.has(id)) return 0;
     const r = await cloud.current.get(id);
     if (typeof r !== "object" || "error" in r || r.version === m.serverVersion) return 0;
-    const added = l.merge(parseOps(r.data.ops));
+    const added = l.merge(parseOps(r.data.ops), r.data.undone);
     if (r.data.rolls) rolls.current.set(id, r.data.rolls);
     m.serverVersion = r.version;
     if (added && m.dirty) schedulePush(id);
@@ -661,7 +661,7 @@ export function useCharacters() {
     if (r === "signed-out") return "Sign in again first.";
     if ("error" in r) return r.error;
     stubMissing(referencesOf(r.data.snapshot, r.data.ops));
-    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
+    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops), r.data.undone);
     logs.current.set(id, l);
     rolls.current.set(id, r.data.rolls ?? []);
     if (r.data.fixtureHash) fixtureHashes.current.set(id, r.data.fixtureHash);
@@ -909,7 +909,7 @@ export function useCharacters() {
         setToast({ id: Date.now(), text: `${name} deleted for good. Their file was downloaded: import it to bring them back.`, canUndo: false });
         return;
       }
-      const rec: StoredCharacter & { deletedAt: number } = { id, snapshot: l.base, ops: [...l.operations], rolls: rolls.current.get(id) ?? [], deletedAt: Date.now() };
+      const rec: StoredCharacter & { deletedAt: number } = { id, snapshot: l.base, ops: [...l.operations], undone: l.undone, rolls: rolls.current.get(id) ?? [], deletedAt: Date.now() };
       const hash = fixtureHashes.current.get(id);
       if (hash) rec.fixtureHash = hash;
       try {
@@ -938,8 +938,8 @@ export function useCharacters() {
       stubMissing(referencesOf(rec.snapshot, rec.ops));
       const snapshot = CharacterSchema.parse(rec.snapshot);
       const ops = parseOps(rec.ops);
-      const l = new CharacterLog(snapshot, registry, clock, "player", ops);
-      const back: StoredCharacter = { id, snapshot: rec.snapshot, ops: rec.ops, rolls: rec.rolls ?? [] };
+      const l = new CharacterLog(snapshot, registry, clock, "player", ops, rec.undone);
+      const back: StoredCharacter = { id, snapshot: rec.snapshot, ops: rec.ops, undone: rec.undone ?? {}, rolls: rec.rolls ?? [] };
       if (rec.fixtureHash) back.fixtureHash = rec.fixtureHash;
       await db.put(back);
       deleted.current.delete(id);
