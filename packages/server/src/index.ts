@@ -169,7 +169,10 @@ async function activeCampaigns(env: Env): Promise<Set<string>> {
 const NOT_IN_SESSION = "Your campaign isn't in session: your DM starts it.";
 /** Asks between party members (a save to make, an attack to answer), made the first time they're needed. */
 const asksReady = new WeakSet<object>();
-async function asksTable(env: Env): Promise<void> {
+const DAY_MS = 86400_000;
+/** The apps are given asks of the last 2 days; those older than this are cleared away. */
+const ASKS_KEPT_MS = 7 * DAY_MS;
+async function asksTable(env: Env, now: number): Promise<void> {
   if (asksReady.has(env.DB)) return;
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS party_asks (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, from_name TEXT NOT NULL, from_owner TEXT NOT NULL, target_id TEXT NOT NULL, target_name TEXT NOT NULL, target_owner TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, deadline INTEGER NOT NULL, answer TEXT, answered_at INTEGER, answered_by TEXT, target_seen INTEGER NOT NULL, from_seen INTEGER NOT NULL)",
@@ -179,6 +182,10 @@ async function asksTable(env: Env): Promise<void> {
   if (!cols.has("turn")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN turn TEXT").run();
   if (!cols.has("moves")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN moves TEXT").run();
   if (!cols.has("seq")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN seq INTEGER NOT NULL DEFAULT 0").run();
+  // 0.5a: every open app asks every few seconds: found by time, not by reading every ask ever made. Old ones go
+  // each time a Worker starts.
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS party_asks_created ON party_asks (created_at)").run();
+  await env.DB.prepare("DELETE FROM party_asks WHERE created_at < ?").bind(now - ASKS_KEPT_MS).run();
   asksReady.add(env.DB);
 }
 const MAX_MOVES = 30;
@@ -745,7 +752,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const body = await readBody(req);
     if (!body.ok) return body.res;
     await tagsTable(env);
-    await asksTable(env);
+    await asksTable(env, now);
     const fromId = String(body.value.from ?? "");
     const targetId = String(body.value.target ?? "");
     // C3: the DM's monster in a combat ("m:<id>"): asked by the DM, of a character in that combat's campaign.
@@ -804,8 +811,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   }
   // Asks to my characters and from them that their side hasn't dealt with yet (the DM: every campaign's).
   if (path === "/api/asks" && req.method === "GET") {
-    await asksTable(env);
-    const since = now - 2 * 86400_000;
+    await asksTable(env, now);
+    const since = now - 2 * DAY_MS;
     const rows = u.admin
       ? await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) ORDER BY created_at").bind(since).all<AskRow>()
       : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
@@ -822,7 +829,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   if (ak && req.method === "POST") {
     const body = await readBody(req);
     if (!body.ok) return body.res;
-    await asksTable(env);
+    await asksTable(env, now);
     const row = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(ak[1]!).first<AskRow>();
     if (!row) return fail(404, "No such ask.");
     const isTarget = row.target_owner === u.email || u.admin;
