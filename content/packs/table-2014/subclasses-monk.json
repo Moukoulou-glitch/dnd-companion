@@ -1457,7 +1457,11 @@
             },
             "label": "Armor of the Spirit"
           }
-        ]
+        ],
+        "toggleAttacks": {
+          "toggle": "awakened-astral-self",
+          "count": 1
+        }
       }
     },
     {

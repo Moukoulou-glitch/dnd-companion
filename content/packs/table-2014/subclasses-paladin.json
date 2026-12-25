@@ -1353,7 +1353,11 @@
             },
             "label": "Invincible Conqueror"
           }
-        ]
+        ],
+        "toggleAttacks": {
+          "toggle": "invincible-conqueror",
+          "count": 1
+        }
       }
     },
     {

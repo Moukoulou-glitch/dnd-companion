@@ -409,10 +409,10 @@
             "toggles": [
               "mantle-of-majesty"
             ],
-            "duration": {
+            "note": "Concentration, 1 minute. Cast Command as a bonus action each turn, no slot.",
+            "concentration": {
               "rounds": 10
-            },
-            "note": "Concentration, 1 minute. Cast Command as a bonus action each turn, no slot."
+            }
           },
           {
             "id": "mantle-of-majesty-slot",
@@ -421,9 +421,6 @@
             "toggles": [
               "mantle-of-majesty"
             ],
-            "duration": {
-              "rounds": 10
-            },
             "note": "Again after its free use: spend a spell slot of 3rd level or higher. Concentration, 1 minute. Cast Command as a bonus action each turn, no slot.",
             "choose": {
               "label": "Spell slot",
@@ -437,7 +434,10 @@
                 "9th-level slot"
               ]
             },
-            "choiceSpendsSlot": true
+            "choiceSpendsSlot": true,
+            "concentration": {
+              "rounds": 10
+            }
           }
         ]
       }

@@ -752,6 +752,8 @@ export const Grant = z
     extraAttacks: ValueExpr.optional(),
     /** More attacks with the Attack action on your first turn of a combat (Dread Ambusher: 1). */
     firstTurnAttacks: z.number().int().min(1).optional(),
+    /** More attacks with the Attack action while this state is on (Invincible Conqueror, Astral Barrage: 1). */
+    toggleAttacks: z.object({ toggle: z.string(), count: z.number().int().min(1) }).strict().optional(),
     /** When you roll initiative with none of this resource left, you regain `amount` (Relentless: a superiority die; Perfect Self: 4 ki). */
     initiativeRegain: z.object({ resource: z.string(), amount: z.number().int().min(1).default(1) }).strict().optional(),
     /** An effect put on you when you finish a long rest (Tranquility: Sanctuary), for `minutes` or until the next long rest, with its save DC when it has one. */

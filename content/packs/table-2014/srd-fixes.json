@@ -1526,10 +1526,10 @@
                 "Fear (frightened)"
               ]
             },
-            "duration": {
+            "note": "A 60-ft aura for 1 minute, with concentration: each hostile creature starting its turn in it makes a Wisdom save or is charmed or frightened until it ends; on a success it's immune for 24 hours.",
+            "concentration": {
               "rounds": 10
-            },
-            "note": "A 60-ft aura for 1 minute, with concentration: each hostile creature starting its turn in it makes a Wisdom save or is charmed or frightened until it ends; on a success it's immune for 24 hours."
+            }
           }
         ]
       }

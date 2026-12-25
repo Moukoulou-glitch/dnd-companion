@@ -198,10 +198,10 @@
             "cost": {
               "resource": "ghostly-gaze"
             },
-            "duration": {
+            "note": "See through solid objects within 30 ft for 1 minute (concentration).",
+            "concentration": {
               "rounds": 10
-            },
-            "note": "See through solid objects within 30 ft for 1 minute (concentration)."
+            }
           }
         ]
       }

@@ -1191,6 +1191,7 @@ export function App() {
           afterRoll={afterRollFor()}
           saveRoll
           onOptionsUsed={recordOptions}
+          onSpend={spendTicked}
           physical={live.current.character?.settings.physicalDice ?? true}
           onPhysicalChange={setPhysicalDice}
           onRolled={(r) => {
@@ -1231,6 +1232,7 @@ export function App() {
           dc={grave.dc}
           dcLabel="Charisma saving throw"
           onOptionsUsed={recordOptions}
+          onSpend={spendTicked}
           physical={live.current.character?.settings.physicalDice ?? true}
           onPhysicalChange={setPhysicalDice}
           onRolled={(r) => {
@@ -2013,16 +2015,32 @@ export function App() {
     }
     // Vigilant Blessing on your initiative: used up by the roll (not used again as an action).
     if (labels.includes("Vigilant Blessing") && cur.character?.toggles.includes("vigilant-blessing")) cur.act("toggle", { name: "vigilant-blessing", on: false }, "Vigilant Blessing: used on this initiative roll.");
+    // One that costs a use and no action, ticked on a d20 (Tides of Chaos): the use is spent, in combat or not.
+    for (const label of labels) {
+      const a = cur.sheet?.actions.find((x) => x.name === label && x.economy === "free" && x.cost);
+      if (a) cur.act("useAction", { action: a.id }, `${a.name}: ${a.cost!.amount} ${a.cost!.name.toLowerCase()} spent.`);
+    }
     const cb = cur.character?.combat;
     if (!cb) return;
     // Reckless Attack ticked in the roll: switched on until your next turn (its tag, and its advantage on the next Strength melee attacks).
     const reckless = cur.sheet?.actions.find((x) => x.id === "reckless-attack");
     if (reckless && labels.includes(reckless.name) && !cur.character?.toggles.includes("reckless")) cur.act("useAction", { action: reckless.id }, "Reckless Attack: advantage on Strength melee attacks this turn; attacks against you have advantage until your next turn.");
     for (const label of labels) {
-      const a = cur.sheet?.actions.find((x) => x.name === label && x.economy !== "free");
+      // (One with uses of its own is used from Actions: what's ticked here is what it always gives, as the Hill Rune's
+      // advantage against poison.)
+      const a = cur.sheet?.actions.find((x) => x.name === label && x.economy !== "free" && !x.cost);
       // A state that's already on (a blessing waiting for this roll) isn't a use of its action.
       if (a?.toggles?.length && a.toggles.every((t) => cur.character?.toggles.includes(t) || label === "Vigilant Blessing")) continue;
       if (a && !cb.usedThisTurn.includes(a.id)) cur.act("useAction", { action: a.id }, `${a.name} used.`);
+    }
+  };
+
+  /** What was ticked on a roll of mine and costs a use by itself (Dark One's Own Luck on a save): spent. */
+  const spendTicked = (used: { label: string; spends?: { resource: string; amount: number } }[]) => {
+    for (const u of used) {
+      if (!u.spends) continue;
+      const r = live.current.sheet?.resources.find((x) => x.id === u.spends!.resource);
+      live.current.act("spendResource", { resource: u.spends.resource, amount: u.spends.amount, ...forUse(u.label) }, `${u.label}: ${r?.name ?? "use"} spent${r && r.remaining - u.spends.amount < 0 ? " (none were left)" : ""}.`);
     }
   };
 
@@ -3437,6 +3455,7 @@ export function App() {
         dcLabel="Intelligence (Arcana) check"
         notes={[`Success: ${d.name} goes into your spellbook (${2 * d.level} hours, ${50 * d.level} gp from the spellbook fund). Either way the scroll is destroyed.`]}
         onOptionsUsed={recordOptions}
+        onSpend={spendTicked}
         physical={live.current.character?.settings.physicalDice ?? true}
         onPhysicalChange={setPhysicalDice}
         onRolled={(r) => live.current.addRoll(r)}
@@ -4929,6 +4948,7 @@ export function App() {
         afterRoll={afterRollFor()}
         saveRoll
         onOptionsUsed={recordOptions}
+        onSpend={spendTicked}
         physical={live.current.character?.settings.physicalDice ?? true}
         onPhysicalChange={setPhysicalDice}
         onRolled={(r) => live.current.addRoll(r)}
@@ -5406,6 +5426,10 @@ export function App() {
         optionInfo={{ ...optionInfoFor(spellAsAttack(sp, level, alt)), ...spellOptionInfo(sp, level), ...(healB?.optionInfo ?? {}) }}
         onOptionsUsed={recordOptions}
         onDamageOptions={(labels) => {
+          // Once per turn, with a spell too (Genie's Wrath, Blessed Strikes).
+          const sgs = spellAsAttack(sp, level, alt).damage.bonus.suggestions;
+          const once = labels.filter((l) => sgs.some((sg) => sg.label === l && sg.oncePerTurn));
+          if (once.length && live.current.character?.combat) live.current.act("markOnce", { labels: once }, `${once.join(", ")} used this turn.`);
           // Empowered Evocation: counted per casting.
           if (!labels.includes("Empowered Evocation")) return;
           const e = empowered.current;
@@ -6078,6 +6102,7 @@ export function App() {
                   onPhysicalChange={setPhysicalDice}
                   onRolled={(r) => live.current.addRoll(r)}
                   onOptionsUsed={recordOptions}
+                  onSpend={spendTicked}
                 />
               )),
           })),

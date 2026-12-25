@@ -3162,6 +3162,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     ),
     warnings,
   };
+  for (const s of sources) if (s.grant.toggleAttacks && c.toggles.includes(s.grant.toggleAttacks.toggle)) sheet.attacksPerAction += s.grant.toggleAttacks.count;
   const first = onFirstTurn(c) ? sources.filter((s) => s.grant.firstTurnAttacks) : [];
   if (first.length) {
     const count = first.reduce((n, s) => n + s.grant.firstTurnAttacks!, 0);

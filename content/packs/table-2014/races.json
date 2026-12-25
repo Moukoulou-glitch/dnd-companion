@@ -1806,7 +1806,8 @@
             "label": "Surprise Attack",
             "oncePerTurn": true,
             "when": {
-              "text": "the target is surprised, on your first turn; once per combat"
+              "text": "the target is surprised, on your first turn; once per combat",
+              "firstTurn": true
             }
           }
         ]

@@ -1418,6 +1418,9 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
       const active = await activeCampaigns(env);
       const peaceful = await peacefulCampaigns(env);
       for (const n of active) if (!byName.has(n)) byName.set(n, { name: n, characters: [] });
+      // One with sessions written and no character left in it (its tag changed): its recaps are still there to open.
+      await sessionsTable(env);
+      for (const r of (await env.DB.prepare("SELECT DISTINCT campaign FROM campaign_sessions").all<{ campaign: string }>()).results ?? []) if (!byName.has(r.campaign)) byName.set(r.campaign, { name: r.campaign, characters: [] });
       return json({ campaigns: [...byName.values()].map((c) => ({ ...c, active: active.has(c.name), friendlyFire: !peaceful.has(c.name) })).sort((a, b) => a.name.localeCompare(b.name)) });
     }
     // A campaign in session (or not): its characters can target each other only while it is.

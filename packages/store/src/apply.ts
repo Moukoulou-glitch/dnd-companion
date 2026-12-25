@@ -43,6 +43,9 @@ function endConcentration(c: Character, notes: string[], why: string) {
   if (!c.concentration) return;
   notes.push(`${why} Concentration on ${c.concentration.name} ended.`);
   delete c.concentration;
+  // What it held on you ends, with the states it switched on (Mantle of Majesty).
+  const off = new Set(c.effects.filter((e) => e.concentration).flatMap((e) => e.toggles ?? []));
+  if (off.size) c.toggles = c.toggles.filter((t) => !off.has(t));
   c.effects = c.effects.filter((e) => !e.concentration);
   // Your spell on a companion (Bless, Haste) ends with it.
   for (const st of Object.values(c.companions)) if (st.effects?.some((e) => e.concentration)) st.effects = st.effects.filter((e) => !e.concentration);
@@ -1852,6 +1855,11 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         const spell = `feature:${a.id}`;
         if (c.concentration) endConcentration(c, notes, c.concentration.spell === spell ? "A new target." : `${a.name} takes your concentration.`);
         c.concentration = { spell, name: a.name, rounds: a.concentration.rounds };
+        // The states it switched on last as long as it does.
+        if (a.toggles.length) {
+          c.effects.push({ id: `${op.id}-timer`, effect: "custom", custom: { name: a.name, modifiers: [] }, from: a.source, rounds: a.concentration.rounds, concentration: true, toggles: [...a.toggles] });
+          c.toggles = [...new Set([...c.toggles, ...a.toggles])];
+        }
       }
       if (a.endsConcentration) {
         if (c.concentration) endConcentration(c, notes, "");

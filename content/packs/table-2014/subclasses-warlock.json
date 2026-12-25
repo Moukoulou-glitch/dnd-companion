@@ -332,10 +332,10 @@
             "cost": {
               "resource": "dark-delirium"
             },
-            "duration": {
+            "note": "One creature within 60 ft: Wisdom save or charmed/frightened for 1 minute (concentration). Ends early if it takes damage.",
+            "concentration": {
               "rounds": 10
-            },
-            "note": "One creature within 60 ft: Wisdom save or charmed/frightened for 1 minute (concentration). Ends early if it takes damage."
+            }
           }
         ]
       }

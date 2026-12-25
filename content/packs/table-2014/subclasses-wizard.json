@@ -993,6 +993,10 @@
             "oncePerTurn": true,
             "when": {
               "text": "spend a power surge; one target only"
+            },
+            "spends": {
+              "resource": "power-surge",
+              "amount": 1
             }
           }
         ]

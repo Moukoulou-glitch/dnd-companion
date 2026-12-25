@@ -498,6 +498,10 @@ describe("L7: recaps sent to a whole campaign", () => {
     const dm = await mine(ADMIN);
     expect(dm.campaigns[0]).toMatchObject({ campaign: "Έρω", members: [{ id: "e1" }, { id: "k1" }] });
     expect(dm.campaigns[0].sessions[0].gmNotes).toBe("Secret");
+    // Every character leaves the campaign: the DM still finds its sessions.
+    for (const id of ["e1", "k1"]) await call("PUT", `/api/admin/characters/${id}/tags`, ADMIN, { campaign: "" });
+    expect((await call("GET", "/api/admin/campaigns", ADMIN)).data.campaigns).toMatchObject([{ name: "Έρω", characters: [] }]);
+    for (const id of ["e1", "k1"]) await call("PUT", `/api/admin/characters/${id}/tags`, ADMIN, { campaign: "Έρω" });
     // Taken back.
     await call("PUT", `/api/admin/sessions/${d.id}`, ADMIN, { draft: true });
     expect((await mine("kostas@gmail.com")).campaigns[0].sessions).toEqual([]);

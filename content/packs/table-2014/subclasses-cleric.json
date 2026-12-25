@@ -1803,10 +1803,10 @@
             "toggles": [
               "invoke-duplicity"
             ],
-            "duration": {
+            "note": "Illusion within 30 ft, 1 minute (concentration). Bonus action: move it 30 ft. Cast from its space; advantage vs creatures next to you both.",
+            "concentration": {
               "rounds": 10
-            },
-            "note": "Illusion within 30 ft, 1 minute (concentration). Bonus action: move it 30 ft. Cast from its space; advantage vs creatures next to you both."
+            }
           }
         ]
       }
