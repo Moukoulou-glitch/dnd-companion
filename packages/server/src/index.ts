@@ -185,6 +185,8 @@ async function asksTable(env: Env, now: number): Promise<void> {
   // 0.5a: every open app asks every few seconds: found by time, not by reading every ask ever made. Old ones go
   // each time a Worker starts.
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS party_asks_created ON party_asks (created_at)").run();
+  // 0.5c: and only those a side hasn't dealt with yet: a long fight's finished ones aren't read again at every question.
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS party_asks_open ON party_asks (created_at) WHERE target_seen = 0 OR from_seen = 0").run();
   await env.DB.prepare("DELETE FROM party_asks WHERE created_at < ?").bind(now - ASKS_KEPT_MS).run();
   asksReady.add(env.DB);
 }
@@ -815,7 +817,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const since = now - 2 * DAY_MS;
     const rows = u.admin
       ? await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) ORDER BY created_at").bind(since).all<AskRow>()
-      : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
+      : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
     // The versions of my characters and my party's (the admin: every one): a device that is behind syncs at once,
     // so a change a party member sent shows on all my devices within seconds, not at the next sync.
     await tagsTable(env);

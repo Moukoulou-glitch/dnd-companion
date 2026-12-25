@@ -35,9 +35,9 @@ describe("0.5a: asks don't pile up", () => {
   it("the question every app asks every 3 seconds is answered by the index, not a full read", async () => {
     const db = d1({ ms: 0 });
     await asks(envOf(db));
-    for (const who of ["(target_seen = 0 OR from_seen = 0)", "((target_owner = 'x' AND target_seen = 0) OR (from_owner = 'x' AND from_seen = 0))"]) {
+    for (const who of ["(target_seen = 0 OR from_seen = 0)", "(target_seen = 0 OR from_seen = 0) AND ((target_owner = 'x' AND target_seen = 0) OR (from_owner = 'x' AND from_seen = 0))"]) {
       const plan = (await db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM party_asks WHERE created_at > 1 AND ${who} ORDER BY created_at`).all<{ detail: string }>()).results.map((r) => r.detail).join(" ");
-      expect(plan).toContain("party_asks_created");
+      expect(plan).toContain("party_asks_open");
       expect(plan).not.toContain("SCAN");
     }
   });

@@ -7,7 +7,10 @@
   "main": "src/index.ts",
   "scripts": {
     "deploy": "wrangler deploy",
-    "migrate": "wrangler d1 migrations apply dnd-companion --remote"
+    "migrate": "wrangler d1 migrations apply dnd-companion --remote",
+    "table": "wrangler d1 migrations apply dnd-companion-local --local -c wrangler.local.toml && wrangler dev -c wrangler.local.toml --port 8788",
+    "table:seed": "node dev/seed.mjs",
+    "table:load": "node dev/load.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261019.1",

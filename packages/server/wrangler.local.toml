@@ -1,0 +1,26 @@
+# The local table: the whole companion on this computer only, with made-up players (npm run table).
+# Never deployed: its database doesn't exist on Cloudflare, and dev/local.ts answers only on localhost.
+name = "dnd-companion-local"
+main = "dev/local.ts"
+compatibility_date = "2026-10-19"
+compatibility_flags = ["nodejs_als"]
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "../app/dist"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
+[vars]
+ADMIN_EMAIL = "dm@table.test"
+TEAM_DOMAIN = "table.test"
+ACCESS_AUD = "local-table"
+DEFAULT_LIMIT = "6"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dnd-companion-local"
+database_id = "local-table-only"
+migrations_dir = "migrations"
