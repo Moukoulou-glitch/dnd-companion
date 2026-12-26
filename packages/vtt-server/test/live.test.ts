@@ -119,7 +119,7 @@ describe("3a: who moves what", () => {
     r.add(r.mill, { character: "lyra" });
     const [dm, p] = [r.sit({ dm: true }), r.sit({ characters: ["lyra"] })];
     await r.say(p, { type: "numbers", of: { lyra: { ...VITALS, hp: 999 } } });
-    expect(JSON.stringify(r.last(p))).not.toContain("999");
+    expect((r.last(p) as { tokens: { vitals?: unknown }[] }).tokens.map((t) => t.vitals)).toEqual([undefined]);
     await r.say(dm, { type: "numbers", of: { lyra: VITALS } });
     expect(r.last(p)).toMatchObject({ tokens: [{ vitals: VITALS }] });
     // The same again is no news.
