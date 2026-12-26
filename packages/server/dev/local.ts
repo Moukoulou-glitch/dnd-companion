@@ -4,6 +4,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { handle, type Env } from "../src/index";
+import { ring, savedBy } from "../src/vtt";
 
 // For the local tabletop (packages/vtt-server), as on Cloudflare.
 export { VttBridge } from "../src/worker";
@@ -48,7 +49,7 @@ function counted(db: D1Database): D1Database {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, run: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (!LOCAL.has(url.hostname)) return new Response("The local table answers on localhost only.", { status: 403 });
     const as = /^\/as\/([a-z0-9]+)$/.exec(url.pathname);
@@ -61,6 +62,8 @@ export default {
     const DB = counting;
     const ctx = { access: { aud: env.ACCESS_AUD, getIdentity: async () => ({ email: `${who}@table.test` }) } };
     const res = await costs.run(cost, () => handle(req, { ...env, DB }, undefined, Date.now(), ctx));
+    const id = savedBy(req, res);
+    if (id) run.waitUntil(ring(env, id));
     const out = new Response(res.body, res);
     out.headers.set("x-rows-read", String(cost.read));
     out.headers.set("x-rows-written", String(cost.written));

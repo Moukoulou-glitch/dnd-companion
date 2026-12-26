@@ -223,7 +223,7 @@ export function useCharacters() {
   const schedulePush = (id: string) => {
     const t = timers.current.get(id);
     if (t) clearTimeout(t);
-    timers.current.set(id, setTimeout(() => void push(id), 1200));
+    timers.current.set(id, setTimeout(() => void push(id), 500));
     refreshCount();
   };
 

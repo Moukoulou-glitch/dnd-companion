@@ -6,6 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
+import type { Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -15,6 +16,8 @@ export interface Env extends AuthEnv {
   ASSETS?: Fetcher;
   ADMIN_EMAIL: string;
   DEFAULT_LIMIT?: string;
+  /** The tabletop's bell (vtt.ts, ring). Without it nothing here changes. */
+  VTT?: Bell;
 }
 
 /** A saved character is at most this big (D1 keeps up to 2 MB in one value). */

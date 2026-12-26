@@ -17,6 +17,28 @@ async function campaignIds(env: Env, names: Iterable<string>): Promise<Map<strin
   return ids;
 }
 
+/** The character a request saved, when it did. */
+export function savedBy(req: Request, res: Response): string | undefined {
+  if (!res.ok || !["PUT", "POST"].includes(req.method)) return undefined;
+  return /^\/api\/(?:characters|party)\/([A-Za-z0-9_-]{1,100})$/.exec(new URL(req.url).pathname)?.[1];
+}
+/**
+ * Tells the tabletop that a character of a campaign was saved, so its token shows it now and not at the next round.
+ * After the answer has gone; whatever happens here, the save stands.
+ */
+export async function ring(env: Env, character: string): Promise<void> {
+  if (!env.VTT) return;
+  try {
+    const tags = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>();
+    const name = campaignOf(tags?.tags ?? null);
+    // A campaign the tabletop has never opened has no id yet, and nobody to tell.
+    const c = name ? await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(name).first<{ id: string }>() : undefined;
+    if (c) await env.VTT.saved(c.id);
+  } catch (e) {
+    console.warn("tabletop's bell", e);
+  }
+}
+
 export function bridge(env: Env): Bridge {
   const whoIs = async (raw: string): Promise<BridgeMe & { email: string }> => {
     const email = String(raw).trim().toLowerCase();

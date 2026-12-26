@@ -45,6 +45,11 @@ export interface Bridge {
   saved(email: string, campaignId: string, known: Record<string, number>): Promise<BridgeResult<BridgeSaved>>;
 }
 
+/** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */
+export interface Bell {
+  saved(campaignId: string): Promise<void>;
+}
+
 /** The tabletop's own answers to its page. */
 export const VttMe = z.object({ email: z.string(), dm: z.boolean(), companion: z.string() });
 export type VttMe = z.infer<typeof VttMe>;
