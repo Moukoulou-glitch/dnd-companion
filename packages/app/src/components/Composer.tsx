@@ -197,7 +197,7 @@ function FormulaLines({ c }: { c: Composed }) {
           <span>{c.sources[i]}</span>
           <b>
             {t.kind === "flat"
-              ? signed(t.sign * t.value)
+              ? `${signed(t.sign * t.value)}${t.label && t.label !== c.terms[0]?.label ? ` ${t.label}` : ""}`
               : `${t.sign < 0 ? "-" : i === 0 ? "" : "+"}${t.count}d${t.sides}${t.keep ? (t.keep.which === "highest" ? " keep high" : " keep low") : ""}${
                   t.label && t.label !== c.sources[i] ? ` ${t.label}` : ""
                 }`}
@@ -946,7 +946,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     if (diceTotal !== undefined) {
       rec.lines = [
         { source: `Your dice (${diceToRoll(damage)})`, detail: "", total: diceTotal },
-        ...damage.terms.flatMap((t, i) => (t.kind === "flat" ? [{ source: damage.sources[i]!, detail: "", total: t.sign * t.value }] : [])),
+        ...damage.terms.flatMap((t, i) => (t.kind === "flat" ? [{ source: damage.sources[i]!, detail: t.label && t.label !== damage.terms[0]?.label ? t.label : "", total: t.sign * t.value }] : [])),
       ];
     }
     // Magic Missile: the one roll goes on every dart.

@@ -175,14 +175,15 @@ export function composeDamage(
   }
   const on = base.suggestions.filter((x) => choices.enabled.includes(x.label));
   for (const s of on.filter((x) => !x.forTypes)) {
-    pushFlat(out, s.apply.flat, s.label);
+    // Its flat part has its type too (Hand of Harm: a die + Wisdom, all necrotic).
+    pushFlat(out, s.apply.flat, s.label, s.apply.damageType);
     for (const d of s.apply.dice) pushDice(out, d, s.label, s.apply.damageType ?? damageType);
   }
   // Options for some damage types only: when the roll has dice of one of them (after Transmuted Spell or a picked type).
   const present = damageTypesIn(out, damageType);
   const typed = on.filter((x) => x.forTypes && x.forTypes.some((t) => present.has(t)));
   for (const s of typed) {
-    pushFlat(out, s.apply.flat, s.label);
+    pushFlat(out, s.apply.flat, s.label, s.apply.damageType);
     for (const d of s.apply.dice) pushDice(out, d, s.label, s.apply.damageType ?? damageType);
   }
   pushFlat(out, choices.extra, "Added by hand");

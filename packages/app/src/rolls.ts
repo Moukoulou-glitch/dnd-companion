@@ -70,7 +70,8 @@ export const MAX_ROLLS = 200;
 export function recordOf(title: string, kind: RollRecord["kind"], r: ComposedRoll, physicalTotal?: number): RollRecord {
   const lines = r.result.terms.map((t, i) => ({
     source: r.composed.sources[i] ?? "",
-    detail: t.term.kind === "flat" ? "" : describeTerm(t).replace(/^\+/, ""),
+    // A flat of another type than the weapon's says so (Hand of Harm's Wisdom: necrotic).
+    detail: t.term.kind === "flat" ? (kind === "damage" && t.term.label && t.term.label !== r.result.terms[0]?.term.label ? t.term.label : "") : describeTerm(t).replace(/^\+/, ""),
     total: t.total,
   }));
   const rec: RollRecord = {
@@ -111,7 +112,13 @@ export function recordOf(title: string, kind: RollRecord["kind"], r: ComposedRol
   } else if (kind === "damage") {
     // Typed in as one total from your own dice: by type only when the roll has a single type.
     const types = new Set(r.result.terms.filter((t) => t.term.kind === "dice").map((t) => t.term.label ?? r.result.terms[0]?.term.label ?? "damage"));
-    if (types.size === 1) rec.byType = { [[...types][0]!]: rec.total };
+    if (types.size === 1) {
+      // The flats with another type of their own are known (Lifedrinker: necrotic); the dice and the rest are its type.
+      const main = [...types][0]!;
+      const byType: Record<string, number> = {};
+      for (const t of r.result.terms) if (t.term.kind === "flat" && t.term.label && t.term.label !== main) byType[t.term.label] = (byType[t.term.label] ?? 0) + t.total;
+      rec.byType = { [main]: rec.total - Object.values(byType).reduce((n, x) => n + x, 0), ...byType };
+    }
   }
   if (kind === "damage" && r.composed.saves?.length) {
     rec.saves = r.composed.saves.map((sv) => {
