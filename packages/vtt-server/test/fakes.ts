@@ -39,6 +39,7 @@ export function rooms() {
           changeScene: async (id: string, c: SceneChange) => s.changeScene(id, c),
           deleteScene: async (id: string) => s.deleteScene(id),
           tile: async (m: string, z: number, x: number, y: number, dm: boolean) => s.tile(m, z, x, y, dm),
+          pack: async (m: string, z: number, x: number, y: number, dm: boolean) => s.pack(m, z, x, y, dm),
           tokens: async (id: string) => s.tokens(id),
           addToken: async (id: string, t: NewToken) => s.addToken(id, t),
           changeToken: async (id: string, c: TokenChange) => s.changeToken(id, c),

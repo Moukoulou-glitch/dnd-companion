@@ -1,8 +1,8 @@
 import { Application, Container, Graphics, Sprite, Texture, type BLEND_MODES } from "pixi.js";
 import { drawGrid } from "./drawGrid";
 import { TokenLayer, type Drawn } from "./TokenLayer";
-import { NO_GRID, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
-import { tileUrl } from "./api";
+import { NO_GRID, PACK, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
+import { loadTile, packOf } from "./tiles";
 import { paintOpen } from "./cutTiles";
 import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
 
@@ -37,7 +37,8 @@ export interface TokenEvents {
   remove(id: string): void;
 }
 const KEEP = 400;
-const AT_ONCE = 8;
+/** Packs of tiles on their way at once. */
+const AT_ONCE = 6;
 const MAX_ZOOM = 4;
 
 /**
@@ -65,7 +66,7 @@ export class MapView {
   private readonly tiles = new Map<string, Tile>();
   private readonly off = new AbortController();
   private waiting: { key: string; z: number; x: number; y: number }[] = [];
-  private loading = 0;
+  private readonly loading = new Map<string, number>();
   private drawn = 0;
   private asked = 0;
   private scale = 1;
@@ -203,6 +204,15 @@ export class MapView {
   private readonly replaced = new Map<string, { sprite: Sprite; texture: Texture }>();
   private stateOf(t: { z: number; x: number; y: number }): number {
     return this.open ? (this.open[tileIndex(this.map, t)] ?? COVERED) : OPEN;
+  }
+  /** Which form of a tile's pack is asked for: none when all of it is open, else one for what's open of each tile in it. */
+  private versionOf(t: { z: number; x: number; y: number }): string {
+    if (!this.open) return "";
+    const at = tilesAt(this.map.width, this.map.height, t.z);
+    const [x0, y0] = [t.x - (t.x % PACK), t.y - (t.y % PACK)];
+    const states: number[] = [];
+    for (let y = y0; y < Math.min(at.down, y0 + PACK); y++) for (let x = x0; x < Math.min(at.across, x0 + PACK); x++) states.push(this.stateOf({ z: t.z, x, y }));
+    return states.every((s) => s === OPEN) ? "" : states.map((s) => s.toString(36)).join(".");
   }
   private forget(t: Tile) {
     t.stop.abort();
@@ -355,24 +365,31 @@ export class MapView {
     }
   }
   private load() {
-    while (this.loading < AT_ONCE && this.waiting.length) {
-      const n = this.waiting.shift()!;
+    // The first ones in line, and with them every other from the same pack: they come in one answer.
+    for (let i = 0; i < this.waiting.length; ) {
+      const n = this.waiting[i]!;
+      const pack = packOf(n);
+      if (!this.loading.has(pack) && this.loading.size >= AT_ONCE) {
+        i++;
+        continue;
+      }
+      this.waiting.splice(i, 1);
       const old = this.replaced.get(n.key);
       this.replaced.delete(n.key);
       const t: Tile = { z: n.z, stop: new AbortController(), seen: this.drawn, state: this.stateOf(n), ...(old ? { old } : {}) };
       this.tiles.set(n.key, t);
-      this.loading++;
+      this.loading.set(pack, (this.loading.get(pack) ?? 0) + 1);
       void this.fetchTile(n, t).finally(() => {
-        this.loading--;
+        const left = this.loading.get(pack)! - 1;
+        if (left) this.loading.set(pack, left);
+        else this.loading.delete(pack);
         if (!this.gone) this.load();
       });
     }
   }
   private async fetchTile(n: { key: string; z: number; x: number; y: number }, t: Tile) {
     try {
-      const res = await fetch(tileUrl(this.campaign, this.map.id, n.z, n.x, n.y) + (t.state > OPEN ? `?f=${t.state}` : ""), { credentials: "same-origin", redirect: "manual", signal: t.stop.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const bitmap = await createImageBitmap(await res.blob());
+      const bitmap = await loadTile(this.campaign, this.map.id, n, this.versionOf(n));
       if (this.gone || t.stop.signal.aborted) return bitmap.close();
       t.texture = Texture.from(bitmap);
       t.sprite = new Sprite(t.texture);

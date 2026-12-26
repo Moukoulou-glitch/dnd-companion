@@ -112,6 +112,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async tile(map: string, z: number, x: number, y: number, dm: boolean) {
     return this.store.tile(map, z, x, y, dm);
   }
+  async pack(map: string, z: number, x: number, y: number, dm: boolean) {
+    return this.store.pack(map, z, x, y, dm);
+  }
   async tokens(scene: string) {
     return this.store.tokens(scene);
   }

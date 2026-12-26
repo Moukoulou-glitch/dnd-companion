@@ -128,6 +128,11 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return batch ? answer(await room.addTiles(one[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
     }
     const t = /^\/([0-9a-f-]{36})\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    const p = /^\/([0-9a-f-]{36})\/pack\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    if (p && req.method === "GET") {
+      const pack = await room.pack(p[1]!, Number(p[2]), Number(p[3]), Number(p[4]), dm);
+      return file(pack && { type: "application/octet-stream", body: pack.body, cut: !pack.keep });
+    }
     if (t && req.method === "GET") return file(await room.tile(t[1]!, Number(t[2]), Number(t[3]), Number(t[4]), dm));
   }
   return fail(405, "Not allowed.", "bad-request");

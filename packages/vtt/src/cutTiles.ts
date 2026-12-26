@@ -1,6 +1,6 @@
 import { COVERED, OPEN, tileRect, type Shape } from "./shared/fog";
 import { TILE, type TileOf } from "./shared/table";
-import { tileUrl } from "./api";
+import { loadTile } from "./tiles";
 
 /** Draws the shapes over each other in a canvas already set to the map's coordinates: what's open is painted. */
 export function paintOpen(c: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, shapes: Shape[], fill: string) {
@@ -31,9 +31,7 @@ export async function cutTile(campaign: string, map: { id: string; width: number
   if (open === 0) return COVERED;
   if (open === w * h) return OPEN;
   m.putImageData(px, 0, 0);
-  const res = await fetch(tileUrl(campaign, map.id, t.z, t.x, t.y), { credentials: "same-origin", redirect: "manual" });
-  if (!res.ok) throw new Error("Some of the map didn't load.");
-  const picture = await createImageBitmap(await res.blob());
+  const picture = await loadTile(campaign, map.id, t);
   const out = new OffscreenCanvas(w, h);
   const c = out.getContext("2d")!;
   c.drawImage(mask, 0, 0);

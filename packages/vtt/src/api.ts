@@ -70,4 +70,5 @@ export const api = {
 };
 export const liveUrl = (campaign: string) => `${location.origin.replace(/^http/, "ws")}${of(campaign)}/live?v=${LIVE_VERSION}`;
 export const imageUrl = (campaign: string, image: string) => `${of(campaign)}/images/${image}`;
+export const packUrl = (campaign: string, map: string, pack: string, version: string) => `${of(campaign)}/maps/${map}/pack/${pack}${version ? `?f=${version}` : ""}`;
 export const tileUrl = (campaign: string, map: string, z: number, x: number, y: number) => `${of(campaign)}/maps/${map}/${z}/${x}/${y}`;

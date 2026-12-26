@@ -2,7 +2,7 @@
  * A campaign's room: its scenes and maps, in the room's own database (a Durable Object's SQLite). Nothing about a
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
-import { Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
+import { PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
 import { COVERED, OPEN, fromText, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
 import { Vitals, type SeenScene, type SeenToken } from "../../vtt/src/shared/live";
 
@@ -29,6 +29,8 @@ export interface RoomApi {
   changeScene(id: string, change: SceneChange): Promise<RoomAnswer<Scene>>;
   deleteScene(id: string): Promise<RoomAnswer<{ ok: true }>>;
   tile(map: string, z: number, x: number, y: number, dm: boolean): Promise<{ type: string; body: ArrayBuffer; cut?: boolean } | null>;
+  /** The tiles of a pack this person may see (PACK across and down). `keep`: it's the map's own, and never changes. */
+  pack(map: string, z: number, x: number, y: number, dm: boolean): Promise<{ body: ArrayBuffer; keep: boolean } | null>;
   tokens(scene: string): Promise<RoomAnswer<{ tokens: Token[] }>>;
   addToken(scene: string, token: NewToken): Promise<RoomAnswer<Token>>;
   changeToken(id: string, change: TokenChange): Promise<RoomAnswer<Token>>;
@@ -361,6 +363,20 @@ export class RoomStore {
     // A player's: only one on a token they see.
     if (!dm && !this.table(characters).tokens.some((t) => t.image === id)) return null;
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM images WHERE id = ?", id)[0] ?? null;
+  }
+  pack(id: string, z: number, px: number, py: number, dm: boolean): { body: ArrayBuffer; keep: boolean } | null {
+    const m = this.map(id);
+    if (!m || z >= levelsOf(m.width, m.height)) return null;
+    const at = tilesAt(m.width, m.height, z);
+    const tiles: (TileOf & { body: Uint8Array })[] = [];
+    let keep = true;
+    for (let y = py * PACK; y < Math.min(at.down, (py + 1) * PACK); y++)
+      for (let x = px * PACK; x < Math.min(at.across, (px + 1) * PACK); x++) {
+        const t = this.tile(id, z, x, y, dm);
+        if (t) tiles.push({ z, x, y, body: new Uint8Array(t.body) });
+        if (!t || t.cut) keep = false;
+      }
+    return tiles.length ? { body: packTiles(tiles).buffer as ArrayBuffer, keep } : null;
   }
   tile(id: string, z: number, x: number, y: number, dm: boolean): { type: string; body: ArrayBuffer; cut?: boolean } | null {
     const m = this.map(id);

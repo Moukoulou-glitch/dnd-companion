@@ -78,6 +78,8 @@ export interface TileOf {
   x: number;
   y: number;
 }
+/** A map's tiles are asked for this many across and down at a time. */
+export const PACK = 4;
 export const BATCH_TILES = 64;
 export const BATCH_BYTES = 2_000_000;
 /** One tile at most: 256 × 256 pixels, even uncompressed. */

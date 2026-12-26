@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COVERED, OPEN, cutState, fromText, openAt, tileIndex, tileRect, toText, tokenOpen, touched, type Shape } from "../../vtt/src/shared/fog.js";
-import { packTiles, tileCount, type TileOf } from "../../vtt/src/shared/table.js";
+import { packTiles, tileCount, unpackTiles, type TileOf } from "../../vtt/src/shared/table.js";
 import { RoomStore } from "../src/room.js";
 import { sql } from "./fakes.js";
 
@@ -95,6 +95,23 @@ describe("3b: what a player is sent", () => {
     // Covered again: gone, the cut ones too.
     value(s.changeCover(scene, { on: true, edition: 2, shapes: [], states: states([]), drew: 0 }));
     expect([WHOLE, CUT, TOP].map((t) => gets(t))).toEqual([null, null, null]);
+  });
+  it("a pack of tiles holds what each of them would give, and is kept only when it's the map's own", () => {
+    const { s, map, scene, states } = table();
+    const pack = (dm = false) => {
+      const p = s.pack(map, 0, 0, 0, dm);
+      return p && { keep: p.keep, tiles: unpackTiles(new Uint8Array(p.body))!.map((t) => [t.x, t.y, t.body.at(-1)]) };
+    };
+    const all = { keep: true, tiles: [[0, 0, 1], [1, 0, 1], [2, 0, 1], [0, 1, 1], [1, 1, 1], [2, 1, 1]] };
+    expect(pack()).toEqual(all);
+    value(s.coverTiles(scene, 1, true, packTiles([{ ...CUT, body: pic(7) }])));
+    value(s.changeCover(scene, { on: true, edition: 0, shapes: [box(0, 0, 400, 256)], states: states([[WHOLE, OPEN], [CUT, cutState(1)]]), drew: 1 }));
+    expect(pack()).toEqual({ keep: false, tiles: [[0, 0, 1], [1, 0, 7]] });
+    expect(pack(true)).toEqual(all);
+    value(s.changeCover(scene, { on: true, edition: 1, shapes: [], states: states([]), drew: 0 }));
+    expect(pack()).toBeNull();
+    s.show(null);
+    expect([pack(), s.pack(map, 0, 9, 0, true), s.pack(map, 9, 0, 0, true)]).toEqual([null, null, null]);
   });
   it("a change that isn't whole, or built on an older one, changes nothing", () => {
     const { s, scene, gets, states } = table();
