@@ -81,6 +81,8 @@ export class Veil {
   private readonly known = new Sprite();
   private readonly areas = new Graphics();
   private readonly night = new Graphics();
+  /** Where darkness is nothing to one's eyes: as if lit, to them alone. */
+  private readonly truth = new Graphics();
   private readonly lamps = new Container();
   private readonly soft = [new BlurFilter({ strength: 2.5, quality: 3 }), new BlurFilter({ strength: 3, quality: 3 })] as const;
   private readonly eyesRoot = new Container();
@@ -90,13 +92,14 @@ export class Veil {
   private flames: { sprite: Sprite; effect: "flame" | "pulse"; phase: number }[] = [];
 
   constructor() {
-    for (const c of [this.known, this.areas, this.night]) c.blendMode = "add";
+    for (const c of [this.known, this.areas, this.night, this.truth]) c.blendMode = "add";
     this.known.tint = 0x0000ff;
     this.sight.addChild(this.known, this.areas, this.night);
     this.sight.filters = [this.soft[0]];
     this.eyesRoot.addChild(this.sight);
     this.lamps.filters = [this.soft[1]];
-    this.litRoot.addChild(this.lamps);
+    // Over the lamps: what a filter gives back covers what's under it.
+    this.litRoot.addChild(this.lamps, this.truth);
     this.filter = new Filter({
       glProgram: GlProgram.from({ vertex, fragment, name: "sight" }),
       resources: { uLit: this.lit.source, uEyes: this.eyes.source, sightUniforms: { uAmbient: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" }, uMemory: { value: 0, type: "f32" } } },
@@ -115,16 +118,21 @@ export class Veil {
     this.uniforms.uMemory = seen ? 1 : 0;
     this.areas.clear();
     this.night.clear();
+    this.truth.clear();
+    /** A disc about them, only where they see. */
+    const about = (g: Graphics, e: Looked["eyes"][number], far: number, color: number) => {
+      const near = far > 0 ? within(e.area, e.x - far, e.y - far, e.x + far, e.y + far) : [];
+      if (!near.length) return;
+      const by = (2 * far) / DISC;
+      // Only as far as the disc goes: past its edge it would begin again.
+      g.poly(near).fill({ texture: discTexture(), color, matrix: new Matrix(by, 0, 0, by, e.x - far, e.y - far), textureSpace: "global" });
+    };
     for (const e of look.eyes) {
       if (e.area.length < 6) continue;
       this.areas.poly(e.area).fill(0xff0000);
-      const near = e.dark > 0 ? within(e.area, e.x - e.dark, e.y - e.dark, e.x + e.dark, e.y + e.dark) : [];
-      if (near.length) {
-        const by = (2 * e.dark) / DISC;
-        // Each one's own, only where that one sees.
-        // (Only as far as the disc goes: past its edge it would begin again.)
-        this.night.poly(near).fill({ texture: discTexture(), color: 0x00ff00, matrix: new Matrix(by, 0, 0, by, e.x - e.dark, e.y - e.dark), textureSpace: "global" });
-      }
+      about(this.night, e, e.dark, 0x00ff00);
+      // At dusk there's some light already.
+      if (look.ambient !== "day") about(this.truth, e, e.truth, look.ambient === "dark" ? 0xf0f0f0 : 0x888888);
     }
     this.lamps.removeChildren().forEach((c) => c.destroy({ texture: true, textureSource: true }));
     this.flames = [];
@@ -157,7 +165,7 @@ export class Veil {
         const t = now + f.phase;
         f.sprite.alpha = f.effect === "flame" ? 0.92 + 0.045 * Math.sin(t * 9.1) + 0.035 * Math.sin(t * 14.7 + 1.3) + 0.03 * Math.sin(t * 5.3) : 0.8 + 0.2 * Math.sin(t * 1.6);
       }
-    for (const c of [this.sight, this.lamps]) {
+    for (const c of [this.sight, this.truth, this.lamps]) {
       c.scale.set(scale * HALF);
       c.position.set(left * HALF, top * HALF);
     }

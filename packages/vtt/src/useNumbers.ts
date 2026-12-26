@@ -1,13 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { bookStore } from "./bookStore";
-import type { Change, FromRules, Numbers, SavedCharacter, ToRules, Worked } from "./shared/numbers";
+import type { CharacterOp } from "@dnd/vtt-contract";
+import type { Change, CreatureFacts, FromRules, Numbers, SavedCharacter, ToRules, Worked } from "./shared/numbers";
 
 /** The companion rings when it saves a character, and it's asked then. In case a ring is lost, it's asked anyway: often while the campaign is in session, seldom otherwise; in the back only
  * while players are at the table (their bars come from here). */
 const IN_SESSION_MS = 10_000;
 const OTHERWISE_MS = 20_000;
 
+/** Changes of the DM's to characters, shown before the companion has them. */
+export interface CharacterHand {
+  /** What a change would do to a character, by the companion's rules; nothing is sent. */
+  work(character: string, change: Change): Promise<Worked | undefined>;
+  /** On its way: counted already. */
+  lay(character: string, ops: CharacterOp[]): void;
+  /** Being undone: not counted any more. */
+  lift(character: string, ids: string[]): void;
+  /** Done: the character is now at this version. */
+  kept(character: string, ids: string[], version: number): void;
+  /** It didn't go through: as it was. */
+  drop(character: string, ids: string[]): void;
+}
 export interface Books {
   files: string[];
   note?: string;
@@ -17,7 +31,7 @@ export interface Books {
 }
 
 /** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
-export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** How many squares across creatures of the content here are; those it has. */ sizes(creatures: string[]): Promise<Record<string, number>>; /** What a change would do to a character, by the companion's rules; nothing is sent. */ work(character: string, change: Change): Promise<Worked | undefined> } {
+export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** What the content here says of creatures; those it has. */ facts(creatures: string[]): Promise<Record<string, CreatureFacts>>; hand: CharacterHand } {
   const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
   const [late, setLate] = useState<string>();
   const [files, setFiles] = useState<string[]>([]);
@@ -25,11 +39,28 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   const rules = useRef<Worker>();
   /** The last copy of each, to work out again when the book content changes. */
   const saved = useRef(new Map<string, SavedCharacter>());
+  /** On their way to the companion, or being undone there: over the last copy, till one comes that has them. */
+  const pending = useRef(new Map<string, { add: CharacterOp[]; gone: string[] }>());
+  const laid = (c: SavedCharacter): SavedCharacter => {
+    const p = pending.current.get(c.id);
+    if (!p) return c;
+    const has = new Set((c.data.ops as { id?: string }[]).map((o) => o.id));
+    return { ...c, data: { ...c.data, ops: [...(c.data.ops as { id?: string }[]).filter((o) => !p.gone.includes(o.id ?? "")), ...p.add.filter((o) => !has.has(o.id) && !p.gone.includes(o.id)).map((o) => ({ ...o, characterId: c.id, author: "dm" }))] } };
+  };
+  /** A newer copy: what it has already isn't pending. */
+  const settle = (c: SavedCharacter) => {
+    const p = pending.current.get(c.id);
+    if (!p) return;
+    const has = new Set((c.data.ops as { id?: string }[]).map((o) => o.id));
+    const next = { add: p.add.filter((o) => !has.has(o.id)), gone: p.gone.filter((id) => has.has(id) || p.add.some((o) => o.id === id && !has.has(id))) };
+    if (next.add.length || next.gone.length) pending.current.set(c.id, next);
+    else pending.current.delete(c.id);
+  };
   const round = useRef<() => void>(() => undefined);
   const telling = useRef(false);
   /** Waiting for sizes, answered in the order they asked. */
   const worked = useRef<((w: Worked | undefined) => void)[]>([]);
-  const measured = useRef<((of: Record<string, number>) => void)[]>([]);
+  const measured = useRef<((of: Record<string, CreatureFacts>) => void)[]>([]);
   const others = useRef(watched);
   others.current = watched;
   const send = (m: ToRules) => rules.current?.postMessage(m);
@@ -49,7 +80,7 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       if (m.is === "books") {
         if (telling.current || m.error) setNote(m.error ? { text: `That file can't be read: ${m.error}`, bad: true } : m.entries ? { text: `Loaded: ${m.entries.toLocaleString("en")} entries.` } : m.files ? { text: "No book content was found in that file. Use the one you load in the Companion.", bad: true } : undefined);
         telling.current = false;
-      } else if (m.is === "sizes") measured.current.shift()?.(m.of);
+      } else if (m.is === "creatures") measured.current.shift()?.(m.of);
       else if (m.is === "change") worked.current.shift()?.(m.worked);
       else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
     };
@@ -60,10 +91,15 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       let wait = IN_SESSION_MS;
       try {
         for (let more = true; more && !gone; ) {
-          const r = await api.saved(campaign, new Map([...saved.current].map(([id, c]) => [id, c.version])));
+          const r = await api.saved(campaign, new Map([...saved.current].flatMap(([id, c]) => (c.version < 0 ? [] : [[id, c.version]]))));
           if (gone) return;
-          for (const c of r.changed) saved.current.set(c.id, c);
-          if (r.changed.length) send({ do: "numbers", characters: r.changed });
+          for (const c of r.changed) {
+            // Read before a change of ours was saved, and here after it.
+            if (c.version < (saved.current.get(c.id)?.version ?? 0)) continue;
+            saved.current.set(c.id, c);
+            settle(c);
+          }
+          if (r.changed.length) send({ do: "numbers", characters: r.changed.map(laid) });
           const left = [...saved.current.keys()].filter((id) => !(id in r.versions));
           for (const id of left) saved.current.delete(id);
           if (left.length) setNumbers((was) => new Map([...was].filter(([id]) => !left.includes(id))));
@@ -111,7 +147,7 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
     setFiles(books.map((b) => b.name));
     telling.current = true;
     send({ do: "books", files: books });
-    send({ do: "numbers", characters: [...saved.current.values()] });
+    send({ do: "numbers", characters: [...saved.current.values()].map(laid) });
   }, []);
   const load = useCallback(
     async (picked: File[]) => {
@@ -133,25 +169,55 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
     await again();
   }, [again]);
   const books: Books = useMemo(() => ({ files, ...(note ? { note: note.text, ...(note.bad ? { bad: true } : {}) } : {}), load, clear }), [files, note, load, clear]);
-  const now = useCallback(() => round.current(), []);
-  const sizes = useCallback(
+  const facts = useCallback(
     (creatures: string[]) =>
-      new Promise<Record<string, number>>((done) => {
+      new Promise<Record<string, CreatureFacts>>((done) => {
         if (!creatures.length || !rules.current) return done({});
         measured.current.push(done);
-        send({ do: "sizes", creatures });
+        send({ do: "creatures", creatures });
       }),
     [],
   );
-  const work = useCallback(
-    (character: string, change: Change) =>
-      new Promise<Worked | undefined>((done) => {
-        const c = saved.current.get(character);
-        if (!c || !rules.current) return done(undefined);
-        worked.current.push(done);
-        send({ do: "change", character: c, change });
-      }),
-    [],
-  );
-  return { numbers, books, now, sizes, work, ...(late ? { late } : {}) };
+  const now = useCallback(() => round.current(), []);
+  const [hand] = useState<CharacterHand>(() => {
+    const change = (id: string, to: (p: { add: CharacterOp[]; gone: string[] }) => { add: CharacterOp[]; gone: string[] }) => {
+      const next = to(pending.current.get(id) ?? { add: [], gone: [] });
+      if (next.add.length || next.gone.length) pending.current.set(id, next);
+      else pending.current.delete(id);
+      const c = saved.current.get(id);
+      if (c) send({ do: "numbers", characters: [laid(c)] });
+    };
+    return {
+      work: (character, what) =>
+        new Promise((done) => {
+          const c = saved.current.get(character);
+          if (!c || !rules.current) return done(undefined);
+          worked.current.push(done);
+          send({ do: "change", character: laid(c), change: what });
+        }),
+      lay: (id, ops) => change(id, (p) => ({ ...p, add: [...p.add, ...ops] })),
+      lift: (id, ids) => change(id, (p) => ({ ...p, gone: [...p.gone, ...ids] })),
+      drop: (id, ids) => {
+        change(id, (p) => ({ add: p.add.filter((o) => !ids.includes(o.id)), gone: p.gone.filter((x) => !ids.includes(x)) }));
+        // Whether it went through or not isn't known for sure: the companion's copy says.
+        const c = saved.current.get(id);
+        if (c) saved.current.set(id, { ...c, version: -1 });
+        now();
+      },
+      kept: (id, ids, version) => {
+        const c = saved.current.get(id);
+        const p = pending.current.get(id);
+        // Nobody else changed it meanwhile: it's what's here with these on it, and needn't be asked for.
+        if (c && p && version === c.version + 1) {
+          const mine = { add: p.add.filter((o) => ids.includes(o.id) && !p.gone.includes(o.id)), gone: p.gone.filter((x) => ids.includes(x)) };
+          const rest = { add: p.add.filter((o) => !mine.add.includes(o)), gone: p.gone.filter((x) => !mine.gone.includes(x)) };
+          pending.current.set(id, mine);
+          saved.current.set(id, { ...laid(c), version });
+          if (rest.add.length || rest.gone.length) pending.current.set(id, rest);
+          else pending.current.delete(id);
+        } else now();
+      },
+    };
+  });
+  return { numbers, books, now, facts, hand, ...(late ? { late } : {}) };
 }

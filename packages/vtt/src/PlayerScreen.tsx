@@ -9,11 +9,11 @@ import type { Drawn } from "./TokenLayer";
 import { useRoom } from "./useRoom";
 
 /** A player's table: the scene the DM shows, and their own token to move. */
-export default function PlayerScreen({ campaign }: { campaign: string }) {
+export default function PlayerScreen({ campaign, shared = false }: { campaign: string; /** The one screen the players share round a table: it only shows. */ shared?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[] }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined }>();
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
@@ -58,7 +58,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
         if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { x, y } }));
       },
       remove: () => undefined,
-      door: (d) => void latest.current.room.say({ type: "door", door: d.id, open: !d.open }),
+      door: (d) => void (shared || latest.current.room.say({ type: "door", door: d.id, open: !d.open })),
     }));
     v.start().then(
       () => host.current?.focus({ preventScroll: true }),
@@ -101,6 +101,17 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
       document.removeEventListener("fullscreenchange", f);
     };
   }, []);
+  // The shared screen goes to whom it sees through, when that's someone else (and when a scene opens).
+  const followed = useRef("");
+  const through = tokens.find((t) => t.id === table?.through) ?? (shared ? tokens.find((t) => t.numbers) : undefined);
+  // Where they are once a move is done, not all along it.
+  const at = table?.tokens.find((t) => t.id === through?.id);
+  useEffect(() => {
+    if (!shared || !at || !map) return;
+    const now = `${map.id} ${at.id}`;
+    view.current?.follow(at.x, at.y, followed.current !== now);
+    followed.current = now;
+  }, [shared, at?.id, at?.x, at?.y, map?.id]);
   const mine = tokens.filter((t) => t.mine);
   const find = () => {
     const next = mine[(mine.findIndex((t) => t.id === selected) + 1) % mine.length]!;
@@ -108,14 +119,15 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     view.current?.look(next.x, next.y);
     host.current?.focus({ preventScroll: true });
   };
-  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : eyes?.eyes.length === 0 ? "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it." : undefined;
+  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? (shared ? "Show a scene to the players, and it shows here by itself." : "Your DM hasn't put a scene on the table yet. It shows here by itself.") : eyes?.eyes.length === 0 ? (shared ? "None of the characters has a token on this map yet." : "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it.") : undefined;
   return (
     <div className="table dark" ref={frame}>
       <div ref={host} className="map" tabIndex={0} role="application" aria-label="Map. Arrow keys move it, plus and minus zoom, 0 shows all of it. With your token selected, arrow keys move the token." />
       <div className="bar left">
-        <a href={`#/c/${campaign}`} aria-label="Back to the campaign" title="Back to the campaign">
+        <a href={`#/c/${campaign.split("/")[0]}`} aria-label="Back to the campaign" title="Back to the campaign">
           ←
         </a>
+        {shared && <span className="scene-name">{table?.through && through ? `Through ${through.name}'s eyes` : "The party's eyes"}</span>}
         {mine.length > 0 && <button onClick={find}>{mine.length === 1 ? "Find my token" : "Find my tokens"}</button>}
       </div>
       <div className="bar right">

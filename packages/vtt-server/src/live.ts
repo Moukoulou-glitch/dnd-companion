@@ -3,7 +3,7 @@
  * to: that was settled when it opened, by the companion.
  */
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
-import type { RoomStore } from "./room";
+import type { RoomStore, Whose } from "./room";
 
 /** A person at the table, as the Worker checked them. Kept with their socket, never sent to anyone. */
 export interface Viewer {
@@ -14,9 +14,12 @@ export interface Viewer {
   characters: string[];
   /** When the companion last said they may be here. */
   checked: number;
+  /** The screen the players share, opened by the DM: it sees as they set it, and moves nothing. */
+  screen?: true;
   /** The DM's: the scene on their screen. */
   look: string | null;
 }
+const whose = (v: Viewer): Whose => (v.screen ? "screen" : v.characters);
 export interface Seat {
   viewer: Viewer;
   keep(v: Viewer): void;
@@ -44,19 +47,19 @@ export class Live {
   ) {}
 
   private view(v: Viewer): FromRoom {
-    if (!v.dm) return { type: "table", ...this.store.table(v.characters) };
+    if (!v.dm) return { type: "table", ...this.store.table(whose(v)) };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0 };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen() };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {
-    const players = new Map(this.seats().flatMap((s) => (s.viewer.dm ? [] : [[s.viewer.email, s.viewer] as const])));
+    const players = new Map(this.seats().flatMap((s) => (s.viewer.dm || s.viewer.screen ? [] : [[s.viewer.email, s.viewer] as const])));
     return [...players.values()].map((v) => this.store.namesOf(v.characters).join(", ") || "A player").sort((a, b) => a.localeCompare(b));
   }
   /** What a player has seen by now, when there's more of it (or they just sat down): before the view that shows it. */
   private seen(s: Seat, always = false) {
     if (s.viewer.dm) return;
-    const r = this.store.lookAround(s.viewer.email, s.viewer.characters);
+    const r = this.store.lookAround(s.viewer.screen ? "the screen" : s.viewer.email, whose(s.viewer));
     if (!r) return;
     // Another of the same memory's may have been the one to add to it: each is told what's new to them.
     const key = this.keyOf(s);
@@ -66,7 +69,7 @@ export class Live {
   }
   /** The combat, when it's news to them. Before the view, so that a token and its turn come together. */
   private fight(s: Seat, view: FromRoom, always = false) {
-    const m: FromRoom = view.type !== "table" ? { type: "fight", fight: this.store.fight() } : { type: "order", fight: this.store.seenFight(s.viewer.characters, view.tokens) };
+    const m: FromRoom = view.type !== "table" ? { type: "fight", fight: this.store.fight() } : { type: "order", fight: this.store.seenFight(whose(s.viewer), view.tokens) };
     const text = JSON.stringify(m);
     const key = this.keyOf(s);
     if (!always && this.fights.get(key) === text) return;
@@ -74,9 +77,15 @@ export class Live {
     this.tell(s, m);
   }
   private readonly fights = new WeakMap<object, string>();
-  /** The combat changed; nothing on the map did. */
+  /** The combat changed. */
   fought() {
-    for (const s of this.seats()) this.fight(s, this.view(s.viewer));
+    for (const s of this.seats()) {
+      if (s.viewer.screen) this.seen(s);
+      const view = this.view(s.viewer);
+      this.fight(s, view);
+      // Someone else's turn: someone else's eyes; and a condition may show on a token.
+      if (view.type === "table") this.tell(s, view);
+    }
   }
   private readonly known = new WeakMap<object, string>();
   private keyOf(s: Seat): object {
@@ -137,6 +146,7 @@ export class Live {
       case "here":
         return;
       case "drag": {
+        if (v.screen) return;
         if (!this.store.mayMove(v, m.token)) return;
         for (const o of this.seats()) if (o !== s && !this.same(o, s) && this.store.sees(o.viewer, m.token, m)) this.tell(o, { type: "drag", token: m.token, x: m.x, y: m.y });
         return;
@@ -146,7 +156,7 @@ export class Live {
         if (this.store.mayMove(v, m.token) && this.store.changeToken(m.token, { x: m.x, y: m.y }).ok) return this.changed();
         return this.tell(s, this.view(v));
       case "door": {
-        const r = v.dm ? undefined : this.store.tryDoor(v.characters, m.door, m.open);
+        const r = v.dm || v.screen ? undefined : this.store.tryDoor(v.characters, m.door, m.open);
         if (r === "done") return this.changed();
         return this.tell(s, r === "locked" ? { type: "locked" } : this.view(v));
       }

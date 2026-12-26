@@ -232,3 +232,52 @@ export class Seen {
     return fresh;
   }
 }
+
+/** An area seen from a point (star-shaped round it), no further than `radius`, and not into or past `holes`: magical darkness, from outside of it. */
+export function bounded(area: Polygon, from: Point, radius = Infinity, holes: readonly (Point & { radius: number })[] = []): Polygon {
+  if (area.length < 3 || (radius === Infinity && !holes.length)) return area;
+  const round = holes.map((h) => ({ x: h.x - from.x, y: h.y - from.y, r: h.radius, far: Math.hypot(h.x - from.x, h.y - from.y) }));
+  /** How far one sees along a direction (of length 1). */
+  const limit = (c: number, d: number) => {
+    let best = radius;
+    for (const h of round) {
+      const along = h.x * c + h.y * d;
+      const off = h.far ** 2 - along ** 2;
+      if (along > 0 && off < h.r ** 2) best = Math.min(best, along - Math.sqrt(h.r ** 2 - off));
+    }
+    return best;
+  };
+  const put = (p: Point) => {
+    const [dx, dy] = [p.x - from.x, p.y - from.y];
+    const far = Math.hypot(dx, dy) || 1;
+    const by = Math.min(1, limit(dx / far, dy / far) / far);
+    out.push({ x: from.x + dx * by, y: from.y + dy * by });
+  };
+  // Where a hole begins and ends to the eye: a hair on either side, so that its shadow is as sharp as a wall's.
+  const edges = round.flatMap((h) => (h.far > h.r ? [1, -1].flatMap((s) => [1e-4, -1e-4].map((e) => Math.atan2(h.y, h.x) + s * Math.asin(h.r / h.far) + e)) : []));
+  const out: Polygon = [];
+  const STEP = 0.025;
+  for (let i = 0; i < area.length; i++) {
+    const [a, b] = [area[i]!, area[(i + 1) % area.length]!];
+    const at = Math.atan2(a.y - from.y, a.x - from.x);
+    const turn = ((Math.atan2(b.y - from.y, b.x - from.x) - at + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    put(a);
+    if (Math.abs(turn) < 1e-6) continue;
+    // Where along the turn from a to b, 0 to 1; a side seen edge on has none.
+    const steps = Array.from({ length: Math.ceil(Math.abs(turn) / STEP) - 1 }, (_, k) => (k + 1) / Math.ceil(Math.abs(turn) / STEP));
+    for (const e of edges) {
+      const t = (((e - at + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) / turn;
+      if (t > 0 && t < 1) steps.push(t);
+    }
+    steps.sort((x, y) => x - y);
+    const [ex, ey] = [b.x - a.x, b.y - a.y];
+    for (const t of steps) {
+      const [c, d] = [Math.cos(at + turn * t), Math.sin(at + turn * t)];
+      const by = c * ey - d * ex;
+      if (Math.abs(by) < 1e-9) continue;
+      const far = ((a.x - from.x) * ey - (a.y - from.y) * ex) / by;
+      if (far > 0) put({ x: from.x + c * far, y: from.y + d * far });
+    }
+  }
+  return out;
+}

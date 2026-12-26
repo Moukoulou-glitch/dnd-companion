@@ -260,6 +260,24 @@ describe("4e: light and dark", () => {
     // Others aren't told how far one sees.
     expect(JSON.stringify(r.s.table(["borin"]))).not.toContain("darkvision");
   });
+  it("blindsight does in the dark what darkvision does; truesight and Devil's Sight, as by day: each as far as it reaches, none through a wall", () => {
+    const r = night();
+    r.add(600, 250, { label: "Next door" });
+    r.s.setVitals({ lyra: { ...NOW, senses: { darkvision: 5, blindsight: 15 } } });
+    expect(names(r)).toEqual(["Lyra", "Near"]);
+    const eye = () => r.s.table(["lyra"]).scene!.sight!.eyes[0]!;
+    expect(eye()).toMatchObject({ dark: 224, truth: 0 });
+    for (const sense of ["truesight", "devil's sight"]) {
+      r.s.setVitals({ lyra: { ...NOW, senses: { darkvision: 5, [sense]: 120 } } });
+      expect(names(r), sense).toEqual(["Far", "Lyra", "Near"]);
+      expect(eye().truth, sense).toBeGreaterThan(eye().dark);
+      r.s.lookAround("l@x.gr", ["lyra"]);
+      expect(r.gets("l@x.gr").length).toBeGreaterThan(0);
+    }
+    // Tremorsense feels the ground: it isn't sight, and isn't counted as such.
+    r.s.setVitals({ lyra: { ...NOW, senses: { tremorsense: 120 } } });
+    expect(names(r)).toEqual(["Lyra"]);
+  });
   it("a torch lights what's round it, from afar too, but not through a wall", () => {
     const r = night();
     value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 470, 100)] }));

@@ -5,6 +5,8 @@ import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
 import { backUp, hand, restore } from "./backup";
 import { safeName } from "./shared/backup";
+import { importMap } from "./importMap";
+import { UVTT_FILE } from "./shared/uvtt";
 import { nameOf, uploadMap } from "./upload";
 
 const mb = (bytes: number) => (bytes < 1e6 ? "less than 1 MB" : `${Math.round(bytes / 1e6).toLocaleString("en")} MB`);
@@ -48,7 +50,8 @@ export function Scenes({ campaign }: { campaign: string }) {
     if (!file) return;
     if (/\.zip$/i.test(file.name)) return void bringBack(file);
     void long(`Adding ${nameOf(file.name)}`, async (progress, signal) => {
-      await uploadMap(campaign, file, progress, signal);
+      if (UVTT_FILE.test(file.name)) setNote(await importMap(campaign, file, progress, signal));
+      else await uploadMap(campaign, file, progress, signal);
       again();
     });
   };
@@ -93,7 +96,7 @@ export function Scenes({ campaign }: { campaign: string }) {
           ref={pick}
           type="file"
           hidden
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/png,image/jpeg,image/webp,.dd2vtt,.uvtt,.df2vtt"
           onChange={(e) => {
             add(e.target.files?.[0]);
             e.target.value = "";
@@ -139,7 +142,7 @@ export function Scenes({ campaign }: { campaign: string }) {
           {note}
         </p>
       )}
-      {scenes.length === 0 && !busy && <p className="empty">No maps yet. Add a PNG, JPG or WebP picture, or drop one here. Players see only the scene you show them.</p>}
+      {scenes.length === 0 && !busy && <p className="empty">No maps yet. Add a PNG, JPG or WebP picture, or a UniversalVTT export (from Dungeon Alchemist, say) with its walls and lights; or drop one here. Players see only the scene you show them.</p>}
       <ul className="scene-list">
         {scenes.map((s) => (
           <li key={s.id} className={s.id === shown ? "scene shown" : "scene"}>

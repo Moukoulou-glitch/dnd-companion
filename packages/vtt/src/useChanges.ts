@@ -1,67 +1,141 @@
 import { useRef, useState } from "react";
+import { settled, type CharacterOp, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
-import type { Change, Worked } from "./shared/numbers";
+import type { FightHand } from "./FightDm";
+import type { Change } from "./shared/numbers";
+import type { CharacterHand } from "./useNumbers";
 import { asError } from "./useLoaded";
 
-/** Something sent to a character, as the DM reads it, till the next one. */
+/** What's done to one: a character, by the companion's rules; or a monster of its combat. */
+export type Target = { name: string; character: string; change: Change } | { name: string; monster: Fighter; change: MonsterChange };
+/** The last thing sent, as the DM reads it. */
 export interface Sent {
-  character: string;
-  text: string;
-  notes: string[];
-  /** What to undo (none: undone, or nothing changed). */
-  ops: string[];
+  /** Whose panel says it: a character's or a monster's, or "many". */
+  on: string;
+  lines: { text: string; notes: string[] }[];
+  undone?: boolean;
+  /** Nothing to undo (nobody changed). */
+  empty?: boolean;
 }
-const hp = (g: { hp: number; temp: number }) => `${g.hp}${g.temp ? ` + ${g.temp}` : ""}`;
-
-/**
- * What the DM does to a character from its token. The companion's rules work it out here; what's sent is the change
- * itself, added to the character's log, so nothing the player did meanwhile is lost and it can be undone.
- */
-export function useChanges(campaign: string, work: (character: string, change: Change) => Promise<Worked | undefined>, now: () => void, failed: (e: ApiError) => void) {
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<Sent>();
-  const going = useRef(false);
-  const once = async (go: () => Promise<boolean>): Promise<boolean> => {
-    if (going.current) return false;
-    going.current = true;
-    setBusy(true);
+const hp = (g: { hp?: number | undefined; temp?: number | undefined }) => `${g.hp ?? 0}${g.temp ? ` + ${g.temp}` : ""}`;
+const what = (c: Change | MonsterChange) => {
+  switch (c.do) {
+    case "damage":
+      return `${c.amount}${c.type ? ` ${c.type}` : ""} damage`;
+    case "hurt":
+      return `${c.amount} damage`;
+    case "heal":
+      return `${c.amount} healing`;
+    case "temp":
+      return `${c.amount} temporary hit points`;
+    case "condition":
+      return c.on ? c.name : `no longer ${c.name}`;
+    case "conditions":
+      return c.conditions.join(", ") || "no conditions";
+    case "set":
+      return "undone";
+  }
+};
+const lineOf = (name: string, c: Change | MonsterChange, before: string, after: string, notes: string[]) => ({ text: `${name}: ${what(c)}.${before === after ? "" : ` ${before} → ${after} HP.`}`, notes });
+/** An answer lost on the way: the same changes again, which count once. */
+async function firmly(go: () => Promise<{ version: number }>): Promise<{ version: number }> {
+  for (let tries = 1; ; tries++) {
     try {
       return await go();
     } catch (e) {
-      failed(asError(e));
-      return false;
-    } finally {
-      going.current = false;
-      setBusy(false);
+      if (tries === 3 || !(e instanceof ApiError) || !["offline", "companion-down", "error"].includes(e.code)) throw e;
+      await new Promise((r) => setTimeout(r, 600 * tries));
     }
+  }
+}
+
+/**
+ * What the DM does to those on the map. It shows at once, worked out here by the companion's own rules, and is sent
+ * meanwhile; what doesn't go through goes back to what it was, and that's said.
+ */
+export function useChanges(campaign: string, people: CharacterHand, hand: FightHand, failed: (e: ApiError) => void) {
+  const [sent, setSent] = useState<Sent>();
+  /** Each character's changes go one after the other. */
+  const lines = useRef(new Map<string, Promise<unknown>>());
+  const back = useRef<() => Promise<void>>();
+  const queue = (character: string, go: () => Promise<void>) => {
+    const next = (lines.current.get(character) ?? Promise.resolve()).then(go);
+    lines.current.set(character, next.catch(() => undefined));
+    return next;
   };
-  const act = (character: string, name: string, change: Change) =>
-    once(async () => {
-      const w = await work(character, change);
-      if (!w) throw new Error("This character can't be read here. Nothing was sent: change it in the Companion.");
-      const what = change.do === "damage" ? `${change.amount}${change.type ? ` ${change.type}` : ""} damage` : change.do === "heal" ? `${change.amount} healing` : change.do === "temp" ? `${change.amount} temporary hit points` : change.on ? change.name : `no longer ${change.name}`;
-      // An answer lost on the way: the same changes again, which count once.
-      for (let tries = 1; w.ops.length; tries++) {
-        try {
-          await api.changeCharacter(campaign, character, w.ops);
-          break;
-        } catch (e) {
-          if (tries === 3 || !(e instanceof ApiError) || !["offline", "companion-down", "error"].includes(e.code)) throw e;
-          await new Promise((r) => setTimeout(r, 600 * tries));
-        }
+  const deliver = async (jobs: { name: string; done: Promise<void> }[]) => {
+    const lost: string[] = [];
+    let why = "";
+    await Promise.all(jobs.map((j) => j.done.catch((e) => (lost.push(j.name), (why = asError(e).message)))));
+    if (lost.length) failed(new ApiError(`Not sent to ${lost.join(", ")}: ${why}`, "error"));
+    return lost;
+  };
+  const act = async (on: string, targets: Target[]): Promise<boolean> => {
+    const told: Sent["lines"] = [];
+    const jobs: { name: string; done: Promise<void> }[] = [];
+    const undo: (() => { name: string; done: Promise<void> })[] = [];
+    const changes: MonsterChange[] = [];
+    const undoing: MonsterChange[] = [];
+    const works = await Promise.all(targets.map((t) => ("character" in t ? people.work(t.character, t.change) : undefined)));
+    const unread = targets.filter((t, i) => "character" in t && !works[i]);
+    if (unread.length) failed(new ApiError(`${unread.map((t) => t.name).join(", ")}: can't be read here, so nothing was sent to them. Change them in the Companion.`, "error"));
+    targets.forEach((t, i) => {
+      if ("monster" in t) {
+        const to = settled(t.monster, t.change);
+        if (!to) return;
+        const after = { ...t.monster, ...to };
+        const c = t.monster.concentration;
+        changes.push(t.change);
+        undoing.push(to.conditions ? { do: "conditions", key: t.monster.key, conditions: t.monster.conditions ?? [] } : { do: "set", key: t.monster.key, now: { hp: after.hp ?? 0, temp: after.temp ?? 0 }, to: { hp: t.monster.hp ?? 0, temp: t.monster.temp ?? 0 } });
+        told.push(lineOf(t.name, t.change, hp(t.monster), hp(after), t.change.do === "hurt" && c ? [after.hp === 0 ? `Its concentration on ${c} ends: end it in the Companion.` : `It's concentrating on ${c}: a Constitution save, DC ${Math.max(10, Math.floor(t.change.amount / 2))}. Settle it in the Companion.`] : []));
+        return;
       }
-      setSent({ character, text: `${name}: ${what}.${hp(w.before) === hp(w.after) ? "" : ` ${hp(w.before)} → ${hp(w.after)} HP.`}`, notes: w.notes, ops: w.ops.map((o) => o.id) });
-      now();
-      return true;
+      const w = works[i];
+      if (!w) return;
+      told.push(lineOf(t.name, t.change, hp(w.before), hp(w.after), w.notes));
+      if (!w.ops.length) return;
+      const ids = w.ops.map((o: CharacterOp) => o.id);
+      people.lay(t.character, w.ops);
+      jobs.push({
+        name: t.name,
+        done: queue(t.character, async () => {
+          try {
+            people.kept(t.character, ids, (await firmly(() => api.changeCharacter(campaign, t.character, w.ops))).version);
+          } catch (e) {
+            people.drop(t.character, ids);
+            throw e;
+          }
+        }),
+      });
+      undo.push(() => {
+        people.lift(t.character, ids);
+        return {
+          name: t.name,
+          done: queue(t.character, async () => {
+            try {
+              people.kept(t.character, ids, (await firmly(() => api.takeBack(campaign, t.character, ids))).version);
+            } catch (e) {
+              people.drop(t.character, ids);
+              throw e;
+            }
+          }),
+        };
+      });
     });
-  const undo = () =>
-    once(async () => {
-      if (!sent?.ops.length) return false;
-      await api.takeBack(campaign, sent.character, sent.ops);
-      setSent({ ...sent, text: `Undone: ${sent.text.split(".")[0]}.`, notes: [], ops: [] });
-      now();
-      return true;
-    });
-  return { act, undo, busy, sent };
+    if (changes.length) jobs.push({ name: "the monsters", done: hand.monsters(changes) });
+    if (told.length) setSent({ on, lines: told, ...(jobs.length ? {} : { empty: true }) });
+    back.current = async () => {
+      setSent({ on, lines: told, undone: true });
+      await deliver([...undo.map((u) => u()), ...(undoing.length ? [{ name: "the monsters", done: hand.monsters(undoing) }] : [])]);
+    };
+    void deliver(jobs).then((lost) => lost.length && lost.length === jobs.length && setSent((s) => (s?.lines === told ? undefined : s)));
+    return told.length > 0;
+  };
+  const undo = () => {
+    const go = back.current;
+    back.current = undefined;
+    void go?.();
+  };
+  return { act, undo, sent };
 }
 export type Changes = ReturnType<typeof useChanges>;

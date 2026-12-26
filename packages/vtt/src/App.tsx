@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import type { VttMe } from "@dnd/vtt-contract";
-import { api } from "./api";
+import { api, screenOf } from "./api";
 import { useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
 import { Scenes } from "./Scenes";
@@ -10,10 +10,10 @@ const SceneScreen = lazy(() => import("./SceneScreen"));
 const PlayerScreen = lazy(() => import("./PlayerScreen"));
 
 /** What's open is in the address (#/c/<campaign>, its /table, the DM's /s/<scene>): links to it and the Back button work. */
-function usePlace(): { campaign?: string; scene?: string; table?: true } {
+function usePlace(): { campaign?: string; scene?: string; table?: true; screen?: true } {
   const read = () => {
-    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36})|(\/table))?$/.exec(location.hash);
-    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}), ...(m?.[3] ? { table: true as const } : {}) };
+    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36})|(\/table)|(\/screen))?$/.exec(location.hash);
+    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}), ...(m?.[3] ? { table: true as const } : {}), ...(m?.[4] ? { screen: true as const } : {}) };
   };
   const [place, setPlace] = useState(read);
   useEffect(() => {
@@ -98,7 +98,7 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
 
 export function App() {
   const [me, again] = useLoaded<VttMe>((s) => api.me(s), "me");
-  const { campaign: id, scene, table } = usePlace();
+  const { campaign: id, scene, table, screen } = usePlace();
   if (id && scene && me.is === "ready" && me.value.dm)
     return (
       <Suspense fallback={<p className="page muted">Opening the scene…</p>}>
@@ -109,6 +109,12 @@ export function App() {
     return (
       <Suspense fallback={<p className="page muted">Joining the table…</p>}>
         <PlayerScreen key={id} campaign={id} />
+      </Suspense>
+    );
+  if (id && screen && me.is === "ready" && me.value.dm)
+    return (
+      <Suspense fallback={<p className="page muted">Opening the players' screen…</p>}>
+        <PlayerScreen key={`${id} screen`} campaign={screenOf(id)} shared />
       </Suspense>
     );
   return (

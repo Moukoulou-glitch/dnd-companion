@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { BridgeCharacter, Fight } from "@dnd/vtt-contract";
+import { dmName, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
-import { FighterPart, type FightHand } from "./FightDm";
+import { FighterPart } from "./FightDm";
+import { SentNote } from "./SentNote";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
 import { GlowFields } from "./LightsPanel";
@@ -162,13 +163,15 @@ function BookContent({ books, lacking }: { books: Books; lacking: boolean | unde
   );
 }
 
+/** Those that count on the map. */
+const SENSES = ["darkvision", "blindsight", "truesight", "devil's sight"];
+
 function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
   const n = token.numbers;
   if (!token.character) return null;
   if (token.unread) return <p className="problem">Its numbers can't be read here. Reload this page; if that doesn't help, open the character in the Companion.</p>;
   if (!n) return <p>Reading its numbers from the Companion…</p>;
   const who = token.character;
-  const sent = changes.sent?.character === who ? changes.sent : undefined;
   return (
     <div className="numbers">
       <p className="big">
@@ -179,32 +182,78 @@ function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
         HP <strong>{n.ac}</strong> AC
       </p>
       <p>{n.classes}</p>
-      <HurtForm typed busy={changes.busy} act={(h) => changes.act(who, token.name, h)} />
-      {sent && (
-        <div className="sent" role="status">
-          <p>{sent.text}</p>
-          {sent.notes.map((x) => (
-            <p key={x} className="muted small">
-              {x}
-            </p>
-          ))}
-          {sent.ops.length > 0 && (
-            <button className="plain" disabled={changes.busy} onClick={() => void changes.undo()}>
-              Undo
-            </button>
-          )}
-        </div>
-      )}
-      <Conditions on={n.conditions} busy={changes.busy} set={(name, on) => void changes.act(who, token.name, { do: "condition", name, on })} />
-      {(n.senses.darkvision ?? 0) > 0 && <p>Darkvision {n.senses.darkvision} ft</p>}
+      <HurtForm typed act={(h) => changes.act(who, [{ name: token.name, character: who, change: h }])} />
+      <SentNote changes={changes} on={who} />
+      <Conditions on={n.conditions} set={(name, on) => void changes.act(who, [{ name: token.name, character: who, change: { do: "condition", name, on } }])} />
+      {SENSES.some((s) => n.senses[s]) && <p>{SENSES.filter((s) => n.senses[s]).map((s) => `${s.replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())} ${n.senses[s]} ft`).join(", ")}</p>}
       {n.concentration && <p>Concentrating on {n.concentration}</p>}
       {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
     </div>
   );
 }
 
+/** Ways not to be seen, and what truesight makes of them. */
+function Unseen({ token, campaign, change }: { token: Shown; campaign: string; change: (c: TokenChange) => void }) {
+  const [name, setName] = useState(token.truly?.name ?? "");
+  const [file, setFile] = useState<File>();
+  const pick = useRef<HTMLInputElement>(null);
+  useEffect(() => setName(token.truly?.name ?? ""), [token.id, token.truly?.name]);
+  const truly = token.truly ?? undefined;
+  const byItself = !!token.character || !!token.fighter;
+  return (
+    <details open={!!(token.invisible || token.ethereal || truly)}>
+      <summary>Unseen, or not what it seems</summary>
+      {byItself ? (
+        <p className="muted small">Invisible: with the condition, or a spell that gives it. Others see a faint shape, since they know where it is; if it hides, tick Hidden.</p>
+      ) : (
+        <label className="row check">
+          <input type="checkbox" checked={!!token.invisible} onChange={(e) => change({ invisible: e.target.checked })} />
+          <span>Invisible: others see a faint shape. If it hides too, tick Hidden</span>
+        </label>
+      )}
+      <label className="row check">
+        <input type="checkbox" checked={!!token.ethereal} onChange={(e) => change({ ethereal: e.target.checked })} />
+        <span>On the Ethereal Plane: only truesight sees it</span>
+      </label>
+      <label className="stack">
+        <span>Truesight sees</span>
+        <select className="field" value={truly?.as ?? ""} onChange={(e) => change({ truly: e.target.value ? { as: e.target.value as "form" | "illusion", name: truly?.name ?? null, image: truly?.image ?? null } : null })}>
+          <option value="">What everyone sees</option>
+          <option value="form">Its true form</option>
+          <option value="illusion">That it's an illusion</option>
+        </select>
+      </label>
+      {truly?.as === "form" && (
+        <>
+          <label className="stack">
+            <span>Its true name</span>
+            <input className="field" value={name} maxLength={LABEL_MAX} placeholder={token.fighter?.trueName ?? "Name"} onChange={(e) => setName(e.target.value)} onBlur={() => (name.trim() || null) !== truly.name && change({ truly: { ...truly, name: name.trim() || null } })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+          </label>
+          <div className="row picture-row">
+            <Face campaign={campaign} token={{ ...token, image: truly.image, name: name || token.fighter?.trueName || token.name }} />
+            <button className="plain" onClick={() => pick.current?.click()}>
+              {truly.image ? "Change its picture" : "Add its picture"}
+            </button>
+            <input
+              ref={pick}
+              type="file"
+              hidden
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                setFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </div>
+        </>
+      )}
+      {file && truly && <PictureDialog campaign={campaign} file={file} shape={token.shape} color={token.color} close={() => setFile(undefined)} done={(image) => (setFile(undefined), change({ truly: { ...truly, image } }))} />}
+    </details>
+  );
+}
+
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, hand, changes }: { changes: Changes; fight: Fight | null; hand: FightHand; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, changes }: { changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -245,7 +294,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
         />
       </div>
       <NumbersOf token={token} changes={changes} />
-      {token.fighter && <FighterPart key={token.fighter.key} f={token.fighter} hand={hand} />}
+      {token.fighter && <FighterPart key={token.fighter.key} f={token.fighter} changes={changes} />}
       <label className="stack">
         <span>Stands for</span>
         <select className="field" value={token.character ?? ""} onChange={(e) => change({ character: e.target.value || null })}>
@@ -265,7 +314,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
             <option value="">Not in it</option>
             {monsters.map((f) => (
               <option key={f.key} value={f.key}>
-                {f.name}
+                {dmName(f, f.name)}
               </option>
             ))}
           </select>
@@ -274,6 +323,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
       <label className="stack">
         <span>Label</span>
         <input className="field" value={label} maxLength={LABEL_MAX} placeholder={token.character ? "The character's name" : "Name"} onChange={(e) => setLabel(e.target.value)} onBlur={keepLabel} onKeyDown={(e) => e.key === "Enter" && keepLabel()} />
+        {token.fighter && <span className="muted small">{token.label === token.fighter.name.slice(0, LABEL_MAX).trim() ? "What players see. It follows its name in the combat." : "What players see: a name of yours. Empty it to follow its name in the combat."}</span>}
       </label>
       <label className="stack">
         <span>Size</span>
@@ -325,8 +375,9 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
       </label>
       <label className="row check">
         <input type="checkbox" checked={token.hidden} onChange={(e) => change({ hidden: e.target.checked })} />
-        <span>Hidden from players</span>
+        <span>{token.character ? "Hidden from the others (its own player still sees it)" : "Hidden from players"}</span>
       </label>
+      <Unseen token={token} campaign={campaign} change={change} />
       {setEyes && (
         <label className="row check">
           <input type="checkbox" checked={!!eyes} onChange={(e) => setEyes(e.target.checked)} />
