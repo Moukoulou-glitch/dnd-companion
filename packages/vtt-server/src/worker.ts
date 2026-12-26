@@ -16,6 +16,9 @@ export class Bell extends WorkerEntrypoint<Env> {
   async saved(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
   }
+  async fight(campaign: string) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).fought(campaign);
+  }
 }
 
 export class Room extends DurableObject<Env> implements RoomApi {
@@ -28,6 +31,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
       this.store,
       () => ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).map((w) => this.seat(w)),
       async (v) => {
+        // A bell may be lost; not for long.
+        ctx.waitUntil(this.fought(v.campaign));
         const r = await env.COMPANION.characters(v.email, v.campaign);
         return r.ok ? { characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
       },
@@ -59,6 +64,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
     ours.serializeAttachment(viewer);
     this.store.setNames(names);
     this.live.joined(this.seat(ours));
+    // What happened while nobody was here.
+    if (Date.now() - this.asked > 5000) this.ctx.waitUntil(this.fought(viewer.campaign));
     return new Response(null, { status: 101, webSocket: theirs });
   }
   override async webSocketMessage(socket: WebSocket, text: string | ArrayBuffer) {
@@ -87,6 +94,30 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async show(scene: string | null) {
     return this.whole(() => this.store.show(scene));
+  }
+  /** One question at a time, the last one after the last bell: an older answer never lands on a newer one. */
+  private asking: Promise<void> | undefined;
+  private bells = 0;
+  private asked = 0;
+  async fought(campaign: string): Promise<void> {
+    this.bells++;
+    this.asking ??= (async () => {
+      try {
+        while (this.bells) {
+          this.bells = 0;
+          this.asked = Date.now();
+          const r = await this.env.COMPANION.fight(campaign);
+          if (r.ok && this.whole(() => this.store.setFight(r.value), false)) this.live.fought();
+        }
+      } catch (e) {
+        // It stays as last heard; the next bell or the next to sit down asks again.
+        console.warn("the companion's combat", e);
+      } finally {
+        this.bells = 0;
+        this.asking = undefined;
+      }
+    })();
+    return this.asking;
   }
   async saved() {
     this.live.saved();

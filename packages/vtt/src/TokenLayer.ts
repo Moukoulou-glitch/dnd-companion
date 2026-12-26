@@ -3,11 +3,12 @@ import { imageUrl } from "./api";
 import type { Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
 import type { Token } from "./shared/table";
+import type { Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label"> & { name: string; numbers?: Vitals & { missing?: string[] } };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string };
 /** The DM's, with the name to show (its own label, or its character's). */
-export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean };
+export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
 interface Made {
   token: Drawn;
@@ -41,6 +42,8 @@ export class TokenLayer {
   private readonly ring = new Graphics();
   /** Hit points and armor class, over the tokens: as sharp at any zoom. */
   private readonly bars = new Graphics();
+  /** Around the one whose turn it is: under the tokens, so that it hides nobody. */
+  private readonly turn = new Graphics();
   private readonly info = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } } });
   private selected?: string;
   /** Several selected together (the DM's): they move as one. */
@@ -65,6 +68,7 @@ export class TokenLayer {
   start(resolution: number) {
     this.resolution = resolution;
     this.started = true;
+    this.world.addChildAt(this.turn, 0);
     this.world.addChild(this.ring);
     this.info.anchor.set(0.5, 0);
     this.info.resolution = resolution;
@@ -106,7 +110,7 @@ export class TokenLayer {
       // It stands somewhere new: whoever dragged it let go.
       if (m.token.x !== t.x || m.token.y !== t.y) this.others.delete(t.id);
       m.token = t;
-      m.body.alpha = t.hidden ? 0.5 : 1;
+      m.body.alpha = t.hidden ? 0.5 : t.down ? 0.55 : 1;
       m.label.alpha = t.hidden ? 0.7 : 1;
       this.world.addChild(m.body);
     }
@@ -228,6 +232,7 @@ export class TokenLayer {
     this.last = now;
     let more = false;
     this.ring.clear();
+    this.turn.clear();
     this.bars.clear();
     this.info.visible = false;
     const told = this.pointed && this.made.has(this.pointed) ? this.pointed : this.selected;
@@ -255,6 +260,13 @@ export class TokenLayer {
       if (named) this.labels.addChild(m.label);
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
       this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told);
+      if (t.turn) {
+        // Rings, not a disc: one that's down is see-through.
+        const wide = Math.max(side * 0.1, 7 / scale);
+        const around = (by: number) => (t.shape === "circle" ? this.turn.circle(x, y, by) : this.turn.roundRect(x - by, y - by, 2 * by, 2 * by, side * 0.12));
+        around(side / 2 + wide).stroke({ color: 0x55bcb1, width: wide * 1.6, alpha: 0.28 });
+        around(side / 2 + wide / 2).stroke({ color: 0x55bcb1, width: wide, alpha: 0.95 });
+      }
       if (t.id !== this.selected && !this.group.has(t.id)) continue;
       const r = side / 2 + 4 / scale;
       (t.shape === "circle" ? this.ring.circle(x, y, r) : this.ring.roundRect(x - r, y - r, 2 * r, 2 * r, side * 0.08)).stroke({ color: 0xf2d27a, width: 3 / scale });
@@ -264,8 +276,13 @@ export class TokenLayer {
   private numbers(m: Made, x: number, y: number, side: number, told: boolean) {
     const n = m.token.numbers;
     m.ac.visible = !!n && side >= 54;
-    if (!n) return;
     const alpha = m.token.hidden ? 0.6 : 1;
+    if (m.token.down) {
+      const a = side * 0.26;
+      this.bars.moveTo(x - a, y - a).lineTo(x + a, y + a).moveTo(x + a, y - a).lineTo(x - a, y + a).stroke({ color: 0xc23b48, width: Math.max(3, side * 0.09), cap: "round", alpha });
+    }
+    if (told && !n && m.token.health) this.tell(m.token.health, x, y + side / 2);
+    if (!n) return;
     if (side >= 18) {
       const w = side * 0.78;
       const h = Math.max(4, Math.min(12, side * 0.1));
@@ -290,10 +307,14 @@ export class TokenLayer {
       m.ac.position.set(Math.round(cx), Math.round(cy));
     }
     if (told) {
-      this.info.text = `${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}`;
-      this.info.position.set(Math.round(x), Math.round(y + side / 2 + 19));
-      this.info.visible = true;
-      this.labels.addChild(this.info);
+      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}`, x, y + side / 2);
     }
+  }
+  /** Words under the name of the one pointed at or selected. */
+  private tell(text: string, x: number, bottom: number) {
+    this.info.text = text;
+    this.info.position.set(Math.round(x), Math.round(bottom + 19));
+    this.info.visible = true;
+    this.labels.addChild(this.info);
   }
 }

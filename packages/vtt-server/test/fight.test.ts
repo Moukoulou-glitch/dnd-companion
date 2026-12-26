@@ -1,0 +1,192 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Bell, Bridge, Fight, FightDo } from "@dnd/vtt-contract";
+import { handle as companion, type Env as CompanionEnv } from "../../server/src/index.js";
+import { bridge, rung } from "../../server/src/vtt.js";
+import { d1 } from "../../server/test/d1.js";
+import { FromRoom, type SeenFight } from "../../vtt/src/shared/live.js";
+import { packTiles, type NewToken, type Token } from "../../vtt/src/shared/table.js";
+import { handle, type Env } from "../src/index.js";
+import { Live, type Seat, type Viewer } from "../src/live.js";
+import { RoomStore } from "../src/room.js";
+import { rooms, sql } from "./fakes.js";
+
+const DM = "dm@example.com";
+const ELENI = "eleni@example.com";
+const signedAs = (email: string, aud: string) => ({ access: { aud, getIdentity: async () => ({ email }) } });
+let home: CompanionEnv;
+let bells: string[];
+let tabletop: Bridge;
+let red: string;
+
+/** The companion's own API, as its Worker answers it: with the bell after. */
+async function phone(as: string, method: string, path: string, body?: unknown) {
+  const req = new Request(`https://app.example${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const res = await companion(req, home, undefined, Date.now(), signedAs(as, "home"));
+  await rung(home, req, res);
+  return { status: res.status, data: (await res.json()) as any };
+}
+const fight = async () => {
+  const r = await tabletop.fight(red);
+  if (!r.ok) throw new Error(r.error);
+  return r.value!;
+};
+const act = async (what: FightDo, as = DM, id?: string) => tabletop.fightDo(as, red, id ?? (await fight()).id, what);
+const monster = async (name: string) => (await fight()).order.find((e) => e.name === name)!;
+
+beforeEach(async () => {
+  bells = [];
+  home = { DB: d1(), ADMIN_EMAIL: DM, TEAM_DOMAIN: "t.example", ACCESS_AUD: "home", DEFAULT_LIMIT: "6", VTT: { saved: async () => undefined, fight: async (c: string) => void bells.push(c) } as Bell } as CompanionEnv;
+  tabletop = bridge(home);
+  await phone(DM, "PUT", `/api/admin/players/${ELENI}`, {});
+  await phone(ELENI, "PUT", "/api/characters/lyra", { data: { id: "lyra", snapshot: { id: "lyra", name: "Lyra" }, ops: [] }, name: "Lyra" });
+  await phone(DM, "PUT", "/api/admin/characters/lyra/tags", { campaign: "Red" });
+  await phone(DM, "PUT", "/api/admin/campaigns/Red/active", { active: true });
+  const all = await tabletop.campaigns(DM);
+  red = all.ok ? all.value.find((c) => c.name === "Red")!.id : "";
+});
+/** A combat begun on the DM's phone: Lyra 15, an ogre 12, a goblin 8. */
+async function begun() {
+  const id = (await phone(DM, "POST", "/api/admin/combat", { campaign: "Red" })).data.id as string;
+  await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "add", monsters: [{ name: "Ogre", hp: 59, ac: 11, init: 12, custom: { text: "Secret notes" } }, { name: "Goblin", hp: 7, ac: 15, init: 8 }] });
+  await phone(ELENI, "POST", `/api/combat/${id}`, { action: "init", characterId: "lyra", init: 15, dex: 2 });
+  await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "begin" });
+  return id;
+}
+
+describe("5a: the companion's combat, at the tabletop", () => {
+  it("is told as it is; nobody's address, no notes; none: none", async () => {
+    expect(await tabletop.fight(red)).toEqual({ ok: true, value: null });
+    expect(await tabletop.fight("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, error: "not-found" });
+    await begun();
+    const f = await fight();
+    expect(f.order.map((e) => [e.name, e.init, e.hp, e.health])).toEqual([["Lyra", 15, undefined, undefined], ["Ogre", 12, 59, "unhurt"], ["Goblin", 8, 7, "unhurt"]]);
+    expect(f.turn).toBe("pc:lyra");
+    for (const w of ["@", "Secret"]) expect(JSON.stringify(f)).not.toContain(w);
+  });
+  it("the bell rings for what changes a combat, the player's own and its end too; not for looking at it", async () => {
+    const id = await begun();
+    expect(bells).toEqual(Array(4).fill(red));
+    await phone(DM, "GET", "/api/admin/combat");
+    await phone(ELENI, "GET", "/api/combat");
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "log", text: "A line" });
+    await phone(ELENI, "POST", `/api/admin/combat/${id}`, { action: "next" });
+    expect(bells).toHaveLength(4);
+    await phone(ELENI, "POST", `/api/combat/${id}`, { action: "end-turn", characterId: "lyra" });
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "end" });
+    expect(bells).toHaveLength(6);
+    expect(await tabletop.fight(red)).toEqual({ ok: true, value: null });
+  });
+  it("damage, healing and temporary hit points come to what the phone's buttons do; its log says who falls", async () => {
+    const id = await begun();
+    const { key } = await monster("Goblin");
+    const hp = async () => { const g = await monster("Goblin"); return [g.hp, g.temp]; };
+    await act({ do: "temp", key, amount: 4 });
+    await act({ do: "temp", key, amount: 2 });
+    expect(await hp()).toEqual([7, 4]);
+    await act({ do: "hurt", key, amount: 6 });
+    expect(await hp()).toEqual([5, 0]);
+    await act({ do: "heal", key, amount: 50 });
+    expect(await hp()).toEqual([7, 0]);
+    await act({ do: "conditions", key, conditions: ["prone"] });
+    await act({ do: "hurt", key, amount: 99 });
+    expect(await monster("Goblin")).toMatchObject({ hp: 0, conditions: ["prone"], health: "down" });
+    expect((await phone(DM, "GET", `/api/combat/${id}/log`)).data.log.map((l: { text: string }) => l.text)).toContain("Goblin is down.");
+  });
+  it("the turn moves once however many press it; those at 0 are passed over", async () => {
+    await begun();
+    await act({ do: "hurt", key: (await monster("Ogre")).key, amount: 99 });
+    await Promise.all([act({ do: "next", from: "pc:lyra", round: 1 }), act({ do: "next", from: "pc:lyra", round: 1 })]);
+    let f = await fight();
+    expect(f.turn).toBe((await monster("Goblin")).key);
+    await act({ do: "next", from: f.turn!, round: 1 });
+    f = await fight();
+    expect([f.turn, f.round]).toEqual(["pc:lyra", 2]);
+    await act({ do: "begin" });
+    expect((await fight()).round).toBe(2);
+  });
+  it("a used recharge is rolled when its turn comes", async () => {
+    const id = await begun();
+    const ogre = await monster("Ogre");
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "monster", key: ogre.key, recharge: ["Fire Breath (Recharge 1–6)"] });
+    expect(await act({ do: "next", from: "pc:lyra", round: 1 })).toMatchObject({ ok: true, value: { said: expect.stringMatching(/^Ogre's recharge: Fire Breath: \d, ready\.$/) } });
+    expect((await phone(DM, "GET", "/api/admin/combat")).data.encounters[0].order[1].recharge).toEqual([]);
+  });
+  it("only the DM, only this campaign's combat, only its monsters, only what a combat does", async () => {
+    await begun();
+    const { key } = await monster("Ogre");
+    expect(await act({ do: "hurt", key, amount: 5 }, ELENI)).toEqual({ ok: false, error: "denied" });
+    for (const bad of [act({ do: "hurt", key, amount: 5 }, DM, "another"), act({ do: "hurt", key: "pc:lyra", amount: 5 }), act({ do: "hurt", key, amount: -5 }), act({ do: "end" } as never)]) expect(await bad).toEqual({ ok: false, error: "refused" });
+    expect((await monster("Ogre")).hp).toBe(59);
+    const env = { COMPANION: tabletop, ROOMS: rooms(), TEAM_DOMAIN: "t.example", ACCESS_AUD: "vtt", COMPANION_URL: "https://app.example/" } as Env;
+    const id = (await fight()).id;
+    const post = async (as: string, body: unknown, origin = "https://vtt.example") => (await handle(new Request(`https://vtt.example/api/campaigns/${red}/fight/${id}`, { method: "POST", headers: { origin }, body: JSON.stringify(body) }), env, signedAs(as, "vtt"))).status;
+    expect(await post(ELENI, { do: "hurt", key, amount: 5 })).toBe(404);
+    expect(await post(DM, { do: "hurt", key, amount: 5 }, "https://evil.example")).toBe(403);
+    expect(await post(DM, { do: "end" })).toBe(400);
+    expect(await post(DM, { do: "hurt", key, amount: 5 })).toBe(200);
+    expect((await monster("Ogre")).hp).toBe(54);
+  });
+});
+
+describe("5a: what each one at the table is told of it", () => {
+  const PICTURE = new Uint8Array([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1, 2, 3, 4]);
+  const M = (n: number) => `m:00000000-0000-4000-8000-00000000000${n}`;
+  const F: Fight = { id: "f", round: 2, turn: M(1), seq: 9, order: [{ key: "pc:lyra", kind: "pc", characterId: "lyra", name: "Lyra", init: 15 }, { key: M(1), kind: "monster", name: "Assassin", init: 12, ac: 15, hp: 41, maxHp: 78, health: "hurt" }, { key: M(2), kind: "monster", name: "Goblin", init: 8, ac: 13, hp: 3, maxHp: 7, health: "bloodied" }] };
+  function table() {
+    const store = new RoomStore(sql());
+    const { map } = store.startMap({ name: "Mill", width: 9, height: 9 });
+    store.addTiles(map, packTiles([{ z: 0, x: 0, y: 0, body: PICTURE }]));
+    const made = store.finishMap(map);
+    if (!made.ok) throw new Error();
+    store.show(made.value.id);
+    const seats: (Seat & { got: string[] })[] = [];
+    const live = new Live(store, () => seats, async (v) => ({ characters: v.characters, names: {} }), () => 1);
+    const sit = (v: Partial<Viewer>) => {
+      const s: (typeof seats)[number] = { viewer: { email: "p", campaign: "c", dm: false, characters: [], checked: 1, look: null, ...v }, got: [], keep: () => undefined, send: (t) => void s.got.push(t), close: () => undefined };
+      seats.push(s);
+      live.joined(s);
+      return s;
+    };
+    const add = (t: Partial<NewToken>): Token => {
+      const r = store.addToken(made.value.id, { x: 0, y: 0, ...t });
+      if (!r.ok) throw new Error(r.error);
+      return r.value;
+    };
+    const order = (s: { got: string[] }) => s.got.flatMap((g) => { const m = FromRoom.parse(JSON.parse(g)); return m.type === "order" ? [m.fight] : []; }).at(-1) as SeenFight | null;
+    const now = (f: Fight | null) => store.setFight(f) && live.fought();
+    return { store, live, sit, add, order, now };
+  }
+  it("a player: names, turns and how hurt, never a monster's numbers or key", () => {
+    const t = table();
+    const goblin = t.add({ label: "Goblin", monster: M(2) });
+    const p = t.sit({ characters: ["lyra"] });
+    expect(t.order(p)).toBeNull();
+    t.now(F);
+    expect(t.order(p)).toEqual({ round: 2, begun: true, turn: 1, order: [{ name: "Lyra", monster: false, mine: true, init: 15, token: null }, { name: "Assassin", monster: true, mine: false, init: 12, health: "hurt", token: null }, { name: "Goblin", monster: true, mine: false, init: 8, health: "bloodied", token: goblin.id }] });
+    for (const w of ['"hp"', "maxHp", '"ac"', "m:0"]) expect(p.got.join(""), w).not.toContain(w);
+    t.now(null);
+    expect(t.order(p)).toBeNull();
+  });
+  it("one whose token is hidden isn't in it, nor its turn, till the DM shows it", () => {
+    const t = table();
+    const a = t.add({ label: "Assassin", monster: M(1), hidden: true });
+    t.now(F);
+    const p = t.sit({ characters: ["lyra"] });
+    expect(t.order(p)).toMatchObject({ begun: true, turn: null, order: [{ name: "Lyra" }, { name: "Goblin" }] });
+    expect(p.got.join("")).not.toContain("Assassin");
+    t.store.changeToken(a.id, { hidden: false });
+    t.live.changed();
+    expect(t.order(p)).toMatchObject({ turn: 1, order: [{}, { name: "Assassin", token: a.id }, {}] });
+  });
+  it("the DM gets it whole; told again only when it's news", () => {
+    const t = table();
+    const dm = t.sit({ dm: true });
+    t.now(F);
+    const said = () => dm.got.filter((g) => g.startsWith('{"type":"fight"')).length;
+    expect(JSON.parse(dm.got.at(-1)!)).toEqual({ type: "fight", fight: F });
+    const n = said();
+    expect(t.store.setFight({ ...F })).toBe(false);
+    t.live.changed();
+    expect(said()).toBe(n);
+  });
+});

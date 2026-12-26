@@ -3,7 +3,7 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, FightDo, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
@@ -213,6 +213,16 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       const { changed, ...rest } = r.value;
       const list = changed.map((c) => `${JSON.stringify({ id: c.id, name: c.name, version: c.version }).slice(0, -1)},"data":${c.data}}`);
       return new Response(`${JSON.stringify(rest).slice(0, -1)},"changed":[${list.join(",")}]}`, { headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    const fight = /^\/api\/campaigns\/([0-9a-f-]{36})\/fight\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+    if (fight && req.method === "POST") {
+      if (!me.admin) return fail(404, "That campaign isn't one of yours.", "not-found");
+      const what = FightDo.safeParse(await req.json().catch(() => undefined));
+      if (!what.success) return fail(400, "Not something a combat does.", "bad-request");
+      const r = await env.COMPANION.fightDo(email, fight[1]!, fight[2]!, what.data);
+      if (!r.ok) return fail(409, "The Companion didn't do it: that combat is over, or has changed. Try again.", "refused");
+      await env.ROOMS.get(env.ROOMS.idFromName(fight[1]!) as never).fought(fight[1]!);
+      return json(r.value);
     }
     if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");
     if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");

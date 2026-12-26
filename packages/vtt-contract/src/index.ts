@@ -32,8 +32,53 @@ export interface BridgeSaved {
 /** At most this much in one answer (one character always goes, whatever its size). */
 export const SAVED_BYTES = 2_500_000;
 
-export type BridgeError = "denied" | "not-found";
+export type BridgeError = "denied" | "not-found" | "refused";
 export type BridgeResult<T> = { ok: true; value: T } | { ok: false; error: BridgeError };
+
+/** 5a: someone in the DM's combat, as the DM sees them (no player's address, no stat block). A monster's numbers are the combat's. */
+export const Fighter = z.object({
+  key: z.string(),
+  kind: z.enum(["pc", "monster"]),
+  characterId: z.string().optional(),
+  name: z.string(),
+  init: z.number().nullable(),
+  /** Sits out for now. */
+  out: z.boolean().optional(),
+  creature: z.string().optional(),
+  /** "Large": of the DM's own stat blocks, which only the companion has. */
+  size: z.string().optional(),
+  ac: z.number().optional(),
+  hp: z.number().optional(),
+  maxHp: z.number().optional(),
+  temp: z.number().optional(),
+  conditions: z.array(z.string()).optional(),
+  effects: z.array(z.string()).optional(),
+  concentration: z.string().optional(),
+  /** How hurt it looks: what players are told of a monster, in the companion's words. */
+  health: z.string().optional(),
+});
+export type Fighter = z.infer<typeof Fighter>;
+/** The DM's combat, in the order of its turns. `turn`: whose it is now, by key (none: not begun). */
+export const Fight = z.object({ id: z.string(), round: z.number(), turn: z.string().nullable(), seq: z.number(), order: z.array(Fighter) });
+export type Fight = z.infer<typeof Fight>;
+
+const Key = z.string().min(1).max(120);
+const Amount = z.number().int().min(1).max(5000);
+/** What the DM does to a combat from the map: done by the companion, as if pressed there. */
+export const FightDo = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("begin") }).strict(),
+  /** `from`, `round`: the turn the DM saw; if it has passed already, nothing happens. */
+  z.object({ do: z.literal("next"), from: Key, round: z.number().int() }).strict(),
+  z.object({ do: z.literal("prev"), from: Key, round: z.number().int() }).strict(),
+  z.object({ do: z.literal("hurt"), key: Key, amount: Amount }).strict(),
+  z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
+  z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
+  z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
+]);
+export type FightDo = z.infer<typeof FightDo>;
+/** `said`: something for the DM to read (a recharge rolled). */
+export const FightDone = z.object({ said: z.string().optional() });
+export type FightDone = z.infer<typeof FightDone>;
 
 /** What the tabletop's Worker calls. `email`: the address Cloudflare Access verified, never one a browser sent. */
 export interface Bridge {
@@ -43,11 +88,17 @@ export interface Bridge {
   characters(email: string, campaignId: string): Promise<BridgeResult<{ campaign: BridgeCampaign; characters: BridgeCharacter[] }>>;
   /** 2. */
   saved(email: string, campaignId: string, known: Record<string, number>): Promise<BridgeResult<BridgeSaved>>;
+  /** 5a: the campaign's combat, whole (none: null). Asked by the campaign's room, which tells each viewer their part. */
+  fight(campaignId: string): Promise<BridgeResult<Fight | null>>;
+  /** 5a, the DM's: something done in it. "refused": the companion wouldn't (it's over, or that monster is gone). */
+  fightDo(email: string, campaignId: string, fight: string, what: FightDo): Promise<BridgeResult<FightDone>>;
 }
 
 /** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */
 export interface Bell {
   saved(campaignId: string): Promise<void>;
+  /** 5a: its combat changed, began or ended. */
+  fight(campaignId: string): Promise<void>;
 }
 
 /** The tabletop's own answers to its page. */

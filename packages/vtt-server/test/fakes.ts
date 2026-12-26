@@ -32,6 +32,7 @@ export function rooms() {
           fetch: async (r: Request) => new Response(decodeURIComponent(r.headers.get("x-viewer")!)),
           show: async (id: string | null) => s.show(id),
           saved: async () => undefined,
+          fought: async () => undefined,
           addMinis: async (m: string, b: ArrayBuffer) => s.addMinis(m, new Uint8Array(b)),
           sightOf: async (id: string) => s.sightOf(id),
           setSight: async (id: string, x: Sight) => s.setSight(id, x),

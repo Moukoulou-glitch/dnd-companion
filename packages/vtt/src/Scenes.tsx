@@ -68,7 +68,7 @@ export function Scenes({ campaign }: { campaign: string }) {
 
   if (state.is === "loading") return <p className="muted">Opening the scenes…</p>;
   if (state.is === "failed") return <Trouble error={state.error} again={again} />;
-  const { scenes, bytes } = state.value;
+  const { scenes, bytes, shown } = state.value;
   return (
     <section
       className={over ? "scenes over" : "scenes"}
@@ -142,10 +142,11 @@ export function Scenes({ campaign }: { campaign: string }) {
       {scenes.length === 0 && !busy && <p className="empty">No maps yet. Add a PNG, JPG or WebP picture, or drop one here. Players see only the scene you show them.</p>}
       <ul className="scene-list">
         {scenes.map((s) => (
-          <li key={s.id} className="scene">
+          <li key={s.id} className={s.id === shown ? "scene shown" : "scene"}>
             <a href={`#/c/${campaign}/s/${s.id}`}>
               <img src={tileUrl(campaign, s.map.id, levelsOf(s.map.width, s.map.height) - 1, 0, 0)} alt="" loading="lazy" />
               <span className="name">{s.name}</span>
+              {s.id === shown && <span className="seen-now">Players see this</span>}
             </a>
             <div className="scene-do">
               <button className="plain" aria-label={`Rename ${s.name}`} onClick={() => setAsk({ what: "rename", scene: s })}>

@@ -66,7 +66,7 @@ export type Grid = z.infer<typeof Grid>;
 export const NO_GRID: Grid = { type: "none", size: 100, x: 0, y: 0, color: "#ffffff", opacity: 0.35, line: 1 };
 export const Scene = z.object({ id: z.string(), name: z.string(), map: SceneMap, grid: Grid, updatedAt: z.number() });
 export type Scene = z.infer<typeof Scene>;
-export const Scenes = z.object({ scenes: z.array(Scene), bytes: z.number() });
+export const Scenes = z.object({ scenes: z.array(Scene), bytes: z.number(), /** The one the players see. */ shown: z.string().nullable() });
 export type Scenes = z.infer<typeof Scenes>;
 export const SceneChange = z.object({ name: Name, grid: Grid }).partial().strict().refine((c) => c.name !== undefined || c.grid !== undefined);
 export type SceneChange = z.infer<typeof SceneChange>;
@@ -193,6 +193,8 @@ export const TokenData = z
     hidden: z.boolean(),
     /** Its size is the DM's choice. Otherwise a character's token is as big as the character is now (Giant's Might). */
     fixed: z.boolean().optional(),
+    /** The monster it stands for in the companion's combat, by its key there. */
+    monster: z.string().regex(/^m:[A-Za-z0-9-]{1,60}$/).nullable().optional(),
     /** The light it carries. */
     glow: Glow.nullable().optional(),
   })

@@ -3,7 +3,8 @@ import { ApiError } from "./api";
 import { MapView } from "./MapView";
 import { bytesOf, fromText } from "./shared/fog";
 import { unpackBits } from "./shared/blocks";
-import type { SeenDoor, SeenScene, SeenToken } from "./shared/live";
+import { FightList } from "./FightList";
+import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import { useRoom } from "./useRoom";
 
@@ -14,6 +15,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
   const view = useRef<MapView>();
   const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[] }>();
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
+  const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
   /** Moved here, not yet heard back. */
   const [moved, setMoved] = useState<Record<string, { x: number; y: number }>>({});
@@ -27,10 +29,19 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
       setTable(m);
       setMoved({});
     } else if (m.type === "seen") setSeen(m);
+    else if (m.type === "order") setFight(m.fight);
     else if (m.type === "locked") setLocked((n) => n + 1);
     else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
   });
-  const tokens = useMemo(() => (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => ({ ...t, ...moved[t.id], hidden: false, numbers: t.vitals })), [table, moved]);
+  const tokens = useMemo(
+    () =>
+      (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => {
+        const i = fight?.order.findIndex((f) => f.token === t.id) ?? -1;
+        const f = fight?.order[i];
+        return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true } : {}) } : {}) };
+      }),
+    [table, moved, fight],
+  );
   const latest = useRef({ tokens, room });
   latest.current = { tokens, room };
   const map = table?.scene?.map;
@@ -120,6 +131,19 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
         </button>
         {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch(() => undefined)}>{full ? "Exit full screen" : "Full screen"}</button>}
       </div>
+      {fight && (
+        <FightList
+          round={fight.round}
+          begun={fight.begun}
+          turn={fight.turn === null ? null : String(fight.turn)}
+          rows={fight.order.map((f, i) => ({ key: String(i), name: f.name, init: f.init, monster: f.monster, mine: f.mine, token: f.token, ...(f.out ? { out: true } : {}), ...(f.health ? { note: f.health, down: f.health === "down" } : {}) }))}
+          find={(id) => {
+            const t = tokens.find((x) => x.id === id);
+            if (t) view.current?.look(t.x, t.y);
+            host.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {wait && (
         <div className="waiting" role="status">
           <p>{wait}</p>

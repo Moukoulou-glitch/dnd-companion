@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { BridgeCharacter } from "@dnd/vtt-contract";
+import type { BridgeCharacter, Fight } from "@dnd/vtt-contract";
+import { FighterPart, type FightHand } from "./FightDm";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
 import { GlowFields } from "./LightsPanel";
@@ -183,7 +184,7 @@ function NumbersOf({ token }: { token: Shown }) {
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes }: { eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, hand }: { fight: Fight | null; hand: FightHand; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -192,6 +193,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
     const v = label.trim() || null;
     if (v !== token.label) change({ label: v });
   };
+  const monsters = fight?.order.filter((f) => f.kind === "monster") ?? [];
   const gone = token.character !== null && !characters.some((c) => c.id === token.character);
   return (
     <section className="panel" aria-label={`Token: ${token.name}`}>
@@ -223,6 +225,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
         />
       </div>
       <NumbersOf token={token} />
+      {token.fighter && <FighterPart key={token.fighter.key} f={token.fighter} hand={hand} />}
       <label className="stack">
         <span>Stands for</span>
         <select className="field" value={token.character ?? ""} onChange={(e) => change({ character: e.target.value || null })}>
@@ -235,6 +238,19 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           ))}
         </select>
       </label>
+      {!token.character && monsters.length > 0 && (
+        <label className="stack">
+          <span>In the combat</span>
+          <select className="field" value={token.fighter?.key ?? ""} onChange={(e) => change({ monster: e.target.value || null })}>
+            <option value="">Not in it</option>
+            {monsters.map((f) => (
+              <option key={f.key} value={f.key}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="stack">
         <span>Label</span>
         <input className="field" value={label} maxLength={LABEL_MAX} placeholder={token.character ? "The character's name" : "Name"} onChange={(e) => setLabel(e.target.value)} onBlur={keepLabel} onKeyDown={(e) => e.key === "Enter" && keepLabel()} />

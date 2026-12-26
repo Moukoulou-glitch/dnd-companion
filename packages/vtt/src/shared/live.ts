@@ -1,11 +1,12 @@
 /** What travels over a room's socket. Built for each person: what they may not see isn't in it, not marked as hidden. */
+import { Fight } from "@dnd/vtt-contract";
 import { z } from "zod";
 import { Ambient } from "./lights";
 import { Looked } from "./look";
 import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 6;
+export const LIVE_VERSION = 7;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -53,6 +54,16 @@ export const SeenDoor = z.object({ id: z.string(), ax: z.number(), ay: z.number(
 export type SeenDoor = z.infer<typeof SeenDoor>;
 export type SeenScene = z.infer<typeof SeenScene>;
 
+/** The combat as a player gets it, in the order of its turns: what the companion shows them, but for monsters whose token is hidden. */
+export const SeenFight = z.object({
+  round: z.number(),
+  begun: z.boolean(),
+  /** Whose turn it is, by place in `order` (none: not begun, or someone they aren't told of). */
+  turn: z.number().nullable(),
+  order: z.array(z.object({ name: z.string(), monster: z.boolean(), mine: z.boolean(), init: z.number().nullable(), out: z.boolean().optional(), /** How hurt a monster looks. */ health: z.string().optional(), /** Its token, when it's on their screen. */ token: z.string().nullable() })),
+});
+export type SeenFight = z.infer<typeof SeenFight>;
+
 export const FromRoom = z.discriminatedUnion("type", [
   /** A player's whole view. */
   z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor) }),
@@ -62,6 +73,10 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
   z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0) }),
+  /** A player's: the combat (none: no combat), told when it changes. */
+  z.object({ type: z.literal("order"), fight: SeenFight.nullable() }),
+  /** The DM's: the same, all of it. */
+  z.object({ type: z.literal("fight"), fight: Fight.nullable() }),
   /** The DM's: a character was saved in the companion just now. */
   z.object({ type: z.literal("saved") }),
   z.object({ type: z.literal("drag"), token: z.string(), x: z.number(), y: z.number() }),

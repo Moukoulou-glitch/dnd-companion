@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BridgeCharacter } from "@dnd/vtt-contract";
-import { freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
+import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
+import { FightDm, useFightDo } from "./FightDm";
+import { across } from "./shared/numbers";
+import { LABEL_MAX, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -68,8 +70,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [shown, setShown] = useState<string | null>();
   const [sight, setSight] = useState<Sight>({ on: false, shared: false, memory: false, ambient: "day" });
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late, now: askNow } = useNumbers(campaign, here.length > 0);
-  const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
+  const { numbers, books, late, now: askNow, sizes } = useNumbers(campaign, here.length > 0);
+  /** The companion's combat, while there's one. */
+  const [fight, setFight] = useState<Fight | null>(null);
+  const hand = useFightDo(campaign, fight, setError);
+  const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
   const wallTools = useThings<Wall>(async () => {
     const r = await api.walls(campaign, scene.id);
@@ -116,6 +121,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "saved") return askNow();
+      if (m.type === "fight") return setFight(m.fight);
       if (m.type !== "dm") return;
       setShown(m.shown);
       setHere(m.here);
@@ -198,7 +204,25 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       v.destroy();
     };
   }, [campaign, scene]);
-  useEffect(() => view.current?.setTokens(tokens, selected, group), [tokens, selected, group]);
+  useEffect(() => {
+    // A monster's bar and shield: the combat's numbers.
+    const drawn = tokens.map((t) => ({ ...t, numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers }));
+    view.current?.setTokens(drawn.map(({ numbers, ...t }) => ({ ...t, ...(numbers ? { numbers } : {}) })), selected, group);
+  }, [tokens, selected, group]);
+  /** The combat's monsters onto the map, side by side in the middle of the screen, each as big as its stat block says. */
+  const placeAll = async (monsters: Fighter[], hidden: boolean) => {
+    try {
+      const of = await sizes([...new Set(monsters.flatMap((f) => (f.creature && !f.size ? [f.creature] : [])))]);
+      const near = view.current!.middle();
+      for (const f of monsters) {
+        const size = f.size ? across(f.size) : ((f.creature && of[f.creature]) || 1);
+        const made = await place({ label: f.name.slice(0, LABEL_MAX), monster: f.key, size, color: "#c23b48", hidden }, near, latest.current);
+        latest.current = [...latest.current, { ...made, name: "" }];
+      }
+    } catch {
+      /* said on the map */
+    }
+  };
   useEffect(() => {
     if (view.current) view.current.snapping = snapping;
     try {
@@ -207,10 +231,37 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       /* the choice just won't be remembered */
     }
   }, [snapping]);
+  // Esc: first what's in hand on the map (MapView), then what's open beside it, as its Close does. In full screen the
+  // browser takes Esc for itself, unless asked not to (Chrome, Edge): then the last Esc leaves it.
+  const esc = useRef<() => boolean>(() => false);
+  esc.current = () => {
+    if (chosen || group.size) {
+      setSelected(undefined);
+      setGroup(new Set());
+    } else if (panel) setPanel(undefined);
+    else return false;
+    back();
+    return true;
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
+      if (esc.current()) e.preventDefault();
+      else if (document.fullscreenElement) void document.exitFullscreen();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+  useEffect(() => {
+    const keys = (navigator as { keyboard?: { lock?(k: string[]): Promise<void>; unlock?(): void } }).keyboard;
+    if (full) void keys?.lock?.(["Escape"]).catch(() => undefined);
+    else keys?.unlock?.();
+  }, [full]);
   const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch((e) => setError(asError(e)));
   return (
     <div className="table" ref={frame}>
       <div ref={host} className="map" tabIndex={0} role="application" aria-label={`Map: ${scene.name}. Arrow keys move it, plus and minus zoom, 0 shows all of it.`} />
+      {shown === scene.id && <div className="on-show" aria-hidden="true" />}
       <div className="bar left">
         <a href={`#/c/${campaign}`} aria-label="Back to the campaign" title="Back to the campaign">
           ←
@@ -292,17 +343,35 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
         </button>
         <button onClick={() => void fullscreen()}>{full ? "Exit full screen" : "Full screen"}</button>
       </div>
+      {fight && (
+        <FightDm
+          fight={fight}
+          tokens={tokens}
+          hand={hand}
+          find={(id) => {
+            const t = tokens.find((x) => x.id === id);
+            if (!t) return;
+            now.select(id);
+            view.current?.look(t.x, t.y);
+            back();
+          }}
+          place={placeAll}
+          reveal={(ids) => ids.forEach((id) => change(id, { hidden: false }))}
+        />
+      )}
       {chosen && (
         <TokenPanel
           key={chosen.id}
           campaign={campaign}
           token={chosen}
           characters={characters}
+          fight={fight}
+          hand={hand}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { id: _, name, x, y, ...look } = chosen;
-            void place({ ...look, character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}

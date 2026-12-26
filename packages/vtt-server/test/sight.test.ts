@@ -179,7 +179,7 @@ describe("4d: doors", () => {
     const r = play();
     const p = r.sit({ characters: ["lyra"] });
     expect(r.last(p)).toMatchObject({ doors: [{ id: id(2), open: false }], tokens: [{}] });
-    expect(p.got.map((g) => JSON.parse(g).type)).toEqual(["seen", "table"]);
+    expect(p.got.map((g) => JSON.parse(g).type)).toEqual(["seen", "order", "table"]);
     await r.say(p, { type: "door", door: id(2), open: true });
     expect(r.last(p)).toMatchObject({ doors: [{ open: true }], tokens: [{}, { name: "Lich" }] });
     // More of the map came with it, told before the view that shows it.

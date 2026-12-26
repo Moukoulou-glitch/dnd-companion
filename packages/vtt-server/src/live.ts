@@ -64,6 +64,20 @@ export class Live {
     this.known.set(key, r.bits);
     this.tell(s, { type: "seen", scene: r.scene, bits: r.bits });
   }
+  /** The combat, when it's news to them. Before the view, so that a token and its turn come together. */
+  private fight(s: Seat, view: FromRoom, always = false) {
+    const m: FromRoom = view.type !== "table" ? { type: "fight", fight: this.store.fight() } : { type: "order", fight: this.store.seenFight(s.viewer.characters, view.tokens) };
+    const text = JSON.stringify(m);
+    const key = this.keyOf(s);
+    if (!always && this.fights.get(key) === text) return;
+    this.fights.set(key, text);
+    this.tell(s, m);
+  }
+  private readonly fights = new WeakMap<object, string>();
+  /** The combat changed; nothing on the map did. */
+  fought() {
+    for (const s of this.seats()) this.fight(s, this.view(s.viewer));
+  }
   private readonly known = new WeakMap<object, string>();
   private keyOf(s: Seat): object {
     return "socket" in s ? (s.socket as object) : s;
@@ -80,7 +94,9 @@ export class Live {
   /** Someone sat down, or something changed: everyone's view, as it is for them now. */
   joined(s: Seat) {
     this.seen(s, true);
-    this.tell(s, this.view(s.viewer));
+    const view = this.view(s.viewer);
+    this.fight(s, view, true);
+    this.tell(s, view);
     this.dms();
   }
   left() {
@@ -91,9 +107,12 @@ export class Live {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });
   }
   changed() {
+    const fighting = !!this.store.fight();
     for (const s of this.seats()) {
       this.seen(s);
-      this.tell(s, this.view(s.viewer));
+      const view = this.view(s.viewer);
+      if (fighting) this.fight(s, view);
+      this.tell(s, view);
     }
   }
   private dms() {

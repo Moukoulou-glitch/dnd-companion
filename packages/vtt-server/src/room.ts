@@ -10,7 +10,8 @@ import { Eyes } from "../../vtt/src/shared/eyes";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
-import { Vitals, type SeenDoor, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
+import { Fight } from "@dnd/vtt-contract";
+import { Vitals, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
 export interface Sql {
@@ -25,6 +26,8 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
+  /** The companion's combat changed: asked for, and told. */
+  fought(campaign: string): Promise<void>;
   /** Small copies of a map's blocks, made in the DM's browser: a player's sight needs them. */
   addMinis(map: string, batch: ArrayBuffer): Promise<RoomAnswer<{ added: number }>>;
   sightOf(scene: string): Promise<RoomAnswer<Sight>>;
@@ -162,7 +165,7 @@ export class RoomStore {
   }
 
   scenes(bytes: number): Scenes {
-    return { scenes: this.rows<SceneRow>(`${SCENES} ORDER BY s.created_at, s.id`).map(sceneOut), bytes };
+    return { scenes: this.rows<SceneRow>(`${SCENES} ORDER BY s.created_at, s.id`).map(sceneOut), bytes, shown: this.shown() };
   }
   startMap(m: NewMap): { map: string } {
     // Uploads given up on (a closed window): their tiles go after a day.
@@ -475,6 +478,43 @@ export class RoomStore {
     if (scene !== null && !this.scene(scene)) return { ok: false, error: "not-found" };
     this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('shown', ?)", scene);
     return { ok: true, value: { ok: true } };
+  }
+  /** The companion's combat as last heard (none: no combat). */
+  fight(): Fight | null {
+    const text = this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'fight'")[0]?.value;
+    const f = text ? Fight.safeParse(JSON.parse(text)) : undefined;
+    return f?.success ? f.data : null;
+  }
+  /** Whether it's news. */
+  setFight(f: Fight | null): boolean {
+    const text = f && JSON.stringify(f);
+    if ((this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'fight'")[0]?.value ?? null) === text) return false;
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('fight', ?)", text);
+    return true;
+  }
+  /** The combat for one player. `seen`: the tokens on their screen. */
+  seenFight(characters: string[], seen: SeenToken[]): SeenFight | null {
+    const f = this.fight();
+    if (!f) return null;
+    const shown = this.shown();
+    const here = shown ? this.tokens(shown) : undefined;
+    const on = here?.ok ? here.value.tokens : [];
+    // In any scene: one waiting hidden in the next room isn't given away by its turn.
+    const monsters = this.rows<{ id: string; data: string }>("SELECT id, data FROM tokens WHERE json_extract(data, '$.monster') IS NOT NULL").flatMap((r) => this.readToken(r));
+    const told = f.order.filter((e) => {
+      const its = e.kind === "monster" ? monsters.filter((t) => t.monster === e.key) : [];
+      return !its.length || its.some((t) => !t.hidden);
+    });
+    const turn = told.findIndex((e) => e.key === f.turn);
+    return {
+      round: f.round,
+      begun: f.turn !== null,
+      turn: turn < 0 ? null : turn,
+      order: told.map((e) => {
+        const its = on.filter((t) => (e.kind === "pc" ? !!e.characterId && t.character === e.characterId : t.monster === e.key));
+        return { name: e.name, monster: e.kind === "monster", mine: !!e.characterId && characters.includes(e.characterId), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null };
+      }),
+    };
   }
   setNames(names: Record<string, string>) {
     const had = new Map(this.rows<{ character: string; name: string | null }>("SELECT character, name FROM people").map((r) => [r.character, r.name]));

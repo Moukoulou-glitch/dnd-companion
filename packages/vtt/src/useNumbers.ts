@@ -17,7 +17,7 @@ export interface Books {
 }
 
 /** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
-export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void } {
+export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** How many squares across creatures of the content here are; those it has. */ sizes(creatures: string[]): Promise<Record<string, number>> } {
   const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
   const [late, setLate] = useState<string>();
   const [files, setFiles] = useState<string[]>([]);
@@ -27,6 +27,8 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   const saved = useRef(new Map<string, SavedCharacter>());
   const round = useRef<() => void>(() => undefined);
   const telling = useRef(false);
+  /** Waiting for sizes, answered in the order they asked. */
+  const measured = useRef<((of: Record<string, number>) => void)[]>([]);
   const others = useRef(watched);
   others.current = watched;
   const send = (m: ToRules) => rules.current?.postMessage(m);
@@ -46,7 +48,8 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       if (m.is === "books") {
         if (telling.current || m.error) setNote(m.error ? { text: `That file can't be read: ${m.error}`, bad: true } : m.entries ? { text: `Loaded: ${m.entries.toLocaleString("en")} entries.` } : m.files ? { text: "No book content was found in that file. Use the one you load in the Companion.", bad: true } : undefined);
         telling.current = false;
-      } else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
+      } else if (m.is === "sizes") measured.current.shift()?.(m.of);
+      else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
     };
     const ask = async () => {
       if (busy || gone) return;
@@ -129,5 +132,14 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   }, [again]);
   const books: Books = useMemo(() => ({ files, ...(note ? { note: note.text, ...(note.bad ? { bad: true } : {}) } : {}), load, clear }), [files, note, load, clear]);
   const now = useCallback(() => round.current(), []);
-  return { numbers, books, now, ...(late ? { late } : {}) };
+  const sizes = useCallback(
+    (creatures: string[]) =>
+      new Promise<Record<string, number>>((done) => {
+        if (!creatures.length || !rules.current) return done({});
+        measured.current.push(done);
+        send({ do: "sizes", creatures });
+      }),
+    [],
+  );
+  return { numbers, books, now, sizes, ...(late ? { late } : {}) };
 }

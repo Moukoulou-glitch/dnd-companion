@@ -20,7 +20,7 @@ async function gather(campaign: string, scene: Scene, characters: BridgeCharacte
     map: { width: scene.map.width, height: scene.map.height },
     grid: scene.grid,
     sight,
-    tokens: tokens.map(({ id: _, ...t }) => ({ ...t, who: t.label || characters.find((c) => c.id === t.character)?.name || "" })),
+    tokens: tokens.map(({ id: _, monster: _monster, ...t }) => ({ ...t, who: t.label || characters.find((c) => c.id === t.character)?.name || "" })),
     walls,
     lights,
     cover: { on: cover.on, shapes: cover.shapes },

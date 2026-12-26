@@ -6,16 +6,13 @@ import packs from "virtual:content-packs";
 import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Character } from "@dnd/schema";
 import { CharacterLog, HybridClock, parseOps, type Undone } from "@dnd/store";
-import type { FromRules, Numbers, SavedCharacter, ToRules } from "./shared/numbers";
+import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
 let registry = ContentRegistry.fromValidated(packs);
 /** What stands in for something missing here: a character that uses one may be shown wrong. */
 const standIns = new Map<string, string>();
 let packsMade = 0;
-
-/** Squares across, by the size's name ("Medium or Small" in a stat block: its larger). */
-const across = (size: string) => ([["gargantuan", 4], ["huge", 3], ["large", 2], ["medium", 1], ["small", 1], ["tiny", 0.5]] as const).find(([n]) => size.toLowerCase().includes(n))?.[1] ?? 1;
 
 function numbers(c: SavedCharacter): Numbers {
   const snapshot = Character.parse(c.data.snapshot);
@@ -60,6 +57,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     }
     return;
   }
+  if (m.do === "sizes") return say({ is: "sizes", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, across(c.size)]] : []; })) });
   for (const c of m.characters) {
     try {
       say({ is: "numbers", id: c.id, numbers: numbers(c) });
