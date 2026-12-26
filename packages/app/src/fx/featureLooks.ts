@@ -236,7 +236,6 @@ export const FEAT_LOOKS: Record<string, FeatLook> = {
   "orc-aggressive": f("Aggressive", "Race · Orc", 1, "235, 150, 120", "110, 40, 30", "fist", "rise"),
   "feline-agility": f("Feline Agility", "Race · Tabaxi", 1, "255, 225, 180", "200, 140, 60", "wind", "rise"),
   "raven-queen": f("Blessing of the Raven Queen", "Race · Shadar-kai", 1, "190, 190, 215", "40, 40, 70", "wings", "smoke"),
-  "raven-queen-ghostly": f("Blessing of the Raven Queen", "Race · Shadar-kai", 1, "190, 190, 215", "40, 40, 70", "wings", "smoke"),
   // 1st–2nd level
   "bardic-inspiration": f("Bardic Inspiration", "Bard 1", 1, "255, 175, 215", "255, 220, 140", "star", "rise"),
   "wild-shape": f("Wild Shape", "Druid 2", 2, "210, 240, 190", "120, 170, 80", "leaf", "converge"),

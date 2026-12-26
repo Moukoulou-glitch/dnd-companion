@@ -113,7 +113,9 @@ export function turnWarnings(c: Character, sheet: DerivedSheet, intent: TurnInte
   const cb = c.combat;
   if (!cb) return out;
 
-  if (w?.requires && !cb.attackedWith.some((a) => a.attackId === w.requires!.attack)) out.push(w.requires.text);
+  // Martial Arts: after an unarmed strike or any monk weapon (a quarterstaff, a shortsword, a kensei weapon).
+  const after = (id: string) => id === w!.requires!.attack || (w!.requires!.attack === "martial-arts" && sheet.attacks.some((x) => x.attackId === id && x.monkWeapon));
+  if (w?.requires && !cb.attackedWith.some((a) => after(a.attackId))) out.push(w.requires.text);
   if (w?.offHand) {
     // A stack of two daggers is one inventory line but a weapon in each hand.
     const pair = (c.inventory.find((i) => i.id === w.itemInstanceId)?.quantity ?? 1) >= 2;

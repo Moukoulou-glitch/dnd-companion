@@ -235,6 +235,12 @@ export const FRAMES: Record<
   },
 };
 
+/**
+ * Q1: pools that are dice themselves (Superiority Dice, Bardic Inspiration) are drawn as their die. Any other
+ * feature keeps its own token, whatever one use of it rolls (Second Wind, the Talisman, Tentacle of the Deeps).
+ */
+export const isDicePool = (id: string) => /superiority|psionic-energy|^bardic-inspiration|^healing-light$|^balm-of-the-summer-court$/.test(id);
+
 export function ResourceToken({ look, spent, die, origin }: { look: TokenLook; spent: boolean; die?: string; origin?: string }) {
   const id = useId();
   const shape = die ? (DIE_SHAPES[/d\d+/.exec(die)?.[0] ?? ""] ?? DIE_SHAPES.d20!) : undefined;

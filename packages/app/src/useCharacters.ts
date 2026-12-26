@@ -50,6 +50,14 @@ function readSelected(): string | null {
 }
 
 /** Loads every character from the device, tracks the selected one, and records changes. */
+/** What a feature also does at this level, with nothing to ask (Blessing of the Raven Queen from 3rd): recorded as its pick. */
+export function withAutoChoice(type: OperationType, payload: unknown, c: Character): unknown {
+  const p = payload as { action?: string; choice?: string };
+  if (type !== "useAction" || p.choice) return payload;
+  const auto = derive(c, registry).actions.find((a) => a.id === p.action)?.autoChoice;
+  return auto ? { ...p, choice: auto } : payload;
+}
+
 export function useCharacters() {
   const logs = useRef(new Map<string, CharacterLog>());
   const rolls = useRef(new Map<string, RollRecord[]>());
@@ -549,8 +557,9 @@ export function useCharacters() {
   /** Records an operation on the selected character and shows what happened. */
   /** Records an operation and returns any follow-up it asks for (a concentration check). */
   const act = useCallback(
-    (type: OperationType, payload: unknown, label: string): Prompt[] => {
+    (type: OperationType, asked: unknown, label: string): Prompt[] => {
       if (!log || !selectedId) return [];
+      const payload = withAutoChoice(type, asked, log.character);
       // A fast second tap on something that spends: recorded once (commitGuard.ts).
       if (!guard.current.allow(type, payload, Date.now())) {
         setToast({ id: Date.now(), text: "Second tap ignored: that was already recorded.", canUndo: false });

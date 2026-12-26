@@ -33,7 +33,13 @@ describe("13f: the races picked", () => {
     expect([sea.speeds.find((s) => s.mode === "swim")?.total.total, sea.skills.perception.proficiency]).toEqual([30, 1]);
     const sk = pc("race:shadar-kai", 3, { toggles: ["raven-queen-ghostly"] });
     expect(sk.defenses.resist).toEqual(expect.arrayContaining(["necrotic", "fire", "slashing"]));
-    expect(pc("race:shadar-kai", 2).actions.some((a) => a.id === "raven-queen-ghostly")).toBe(false);
+    // Q1: one feature: from 3rd level the teleport brings the resistance by itself.
+    const bless = (level: number) => pc("race:shadar-kai", level).actions.filter((a) => a.id.startsWith("raven-queen"));
+    expect(bless(2).map((a) => [a.id, a.autoChoice, a.untilTurnStart])).toEqual([["raven-queen", undefined, undefined]]);
+    expect(bless(3).map((a) => [a.id, a.autoChoice, a.untilTurnStart])).toEqual([["raven-queen", "ghostly", true]]);
+    // No switch of its own (its chip shows while it lasts); one left on by hand before keeps it, to switch it off.
+    expect(pc("race:shadar-kai", 2).toggles.some((t) => t.name === "raven-queen-ghostly")).toBe(false);
+    expect(sk.toggles.some((t) => t.name === "raven-queen-ghostly" && t.on)).toBe(true);
   });
 });
 

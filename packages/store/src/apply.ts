@@ -1547,6 +1547,12 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
 
     case "useAction": {
       const a = sheet.actions.find((x) => x.id === op.payload.action);
+      // A log from when the Raven Queen's resistance was an action of its own: what it did then.
+      if (!a && op.payload.action === "raven-queen-ghostly") {
+        c.effects.push({ id: `${op.id}-turn`, effect: "custom", custom: { name: "Blessing of the Raven Queen: ghostly", modifiers: [] }, untilTurnStart: true, rounds: 1, toggles: [op.payload.action], ...(c.combat ? {} : { outOfCombat: true }) });
+        c.toggles = [...new Set([...c.toggles, op.payload.action])];
+        break;
+      }
       if (!a) {
         notes.push(`Unknown feature "${op.payload.action}".`);
         break;

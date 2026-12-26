@@ -2,7 +2,7 @@ import type { Encounter } from "../cloud";
 import { useState, type ReactNode } from "react";
 import { NumberStep } from "./Adjust";
 import { HitDiceRow } from "./HitDice";
-import { KnotToken, ResourceToken, tokenLook, type TokenLook } from "./Tokens";
+import { isDicePool, KnotToken, ResourceToken, tokenLook, type TokenLook } from "./Tokens";
 import { ShapeCard } from "./Shapes";
 import { SummonsCard } from "./Summons";
 import type { ContentRegistry, DerivedSheet, ResourceResult, ShapeKind } from "@dnd/engine";
@@ -655,7 +655,7 @@ export function PlayTab({
                   name={r.name}
                   look={tokenLook(r, sheet.actions)}
                   {...(r.origin ? { origin: r.origin } : {})}
-                  {...(r.die && !r.pool ? { die: r.die } : {})}
+                  {...(r.die && !r.pool && (isDicePool(r.id) || r.max > 12) ? { die: r.die } : {})}
                   total={r.max}
                   used={r.used}
                   onSpend={() => prompts.spendResource(r)}

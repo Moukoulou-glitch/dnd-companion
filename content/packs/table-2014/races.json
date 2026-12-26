@@ -3997,6 +3997,14 @@
         ],
         "modifiers": [
           {
+            "selector": "defense.resist.all",
+            "op": "resist",
+            "label": "Blessing of the Raven Queen",
+            "when": {
+              "toggle": "raven-queen-ghostly"
+            }
+          },
+          {
             "selector": "defense.resist.acid",
             "op": "resist",
             "label": "Blessing of the Raven Queen",
@@ -4110,18 +4118,17 @@
               "resource": "raven-queen",
               "amount": 1
             },
-            "note": "Teleport up to 30 ft to an unoccupied space you can see."
-          },
-          {
-            "id": "raven-queen-ghostly",
-            "name": "Blessing of the Raven Queen: ghostly",
-            "economy": "free",
-            "minLevel": 3,
-            "toggles": [
-              "raven-queen-ghostly"
-            ],
+            "choiceToggles": {
+              "ghostly": [
+                "raven-queen-ghostly"
+              ]
+            },
+            "autoChoice": {
+              "level": 3,
+              "choice": "ghostly"
+            },
             "untilTurnStart": true,
-            "note": "Right after the teleport: resistance to all damage until the start of your next turn."
+            "note": "Teleport up to 30 ft to an unoccupied space you can see. From 3rd level: resistance to all damage until the start of your next turn."
           }
         ]
       }

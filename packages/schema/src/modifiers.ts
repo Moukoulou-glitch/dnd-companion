@@ -583,6 +583,8 @@ export const ActionDef = z
       .optional(),
     /** The pick from `choose` switches these on, and the other picks' off (Starry Form: "Dragon" → starry-form-dragon). */
     choiceToggles: z.record(z.string(), z.array(z.string())).optional(),
+    /** From this character level, using it is this pick of `choiceToggles`, without asking (Blessing of the Raven Queen: ghostly at 3rd). */
+    autoChoice: z.object({ level: z.number().int().min(1).max(20), choice: z.string() }).strict().optional(),
     /** Spend a spell slot to heal this die per slot level (Combat Wild Shape: 1d8). The panel asks which slot. */
     slotHeal: z.object({ die: z.string() }).strict().optional(),
     /** With `choiceSpendsSlot`: the slot's level comes back as its item's charges, never past their maximum (Tithanonas' Spell Shard). */

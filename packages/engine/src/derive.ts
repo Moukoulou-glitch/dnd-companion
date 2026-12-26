@@ -63,6 +63,7 @@ export interface SkillResult extends RollBreakdown {
   proficiency: 0 | 1 | 2;
 }
 
+const KENSEI = "feature:way-of-the-kensei-path-of-the-kensei";
 export interface WeaponAttack {
   /** Item definition id or feature attack id; selectors "attack.<id>" target it. */
   attackId: string;
@@ -91,6 +92,8 @@ export interface WeaponAttack {
   };
   properties: string[];
   range?: [number, number];
+  /** A monk's weapon, held as Martial Arts asks (no armor, no shield): the bonus unarmed strike can follow it. */
+  monkWeapon?: boolean;
   /** The second weapon of two-weapon fighting, attacked with a bonus action. */
   offHand?: boolean;
   /** Only after attacking with another attack this turn (the second Psychic Blade). */
@@ -339,6 +342,8 @@ export interface ActionResult {
   choiceRefillsCharges?: boolean;
   /** Starry Form: the pick's switches. */
   choiceToggles?: Record<string, string[]>;
+  /** Done with it by itself at this level, as this pick (Blessing of the Raven Queen from 3rd: "ghostly"): nothing to ask. */
+  autoChoice?: string;
   /** Done before your first attack with its item on your turn (Defender). */
   beforeFirstAttack?: boolean;
   /** Only below half your hit points (Unearthly Recovery). */
@@ -1606,6 +1611,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     return d && d.kind === "dice" ? d.dice : undefined;
   })();
   const shieldWorn = equipped.some((e) => e.def.category === "shield");
+  const kindOf = (x: string) => x.toLowerCase().replace(/[^a-z]/g, "");
+  const kenseiWeapons = new Set(sources.some((x) => x.id === KENSEI) ? (c.choices[KENSEI]?.["kensei-weapons"] ?? []).map(kindOf) : []);
   const buildAttacks = (
     w: WeaponLike,
     o: {
@@ -1621,7 +1628,14 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   ) => {
     // Martial Arts: a monk weapon (a shortsword, or a simple melee weapon that isn't two-handed or heavy), with no
     // armor or shield: Dexterity if it's better, and the Martial Arts die if it's bigger.
-    const monkWeapon = !!martialArtsDie && !!o.itemInstanceId && !armorWorn && !shieldWorn && w.kind === "melee" && (w.group === "shortsword" || (w.category === "simple" && !w.properties.includes("two-handed") && !w.properties.includes("heavy")));
+    // The kensei's picks are monk weapons too, ranged ones as well.
+    const kensei = kenseiWeapons.has(kindOf(w.group ?? ""));
+    const monkWeapon =
+      !!martialArtsDie &&
+      !!o.itemInstanceId &&
+      !armorWorn &&
+      !shieldWorn &&
+      (kensei || (w.kind === "melee" && (w.group === "shortsword" || (w.category === "simple" && !w.properties.includes("two-handed") && !w.properties.includes("heavy")))));
     if (monkWeapon) {
       const sides = (d: string) => Number(/^1d(\d+)$/.exec(d)?.[1] ?? 0);
       if (sides(martialArtsDie) > sides(w.damage)) w = { ...w, damage: martialArtsDie };
@@ -1694,6 +1708,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
         properties: w.properties,
       };
       if (o.itemInstanceId) entry.itemInstanceId = o.itemInstanceId;
+      if (monkWeapon) entry.monkWeapon = true;
       // Another damage type, picked on the roll (Draconic Strike).
       for (const a of modsFor(damageKeys, o.itemInstanceId))
         if (a.mod.op === "changeDamageType" && typeof a.mod.value === "string" && conditionState(a.mod.when) !== "fail")
@@ -2603,7 +2618,12 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
       if (a.slotHeal) entry.slotHeal = a.slotHeal;
       if (a.choiceSpendsSlot) entry.choiceSpendsSlot = true;
       if (a.choiceRefillsCharges) entry.choiceRefillsCharges = true;
-      if (a.choiceToggles) entry.choiceToggles = entry.choose && a.upToItemBonus ? Object.fromEntries(Object.entries(a.choiceToggles).filter(([o]) => entry.choose!.options.includes(o))) : a.choiceToggles;
+      // What it also does from a level on (`autoChoice`): before that, it isn't there.
+      if (a.autoChoice) {
+        if (level >= a.autoChoice.level) entry.autoChoice = a.autoChoice.choice;
+        else delete entry.untilTurnStart;
+      }
+      if (a.choiceToggles && (!a.autoChoice || entry.autoChoice)) entry.choiceToggles = entry.choose && a.upToItemBonus ? Object.fromEntries(Object.entries(a.choiceToggles).filter(([o]) => entry.choose!.options.includes(o))) : a.choiceToggles;
       // Defensive Duelist (remastered): proficiency bonus + half Dexterity (rounded up, at least 1).
       if (a.id === "defensive-duelist") {
         const half = Math.max(1, Math.ceil(mods.dex / 2));
@@ -2851,7 +2871,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
     // Dodge shows as its own effect chip while it lasts, not as a switch.
     if (switcher?.common) continue;
     // A pick that lasts until your next turn (Defender's bonus to AC) shows as its effect chip too.
-    if (sources.some((src) => (src.grant.actions ?? []).some((x) => x.untilTurnStart && Object.values(x.choiceToggles ?? {}).some((ts) => ts.includes(name))))) continue;
+    // (Switched on by hand before, with no chip of its own: it keeps its switch, to switch it off.)
+    if (!(c.toggles.includes(name) && !c.effects.some((e) => e.toggles?.includes(name))) && sources.some((src) => (src.grant.actions ?? []).some((x) => x.untilTurnStart && Object.values(x.choiceToggles ?? {}).some((ts) => ts.includes(name))))) continue;
     const byAction = switcher?.name;
     const label = TOGGLE_LABELS[name] ?? byAction ?? (a.mod.op === "note" ? a.source.label : labelOf(a));
     toggles.push({ name, label, on: c.toggles.includes(name), ...(TOGGLE_REMINDERS[name] ? { reminders: TOGGLE_REMINDERS[name]!.map(fillTag) } : {}) });
@@ -2929,6 +2950,8 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   }
   // A resource spent by a feature that rolls a die (Second Wind's d10): that die, and what it does.
   for (const r of resources) {
+    // One feature among several that spend it (Hand of Healing on ki points) says nothing of the pool.
+    if (r.id === "ki") continue;
     const a = actions.find((x) => x.cost?.resource === r.id && (x.heal?.dice.length || x.tempHp?.dice.length || x.roll?.dice.length));
     if (!a) continue;
     const amt = a.heal ?? a.tempHp ?? a.roll!;
