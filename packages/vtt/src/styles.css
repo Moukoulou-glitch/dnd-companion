@@ -393,6 +393,9 @@ dialog h2 {
 .bar.right {
   right: 16px;
   bottom: 16px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100vw - 32px);
 }
 .zoom {
   min-width: 56px;
@@ -1095,4 +1098,152 @@ label.row,
   place-items: center;
   margin-bottom: 12px;
   text-decoration: none;
+}
+
+/* Whose eyes: on the screen the players share. */
+.fight li {
+  display: flex;
+}
+.fight li .fighter {
+  flex: 1;
+  min-width: 0;
+}
+.eye {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  min-height: 44px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.eye:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel-raised);
+}
+.eye.open {
+  color: var(--teal);
+}
+.eye:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Handouts. */
+.panel.over {
+  outline: 3px dashed var(--teal);
+}
+.panel .back-to {
+  padding-left: 0;
+}
+.handout-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.handout-list .grow > .small {
+  display: block;
+}
+.thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  font-size: 26px;
+  background: var(--panel-raised);
+  border-radius: 6px;
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.handout-look {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.handout-look img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+}
+textarea.field {
+  padding: 10px 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+.check.inner {
+  margin-left: 34px;
+}
+.handout-over {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(4, 6, 10, 0.8);
+}
+.handout {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  outline: none;
+}
+.handout.letter {
+  width: min(680px, 100%);
+}
+.handout-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 4px 4px 20px;
+  background: var(--panel);
+}
+.handout-head h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  overflow-wrap: anywhere;
+}
+.handout img {
+  display: block;
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 88px);
+  margin: 0 auto;
+  object-fit: contain;
+}
+.handout:has(.handout-text) img {
+  max-height: calc(100dvh - 220px);
+}
+.handout-text {
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: 16px 24px 24px;
+  font-size: 1.2rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

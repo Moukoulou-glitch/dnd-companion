@@ -11,6 +11,7 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { Fight } from "@dnd/vtt-contract";
+import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
@@ -58,6 +59,12 @@ export interface RoomApi {
   changeToken(id: string, change: TokenChange): Promise<RoomAnswer<Token>>;
   deleteToken(id: string): Promise<RoomAnswer<{ ok: true }>>;
   addImage(body: ArrayBuffer): Promise<RoomAnswer<{ image: string }>>;
+  handouts(): Promise<Handout[]>;
+  addPicture(body: ArrayBuffer): Promise<RoomAnswer<{ picture: string }>>;
+  addHandout(h: HandoutData): Promise<RoomAnswer<Handout>>;
+  changeHandout(id: string, change: HandoutChange): Promise<RoomAnswer<Handout>>;
+  deleteHandout(id: string): Promise<RoomAnswer<{ ok: true }>>;
+  putBefore(id: string | null): Promise<RoomAnswer<{ ok: true }>>;
   setScreen(screen: Screen): Promise<RoomAnswer<{ ok: true }>>;
   image(id: string, dm: boolean, whose: Whose): Promise<{ type: string; body: ArrayBuffer } | null>;
 }
@@ -118,6 +125,9 @@ export class RoomStore {
     sql.exec("CREATE TABLE IF NOT EXISTS looks (character TEXT PRIMARY KEY, image TEXT, data TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
     // 3a: which scene the players see; characters' names and numbers as last told (the companion's, never changed here).
+    // Their pictures apart from the tokens': those go when no token has them.
+    sql.exec("CREATE TABLE IF NOT EXISTS handouts (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS people (character TEXT PRIMARY KEY, name TEXT, vitals TEXT)");
     // 4d: how each scene is seen, what each player has seen of it, and the maps' blocks made small.
@@ -513,6 +523,8 @@ export class RoomStore {
     this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('fight', ?)", text);
     const up = f?.order.find((e) => e.key === f.turn);
     // The last character on the map to have had a turn: the shared screen stays with them while the monsters act.
+    // Someone else's turn: what was picked on the shared screen was for the one before.
+    if (this.screen().turn && (f?.id !== was?.id || f?.turn !== was?.turn || f?.round !== was?.round)) this.pick(null);
     const on = this.tokens(this.shown() ?? "");
     if (!f || (up?.kind === "pc" && on.ok && on.value.tokens.some((t) => t.character === up.characterId))) this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('last', ?)", up?.characterId ?? null);
     let tokens = false;
@@ -541,7 +553,7 @@ export class RoomStore {
     const monsters = this.monsterTokens();
     const told = f.order.filter((e) => {
       const its = e.kind === "monster" ? monsters.filter((t) => t.monster === e.key) : [];
-      return !its.length || its.some((t) => !t.hidden);
+      return !its.length || its.some((t) => !t.hidden && (!t.ethereal || seen.some((x) => x.id === t.id)));
     });
     const turn = told.findIndex((e) => e.key === f.turn);
     return {
@@ -550,7 +562,7 @@ export class RoomStore {
       turn: turn < 0 ? null : turn,
       order: told.map((e) => {
         const its = on.filter((t) => (e.kind === "pc" ? !!e.characterId && t.character === e.characterId : t.monster === e.key));
-        return { name: e.name, monster: e.kind === "monster", mine: !!e.characterId && whose !== "screen" && whose.includes(e.characterId), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null };
+        return { name: e.name, monster: e.kind === "monster", mine: !!e.characterId && whose !== "screen" && whose.includes(e.characterId), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null, ...(whose === "screen" ? { eyes: its.find((t) => this.lends(t))?.id ?? null } : {}) };
       }),
     };
   }
@@ -578,7 +590,7 @@ export class RoomStore {
     return news;
   }
   /** The table as one player sees it: the scene shown, its tokens that aren't hidden, theirs marked. */
-  table(whose: Whose): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null } {
+  table(whose: Whose): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null; picked?: boolean; party?: { token: string; name: string }[] } {
     const id = this.shown();
     if (!id) return { scene: null, tokens: [], doors: [] };
     const row = this.scene(id)!;
@@ -609,7 +621,7 @@ export class RoomStore {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },
       tokens,
       doors: doors.map((d) => ({ id: d.id, ax: d.points[0]![0], ay: d.points[0]![1], bx: d.points.at(-1)![0], by: d.points.at(-1)![1], open: !!d.open })),
-      ...(through === undefined ? {} : { through }),
+      ...(through === undefined ? {} : { through, picked: this.picked() !== undefined, party: (all.ok ? all.value.tokens : []).flatMap((t) => (t.character ? [{ token: t.id, name: t.label || people.get(t.character)?.name || "Creature" }] : [])) }),
     };
   }
   /** How the players' shared screen sees. */
@@ -620,10 +632,28 @@ export class RoomStore {
   }
   setScreen(s: Screen): RoomAnswer<{ ok: true }> {
     this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('screen', ?)", JSON.stringify(s));
+    this.pick(null);
     return { ok: true, value: { ok: true } };
+  }
+  /** Whether the shared screen may see through a token: a character's, or a creature's that players may know of. */
+  private lends(t: Token): boolean {
+    return !!t.character || (!t.hidden && !t.ethereal);
+  }
+  /** Picked on the shared screen itself: a token of the scene shown, or all of the party (none: nothing picked). */
+  private picked(): string | undefined {
+    const of = this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'eyes'")[0]?.value ?? undefined;
+    if (!of || of === "all") return of;
+    const on = this.tokens(this.shown() ?? "");
+    return on.ok && on.value.tokens.some((t) => t.id === of && this.lends(t)) ? of : undefined;
+  }
+  /** See through this one, on the shared screen, till the next turn (with none by turns: till another is picked). */
+  pick(of: string | null) {
+    if ((this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'eyes'")[0]?.value ?? null) !== of) this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('eyes', ?)", of);
   }
   /** Whose eyes the shared screen sees through now: a token of the scene shown (none: all of the party's). */
   private through(): string | undefined {
+    const picked = this.picked();
+    if (picked) return picked === "all" ? undefined : picked;
     const scene = this.shown();
     const all = scene ? this.tokens(scene) : undefined;
     const on = all?.ok ? all.value.tokens : [];
@@ -739,9 +769,76 @@ export class RoomStore {
     return { ok: true, value: { image: id } };
   }
   image(id: string, dm: boolean, whose: Whose = []): { type: string; body: ArrayBuffer } | null {
+    const shown = this.rows<{ id: string }>("SELECT id FROM pictures WHERE id = ?", id).length > 0;
+    if (shown) {
+      // A handout's: only to those who have it.
+      if (!dm && !this.handoutsOf(whose).some((h) => h.picture?.id === id)) return null;
+      return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM pictures WHERE id = ?", id)[0] ?? null;
+    }
     // A player's: only one on a token they see.
     if (!dm && !this.table(whose).tokens.some((t) => t.image === id)) return null;
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM images WHERE id = ?", id)[0] ?? null;
+  }
+  /** All of them, the newest first. */
+  handouts(): Handout[] {
+    return this.rows<{ id: string; data: string }>("SELECT id, data FROM handouts ORDER BY created_at DESC, rowid DESC").flatMap((r) => {
+      const h = HandoutData.safeParse(JSON.parse(r.data));
+      return h.success ? [{ id: r.id, ...h.data }] : [];
+    });
+  }
+  /** Those a player has to look at; the shared screen, only what's everyone's. */
+  handoutsOf(whose: Whose): SeenHandout[] {
+    return this.handouts().flatMap(({ to, ...h }) => (to === "all" || (to && whose !== "screen" && to.some((c) => whose.includes(c))) ? [h] : []));
+  }
+  /** What's before the players now. */
+  before(): Showing | null {
+    const text = this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'before'")[0]?.value;
+    const s = text ? Showing.safeParse(JSON.parse(text)) : undefined;
+    return s?.success ? s.data : null;
+  }
+  putBefore(id: string | null): RoomAnswer<{ ok: true }> {
+    if (id !== null && !this.handouts().some((h) => h.id === id && h.to)) return { ok: false, error: "not-found" };
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('before', ?)", id === null ? null : JSON.stringify({ id, at: this.now() }));
+    return { ok: true, value: { ok: true } };
+  }
+  addPicture(body: Uint8Array): RoomAnswer<{ picture: string }> {
+    const type = imageType(body);
+    if (!type || body.length > PICTURE_BYTES) return { ok: false, error: "bad-request" };
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO pictures (id, type, body, created_at) VALUES (?, ?, ?, ?)", id, type, body.slice().buffer, this.now());
+    return { ok: true, value: { picture: id } };
+  }
+  /** Pictures no handout has go, a day after they came (one may be on its way to one). */
+  private dropPictures() {
+    this.sql.exec("DELETE FROM pictures WHERE created_at < ? AND id NOT IN (SELECT json_extract(data, '$.picture.id') FROM handouts WHERE json_extract(data, '$.picture.id') IS NOT NULL)", this.now() - DAY);
+  }
+  private hasPicture(h: HandoutData): boolean {
+    return !h.picture || this.rows("SELECT id FROM pictures WHERE id = ?", h.picture.id).length > 0;
+  }
+  addHandout(h: HandoutData): RoomAnswer<Handout> {
+    if (this.rows<{ n: number }>("SELECT COUNT(*) AS n FROM handouts")[0]!.n >= HANDOUTS_MAX) return { ok: false, error: "too-many" };
+    if (!this.hasPicture(h)) return { ok: false, error: "bad-request" };
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO handouts (id, data, created_at) VALUES (?, ?, ?)", id, JSON.stringify(h), this.now());
+    this.dropPictures();
+    return { ok: true, value: { id, ...h } };
+  }
+  changeHandout(id: string, change: HandoutChange): RoomAnswer<Handout> {
+    const had = this.handouts().find((h) => h.id === id);
+    if (!had) return { ok: false, error: "not-found" };
+    const { id: _, ...was } = had;
+    const h = HandoutData.safeParse({ ...was, ...change });
+    if (!h.success || !this.hasPicture(h.data)) return { ok: false, error: "bad-request" };
+    this.sql.exec("UPDATE handouts SET data = ? WHERE id = ?", JSON.stringify(h.data), id);
+    if ("picture" in change) this.dropPictures();
+    if (!h.data.to && this.before()?.id === id) this.putBefore(null);
+    return { ok: true, value: { id, ...h.data } };
+  }
+  deleteHandout(id: string): RoomAnswer<{ ok: true }> {
+    this.sql.exec("DELETE FROM handouts WHERE id = ?", id);
+    if (this.before()?.id === id) this.putBefore(null);
+    this.dropPictures();
+    return { ok: true, value: { ok: true } };
   }
   pack(id: string, z: number, px: number, py: number, dm: boolean): { body: ArrayBuffer; keep: boolean } | null {
     const m = this.map(id);

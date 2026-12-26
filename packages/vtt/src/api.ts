@@ -4,6 +4,7 @@ import { Fog, type FogChange } from "./shared/fog";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
+import { Handout, PictureKept, type HandoutChange, type HandoutData } from "./shared/handouts";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -80,6 +81,12 @@ export const api = {
   changeCharacter: (c: string, id: string, ops: CharacterOp[]) => call("POST", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, { ops }),
   takeBack: (c: string, id: string, ops: string[]) => call("DELETE", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, ops),
   fight: (c: string, fight: string, what: FightDo) => call("POST", `${of(c)}/fight/${encodeURIComponent(fight)}`, FightDone, undefined, what),
+  handouts: (c: string, s?: AbortSignal) => get(`${of(c)}/handouts`, z.object({ handouts: z.array(Handout) }), s),
+  addPicture: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/handouts/pictures`, PictureKept, undefined, picture),
+  addHandout: (c: string, h: HandoutData) => call("POST", `${of(c)}/handouts`, Handout, undefined, h),
+  changeHandout: (c: string, id: string, h: HandoutChange) => call("PATCH", `${of(c)}/handouts/${id}`, Handout, undefined, h),
+  deleteHandout: (c: string, id: string) => call("DELETE", `${of(c)}/handouts/${id}`, Ok),
+  putBefore: (c: string, handout: string | null) => call("PUT", `${of(c)}/handouts/before`, Ok, undefined, { handout }),
   setScreen: (c: string, s: Screen) => call("PUT", `${of(c)}/screen`, Ok, undefined, s),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),

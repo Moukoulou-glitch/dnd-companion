@@ -2,11 +2,12 @@
 import { Fight } from "@dnd/vtt-contract";
 import { z } from "zod";
 import { Ambient } from "./lights";
+import { SeenHandout, Handout, Showing } from "./handouts";
 import { Looked } from "./look";
 import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 8;
+export const LIVE_VERSION = 9;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -38,6 +39,8 @@ export const ToRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("numbers"), of: z.record(Id, Vitals) }).strict(),
   /** A door someone sees, opened or shut. */
   z.object({ type: z.literal("door"), door: Id, open: z.boolean() }).strict(),
+  /** The shared screen's: whose eyes to see through now, by token; "all": the whole party's; none: as the DM set it, by turns. */
+  z.object({ type: z.literal("eyes"), of: Id.nullable() }).strict(),
   /** Still here: the room checks again that this person may be. */
   z.object({ type: z.literal("here") }).strict(),
 ]);
@@ -72,13 +75,15 @@ export const SeenFight = z.object({
   begun: z.boolean(),
   /** Whose turn it is, by place in `order` (none: not begun, or someone they aren't told of). */
   turn: z.number().nullable(),
-  order: z.array(z.object({ name: z.string(), monster: z.boolean(), mine: z.boolean(), init: z.number().nullable(), out: z.boolean().optional(), /** How hurt a monster looks. */ health: z.string().optional(), /** Its token, when it's on their screen. */ token: z.string().nullable() })),
+  order: z.array(z.object({ name: z.string(), monster: z.boolean(), mine: z.boolean(), init: z.number().nullable(), out: z.boolean().optional(), /** How hurt a monster looks. */ health: z.string().optional(), /** Its token, when it's on their screen. */ token: z.string().nullable(), /** The shared screen's alone: the token whose eyes it can see through (none: none on this map). */ eyes: z.string().nullable().optional() })),
 });
 export type SeenFight = z.infer<typeof SeenFight>;
 
 export const FromRoom = z.discriminatedUnion("type", [
   /** A player's whole view. */
-  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional() }),
+  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional(), /** Whether that was picked on it. */ picked: z.boolean().optional(), /** The party's tokens on the map. */ party: z.array(z.object({ token: z.string(), name: z.string() })).optional() }),
+  /** What they have to look at, and what's before them now. The DM's: all there is, and who has it. */
+  z.object({ type: z.literal("handouts"), all: z.array(z.union([Handout, SeenHandout])), showing: Showing.nullable() }),
   /** A player's: what of a scene they've seen so far (blocks.ts), told when there's more of it. */
   z.object({ type: z.literal("seen"), scene: z.string(), bits: z.string() }),
   /** The door they tried is locked. */
