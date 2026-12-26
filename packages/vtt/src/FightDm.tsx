@@ -1,6 +1,8 @@
-import { useState } from "react";
-import type { Fight, FightDo, Fighter } from "@dnd/vtt-contract";
-import { api, type ApiError } from "./api";
+import { useMemo, useRef, useState } from "react";
+import { settled, type Fight, type FightDo, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
+import { api, ApiError } from "./api";
+import type { Changes } from "./useChanges";
+import { SentNote } from "./SentNote";
 import { asError } from "./useLoaded";
 import { FightList } from "./FightList";
 import { Conditions, HurtForm } from "./HurtForm";
@@ -8,25 +10,64 @@ import type { Shown } from "./TokenLayer";
 
 const hpOf = (f: Fighter) => `${f.hp}${f.temp ? `+${f.temp}` : ""}/${f.maxHp}`;
 
-/** Does something to the companion's combat, one at a time; what comes of it is told by the room. */
-export function useFightDo(campaign: string, fight: Fight | null, failed: (e: ApiError) => void) {
+type Points = Pick<Fighter, "hp" | "temp" | "conditions">;
+/**
+ * The companion's combat, and what the DM does to it: a monster's hit points and conditions show at once, worked out
+ * as the companion will, and are sent one after the other; turns wait for its word.
+ */
+export function useFightDo(campaign: string, heard: Fight | null, failed: (e: ApiError) => void) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string>();
-  const act = async (what: FightDo): Promise<boolean> => {
-    if (!fight || busy) return false;
+  /** What monsters come to by what's on its way. */
+  const [laid, setLaid] = useState<Record<string, Points & { by: number }>>({});
+  const count = useRef(0);
+  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const fight = useMemo(() => heard && { ...heard, order: heard.order.map((f) => (laid[f.key] ? (({ by: _, ...p }) => ({ ...f, ...p }))(laid[f.key]!) : f)) }, [heard, laid]);
+  const latest = useRef(fight);
+  latest.current = fight;
+  const queue = <T,>(go: () => Promise<T>): Promise<T> => {
+    const next = line.current.then(go);
+    line.current = next.catch(() => undefined);
+    return next;
+  };
+  const act = async (what: Extract<FightDo, { do: "begin" | "next" | "prev" }>) => {
+    const f = latest.current;
+    if (!f || busy) return;
     setBusy(true);
     try {
-      const r = await api.fight(campaign, fight.id, what);
-      if (what.do === "next" || what.do === "begin") setSaid(r.said);
-      return true;
+      const r = await queue(() => api.fight(campaign, f.id, what));
+      if (what.do !== "prev") setSaid(r.said);
     } catch (e) {
       failed(asError(e));
-      return false;
     } finally {
       setBusy(false);
     }
   };
-  return { act, busy, said };
+  /** Thrown when it doesn't go through: they're as they were. */
+  const monsters = async (changes: MonsterChange[]): Promise<void> => {
+    const f = latest.current;
+    if (!f) throw new ApiError("The combat is over.", "refused");
+    const by = ++count.current;
+    const to: typeof laid = {};
+    for (const c of changes) {
+      const m = f.order.find((x) => x.key === c.key);
+      const p = m && settled({ ...m, ...to[c.key] }, c);
+      if (m && p) to[c.key] = { ...laid[c.key], ...to[c.key], ...p, by };
+    }
+    setLaid((was) => ({ ...was, ...to }));
+    const lift = () => setLaid((was) => Object.fromEntries(Object.entries(was).filter(([, p]) => p.by !== by)));
+    try {
+      const r = await queue(() => api.fight(campaign, f.id, { do: "many", changes }));
+      // By now the room has told of it, or is about to.
+      setTimeout(lift, 500);
+      if (r.missed) throw new ApiError(`${r.missed} of them ${r.missed === 1 ? "has" : "have"} changed or left the combat since.`, "refused");
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "refused")) lift();
+      else setTimeout(lift, 0);
+      throw e;
+    }
+  };
+  return { fight, act, monsters, busy, said };
 }
 export type FightHand = ReturnType<typeof useFightDo>;
 
@@ -100,8 +141,7 @@ export function FightDm({ fight, tokens, hand, find, place, reveal }: { fight: F
 }
 
 /** A monster of the combat, on its token's panel: its numbers are the companion's, and change there. */
-export function FighterPart({ f, hand }: { f: Fighter; hand: FightHand }) {
-  const [tests, setTests] = useState<string>();
+export function FighterPart({ f, changes }: { f: Fighter; changes: Changes }) {
   const on = f.conditions ?? [];
   return (
     <div className="numbers">
@@ -112,23 +152,11 @@ export function FighterPart({ f, hand }: { f: Fighter; hand: FightHand }) {
         </strong>{" "}
         HP <strong>{f.ac}</strong> AC
       </p>
-      <HurtForm
-        busy={hand.busy}
-        act={async (h) => {
-          setTests(undefined);
-          const ok = await hand.act({ do: h.do === "damage" ? "hurt" : h.do, key: f.key, amount: h.amount });
-          if (ok && h.do === "damage" && f.concentration) setTests(`${f.name} was concentrating on ${f.concentration}. Its Constitution save is DC ${Math.max(10, Math.floor(h.amount / 2))} (at 0 hit points it ends): settle it in the Companion.`);
-          return ok;
-        }}
-      />
-      {tests && (
-        <p className="problem" role="status">
-          {tests}
-        </p>
-      )}
+      <HurtForm act={(h) => changes.act(f.key, [{ name: f.name, monster: f, change: { do: h.do === "damage" ? "hurt" : h.do, key: f.key, amount: h.amount } }])} />
+      <SentNote changes={changes} on={f.key} />
       {!!f.effects?.length && <p>Effects: {f.effects.join(", ")}</p>}
       {f.concentration && <p>Concentrating on {f.concentration}</p>}
-      <Conditions on={on} busy={hand.busy} set={(c, to) => void hand.act({ do: "conditions", key: f.key, conditions: to ? [...on, c] : on.filter((x) => x !== c) })} />
+      <Conditions on={on} set={(c, to) => void changes.act(f.key, [{ name: f.name, monster: f, change: { do: "conditions", key: f.key, conditions: to ? [...on, c] : on.filter((x) => x !== c) } }])} />
     </div>
   );
 }

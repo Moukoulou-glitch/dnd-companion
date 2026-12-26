@@ -45,6 +45,8 @@ export const Fighter = z.object({
   /** Sits out for now. */
   out: z.boolean().optional(),
   creature: z.string().optional(),
+  /** What it resists and the like, in its stat block's words: of the DM's own creatures, as `size`. */
+  defenses: z.object({ resist: z.array(z.string()), immune: z.array(z.string()), vulnerable: z.array(z.string()) }).optional(),
   /** "Large": of the DM's own stat blocks, which only the companion has. */
   size: z.string().optional(),
   ac: z.number().optional(),
@@ -64,6 +66,34 @@ export type Fight = z.infer<typeof Fight>;
 
 const Key = z.string().min(1).max(120);
 const Amount = z.number().int().min(1).max(5000);
+/** 5c: a change to one monster. `set`: back to what it was, if it's still as this change left it (`now`): an undo. */
+const Points = z.object({ hp: z.number().int().min(0).max(5000), temp: z.number().int().min(0).max(5000) }).strict();
+export const MonsterChange = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("hurt"), key: Key, amount: Amount }).strict(),
+  z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
+  z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
+  z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
+  z.object({ do: z.literal("set"), key: Key, now: Points, to: Points }).strict(),
+]);
+export type MonsterChange = z.infer<typeof MonsterChange>;
+/** What a change leaves a monster with (none: it doesn't apply). The same here and there, so the DM's screen needn't wait. */
+export function settled(m: { hp?: number | undefined; maxHp?: number | undefined; temp?: number | undefined }, c: MonsterChange): { hp?: number; temp?: number; conditions?: string[] } | undefined {
+  const [hp, temp, max] = [m.hp ?? 0, m.temp ?? 0, m.maxHp ?? 1];
+  switch (c.do) {
+    // Damage takes the temporary ones first; those don't add up (as on the phone).
+    case "hurt":
+      return { hp: Math.max(0, hp - Math.max(0, c.amount - temp)), temp: Math.max(0, temp - c.amount) };
+    case "heal":
+      return { hp: Math.min(max, hp + c.amount) };
+    case "temp":
+      return { temp: Math.max(temp, c.amount) };
+    case "conditions":
+      return { conditions: c.conditions };
+    case "set":
+      return hp === c.now.hp && temp === c.now.temp ? { hp: c.to.hp, temp: c.to.temp } : undefined;
+  }
+}
+
 /** What the DM does to a combat from the map: done by the companion, as if pressed there. */
 export const FightDo = z.discriminatedUnion("do", [
   z.object({ do: z.literal("begin") }).strict(),
@@ -74,10 +104,12 @@ export const FightDo = z.discriminatedUnion("do", [
   z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
+  /** 5c: several monsters at once. */
+  z.object({ do: z.literal("many"), changes: z.array(MonsterChange).min(1).max(80) }).strict(),
 ]);
 export type FightDo = z.infer<typeof FightDo>;
 /** `said`: something for the DM to read (a recharge rolled). */
-export const FightDone = z.object({ said: z.string().optional() });
+export const FightDone = z.object({ said: z.string().optional(), /** How many of `many` weren't done: gone from the combat, or changed since. */ missed: z.number().optional() });
 export type FightDone = z.infer<typeof FightDone>;
 
 /** 5b: a change the DM sends to a character from the map: the companion's own operations, and only these. Recorded with its engine in the DM's browser, added to the character's log by the companion. */

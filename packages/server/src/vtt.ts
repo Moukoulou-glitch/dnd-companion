@@ -3,12 +3,16 @@
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, type BridgeResult, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
+const campaignsReady = new WeakSet<object>();
 async function campaignIds(env: Env, names: Iterable<string>): Promise<Map<string, string>> {
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)").run();
+  if (!campaignsReady.has(env.DB)) {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)").run();
+    campaignsReady.add(env.DB);
+  }
   const read = async () => new Map(((await env.DB.prepare("SELECT id, name FROM campaigns").all<{ id: string; name: string }>()).results ?? []).map((r) => [r.name, r.id]));
   let ids = await read();
   const fresh = [...new Set(names)].filter((n) => !ids.has(n));
@@ -70,12 +74,12 @@ const rechargeAt = (name: string) => Number(/\(recharge (\d)(?:\s*[–-]\s*\d)?\
 const d6 = () => (crypto.getRandomValues(new Uint32Array(1))[0]! % 6) + 1;
 
 export function bridge(env: Env): Bridge {
-  /** A campaign's combat as kept. */
+  /** A campaign's combat as kept (none: `row` is null), in one question: each is a trip to the database. */
   const fightRow = async (campaignId: string) => {
-    const name = [...(await campaignIds(env, []))].find(([, id]) => id === campaignId)?.[0];
-    if (!name) return undefined;
+    if (!campaignsReady.has(env.DB)) await campaignIds(env, []);
     await encountersTable(env);
-    return { row: await env.DB.prepare("SELECT * FROM encounters WHERE campaign = ?").bind(name).first<EncounterRow>() };
+    const r = await env.DB.prepare("SELECT c.name AS known, e.* FROM campaigns c LEFT JOIN encounters e ON e.campaign = c.name WHERE c.id = ?").bind(campaignId).first<EncounterRow & { known: string }>();
+    return r ? { row: r.id ? (r as EncounterRow) : null } : undefined;
   };
   const whoIs = async (raw: string): Promise<BridgeMe & { email: string }> => {
     const email = String(raw).trim().toLowerCase();
@@ -94,9 +98,9 @@ export function bridge(env: Env): Bridge {
   };
   /** The campaigns someone may open: a player, those with a character of theirs; the DM, every one. */
   const mayOpen = async (u: BridgeMe & { email: string }) => {
-    const chars = await tagged();
-    const active = await activeCampaigns(env);
-    const ids = await campaignIds(env, [...chars.map((c) => c.campaign), ...active]);
+    const [chars, active, had] = await Promise.all([tagged(), activeCampaigns(env), campaignIds(env, [])]);
+    const names = [...chars.map((c) => c.campaign), ...active];
+    const ids = names.every((n) => had.has(n)) ? had : await campaignIds(env, names);
     const mine = new Set(chars.filter((c) => c.owner === u.email).map((c) => c.campaign));
     const campaigns: BridgeCampaign[] = [...ids]
       .filter(([name]) => u.admin || mine.has(name))
@@ -110,12 +114,13 @@ export function bridge(env: Env): Bridge {
   const rewrite = async (email: string, campaignId: string, character: string, change: (data: { ops: { id: string; at?: string; author?: string }[]; undone?: Record<string, number> }) => object | undefined): Promise<BridgeResult<{ version: number }>> => {
     const u = await whoIs(email);
     if (!u.admin) return { ok: false, error: "denied" };
-    const name = [...(await campaignIds(env, []))].find(([, id]) => id === campaignId)?.[0];
+    const read = () => env.DB.prepare("SELECT data, version FROM characters WHERE id = ?").bind(character).first<{ data: string; version: number }>();
     await tagsTable(env);
-    const tags = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>();
+    const [ids, tags, first] = await Promise.all([campaignIds(env, []), env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>(), read()]);
+    const name = [...ids].find(([, id]) => id === campaignId)?.[0];
     if (!name || campaignOf(tags?.tags) !== name) return { ok: false, error: "not-found" };
     for (let tries = 0; tries < 5; tries++) {
-      const row = await env.DB.prepare("SELECT data, version FROM characters WHERE id = ?").bind(character).first<{ data: string; version: number }>();
+      const row = tries ? await read() : first;
       if (!row) return { ok: false, error: "not-found" };
       const data = JSON.parse(row.data) as { ops?: { id: string }[] };
       const next = change({ ...data, ops: data.ops ?? [] });
@@ -199,16 +204,22 @@ export function bridge(env: Env): Bridge {
       // The size of the DM's own stat blocks: the tabletop has the others.
       const own = [...new Set(order.flatMap((e) => (e.creature?.startsWith("creature:dm-") ? [e.creature] : [])))];
       const sizes = new Map<string, string>();
+      const words = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+      const defensesOf = (o: { resist?: unknown; immune?: unknown; vulnerable?: unknown } | undefined) => ({ resist: words(o?.resist), immune: words(o?.immune), vulnerable: words(o?.vulnerable) });
+      const defenses = new Map<string, NonNullable<Fighter["defenses"]>>();
       for (const id of own) {
         const r = await env.DB.prepare("SELECT data FROM dm_creatures WHERE id = ?").bind(id).first<{ data: string }>().catch(() => null);
-        const size = r ? (JSON.parse(r.data) as { size?: unknown }).size : undefined;
+        const block = r ? (JSON.parse(r.data) as { size?: unknown; resist?: unknown }) : undefined;
+        const size = block?.size;
+        if (block) defenses.set(id, defensesOf(block));
         if (typeof size === "string") sizes.set(id, size);
       }
       const out = order.map((e): Fighter => {
         const who = { key: e.key, kind: e.kind, name: e.name, init: e.init, ...(e.out ? { out: true } : {}) };
         if (e.kind === "pc") return { ...who, ...(e.characterId ? { characterId: e.characterId } : {}) };
         const size = e.creature ? sizes.get(e.creature) : undefined;
-        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(e.concentration ? { concentration: e.concentration } : {}) };
+        const own = e.creature ? defenses.get(e.creature) : e.custom ? defensesOf(e.custom) : undefined;
+        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}) };
       });
       return { ok: true, value: { id: f.id, round: f.round, turn: f.turn, seq: f.seq, order: out } satisfies Fight };
     },
@@ -221,29 +232,31 @@ export function bridge(env: Env): Bridge {
       const what = parsed.data;
       // As the DM's phone would ask it: every rule of a combat stays in one place.
       const ask = (body: unknown) => answer(new Request(`https://companion/api/admin/combat/${row.id}`, { method: "POST", body: JSON.stringify(body) }), env, { email: u.email, admin: true });
-      const monster = (key: string) => (JSON.parse(row.entries) as CombatEntry[]).find((e) => e.key === key && e.kind === "monster");
+      if (what.do !== "begin" && what.do !== "next" && what.do !== "prev") {
+        // One after the other: each on the combat as the one before it left it.
+        const changes: MonsterChange[] = what.do === "many" ? what.changes : [what];
+        let order = JSON.parse(row.entries) as CombatEntry[];
+        let missed = 0;
+        for (const c of changes) {
+          const e = order.find((x) => x.key === c.key && x.kind === "monster");
+          const to = e && settled(e, c);
+          const res = to ? await ask({ action: "monster", key: c.key, ...to }) : undefined;
+          if (res?.ok) order = ((await res.json()) as { order: CombatEntry[] }).order;
+          else missed++;
+        }
+        return missed === changes.length ? { ok: false, error: "refused" } : { ok: true, value: missed ? { missed } : {} };
+      }
       let body: Record<string, unknown>;
       if (what.do === "begin") {
         // Begun already, by the phone: not started over.
         if (row.turn) return { ok: true, value: {} };
         body = { action: "begin" };
-      } else if (what.do === "next" || what.do === "prev") body = { action: what.do, from: what.from, round: what.round };
-      else {
-        const e = monster(what.key);
-        if (!e) return { ok: false, error: "refused" };
-        const [hp, temp, max] = [e.hp ?? 0, e.temp ?? 0, e.maxHp ?? 1];
-        body = { action: "monster", key: e.key };
-        // Damage takes the temporary ones first; those don't add up (as on the phone).
-        if (what.do === "hurt") Object.assign(body, { temp: temp - Math.min(temp, what.amount), hp: Math.max(0, hp - Math.max(0, what.amount - temp)) });
-        else if (what.do === "heal") body.hp = Math.min(max, hp + what.amount);
-        else if (what.do === "temp") body.temp = Math.max(temp, what.amount);
-        else body.conditions = what.conditions;
-      }
+      } else body = { action: what.do, from: what.from, round: what.round };
       // A turn that has passed already: nothing to do, and nothing to roll for.
-      if ((what.do === "next" || what.do === "prev") && (what.from !== row.turn || what.round !== row.round)) return { ok: true, value: {} };
+      if (what.do !== "begin" && (what.from !== row.turn || what.round !== row.round)) return { ok: true, value: {} };
       const res = await ask(body);
       if (!res.ok) return { ok: false, error: "refused" };
-      if (what.do !== "begin" && what.do !== "next") return { ok: true, value: {} };
+      if (what.do === "prev") return { ok: true, value: {} };
       // A monster whose turn it now is rolls what it has used, as when the phone passes the turn.
       const now = (await res.json()) as { seq: number; turn: string | null; order: CombatEntry[] };
       const up = now.seq > row.seq ? now.order.find((e) => e.key === now.turn && e.kind === "monster") : undefined;

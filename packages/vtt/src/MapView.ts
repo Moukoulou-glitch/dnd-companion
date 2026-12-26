@@ -47,6 +47,8 @@ export interface TokenEvents {
   remove(id: string): void;
   /** Several at once, in a box drawn over them (none given: the left button moves the map too). */
   many?(ids: string[]): void;
+  /** One more with those selected, or one less (Shift and a click). */
+  toggle?(id: string): void;
   /** Several moved as one. */
   moveAll?(to: { id: string; x: number; y: number }[]): void;
   /** A door clicked. */
@@ -634,6 +636,10 @@ export class MapView {
         if (door) knock = { door, ...p };
         // A click beside the tokens lets go of the one selected; moving the map doesn't.
         beside = hit || door ? undefined : p;
+        if (hit && e.shiftKey && this.on.toggle) {
+          beside = undefined;
+          return this.on.toggle(hit.id);
+        }
         if (hit) this.on.select(hit.id);
         // Not theirs: it's only looked at, and the drag moves the map.
         if (hit && (this.on.mayMove?.(hit.id) ?? true)) {

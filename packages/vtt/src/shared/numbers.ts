@@ -24,6 +24,13 @@ export interface BookFile {
   name: string;
   text: string;
 }
+/** Of a stat block in the content here: squares across, and what it resists, in its own words. */
+export interface CreatureFacts {
+  size: number;
+  resist: string[];
+  immune: string[];
+  vulnerable: string[];
+}
 /** What the DM does to a character from its token. */
 export type Change = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number } | { do: "condition"; name: string; on: boolean };
 /** A change as the companion's rules take it: what to send, and what comes of it, in words. */
@@ -33,8 +40,8 @@ export interface Worked {
   after: Glance;
   notes: string[];
 }
-export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "sizes"; creatures: string[] } | { do: "change"; character: SavedCharacter; change: Change };
-export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "sizes"; of: Record<string, number> } | { is: "change"; worked?: Worked };
+export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "change"; character: SavedCharacter; change: Change };
+export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked };
 
 /** Squares across, by the size's name ("Medium or Small" in a stat block: its larger). */
 export const across = (size: string) => ([["gargantuan", 4], ["huge", 3], ["large", 2], ["medium", 1], ["small", 1], ["tiny", 0.5]] as const).find(([n]) => size.toLowerCase().includes(n))?.[1] ?? 1;

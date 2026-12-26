@@ -7,7 +7,9 @@ import { handle as companion, type Env as CompanionEnv } from "../../server/src/
 import { bridge } from "../../server/src/vtt.js";
 import { d1 } from "../../server/test/d1.js";
 import { mergeCopies, type CloudData } from "../../app/src/cloud.js";
-import { open, work } from "../../vtt/src/shared/change.js";
+import { Character } from "@dnd/schema";
+import { CharacterLog, HybridClock, parseOps, type Undone } from "@dnd/store";
+import { Opened } from "../../vtt/src/shared/change.js";
 import type { Change, SavedCharacter } from "../../vtt/src/shared/numbers.js";
 import { handle, type Env } from "../src/index.js";
 import { rooms } from "./fakes.js";
@@ -16,6 +18,9 @@ const DM = "dm@example.com";
 const ELENI = "eleni@example.com";
 const signedAs = (email: string, aud: string) => ({ access: { aud, getIdentity: async () => ({ email }) } });
 let content: ContentRegistry;
+/** The companion's own way to open one: the whole log, from the start. */
+const open = (c: SavedCharacter, reg: ContentRegistry) => ({ log: new CharacterLog(Character.parse(c.data.snapshot), reg, new HybridClock("tabletop"), "dm", parseOps(c.data.ops), c.data.undone as Undone | undefined) });
+const work = (c: SavedCharacter, what: Change, reg: ContentRegistry) => new Opened(reg).work(c, what);
 let home: CompanionEnv;
 let tabletop: Bridge;
 let red: string;
@@ -118,4 +123,32 @@ describe("5b: what the DM does to a character from the map", () => {
     expect(await send(DM, "DELETE", [ops[0]!.id])).toBe(200);
     expect((await now()).data.ops).toEqual([]);
   });
+  it("one kept open comes to what the companion's log does, whatever is added, undone or slipped in between; and quickly", () => {
+    const l = open({ id: "beren", version: 1, data: { snapshot: sheet("beren"), ops: [] } }, content).log;
+    for (let i = 0; i < 450; i++) l.record(i % 3 ? "damage" : "heal", { amount: 1 + (i % 4) });
+    let ops = [...l.operations];
+    const undone: Record<string, number> = {};
+    const c = (): SavedCharacter => ({ id: "beren", version: 1, data: { snapshot: sheet("beren"), ops: JSON.parse(JSON.stringify(ops)), undone: { ...undone } } });
+    const kept = new Opened(content);
+    const same = () => expect(kept.open(c()).character).toEqual(open(c(), content).log.character);
+    same();
+    const t = performance.now();
+    for (let i = 0; i < 5; i++) {
+      const w = kept.work(c(), { do: "damage", amount: 2 });
+      ops = [...ops, { ...w.ops[0]!, characterId: "beren", author: "dm" } as (typeof ops)[number]];
+      kept.open(c());
+    }
+    expect(performance.now() - t).toBeLessThan(400);
+    same();
+    // The last one undone; then one in the middle; then the first back.
+    undone[ops.at(-1)!.id] = 1;
+    same();
+    undone[ops[230]!.id] = 1;
+    same();
+    undone[ops.at(-1)!.id] = 2;
+    same();
+    // A phone that was offline: its change belongs earlier.
+    ops = [...ops, { ...ops[100]!, id: "late", at: `${ops[100]!.at}x` }];
+    same();
+  }, 30_000);
 });

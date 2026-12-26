@@ -3,10 +3,10 @@ import { useState } from "react";
 const TYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
 const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
 
-export type Hurt = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal" | "temp"; amount: number };
+export type Hurt = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number };
 
 /** Damage, healing, temporary hit points: a number and a button. `typed`: the damage's type counts (a character's resistances). Stays as typed when it didn't go through. */
-export function HurtForm({ busy, typed, act }: { busy: boolean; typed?: boolean; act: (h: Hurt) => Promise<boolean> }) {
+export function HurtForm({ busy = false, typed, onType, act }: { busy?: boolean; typed?: boolean; onType?: (type: string) => void; act: (h: Hurt) => Promise<boolean> }) {
   const [amount, setAmount] = useState("");
   const [type, setType] = useState("");
   const [magical, setMagical] = useState(false);
@@ -25,7 +25,7 @@ export function HurtForm({ busy, typed, act }: { busy: boolean; typed?: boolean;
       <input className="field" type="number" inputMode="numeric" min={1} max={5000} placeholder="Amount" aria-label="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
       {typed && (
         <div className="hurt-type">
-          <select className="field" aria-label="Damage type" value={type} onChange={(e) => setType(e.target.value)}>
+          <select className="field" aria-label="Damage type" value={type} onChange={(e) => (setType(e.target.value), onType?.(e.target.value))}>
             <option value="">Damage type: any</option>
             {TYPES.map((t) => (
               <option key={t}>{t}</option>
@@ -50,7 +50,7 @@ export function HurtForm({ busy, typed, act }: { busy: boolean; typed?: boolean;
   );
 }
 
-export function Conditions({ on, busy, set }: { on: string[]; busy: boolean; set: (name: string, on: boolean) => void }) {
+export function Conditions({ on, busy = false, set }: { on: string[]; busy?: boolean; set: (name: string, on: boolean) => void }) {
   return (
     <details>
       <summary>Conditions{on.length ? `: ${on.join(", ")}` : ""}</summary>
