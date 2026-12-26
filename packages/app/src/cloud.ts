@@ -359,6 +359,8 @@ export interface EncounterEntry {
   /** A character's id (kind pc). */
   characterId?: string;
   name: string;
+  /** P2 (the DM's view): what it really is, when `name` is one the DM gave it for the players. */
+  trueName?: string;
   init: number | null;
   /** L1: a character sitting out for now: in the order, its turns skipped. */
   out?: boolean;

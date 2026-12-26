@@ -1137,3 +1137,49 @@ describe("C2: monsters in the DM's combat", () => {
     expect([e.turn, e.order.length]).toEqual(["pc:e1", 2]);
   });
 });
+
+describe("P2: a monster under another name", () => {
+  const P = "eleni@gmail.com";
+  const start = async () => {
+    await call("PUT", `/api/admin/players/${P}`, ADMIN, {});
+    await save(P, "e1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    return (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id as string;
+  };
+  const act = (id: string, body: unknown) => call("POST", `/api/admin/combat/${id}`, ADMIN, body);
+  it("players are never told what it is: the order, the asks, the log; the DM is", async () => {
+    const id = await start();
+    const e = (await act(id, { action: "add", monsters: [{ name: "Doppelganger", alias: "Old Marta", creature: "creature:doppelganger", hp: 52, init: 12 }] })).data;
+    const m = e.order.find((x: { kind: string }) => x.kind === "monster");
+    expect(m).toMatchObject({ name: "Old Marta", trueName: "Doppelganger", creature: "creature:doppelganger" });
+    const hit = await call("POST", "/api/asks", P, { from: "e1", target: m.key, kind: "attack", body: { kind: "attack", what: "Longbow", ac: 0 } });
+    expect(hit.data.ask.targetName).toBe("Old Marta");
+    expect((await call("POST", "/api/asks", ADMIN, { from: m.key, target: "e1", kind: "save", body: { kind: "save", what: "Slam", ability: "dex", dc: 12 } })).data.ask.fromName).toBe("Old Marta");
+    await act(id, { action: "monster", key: m.key, hp: 0 });
+    const down = await call("POST", "/api/asks", P, { from: "e1", target: m.key, kind: "attack", body: { kind: "attack", what: "Longbow", ac: 0 } });
+    const seen = JSON.stringify([(await call("GET", "/api/combat", P)).data, (await call("GET", "/api/asks", P)).data, (await call("GET", `/api/combat/${id}/log`, P)).data, down.data]);
+    expect(seen).toContain("Old Marta is down.");
+    expect(seen.toLowerCase()).not.toContain("doppelganger");
+  });
+  it("given, changed and taken off in the fight; revealing says so, taking it off quietly doesn't", async () => {
+    const id = await start();
+    const e = (await act(id, { action: "add", monsters: [{ name: "Goblin", hp: 7, init: 5 }] })).data;
+    const key = e.order.find((x: { kind: string }) => x.kind === "monster").key;
+    const mon = async (p: Record<string, unknown>) => (await act(id, { action: "monster", key, ...p })).data.order.find((x: { key: string }) => x.key === key);
+    const log = async () => (await call("GET", `/api/combat/${id}/log`, P)).data.log.map((l: { text: string }) => l.text);
+    expect(await mon({ alias: "A child" })).toMatchObject({ name: "A child", trueName: "Goblin" });
+    expect(await mon({ alias: "A small guard" })).toMatchObject({ name: "A small guard", trueName: "Goblin" });
+    // Its hit points change nothing of it.
+    expect(await mon({ hp: 5 })).toMatchObject({ name: "A small guard", trueName: "Goblin" });
+    const quiet = await mon({ alias: null });
+    expect([quiet.name, quiet.trueName]).toEqual(["Goblin", undefined]);
+    expect((await log()).join()).not.toContain("really");
+    await mon({ alias: "A child" });
+    await mon({ alias: null, reveal: true });
+    expect(await log()).toContain("A child is really Goblin!");
+    // Its own name, or an empty one: no alias.
+    expect((await mon({ alias: "Goblin" })).trueName).toBeUndefined();
+    expect((await mon({ alias: "  " })).trueName).toBeUndefined();
+  });
+});

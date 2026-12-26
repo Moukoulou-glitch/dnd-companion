@@ -39,6 +39,7 @@ import {
   rollMove,
   saveInText,
   saveOps,
+  trueName,
   type Mode,
   type MonsterAttack,
   type TargetSheet,
@@ -203,7 +204,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         return JSON.stringify(next) === JSON.stringify(was) ? was : next;
       });
       const sk = r.now - Date.now();
-      setSkew(sk);
+      // A new clock only when it's really off (this runs all over the app now, not on the Combat page alone).
+      setSkew((was) => (Math.abs(was - sk) > 500 ? sk : was));
       for (const a of mine) if (a.fromId.startsWith("m:")) void step(a, Date.now() + sk);
       // C5b: a monster's ask that's over (answered here or on the player's phone): in the combat log, once.
       for (const a of mine) {
@@ -228,7 +230,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     }
   }, [step, keep, log, tools]);
   useEffect(() => {
-    if (!tools) return;
+    // No combat left: nothing waits.
+    if (!tools) return setAsks((was) => (was.length ? [] : was));
     void refresh();
     const every = setInterval(() => document.visibilityState === "visible" && void refresh(), 2000);
     return () => clearInterval(every);
@@ -394,18 +397,29 @@ const blankSave = (): SaveForm => ({ name: "", ability: "dex", dc: "13", dice: "
  * C3: the monster acts on the players: an attack against their AC (with their reactions asked), its damage on a hit,
  * a save with damage and a condition on a failure. What's under way shows below, as the players answer.
  */
-export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: EncounterEntry; def: CreatureDef | undefined; ma: MonsterAsks; patch?: (p: Record<string, unknown>) => Promise<void> }) {
+export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: EncounterEntry; def: CreatureDef | undefined; ma: MonsterAsks; patch?: (p: Record<string, unknown>) => Promise<void>; /** P1: these of its asks alone (its hits, in the DM's alerts). */ only?: Ask[] }) {
   const pcs = e.order.filter((x) => x.kind === "pc" && x.characterId);
   const [targets, setTargets] = useState<string[]>([]);
   const [otherAc, setOtherAc] = useState("");
   const [mode, setMode] = useState<Mode>("normal");
-  const [said, setSaid] = useState("");
+  const [saidHere, setSaidHere] = useState("");
+  const said = saidHere;
+  // In the alerts the line goes once answered: what came of it is said on its own.
+  const setSaid = only ? ma.say : setSaidHere;
   const [own, setOwn] = useState<{ name: string; toHit: string; dice: string; bonus: string; type: string; kind: "melee" | "ranged" }>({ name: "Attack", toHit: "4", dice: "1d6", bonus: "2", type: "slashing", kind: "melee" });
   const [save, setSave] = useState<SaveForm | null>(null);
   const attacks = attacksOf(def);
   const saves = savesOf(def);
   const mine = ma.asks.filter((a) => a.fromId === m.key);
   const now = Date.now() + ma.skew;
+  // The seconds left count down while someone has to answer.
+  const [, tick] = useState(0);
+  const counting = mine.some((a) => !a.answer && a.turn !== "done");
+  useEffect(() => {
+    if (!counting) return;
+    const every = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(every);
+  }, [counting]);
 
   // L3: its attacks this round, against what its Multiattack allows: past that, asked once more (warned, not stopped).
   const roundKey = `${e.id}:${m.key}:${e.round}`;
@@ -619,9 +633,17 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
     });
   };
 
+  if (only)
+    return (
+      <ul className="asks-under-way">
+        {only.map((a) => (
+          <AskLine key={a.id} a={a} k={ma.kept[a.id]} now={now} by={trueName(m)} onDamage={() => void damage(a)} onClear={() => void ma.clear(a.id)} />
+        ))}
+      </ul>
+    );
   return (
     <div className="monster-acts">
-      <p className="sub-head">{m.name} acts</p>
+      <p className="sub-head">{trueName(m)} acts</p>
       <div className="act-counter" role="status">
         <span className={made >= allowed ? "act-count full" : "act-count"}>
           Attacks this round: <b>{made}</b> of {allowed}
@@ -681,8 +703,8 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
           <p>
             <b>
               {(targets.length || 1) > 1
-                ? `${targets.length} targets are ${targets.length} attacks: ${m.name} has ${Math.max(0, allowed - made)} of ${allowed} left this round.`
-                : `${m.name} has made ${made} of ${allowed} attack${allowed === 1 ? "" : "s"} this round.`}
+                ? `${targets.length} targets are ${targets.length} attacks: ${trueName(m)} has ${Math.max(0, allowed - made)} of ${allowed} left this round.`
+                : `${trueName(m)} has made ${made} of ${allowed} attack${allowed === 1 ? "" : "s"} this round.`}
             </b>{" "}
             {overAsk.name} anyway? (A legendary action, a reaction, or something of your own.)
           </p>
@@ -817,7 +839,7 @@ export function MonsterActs({ e, m, def, ma, patch }: { e: Encounter; m: Encount
 }
 
 /** One of the monster's asks: waiting on the player (and for how long), or how it came out, with the damage to roll on a hit. */
-function AskLine({ a, k, now, onDamage, onClear }: { a: Ask; k: Kept | undefined; now: number; onDamage: () => void; onClear: () => void }) {
+function AskLine({ a, k, now, by: whose, onDamage, onClear }: { a: Ask; k: Kept | undefined; now: number; /** Said when it isn't on its own page. */ by?: string; onDamage: () => void; onClear: () => void }) {
   const b = a.body;
   const done = !!a.answer || a.turn === "done";
   const left = Math.max(0, Math.ceil((a.deadline - now) / 1000));
@@ -834,6 +856,11 @@ function AskLine({ a, k, now, onDamage, onClear }: { a: Ask; k: Kept | undefined
   return (
     <li className={`ask-line${done ? " done" : ""}`}>
       <div>
+        {whose && (
+          <>
+            <b>{whose}</b> →{" "}
+          </>
+        )}
         <b>{a.targetName}</b> · {(b as { what: string }).what}
       </div>
       {k?.rollText && b.kind === "attack" && <small className="note">Roll: {k.rollText}</small>}
@@ -864,6 +891,32 @@ function AskLine({ a, k, now, onDamage, onClear }: { a: Ask; k: Kept | undefined
 
 
 const admin = new AdminApi();
+
+/** P1: the monsters' hits whose damage waits to be rolled, each with its buttons. */
+export function MonsterHits({ encounters, ma, asks }: { encounters: Encounter[]; ma: MonsterAsks; asks: Ask[] }) {
+  return (
+    <>
+      {[...new Set(asks.map((a) => a.fromId))].map((key) => {
+        const e = encounters.find((x) => x.order.some((o) => o.key === key));
+        const m = e?.order.find((o) => o.key === key);
+        return e && m ? <MonsterActs key={key} e={e} m={m} def={undefined} ma={ma} only={asks.filter((a) => a.fromId === key)} /> : null;
+      })}
+    </>
+  );
+}
+
+/**
+ * P1: the dice rolled for a monster when an ask came (its save, its concentration save), by ask: the same on the
+ * alerts at the top and on the Combat page, however often each is opened.
+ */
+const rolledFor = new Map<string, unknown>();
+function useRolled<T>(key: string, roll: () => T): [T, (v: T) => void] {
+  const [v, set] = useState<T>(() => {
+    if (!rolledFor.has(key)) rolledFor.set(key, roll());
+    return rolledFor.get(key) as T;
+  });
+  return [v, (x) => (rolledFor.set(key, x), set(x))];
+}
 
 /**
  * C4: what players ask of the monsters, for the DM to settle: an attack roll (hit or miss: the app says what its AC
@@ -904,14 +957,14 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const [err, setErr] = useState("");
   // Careful Spell: it succeeds, no roll. Heightened Spell: disadvantage on the roll.
   const rollSave = () => (b.kind !== "save" ? undefined : b.careful ? { total: 0, natural: 0, d20s: [], success: true, text: "Careful Spell: succeeds automatically" } : monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell, disadvantage: !!b.heightened }, m.conditions ?? [], Math.random, m.effects ?? []));
-  const [save, setSave] = useState(rollSave);
+  const [save, setSave] = useRolled(`${a.id}:save`, rollSave);
   const dmgOf = (parts: { amount: number; type?: string }[]) => damageOnMonster(parts, ms, { magical: !!(b as { magical?: boolean }).magical, fromSpell: !!(b as { fromSpell?: boolean; spell?: unknown }).fromSpell || !!(b as { spell?: unknown }).spell });
   const dmg = b.kind === "damage" ? dmgOf(b.parts) : undefined;
   const [typed, setTyped] = useState(dmg ? String(dmg.total) : "");
   // C5: its reaction on an attack (Parry, Shield), picked before settling.
   const [react, setReact] = useState<{ name: string; ac?: number } | null>(null);
   // C5: its concentration save's d20, rolled once; the DC follows the damage as it stands.
-  const [concD20] = useState(() => 1 + Math.floor(Math.random() * 20));
+  const [concD20] = useRolled(`${a.id}:conc`, () => 1 + Math.floor(Math.random() * 20));
   // L1: Legendary Resistance on a failed save: asked before the failure lands; on a failed concentration save, a tick.
   const [lrAsk, setLrAsk] = useState(false);
   const [concLr, setConcLr] = useState(false);
@@ -953,7 +1006,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     if (!done) return setErr("Not settled (the connection?). Try again.");
     if (lost) {
       const freed = await ma.release(m.key, lost, m.name);
-      ma.say(`${m.name} loses concentration on ${lost}${after.hp === 0 ? " (down)" : c ? ` (${c.text})` : ""}. ${freed || "Nothing of it was on a character here: end it by hand if it was."}`);
+      ma.say(`${trueName(m)} loses concentration on ${lost}${after.hp === 0 ? " (down)" : c ? ` (${c.text})` : ""}. ${freed || "Nothing of it was on a character here: end it by hand if it was."}`);
     }
     // C5b: in the combat log: what the players hear, and the DM's numbers.
     void ma.log(m.key, {
@@ -968,7 +1021,8 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
 
   const head = (
     <div>
-      <b>{a.fromName}</b> → <b>{m.name}</b> · {b.what}
+      <b>{a.fromName}</b> → <b>{trueName(m)}</b>
+      {m.trueName && <span className="alias-tag">🎭 {m.name}</span>} · {b.what}
     </div>
   );
   /** Its concentration, as this damage would test it. */
@@ -1108,7 +1162,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         {lrAsk ? (
           <div className="lr-ask" role="group" aria-label="Legendary Resistance">
             <p>
-              <b>{m.name} fails the save.</b> Use Legendary Resistance to succeed instead? ({lrLeft} of {m.lrMax} left today)
+              <b>{trueName(m)} fails the save.</b> Use Legendary Resistance to succeed instead? ({lrLeft} of {m.lrMax} left today)
             </p>
             <div className="enc-actions wrap">
               <button className="big gold-btn" disabled={busy} onClick={resist}>

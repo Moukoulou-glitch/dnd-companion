@@ -6,13 +6,13 @@ import { registry } from "../content";
 import type { Ability } from "@dnd/schema";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
-import { concentrationSave, legendaryResistance, lrLeftOf, monsterSheet } from "../monsterAsks";
+import { concentrationSave, kindName, legendaryResistance, lrLeftOf, monsterSheet, trueName } from "../monsterAsks";
 import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
 import { CombatLogView, PartySummary } from "./PartySummary";
 import { GroupRoll, MonsterEffects, MonsterRolls } from "./MonsterRolls";
 import { StatBlockEditor } from "./StatBlockEditor";
 import { loadDmCreatures } from "../dmCreatures";
-import { MonsterActs, MonsterIncoming, useMonsterAsks, type DmTools, type MonsterAsks } from "./MonsterActs";
+import { MonsterActs, MonsterIncoming, type DmTools, type MonsterAsks } from "./MonsterActs";
 import { DmSend } from "./DmSend";
 import { answerTurnEnd, bareName, costNow, legendaryOptions, noteTurns, stillToAsk, useTurnEnds, type LegendaryOption } from "../legendaryTurns";
 import type { AdminCampaign } from "../cloud";
@@ -61,9 +61,7 @@ function saveMyCreatures(list: MyCreature[]) {
  * roll initiative, which arrives here in turn order. The DM begins the first round and moves the turn on (a player
  * ending their turn moves it on too); ending the combat ends it on every phone.
  */
-export function DmCombat({ tools, openSheet, send, pc }: { tools?: DmTools; /** V1: a player's character opened on this device (its sheet, in the fight). */ openSheet?: (id: string) => Promise<string | undefined>; /** V1: effects, damage and healing sent to characters. */ send?: Parameters<typeof DmSend>[0]["send"]; /** N1: a character as it is now (hit points, AC, conditions). */ pc?: (id: string) => DmPc | undefined } = {}) {
-  // C3: the monsters' asks of the players, followed while this page is open.
-  const ma = useMonsterAsks(tools);
+export function DmCombat({ tools, ma, start, openSheet, send, pc }: { tools?: DmTools; /** C3: the monsters' asks of the players and theirs of the monsters, followed by the app (P1: on every page). */ ma: MonsterAsks; /** P1: opened at this monster. */ start?: { enc: string; key: string }; /** V1: a player's character opened on this device (its sheet, in the fight). */ openSheet?: (id: string) => Promise<string | undefined>; /** V1: effects, damage and healing sent to characters. */ send?: Parameters<typeof DmSend>[0]["send"]; /** N1: a character as it is now (hit points, AC, conditions). */ pc?: (id: string) => DmPc | undefined }) {
   const [data, setData] = useState<{ encounters: Encounter[]; campaigns: { name: string; characters: { id: string; name: string; owner: string }[] }[] } | null>(null);
   const [err, setErr] = useState("");
   const busy = useRef(false);
@@ -101,7 +99,7 @@ export function DmCombat({ tools, openSheet, send, pc }: { tools?: DmTools; /** 
     // V1: effects, damage or healing for one character in the fight.
     | { kind: "send"; enc: string; id: string; name: string }
     | null
-  >(null);
+  >(start ? { kind: "monster", ...start } : null);
   // M3: the DM's own stat blocks, from the account, added to this device's content (once).
   const [, setCreatures] = useState(0);
   useEffect(() => {
@@ -148,14 +146,14 @@ export function DmCombat({ tools, openSheet, send, pc }: { tools?: DmTools; /** 
                 )
               }
             >
-              Use it for {was.name}
+              Use it for {trueName(was)}
             </button>
           )}
           <button className="big wide primary" onClick={() => setView({ kind: "add", enc: vEnc.id, initial: view.def })}>
             Add copies to the combat
           </button>
           <button className="link" onClick={() => setView(was ? { kind: "monster", enc: vEnc.id, key: was.key } : null)}>
-            {was ? `◂ Back to ${was.name}` : "◂ The combat"}
+            {was ? `◂ Back to ${trueName(was)}` : "◂ The combat"}
           </button>
         </div>
       );
@@ -208,7 +206,7 @@ export function DmCombat({ tools, openSheet, send, pc }: { tools?: DmTools; /** 
  * L1: the end of a creature's turn: a legendary creature can take one of its legendary actions (its cost off what
  * it has left), or not now. One that makes an attack ("makes one Claw attack") opens the creature to roll it.
  */
-function LegendaryAsk({ e, x, endedName, run, onMonster, done }: { e: Encounter; x: EncounterEntry; endedName: string; run: (p: Promise<unknown>) => Promise<void>; onMonster: (key: string) => void; done: () => void }) {
+export function LegendaryAsk({ e, x, endedName, run, onMonster, done }: { e: Encounter; x: EncounterEntry; endedName: string; run: (p: Promise<unknown>) => Promise<void>; onMonster: (key: string) => void; done: () => void }) {
   const def = x.creature ? registry.find(x.creature, "creature") : undefined;
   const opts = legendaryOptions(def);
   // Its own turn is the one starting: its legendary actions are already back (the server gave them back as its turn
@@ -235,14 +233,14 @@ function LegendaryAsk({ e, x, endedName, run, onMonster, done }: { e: Encounter;
     return (
       <div className="lr-ask legendary-ask">
         <p>
-          <b>{x.name}</b>: {used.name}. Roll the {used.attack} attack from {x.name}.
+          <b>{trueName(x)}</b>: {used.name}. Roll the {used.attack} attack from {trueName(x)}.
         </p>
         <div className="enc-actions">
           <button className="big primary" onClick={() => {
             done();
             onMonster(x.key);
           }}>
-            Open {x.name}: {used.attack}
+            Open {trueName(x)}: {used.attack}
           </button>
           <button className="big" onClick={done}>
             Done
@@ -251,9 +249,9 @@ function LegendaryAsk({ e, x, endedName, run, onMonster, done }: { e: Encounter;
       </div>
     );
   return (
-    <div className="lr-ask legendary-ask" role="group" aria-label={`${x.name}: legendary action`}>
+    <div className="lr-ask legendary-ask" role="group" aria-label={`${trueName(x)}: legendary action`}>
       <p>
-        <b>End of {endedName}'s turn.</b> Does {x.name} take a legendary action? {ownTurnNext ? "(its own turn is next: those it spends now come back as it starts)" : `(${left} of ${x.laMax} left this round)`}
+        <b>End of {endedName}'s turn.</b> Does {trueName(x)} take a legendary action? {ownTurnNext ? "(its own turn is next: those it spends now come back as it starts)" : `(${left} of ${x.laMax} left this round)`}
       </p>
       {opts.length ? (
         <div className="group legendary-options">
@@ -447,7 +445,7 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
         if (n >= at) back.push(name);
         return `${name.replace(/\s*\(recharge[^)]*\)/i, "")}: ${n}${n >= at ? ", ready" : ", not yet"}`;
       });
-      setSaid(`${now.name}'s recharge: ${lines.join("; ")}.`);
+      setSaid(`${trueName(now)}'s recharge: ${lines.join("; ")}.`);
       if (back.length) return run(api.combatDo(e.id, "monster", { key: now.key, recharge: now.recharge.filter((x) => !back.includes(x)) }));
     } else setSaid("");
     return run(Promise.resolve(r));
@@ -456,7 +454,8 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
   const [value, setValue] = useState("");
   const [ending, setEnding] = useState(false);
   const waiting = e.order.filter((x) => x.init === null && !x.out);
-  const turnName = e.order.find((x) => x.key === e.turn)?.name;
+  const turnOf = e.order.find((x) => x.key === e.turn);
+  const turnName = turnOf && trueName(turnOf);
   return (
     <section className="enc-card">
       <div className="enc-head">
@@ -482,7 +481,7 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
         .map((x) => (
           <div key={x.key} className="row legendary-row">
             <div className="row-main">
-              <div className="row-title">{x.name}: legendary actions</div>
+              <div className="row-title">{trueName(x)}: legendary actions</div>
               <div className="row-sub">
                 {x.laLeft ?? 0} of {x.laMax} left · at the end of another creature's turn
               </div>
@@ -528,7 +527,8 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
             {x.kind === "monster" ? (
               <button className="enc-name enc-monster" onClick={() => onMonster(x.key)}>
                 <span>
-                  {x.name}
+                  {trueName(x)}
+                  {x.trueName && <span className="alias-tag">🎭 {x.name}</span>}
                   {(x.hp ?? 0) <= 0 && <em> · down</em>}
                 </span>
                 <small>
@@ -698,6 +698,8 @@ function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: ()
   const [count, setCount] = useState(1);
   const [way, setWay] = useState<InitWay>("group");
   const [rollHp, setRollHp] = useState(false);
+  // P2: the name players are told instead of the creature's.
+  const [alias, setAlias] = useState("");
   const [making, setMaking] = useState(false);
   const [mine, setMine] = useState<MyCreature[]>(() => myCreatures());
   // Yours first (M3: your stat blocks, in your account), then the rest by name.
@@ -731,6 +733,7 @@ function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: ()
           const hp = rollHp && hpDice ? Math.max(1, (await rollOrThrow(hpDice.replace(/\s/g, ""), false)).total) : (pick.def?.hp ?? pick.mine!.hp);
           return {
             name: count > 1 ? `${name} ${i + 1}` : name,
+            ...(alias.trim() ? { alias: count > 1 ? `${alias.trim()} ${i + 1}` : alias.trim() } : {}),
             ...(pick.def
               ? { creature: pick.def.id }
               : (() => {
@@ -784,6 +787,12 @@ function AddMonsters({ e, back, run, initial, onEdit }: { e: Encounter; back: ()
             </button>
           </div>
         </div>
+        <label className="alias-add">
+          <span>
+            🎭 Players see <small>(empty: {name})</small>
+          </span>
+          <input className="search" maxLength={55} placeholder="Another name, to hide what it is" aria-label="The name players see" value={alias} onChange={(ev) => setAlias(ev.target.value)} />
+        </label>
         <p className="sub-head">Initiative</p>
         <div className="segmented" role="radiogroup" aria-label="Initiative">
           {(["group", "each", "later"] as const).map((w) => (
@@ -962,6 +971,60 @@ function MyCreatureForm({ back, save }: { back: () => void; save: (c: MyCreature
 }
 
 /** C2: one monster: its hit points (damage, healing, temporary), conditions, recharges, and its stat block. */
+/**
+ * P2: the name players are told instead of its own (a doppelganger as the innkeeper): in the order, the log, the
+ * asks and the summary. Revealing it says so in the log; taking it off quietly doesn't.
+ */
+function AliasRow({ m, patch }: { m: EncounterEntry; patch: (p: Record<string, unknown>) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(m.trueName ? m.name : "");
+  const done = (p: Record<string, unknown>) => {
+    setOpen(false);
+    void patch(p);
+  };
+  const typed = text.trim();
+  return (
+    <div className="alias-row">
+      <div className="alias-now">
+        <span>
+          Players see: <b>{m.name}</b>
+        </span>
+        <span className="alias-buttons">
+          <button className="chip" aria-expanded={open} onClick={() => (setText(m.trueName ? m.name : ""), setOpen(!open))}>
+            🎭 {m.trueName ? "Change" : "Alias"}
+          </button>
+          {m.trueName && (
+            <button className="chip gold" onClick={() => done({ alias: null, reveal: true })}>
+              Reveal
+            </button>
+          )}
+        </span>
+      </div>
+      {open && (
+        <form
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            if (typed) done({ alias: typed });
+          }}
+        >
+          <input className="search" autoFocus maxLength={60} placeholder="The name players see" aria-label="The name players see" value={text} onChange={(ev) => setText(ev.target.value)} />
+          <div className="enc-actions">
+            {m.trueName && (
+              <button type="button" className="big" onClick={() => done({ alias: null })}>
+                No alias
+              </button>
+            )}
+            <button className="big primary" disabled={!typed}>
+              Save
+            </button>
+          </div>
+          <p className="note">What the log already said, and a token already on the map, keep the name they had.</p>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void>; ma?: MonsterAsks; onEdit?: (start?: CreatureDef) => void }) {
   const [amount, setAmount] = useState("");
   const [rolled, setRolled] = useState("");
@@ -1010,7 +1073,10 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
       </button>
       <div className="monster-head">
         <div>
-          <h3 className="level-head">{m.name}</h3>
+          <h3 className="level-head">
+            {trueName(m)}
+            {m.trueName && <span className="alias-tag">🎭 {m.name}</span>}
+          </h3>
           <p className="note">
             {def ? `${def.size} ${def.type}${def.alignment ? `, ${def.alignment}` : ""} · CR ${crText(def.cr)}` : m.custom?.cr !== undefined ? `CR ${crText(m.custom.cr)}` : "Your own creature"}
             {m.initNote ? ` · initiative ${m.init} (${m.initNote})` : m.init !== null ? ` · initiative ${m.init}` : ""}
@@ -1046,6 +1112,7 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
           Set
         </button>
       </div>
+      <AliasRow key={m.key} m={m} patch={patch} />
       <p className="sub-head">Conditions</p>
       <div className="chips">
         {CONDITIONS.map((c) => {
@@ -1074,7 +1141,7 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
       {concAsk && (
         <div className="lr-ask" role="group" aria-label="Legendary Resistance">
           <p>
-            <b>{m.name} fails the concentration save.</b> Use Legendary Resistance to keep {concAsk}? ({lrLeftOf(m)} of {m.lrMax} left today)
+            <b>{trueName(m)} fails the concentration save.</b> Use Legendary Resistance to keep {concAsk}? ({lrLeftOf(m)} of {m.lrMax} left today)
           </p>
           <div className="enc-actions">
             <button
@@ -1174,7 +1241,7 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
         </button>
       )}
       <button className="link danger-text" style={{ marginTop: 12 }} onClick={() => void run(api.combatDo(e.id, "remove", { key: m.key })).then(back)}>
-        Take {m.name} out of the combat
+        Take {trueName(m)} out of the combat
       </button>
     </div>
   );
@@ -1253,7 +1320,7 @@ function defFromCustom(m: EncounterEntry): CreatureDef {
   return {
     id: "creature:quick",
     kind: "creature",
-    name: m.name.replace(/\s+\d+$/, ""),
+    name: kindName(m),
     source: { pack: "dm-creatures" },
     size: "Medium",
     type: "creature",

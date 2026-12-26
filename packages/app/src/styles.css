@@ -6369,9 +6369,7 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .save-change input[type="number"], .save-change label input { width: 64px; }
 .lr-ask { margin: 6px 0; padding: 10px 12px; border: 1px solid var(--gold); border-radius: 12px; background: color-mix(in srgb, var(--gold) 10%, transparent); }
 .lr-ask p { margin: 0 0 8px; }
-/* L1: the bubble when a legendary creature is to be asked; the question on the Combat page. */
-.combat-bubble.alert { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 22%, var(--panel-raised)); max-width: min(300px, 80vw); }
-.combat-bubble.alert .combat-bubble-text { white-space: normal; line-height: 1.2; }
+/* L1: the question about a legendary action. */
 .legendary-ask { margin-bottom: 10px; }
 .legendary-options .row { text-align: left; }
 .legendary-options .row .num { font-weight: 800; color: var(--gold); }
@@ -6559,3 +6557,35 @@ body:has(.combat-bubble):has(.damage-bubbles) .msg-bubble.open { bottom: calc(26
 /* The page's last lines scroll clear of it. */
 body:has(.msg-bubble) .app { padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
 main:has(> .msg-bubble) { padding-bottom: calc(132px + env(safe-area-inset-bottom)) !important; }
+
+/* P1: what monsters wait on the DM for, at the top, over any page. */
+.dm-alerts { position: fixed; z-index: 32; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(540px, calc(100% - 16px)); max-height: 62dvh; display: flex; flex-direction: column; border: 1px solid var(--gold); border-radius: 14px; background: var(--panel-raised); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); animation: alerts-in 0.2s ease-out; }
+@keyframes alerts-in { from { transform: translate(-50%, -20px); opacity: 0; } }
+.dm-alerts-head { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px 14px; text-align: left; color: var(--gold); font-weight: 700; }
+.dm-alerts-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-alerts-count { flex: none; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--gold); color: #1a1206; font-size: 13px; line-height: 24px; text-align: center; }
+.dm-alerts-arrow { flex: none; color: var(--muted); transform: rotate(180deg); transition: transform 0.15s; }
+.dm-alerts.folded .dm-alerts-arrow { transform: none; }
+.dm-alerts-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 10px; }
+.dm-alerts-body .sub-head { display: none; }
+.dm-alerts-body .monster-incoming { position: static; max-height: none; overflow: visible; margin: 0; padding: 0; background: none; border: 0; }
+.dm-alerts-body .asks-under-way + *, .dm-alerts-body .monster-incoming + *:not(.link) { margin-top: 8px; }
+.dm-alerts-body > .link { display: block; margin: 4px 0 0 auto; }
+html.dice-throwing .dm-alerts { animation: none; }
+@media (prefers-reduced-motion: reduce) { .dm-alerts, .dm-alerts-arrow { animation: none; transition: none; } }
+
+/* P2: a monster under another name. */
+.alias-tag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; border: 1px dashed var(--line); color: var(--muted); font-size: 0.75rem; font-weight: 600; vertical-align: middle; }
+.alias-row { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.alias-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.alias-now > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.alias-buttons { flex: none; display: flex; gap: 6px; }
+.alias-row form { margin-top: 8px; }
+.alias-row form .enc-actions { margin-top: 8px; }
+.alias-add { display: block; margin: 12px 0; }
+.alias-add > span { display: block; margin-bottom: 6px; font-weight: 700; }
+.alias-add small { color: var(--muted); font-weight: 400; }
+.dm-alerts .ask-line .enc-actions { display: flex; flex-wrap: wrap; align-items: stretch; }
+.dm-alerts .ask-line .enc-actions > .big { flex: 1 1 0; min-width: 72px; padding-inline: 8px; }
+.dm-alerts .ask-line .enc-actions > input { flex: none; }
+.dm-alerts .ask-line .enc-actions > .link { flex: 1 1 100%; }

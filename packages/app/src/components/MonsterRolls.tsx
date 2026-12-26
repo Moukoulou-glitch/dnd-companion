@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, type CreatureDef, type Skill } from "@dnd/schema";
 import { AdminApi, type EffectMods, type Encounter, type EncounterEntry, type MonsterEffect } from "../cloud";
 import { registry } from "../content";
-import { afterDamage, changeSave, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, lrLeftOf, monsterRoll, monsterSheet, rollDice, type Mode } from "../monsterAsks";
+import { afterDamage, changeSave, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, kindName, lrLeftOf, monsterRoll, monsterSheet, rollDice, trueName, type Mode } from "../monsterAsks";
 import { SaveChange } from "./SaveChange";
 import type { MonsterAsks } from "./MonsterActs";
 
@@ -119,7 +119,7 @@ export function MonsterRolls({ m, def, patch }: { m: EncounterEntry; def: Creatu
           {!last.r.success && lrLeftOf(m) > 0 && patch && (
             <div className="lr-ask" role="group" aria-label="Legendary Resistance">
               <p>
-                <b>{m.name} fails the {last.label}.</b> Use Legendary Resistance to succeed instead? ({lrLeftOf(m)} of {m.lrMax} left today)
+                <b>{trueName(m)} fails the {last.label}.</b> Use Legendary Resistance to succeed instead? ({lrLeftOf(m)} of {m.lrMax} left today)
               </p>
               <div className="enc-actions">
                 <button
@@ -188,7 +188,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
   const [lines, setLines] = useState<GroupLine[] | null>(null);
   const [rolled, setRolled] = useState<{ amount: number; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const names = [...new Set(standing.map((x) => x.name.replace(/\s+\d+$/, "")))];
+  const names = [...new Set(standing.map((x) => kindName(x)))];
   const dcN = Math.trunc(Number(dc));
 
   const rollAll = () => {
@@ -202,7 +202,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
       const ms = monsterSheet(m as never, def as never);
       const sk = kind === "check" && skill ? (Object.keys(ms.skills ?? {}).find((k) => k.replace(/\s+/g, "").toLowerCase() === skill.toLowerCase()) ?? undefined) : undefined;
       const r = monsterRoll(ms, { kind, ability: kind === "check" && skill ? SKILL_ABILITY[skill as Skill] : ability, ...(sk ? { skill: sk } : {}) }, { mode, magic, conditions: m.conditions ?? [], effects: m.effects ?? [], ...(Number.isFinite(dcN) ? { dc: dcN } : {}) });
-      out.push({ key, name: m.name, text: r.text, ...(r.success !== undefined ? { success: r.success } : {}), lands: 0, why: "", lrLeft: lrLeftOf(m), useLr: false, total: r.total, natural: r.natural, ...(r.autoFail ? { autoFail: r.autoFail } : {}) });
+      out.push({ key, name: trueName(m), text: r.text, ...(r.success !== undefined ? { success: r.success } : {}), lands: 0, why: "", lrLeft: lrLeftOf(m), useLr: false, total: r.total, natural: r.natural, ...(r.autoFail ? { autoFail: r.autoFail } : {}) });
     }
     setLines(out.map((l) => land(l, dmg)));
   };
@@ -248,7 +248,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
         });
         if (lost) {
           const freed = await ma.release(m.key, lost, m.name);
-          ma.say(`${m.name} loses concentration on ${lost}. ${freed}`);
+          ma.say(`${trueName(m)} loses concentration on ${lost}. ${freed}`);
         }
       }
     }
@@ -265,7 +265,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
           All
         </button>
         {names.map((n) => (
-          <button key={n} className="chip" onClick={() => setPicked(standing.filter((x) => x.name.replace(/\s+\d+$/, "") === n).map((x) => x.key))}>
+          <button key={n} className="chip" onClick={() => setPicked(standing.filter((x) => kindName(x) === n).map((x) => x.key))}>
             All {n}
           </button>
         ))}
@@ -275,7 +275,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
           const on = picked.includes(x.key);
           return (
             <button key={x.key} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setPicked(on ? picked.filter((k) => k !== x.key) : [...picked, x.key])}>
-              {x.name}
+              {trueName(x)}
             </button>
           );
         })}

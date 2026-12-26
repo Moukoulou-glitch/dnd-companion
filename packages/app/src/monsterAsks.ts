@@ -537,3 +537,8 @@ export function changeSave<T extends { total: number; natural: number; success: 
 
 /** Legendary Resistance it has left (its uses a day, less those spent). */
 export const lrLeftOf = (m: { lrMax?: number; lrUsed?: number }) => Math.max(0, (m.lrMax ?? 0) - (m.lrUsed ?? 0));
+
+/** P2: what a monster really is, for the DM (players are told `name`). */
+export const trueName = (m: { name: string; trueName?: string }): string => m.trueName ?? m.name;
+/** Its name without its number: "Goblin 2" → Goblin. */
+export const kindName = (m: { name: string; trueName?: string }): string => trueName(m).replace(/\s+\d+$/, "");

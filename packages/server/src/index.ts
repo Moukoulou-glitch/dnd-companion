@@ -261,6 +261,11 @@ export interface CombatEntry {
   dex: number | null;
   /** L1: a character sitting out (for now): kept in the order with its initiative, its turns skipped. */
   out?: boolean;
+  /**
+   * P2: a monster under another name (a doppelganger as someone else). `name` is then what everyone is told, in the
+   * order, the log, the asks, the summary and on the tabletop; this is what it really is, for the DM alone.
+   */
+  trueName?: string;
   // C2: a monster: its creature (the DM's bestiary id, when from one), AC, hit points, conditions, used recharge
   // actions, the group it was added with, how its initiative was rolled; or the DM's own creature's text.
   creature?: string;
@@ -370,10 +375,12 @@ function monsterIn(v: Record<string, unknown>, group: string): CombatEntry | und
   if (!name || maxHp === undefined) return undefined;
   const init = int(v.init, -20, 99);
   const custom = v.custom && typeof v.custom === "object" ? (v.custom as Record<string, unknown>) : undefined;
+  const alias = short(v.alias, 60);
   return {
     key: `m:${crypto.randomUUID()}`,
     kind: "monster",
-    name,
+    name: alias || name,
+    ...(alias && alias !== name ? { trueName: name } : {}),
     init: init ?? null,
     dex: int(v.dex, -10, 20) ?? null,
     ...(short(v.creature, 120) ? { creature: short(v.creature, 120)! } : {}),
@@ -423,7 +430,7 @@ export interface EncounterRow {
 }
 /** The turn order: highest initiative first, then the higher Dexterity, then by name; those not rolled yet last. */
 function combatOrder(entries: CombatEntry[]): CombatEntry[] {
-  return [...entries].sort((a, b) => (b.init ?? -999) - (a.init ?? -999) || (b.dex ?? -99) - (a.dex ?? -99) || a.name.localeCompare(b.name));
+  return [...entries].sort((a, b) => (b.init ?? -999) - (a.init ?? -999) || (b.dex ?? -99) - (a.dex ?? -99) || (a.trueName ?? a.name).localeCompare(b.trueName ?? b.name));
 }
 /**
  * N1: a change to a combat written only if nobody changed it meanwhile (five players rolling initiative together):
@@ -1248,6 +1255,15 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [effectIn(x)!] : [])).slice(0, 20);
             if (Array.isArray(p.recharge)) e.recharge = (p.recharge as unknown[]).flatMap((c) => (short(c, 80) ? [short(c, 80)!] : [])).slice(0, 20);
             if (short(p.name, 60)) e.name = short(p.name, 60)!;
+            // P2: the name players are told; none (or its own): its own again, said in the log when the DM reveals it.
+            if (p.alias === null || typeof p.alias === "string") {
+              const real = e.trueName ?? e.name;
+              const alias = short(p.alias, 60) || real;
+              if (alias === real && e.trueName && p.reveal === true) lines.push(["note", `${e.name} is really ${real}!`]);
+              e.name = alias;
+              if (alias === real) delete e.trueName;
+              else e.trueName = real;
+            }
             // M3: its stat block changed (the DM's edited one).
             if (typeof p.creature === "string" && /^creature:[A-Za-z0-9:_-]{1,100}$/.test(p.creature)) {
               e.creature = p.creature;
