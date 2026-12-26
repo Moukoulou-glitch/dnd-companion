@@ -1,6 +1,7 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
+import type { Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
 import type { FogChange } from "../../vtt/src/shared/fog";
 import type { Env } from "./index";
@@ -73,7 +74,13 @@ export class Room extends DurableObject<Env> implements RoomApi {
 
   /** All of a change or none of it; then everyone at the table sees it. */
   private whole<T>(change: () => T, seen = true): T {
-    const r = this.ctx.storage.transactionSync(change);
+    let r: T;
+    try {
+      r = this.ctx.storage.transactionSync(change);
+    } catch (e) {
+      this.store.startOver();
+      throw e;
+    }
     if (seen) this.live.changed();
     return r;
   }
@@ -82,6 +89,18 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async saved() {
     this.live.saved();
+  }
+  async addMinis(map: string, batch: ArrayBuffer) {
+    return this.whole(() => this.store.addMinis(map, new Uint8Array(batch)), false);
+  }
+  async setSight(scene: string, sight: Sight) {
+    return this.whole(() => this.store.setSight(scene, sight));
+  }
+  async forget(scene: string) {
+    return this.whole(() => this.store.forget(scene));
+  }
+  async blocks(map: string, small: boolean, at: { x: number; y: number }[], email: string) {
+    return this.store.blocks(map, small, at, email);
   }
   async walls(scene: string) {
     return this.store.walls(scene);

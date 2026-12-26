@@ -84,7 +84,7 @@ export const BATCH_TILES = 64;
 export const BATCH_BYTES = 2_000_000;
 /** One tile at most: 256 × 256 pixels, even uncompressed. */
 export const TILE_BYTES = 300_000;
-const TileList = z.array(z.object({ z: z.number().int().min(0), x: z.number().int().min(0), y: z.number().int().min(0), bytes: z.number().int().min(12).max(TILE_BYTES) })).min(1).max(BATCH_TILES);
+const TileList = z.array(z.object({ z: z.number().int().min(0), x: z.number().int().min(0), y: z.number().int().min(0), bytes: z.number().int().min(12).max(TILE_BYTES) })).min(1);
 export function packTiles(tiles: (TileOf & { body: Uint8Array })[]): Uint8Array {
   const list = new TextEncoder().encode(JSON.stringify(tiles.map(({ z, x, y, body }) => ({ z, x, y, bytes: body.length }))));
   const out = new Uint8Array(4 + list.length + tiles.reduce((n, t) => n + t.body.length, 0));
@@ -98,12 +98,13 @@ export function packTiles(tiles: (TileOf & { body: Uint8Array })[]): Uint8Array 
   return out;
 }
 /** What was packed, or nothing when it isn't a whole, well-formed batch. */
-export function unpackTiles(data: Uint8Array): (TileOf & { body: Uint8Array })[] | undefined {
+export function unpackTiles(data: Uint8Array, most = BATCH_TILES): (TileOf & { body: Uint8Array })[] | undefined {
   try {
     const size = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0);
     if (size > 20_000) return undefined;
     const list = TileList.parse(JSON.parse(new TextDecoder().decode(data.subarray(4, 4 + size))));
     let at = 4 + size;
+    if (list.length > most) return undefined;
     if (at + list.reduce((n, t) => n + t.bytes, 0) !== data.length) return undefined;
     return list.map(({ z, x, y, bytes }) => ({ z, x, y, body: data.subarray(at, (at += bytes)) }));
   } catch {

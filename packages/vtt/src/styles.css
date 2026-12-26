@@ -810,3 +810,6 @@ label.row,
 .types.three {
   grid-template-columns: 1fr 1fr 1fr;
 }
+.map.on-door {
+  cursor: pointer;
+}

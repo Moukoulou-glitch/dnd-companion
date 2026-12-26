@@ -11,6 +11,7 @@ import { useNumbers } from "./useNumbers";
 import { WallTool } from "./WallTool";
 import { WallsPanel } from "./WallsPanel";
 import { useWalls } from "./useWalls";
+import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
 import { useFog } from "./useFog";
 import { useRoom } from "./useRoom";
@@ -56,11 +57,12 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision">();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
   const [shown, setShown] = useState<string | null>();
+  const [sight, setSight] = useState({ on: false, shared: false });
   const [here, setHere] = useState<string[]>([]);
   const { numbers, books, late, now: askNow } = useNumbers(campaign, here.length > 0);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
@@ -95,6 +97,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       setShown(m.shown);
       setHere(m.here);
       if (m.scene !== scene.id) return;
+      setSight(m.sight);
       heard(m.tokens);
       fog.heard(m.cover);
       wallTools.heard(m.walls);
@@ -113,6 +116,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     view.current?.setTool(walling ? tool : undefined);
     if (!walling) setWall(undefined);
   }, [walling, tool, scene]);
+  // The DM's doors, all of them, to open and shut with a click.
+  useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
   useEffect(() => view.current?.tryEyes(eyes ? walls : undefined), [eyes, walls, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
@@ -124,7 +129,10 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const latest = useRef(tokens);
   latest.current = tokens;
   // The view tells what happens on the map; what to do about it is always the latest.
-  const now = { select: setSelected, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking };
+  const now = { select: setSelected, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, door: (id: string) => {
+    const w = walls.find((x) => x.id === id);
+    if (w) wallTools.change({ remove: [], put: [{ ...w, open: !w.open }] });
+  } };
   const on = useRef(now);
   on.current = now;
   useEffect(() => {
@@ -134,6 +142,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       move: (id, x, y) => on.current.move(id, x, y),
       drag: (id, x, y) => on.current.drag(id, x, y),
       remove: (id) => on.current.remove(id),
+      door: (d) => on.current.door(d.id),
     }));
     v.setGrid(scene.grid);
     v.start().then(
@@ -214,6 +223,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           Walls
         </button>
         <button
+          aria-expanded={panel === "vision" && !chosen}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(panel === "vision" && !chosen ? undefined : "vision");
+          }}
+        >
+          Vision
+        </button>
+        <button
           aria-expanded={panel === "grid" && !chosen}
           onClick={() => {
             setSelected(undefined);
@@ -283,6 +301,19 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           grid={grid}
           picked={wall}
           pick={setWall}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {!chosen && panel === "vision" && (
+        <VisionPanel
+          campaign={campaign}
+          scene={scene.id}
+          map={scene.map}
+          sight={sight}
+          walls={walls.length}
           close={() => {
             setPanel(undefined);
             back();

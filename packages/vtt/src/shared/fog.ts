@@ -38,6 +38,13 @@ export function toText(bytes: Uint8Array): string {
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s);
 }
+export const bytesOf = (text: string): Uint8Array => {
+  try {
+    return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  } catch {
+    return new Uint8Array();
+  }
+};
 /** The bytes of a map's tiles, or nothing when they aren't as many as its tiles. */
 export function fromText(map: Size, text: string): Uint8Array | undefined {
   try {

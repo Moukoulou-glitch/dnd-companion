@@ -21,7 +21,7 @@ export function splitWalls(walls: Wall[]): Wall[] {
     const cuts = [0, 1];
     const [dx, dy] = [w.bx - w.ax, w.by - w.ay];
     for (const [j, o] of walls.entries()) {
-      if (i === j) continue;
+      if (i === j || Math.max(o.ax, o.bx) < Math.min(w.ax, w.bx) - 1 || Math.min(o.ax, o.bx) > Math.max(w.ax, w.bx) + 1 || Math.max(o.ay, o.by) < Math.min(w.ay, w.by) - 1 || Math.min(o.ay, o.by) > Math.max(w.ay, w.by) + 1) continue;
       const [ex, ey] = [o.bx - o.ax, o.by - o.ay];
       const d = dx * ey - dy * ex;
       if (Math.abs(d) < 1e-9) continue;
@@ -153,8 +153,24 @@ export class Seen {
     const [i, j] = [Math.floor(x / this.step), Math.floor(y / this.step)];
     return i >= 0 && j >= 0 && i < this.across && j < this.down && this.bits[j * this.across + i] !== 0;
   }
-  /** Marks the squares whose middle is in an area (within a circle, if there's one), and where `only` says so. */
-  fill(area: Polygon, circle?: Point & { radius: number }, only?: Seen) {
+  /** Marks the squares an area's edge passes through. How many are new. */
+  outline(area: Polygon): number {
+    let fresh = 0;
+    for (let i = 0, k = area.length - 1; i < area.length; k = i++) {
+      const [a, b] = [area[k]!, area[i]!];
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (this.step / 2)));
+      for (let s = 0; s <= n; s++) {
+        const [x, y] = [Math.floor((a.x + ((b.x - a.x) * s) / n) / this.step), Math.floor((a.y + ((b.y - a.y) * s) / n) / this.step)];
+        if (x < 0 || y < 0 || x >= this.across || y >= this.down || this.bits[y * this.across + x]) continue;
+        this.bits[y * this.across + x] = 1;
+        fresh++;
+      }
+    }
+    return fresh;
+  }
+  /** Marks the squares whose middle is in an area (within a circle, if there's one), and where `only` says so. How many are new. */
+  fill(area: Polygon, circle?: Point & { radius: number }, only?: Seen): number {
+    let fresh = 0;
     const { step } = this;
     let [top, bottom] = [Infinity, -Infinity];
     for (const p of area) [top, bottom] = [Math.min(top, p.y), Math.max(bottom, p.y)];
@@ -177,8 +193,9 @@ export class Seen {
         const from = Math.max(0, Math.ceil(Math.max(left, xs[i]!) / step - 0.5));
         const to = Math.min(this.across - 1, Math.floor(Math.min(right, xs[i + 1]!) / step - 0.5));
         const row = j * this.across;
-        for (let x = from; x <= to; x++) if (!only || only.bits[row + x]) this.bits[row + x] = 1;
+        for (let x = from; x <= to; x++) if (!this.bits[row + x] && (!only || only.bits[row + x])) fresh += this.bits[row + x] = 1;
       }
     }
+    return fresh;
   }
 }

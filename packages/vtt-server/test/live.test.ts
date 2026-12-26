@@ -65,7 +65,7 @@ describe("3a: what each one at the table gets", () => {
     const r = room();
     r.add(r.mill, { label: "Goblin" });
     r.store.show(null);
-    expect(r.last(r.sit({}))).toEqual({ type: "table", scene: null, tokens: [] });
+    expect(r.last(r.sit({}))).toEqual({ type: "table", scene: null, tokens: [], doors: [] });
   });
   it("another scene shown: they all go there; one deleted: they wait", () => {
     const r = room();

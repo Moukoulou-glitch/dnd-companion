@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { MapView } from "./MapView";
-import { fromText } from "./shared/fog";
-import type { SeenScene, SeenToken } from "./shared/live";
+import { bytesOf, fromText } from "./shared/fog";
+import { unpackBits } from "./shared/blocks";
+import type { SeenDoor, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import { useRoom } from "./useRoom";
 
@@ -11,7 +12,9 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[] }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[] }>();
+  const [seen, setSeen] = useState<{ scene: string; bits: string }>();
+  const [locked, setLocked] = useState(0);
   /** Moved here, not yet heard back. */
   const [moved, setMoved] = useState<Record<string, { x: number; y: number }>>({});
   const [selected, setSelected] = useState<string>();
@@ -23,7 +26,9 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     if (m.type === "table") {
       setTable(m);
       setMoved({});
-    } else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
+    } else if (m.type === "seen") setSeen(m);
+    else if (m.type === "locked") setLocked((n) => n + 1);
+    else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
   });
   const tokens = useMemo(() => (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => ({ ...t, ...moved[t.id], hidden: false, numbers: t.vitals })), [table, moved]);
   const latest = useRef({ tokens, room });
@@ -42,6 +47,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
         if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { x, y } }));
       },
       remove: () => undefined,
+      door: (d) => void latest.current.room.say({ type: "door", door: d.id, open: !d.open }),
     }));
     v.start().then(
       () => host.current?.focus({ preventScroll: true }),
@@ -62,6 +68,18 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     // One that can't be read opens nothing.
     if (map) view.current?.setOpen(cover == null ? undefined : (fromText(map, cover) ?? new Uint8Array()));
   }, [cover, map?.id]);
+  const eyes = table?.scene?.sight;
+  const areas = JSON.stringify(eyes ?? null);
+  const bits = seen && seen.scene === table?.scene?.id ? seen.bits : "";
+  useEffect(() => {
+    if (map) view.current?.setSight(eyes ? { areas: eyes, seen: unpackBits(map, bytesOf(bits)), ...(cover == null ? {} : { cover: fromText(map, cover) ?? new Uint8Array() }) } : undefined);
+  }, [areas, bits, cover, map?.id]);
+  useEffect(() => view.current?.setDoors(table?.doors ?? []), [table?.doors, map?.id]);
+  useEffect(() => {
+    if (!locked) return;
+    const t = setTimeout(() => setLocked(0), 2500);
+    return () => clearTimeout(t);
+  }, [locked]);
   useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected, map?.id]);
   useEffect(() => {
     document.title = "Table · Tabletop";
@@ -79,7 +97,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     view.current?.look(next.x, next.y);
     host.current?.focus({ preventScroll: true });
   };
-  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : undefined;
+  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : eyes?.length === 0 ? "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it." : undefined;
   return (
     <div className="table" ref={frame}>
       <div ref={host} className="map" tabIndex={0} role="application" aria-label="Map. Arrow keys move it, plus and minus zoom, 0 shows all of it. With your token selected, arrow keys move the token." />
@@ -108,6 +126,11 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
         </div>
       )}
       <RoomNote room={room} joined={!!table} />
+      {locked > 0 && room.live && !broken && !missing && (
+        <div className="bar note" role="status">
+          <span>It's locked.</span>
+        </div>
+      )}
       {!room.error && room.live && (broken || missing) && (
         <div className="bar note" role="alert">
           <span>{broken ?? "Some of the map didn't load."}</span>

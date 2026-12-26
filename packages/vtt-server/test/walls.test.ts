@@ -95,7 +95,8 @@ describe("4c: kept for the DM alone", () => {
     expect(s.wallsEdition(scene)).toBe(2);
     // The players' table says nothing of them.
     s.show(scene);
-    expect(JSON.stringify(s.table([]))).not.toMatch(/wall|window|door/);
+    expect(s.table([])).toMatchObject({ doors: [], scene: { sight: null } });
+    expect(JSON.stringify(s.table([]))).not.toContain(id(10));
     s.deleteScene(scene);
     expect([s.walls(scene).ok, s.wallsEdition(scene)]).toEqual([false, 0]);
   });

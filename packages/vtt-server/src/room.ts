@@ -3,9 +3,12 @@
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
 import { PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
-import { COVERED, OPEN, fromText, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
+import { COVERED, OPEN, fromText, openAt, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
+import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, blockSeen, note, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
+import type { Polygon, Seen } from "../../vtt/src/shared/vision";
+import { Eyes } from "./eyes";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
-import { Vitals, type SeenScene, type SeenToken } from "../../vtt/src/shared/live";
+import { Vitals, type SeenDoor, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
 export interface Sql {
@@ -20,6 +23,12 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
+  /** Small copies of a map's blocks, made in the DM's browser: a player's sight needs them. */
+  addMinis(map: string, batch: ArrayBuffer): Promise<RoomAnswer<{ added: number }>>;
+  setSight(scene: string, sight: Sight): Promise<RoomAnswer<{ ok: true }>>;
+  forget(scene: string): Promise<RoomAnswer<{ ok: true }>>;
+  /** Blocks of the map in play that this player has seen something of. */
+  blocks(map: string, small: boolean, at: { x: number; y: number }[], email: string): Promise<ArrayBuffer | null>;
   walls(scene: string): Promise<RoomAnswer<Walls>>;
   changeWalls(scene: string, change: WallsChange): Promise<RoomAnswer<{ edition: number }>>;
   cover(scene: string): Promise<RoomAnswer<Fog>>;
@@ -70,10 +79,19 @@ const sceneOut = (r: SceneRow): Scene => ({ id: r.id, name: r.name, map: { id: r
 const SCENES = "SELECT s.id, s.name, s.updated_at, s.grid, m.id AS map, m.width, m.height FROM scenes s JOIN maps m ON m.num = s.map";
 
 export class RoomStore {
+  private readonly sql: Sql;
+  /** What was read since the last change. Nobody else writes here, so until then it's still so; each row read counts against the day's. */
+  private readonly lately = new Map<string, unknown[]>();
   constructor(
-    private readonly sql: Sql,
+    sql: Sql,
     private readonly now: () => number = () => Date.now(),
   ) {
+    this.sql = {
+      exec: (query, ...values) => {
+        if (!/^(SELECT|PRAGMA)/.test(query)) this.lately.clear();
+        return sql.exec(query, ...values);
+      },
+    };
     sql.exec("CREATE TABLE IF NOT EXISTS maps (num INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS scenes (id TEXT PRIMARY KEY, name TEXT NOT NULL, map INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
     // 2b: rooms from before grids.
@@ -86,6 +104,10 @@ export class RoomStore {
     // 3a: which scene the players see; characters' names and numbers as last told (the companion's, never changed here).
     sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS people (character TEXT PRIMARY KEY, name TEXT, vitals TEXT)");
+    // 4d: how each scene is seen, what each player has seen of it, and the maps' blocks made small.
+    sql.exec("CREATE TABLE IF NOT EXISTS sights (scene TEXT PRIMARY KEY, is_on INTEGER NOT NULL, shared INTEGER NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS seen (scene TEXT NOT NULL, who TEXT NOT NULL, bits BLOB NOT NULL, PRIMARY KEY (scene, who))");
+    sql.exec("CREATE TABLE IF NOT EXISTS minis (key INTEGER PRIMARY KEY, body BLOB NOT NULL)");
     // 4c: walls, doors and windows, and how many times a scene's have changed.
     sql.exec("CREATE TABLE IF NOT EXISTS walls (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
     sql.exec("CREATE TABLE IF NOT EXISTS wall_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
@@ -95,7 +117,20 @@ export class RoomStore {
     sql.exec("CREATE TABLE IF NOT EXISTS tiles (key INTEGER PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL)");
   }
   private rows<T>(query: string, ...values: unknown[]): T[] {
-    return this.sql.exec(query, ...values).toArray() as T[];
+    // Pictures aren't kept, only what's asked for all the time.
+    if (!query.startsWith("SELECT") || /\b(body|bits)\b/.test(query)) return this.sql.exec(query, ...values).toArray() as T[];
+    const key = JSON.stringify([query, values]);
+    let r = this.lately.get(key) as T[] | undefined;
+    if (!r) {
+      if (this.lately.size > 400) this.lately.clear();
+      this.lately.set(key, (r = this.sql.exec(query, ...values).toArray() as T[]));
+    }
+    return r;
+  }
+  /** A change that was taken back whole: what was read in the middle of it isn't so. */
+  startOver() {
+    this.lately.clear();
+    this.memory.clear();
   }
   private map(id: string): MapRow | undefined {
     return this.rows<MapRow>("SELECT * FROM maps WHERE id = ?", id)[0];
@@ -105,6 +140,7 @@ export class RoomStore {
   }
   private dropMap(num: number) {
     this.sql.exec("DELETE FROM tiles WHERE key >= ? AND key < ?", num * PER_MAP, (num + 1) * PER_MAP);
+    this.sql.exec("DELETE FROM minis WHERE key >= ? AND key < ?", num * PER_MAP, (num + 1) * PER_MAP);
     this.sql.exec("DELETE FROM maps WHERE num = ?", num);
   }
 
@@ -161,7 +197,7 @@ export class RoomStore {
     if (!s) return { ok: false, error: "not-found" };
     this.sql.exec("DELETE FROM scenes WHERE id = ?", id);
     this.sql.exec("DELETE FROM tokens WHERE scene = ?", id);
-    for (const t of ["covers", "walls", "wall_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
+    for (const t of ["covers", "walls", "wall_editions", "sights", "seen"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
     this.sql.exec("DELETE FROM cut_tiles WHERE scene = ?", id);
     this.dropImages();
     if (!this.rows("SELECT id FROM scenes WHERE map = ? LIMIT 1", s.map).length) this.dropMap(s.map);
@@ -191,6 +227,117 @@ export class RoomStore {
     const edition = this.wallsEdition(scene) + 1;
     this.sql.exec("INSERT OR REPLACE INTO wall_editions (scene, edition) VALUES (?, ?)", scene, edition);
     return { ok: true, value: { edition } };
+  }
+
+  // ---- Sight ----
+
+  private readonly eyes = new Eyes();
+  /** What's been seen, as kept: one of a scene for each who. */
+  private readonly memory = new Map<string, Seen>();
+  sight(scene: string): Sight {
+    const r = this.rows<{ is_on: number; shared: number }>("SELECT is_on, shared FROM sights WHERE scene = ?", scene)[0];
+    return { on: !!r?.is_on, shared: !!r?.shared };
+  }
+  setSight(scene: string, s: Sight): RoomAnswer<{ ok: true }> {
+    const row = this.scene(scene);
+    if (!row) return { ok: false, error: "not-found" };
+    if (s.on) {
+      const num = this.map(row.map)!.num;
+      const have = this.rows<{ n: number }>("SELECT COUNT(*) AS n FROM minis WHERE key >= ? AND key < ?", num * PER_MAP, (num + 1) * PER_MAP)[0]!.n;
+      const at = tilesAt(row.width, row.height, 0);
+      if (have !== at.across * at.down) return { ok: false, error: "incomplete" };
+    }
+    this.sql.exec("INSERT OR REPLACE INTO sights (scene, is_on, shared) VALUES (?, ?, ?)", scene, s.on ? 1 : 0, s.shared ? 1 : 0);
+    return { ok: true, value: { ok: true } };
+  }
+  addMinis(id: string, batch: Uint8Array): RoomAnswer<{ added: number }> {
+    const m = this.map(id);
+    if (!m) return { ok: false, error: "not-found" };
+    const list = unpackTiles(batch, MINIS_AT_ONCE);
+    const at = tilesAt(m.width, m.height, 0);
+    if (!list?.every((t) => t.z === MINI_Z && t.x < at.across && t.y < at.down && imageType(t.body))) return { ok: false, error: "bad-request" };
+    for (const t of list) this.sql.exec("INSERT OR REPLACE INTO minis (key, body) VALUES (?, ?)", tileKey(m.num, 0, t.x, t.y), t.body.slice().buffer);
+    return { ok: true, value: { added: list.length } };
+  }
+  /** Everyone's memory of a scene, gone: they start in the dark again. */
+  forget(scene: string): RoomAnswer<{ ok: true }> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    this.sql.exec("DELETE FROM seen WHERE scene = ?", scene);
+    this.memory.clear();
+    return { ok: true, value: { ok: true } };
+  }
+  /** The areas in sight of these characters' tokens in a scene; nothing when it takes no eyes. */
+  private inSight(scene: SceneRow, characters: string[]): Polygon[] | undefined {
+    const s = this.sight(scene.id);
+    if (!s.on) return undefined;
+    const eyes = this.eyes.at(scene.id, this.wallsEdition(scene.id), scene, () => {
+      const w = this.walls(scene.id);
+      return w.ok ? w.value.walls : [];
+    });
+    const all = this.tokens(scene.id);
+    return (all.ok ? all.value.tokens : []).filter((t) => t.character && !t.hidden && (s.shared || characters.includes(t.character))).map((t) => eyes.from(t));
+  }
+  private seenBy(scene: SceneRow, who: string): Seen {
+    const key = `${scene.id} ${who}`;
+    let s = this.memory.get(key);
+    if (!s) {
+      const r = this.rows<{ bits: ArrayBuffer }>("SELECT bits FROM seen WHERE scene = ? AND who = ?", scene.id, who)[0];
+      s = r ? unpackBits(scene, new Uint8Array(r.bits)) : seenOf(scene);
+      if (this.memory.size > 20) this.memory.clear();
+      this.memory.set(key, s);
+    }
+    return s;
+  }
+  private who(scene: string, email: string) {
+    return this.sight(scene).shared ? "the party" : email;
+  }
+  /** What a player sees now is added to what they've seen: all of it, and whether there's more than before. None: no eyes needed. */
+  lookAround(email: string, characters: string[]): { scene: string; bits: string; more: boolean } | undefined {
+    const id = this.shown();
+    const row = id ? this.scene(id) : undefined;
+    const areas = row && this.inSight(row, characters);
+    if (!row || !areas) return undefined;
+    const who = this.who(row.id, email);
+    const seen = this.seenBy(row, who);
+    let more = 0;
+    for (const a of areas) more += note(seen, a);
+    const bits = packBits(seen);
+    if (more) this.sql.exec("INSERT OR REPLACE INTO seen (scene, who, bits) VALUES (?, ?, ?)", row.id, who, bits.buffer);
+    return { scene: row.id, bits: toText(bits), more: more > 0 };
+  }
+  blocks(id: string, small: boolean, at: { x: number; y: number }[], email: string): ArrayBuffer | null {
+    const m = this.map(id);
+    const shown = this.shown();
+    const row = shown ? this.scene(shown) : undefined;
+    if (!m || !row || row.map !== id || !this.sight(row.id).on || at.length > (small ? MINIS_AT_ONCE : FULL_AT_ONCE)) return null;
+    const seen = this.seenBy(row, this.who(row.id, email));
+    const c = this.coverRow(row.id);
+    const cover = c.on ? fromText(m, c.states) : undefined;
+    const size = tilesAt(m.width, m.height, 0);
+    const out: (TileOf & { body: Uint8Array })[] = [];
+    for (const { x, y } of at) {
+      if (x >= size.across || y >= size.down || !blockSeen(seen, x, y)) continue;
+      const i = tileIndex(m, { z: 0, x, y });
+      // Of one the cover cuts there's only what's left of it, at its own size.
+      const is = c.on ? (cover?.[i] ?? COVERED) : OPEN;
+      if (is === COVERED || (small && is !== OPEN)) continue;
+      const r = small ? this.rows<{ body: ArrayBuffer }>("SELECT body FROM minis WHERE key = ?", tileKey(m.num, 0, x, y))[0] : is === OPEN ? this.rows<{ body: ArrayBuffer }>("SELECT body FROM tiles WHERE key = ?", tileKey(m.num, 0, x, y))[0] : this.cutTile(row.id, i, c.edition);
+      if (r) out.push({ z: small ? MINI_Z : 0, x, y, body: new Uint8Array(r.body) });
+    }
+    return out.length ? (packTiles(out).buffer as ArrayBuffer) : null;
+  }
+  private cutTile(scene: string, tile: number, edition: number) {
+    return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM cut_tiles WHERE scene = ? AND tile = ? AND edition <= ? ORDER BY edition DESC LIMIT 1", scene, tile, edition)[0];
+  }
+  /** A door tried by a player. Not one they see: nothing happens, and nothing is said. */
+  tryDoor(characters: string[], id: string, open: boolean): "done" | "locked" | undefined {
+    const shown = this.shown();
+    const row = shown ? this.scene(shown) : undefined;
+    const areas = row && this.inSight(row, characters);
+    const door = areas && this.eyes.doors(areas).find((d) => d.id === id);
+    if (!row || !door || !!door.open === open) return undefined;
+    if (door.locked) return "locked";
+    return this.changeWalls(row.id, { remove: [], put: [{ ...door, open }] }).ok ? "done" : undefined;
   }
 
   // ---- What's covered ----
@@ -285,22 +432,29 @@ export class RoomStore {
     return news;
   }
   /** The table as one player sees it: the scene shown, its tokens that aren't hidden, theirs marked. */
-  table(characters: string[]): { scene: SeenScene | null; tokens: SeenToken[] } {
+  table(characters: string[]): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[] } {
     const id = this.shown();
-    if (!id) return { scene: null, tokens: [] };
-    const { map, grid } = sceneOut(this.scene(id)!);
+    if (!id) return { scene: null, tokens: [], doors: [] };
+    const row = this.scene(id)!;
+    const { map, grid } = sceneOut(row);
+    const areas = this.inSight(row, characters);
     const cover = this.coverRow(id);
     const over = this.coveredBy(id);
     const people = new Map(this.rows<{ character: string; name: string | null; vitals: string | null }>("SELECT character, name, vitals FROM people").map((r) => [r.character, r]));
     const all = this.tokens(id);
     const tokens = (all.ok ? all.value.tokens : []).flatMap((t): SeenToken[] => {
       const mine = !!t.character && characters.includes(t.character);
-      if (t.hidden || (over && !mine && !tokenOpen(over, grid.size, t))) return [];
+      if (t.hidden || (!mine && ((over && !tokenOpen(over, grid.size, t)) || (areas && !tokenInSight(areas, grid.size, t))))) return [];
       const who = t.character ? people.get(t.character) : undefined;
       const vitals = who?.vitals ? Vitals.safeParse(JSON.parse(who.vitals)) : undefined;
       return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: t.image, color: t.color, shape: t.shape, name: t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}) }];
     });
-    return { scene: { id, map, grid, cover: cover.on ? cover.states : null }, tokens };
+    const doors = (areas ? this.eyes.doors(areas) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
+    return {
+      scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: areas?.map((a) => a.flatMap((p) => [Math.round(p.x), Math.round(p.y)])) ?? null },
+      tokens,
+      doors: doors.map((d) => ({ id: d.id, ax: d.points[0]![0], ay: d.points[0]![1], bx: d.points.at(-1)![0], by: d.points.at(-1)![1], open: !!d.open })),
+    };
   }
   private sceneOf(token: string): string | undefined {
     return this.rows<{ scene: string }>("SELECT scene FROM tokens WHERE id = ?", token)[0]?.scene;
@@ -314,8 +468,10 @@ export class RoomStore {
     if (!t || t.hidden || scene !== this.shown()) return false;
     if (t.character && v.characters.includes(t.character)) return true;
     const over = this.coveredBy(scene);
-    const cell = gridOf(this.scene(scene)!.grid).size;
-    return !over || (tokenOpen(over, cell, t) && (!to || tokenOpen(over, cell, { ...t, ...to })));
+    const row = this.scene(scene)!;
+    const cell = gridOf(row.grid).size;
+    const areas = this.inSight(row, v.characters);
+    return [t, ...(to ? [{ ...t, ...to }] : [])].every((p) => (!over || tokenOpen(over, cell, p)) && (!areas || tokenInSight(areas, cell, p)));
   }
   /** The DM moves any; a player, a character of theirs that they see. */
   mayMove(v: { dm: boolean; characters: string[]; look: string | null }, id: string): boolean {
@@ -418,7 +574,8 @@ export class RoomStore {
     // A player's: only the map of the scene they see, and of that only what's open.
     if (!dm) {
       const shown = this.shown();
-      if (!shown || this.scene(shown)!.map !== id) return null;
+      // With eyes it comes in blocks (above), and no other way.
+      if (!shown || this.scene(shown)!.map !== id || this.sight(shown).on) return null;
       const c = this.coverRow(shown);
       if (c.on) {
         const i = tileIndex(m, { z, x, y });
@@ -426,7 +583,7 @@ export class RoomStore {
         const is = fromText(m, c.states)?.[i] ?? COVERED;
         if (is === COVERED) return null;
         if (is !== OPEN) {
-          const r = this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM cut_tiles WHERE scene = ? AND tile = ? AND edition <= ? ORDER BY edition DESC LIMIT 1", shown, i, c.edition)[0];
+          const r = this.cutTile(shown, i, c.edition);
           return r ? { ...r, cut: true } : null;
         }
       }

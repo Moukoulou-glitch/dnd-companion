@@ -4,6 +4,11 @@ import { TokenLayer, type Drawn } from "./TokenLayer";
 import { NO_GRID, PACK, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
 import { loadTile, packOf } from "./tiles";
 import { paintOpen } from "./cutTiles";
+import { BlockSource } from "./BlockSource";
+import { Veil } from "./Veil";
+import { blockStates } from "./shared/blocks";
+import type { SeenDoor } from "./shared/live";
+import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
 import { sight, splitWalls } from "./shared/vision";
 import { blocks, type Wall } from "./shared/walls";
@@ -38,6 +43,8 @@ export interface TokenEvents {
   drag?(id: string, x: number, y: number): void;
   move(id: string, x: number, y: number): void;
   remove(id: string): void;
+  /** A door clicked. */
+  door?(d: SeenDoor): void;
 }
 const KEEP = 400;
 /** Packs of tiles on their way at once. */
@@ -63,6 +70,12 @@ export class MapView {
   /** Tokens let go go to the nearest place on the grid (Alt: not this time). */
   snapping = true;
   private gridDrawn = "";
+  /** A player's with eyes: the map in blocks, and the dark over it. */
+  private blocks?: BlockSource | undefined;
+  private veil?: Veil | undefined;
+  private readonly doorSigns = new Graphics();
+  private doors: SeenDoor[] = [];
+  private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
   private readonly drawing = new Graphics();
   private tool?: Tool | undefined;
@@ -107,8 +120,9 @@ export class MapView {
     this.host.appendChild(this.app.canvas);
     // The coarsest below: what's seen while the sharper tiles come.
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
-    this.world.addChild(this.gridLines, this.shade, this.unseen, this.tokens.world, this.drawing, this.box);
-    this.app.stage.addChild(this.world, this.tokens.labels);
+    this.world.addChild(this.gridLines, this.shade, this.unseen);
+    this.above.addChild(this.doorSigns, this.tokens.world, this.drawing, this.box);
+    this.app.stage.addChild(this.world, this.above, this.tokens.labels);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -135,6 +149,7 @@ export class MapView {
     for (const s of this.replaced.values()) s.texture.destroy(true);
     if (this.shade.texture !== Texture.EMPTY) this.shade.texture.destroy(true);
     this.tokens.destroy();
+    this.veil?.destroy();
     if (this.ready) this.app.destroy(true, { children: true });
   }
 
@@ -196,7 +211,7 @@ export class MapView {
   setOpen(open: Uint8Array | undefined) {
     this.open = open;
     // No grid over the dark: it would only say how big the map is.
-    this.gridLines.blendMode = (open ? "on-map" : "normal") as BLEND_MODES;
+    this.gridLines.blendMode = (open || this.blocks ? "on-map" : "normal") as BLEND_MODES;
     for (const [key, t] of this.tiles) {
       const [z, x, y] = key.split("/").map(Number) as [number, number, number];
       const now = this.stateOf({ z, x, y });
@@ -211,8 +226,54 @@ export class MapView {
     }
     this.ask();
   }
+  /** Over the dark: what one sees of tokens and doors is told, not covered. */
+  private readonly above = new Container();
+  /** A player's with eyes: what they see and have seen of the map (none: it takes no eyes). */
+  setSight(s: { areas: number[][]; seen: Seen; cover?: Uint8Array | undefined } | undefined) {
+    if (!s) {
+      if (!this.blocks) return;
+      this.blocks = undefined;
+      this.veil?.sprite.removeFromParent();
+      this.veil?.destroy();
+      this.veil = undefined;
+    } else {
+      this.blocks ??= new BlockSource(this.campaign, this.map);
+      this.blocks.states = blockStates(this.map, s.seen, s.cover);
+      this.veil ??= new Veil(this.map);
+      this.veil.set(s.areas, s.seen);
+    }
+    this.setOpen(this.open);
+  }
+  setDoors(doors: SeenDoor[]) {
+    this.doors = doors;
+    this.ask();
+  }
+  private doorAt(p: { x: number; y: number }): SeenDoor | undefined {
+    if (this.tool || this.boxing || this.pathing) return undefined;
+    return this.doors.find((d) => Math.hypot((d.ax + d.bx) / 2 - p.x, (d.ay + d.by) / 2 - p.y) * this.scale < this.signSize(d) + 3);
+  }
+  /** How big a door's sign is on the screen: from afar no bigger than the door itself. */
+  private signSize(d: SeenDoor) {
+    return Math.max(4, Math.min(12, Math.hypot(d.bx - d.ax, d.by - d.ay) * this.scale * 0.6));
+  }
+  private drawDoors() {
+    const g = this.doorSigns.clear();
+    if (this.tool) return;
+    for (const d of this.doors) {
+      const color = d.open ? 0x8fe3a5 : 0x55bcb1;
+      const px = 1 / this.scale;
+      g.moveTo(d.ax, d.ay).lineTo(d.bx, d.by).stroke({ color: 0x0c1018, width: 8 * px, alpha: 0.7, cap: "round" });
+      g.moveTo(d.ax, d.ay).lineTo(d.bx, d.by).stroke({ color, width: 4 * px, alpha: d.open ? 0.4 : 1, cap: "round" });
+      const [x, y, r] = [(d.ax + d.bx) / 2, (d.ay + d.by) / 2, this.signSize(d) * (this.overDoor === d.id ? 1.17 : 1) * px];
+      g.circle(x, y, r).fill({ color: 0x1d2533, alpha: 0.95 }).stroke({ color, width: 2 * px });
+      // A door in its frame: filled when it's shut, ajar when it's open.
+      if (d.open) g.poly([x - r * 0.4, y - r * 0.55, x + r * 0.15, y - r * 0.3, x + r * 0.15, y + r * 0.75, x - r * 0.4, y + r * 0.55]).fill(color).rect(x - r * 0.4, y - r * 0.55, r * 0.8, r * 1.1).stroke({ color, width: 1.5 * px });
+      else g.rect(x - r * 0.4, y - r * 0.55, r * 0.8, r * 1.1).fill(color).circle(x + r * 0.2, y, r * 0.11).fill(0x1d2533);
+    }
+  }
   private readonly replaced = new Map<string, { sprite: Sprite; texture: Texture }>();
   private stateOf(t: { z: number; x: number; y: number }): number {
+    if (this.blocks) return this.blocks.state(t);
     return this.open ? (this.open[tileIndex(this.map, t)] ?? COVERED) : OPEN;
   }
   /** Which form of a tile's pack is asked for: none when all of it is open, else one for what's open of each tile in it. */
@@ -343,6 +404,13 @@ export class MapView {
     this.drawn++;
     this.world.scale.set(this.scale);
     this.world.position.set(Math.round(this.left), Math.round(this.top));
+    this.above.scale.set(this.scale);
+    this.above.position.copyFrom(this.world.position);
+    if (this.veil) {
+      if (!this.veil.sprite.parent) this.app.stage.addChildAt(this.veil.sprite, 1);
+      this.veil.draw(this.app.renderer, this.host.clientWidth, this.host.clientHeight, this.scale, this.world.x, this.world.y);
+    }
+    this.drawDoors();
     this.want();
     this.lines();
     this.drawing.clear();
@@ -432,7 +500,7 @@ export class MapView {
   }
   private async fetchTile(n: { key: string; z: number; x: number; y: number }, t: Tile) {
     try {
-      const bitmap = await loadTile(this.campaign, this.map.id, n, this.versionOf(n));
+      const bitmap = this.blocks ? await this.blocks.tile(n) : await loadTile(this.campaign, this.map.id, n, this.versionOf(n));
       if (this.gone || t.stop.signal.aborted) return bitmap.close();
       t.texture = Texture.from(bitmap);
       t.sprite = new Sprite(t.texture);
@@ -482,6 +550,7 @@ export class MapView {
     const down = new Map<number, { x: number; y: number }>();
     /** The pointer the tool has taken, and a click that may be one for it. */
     let taken: number | undefined;
+    let knock: { door: SeenDoor; x: number; y: number } | undefined;
     let clicked: { x: number; y: number } | undefined;
     const exact = (e: PointerEvent): [number, number] => {
       const p = at(e);
@@ -511,8 +580,10 @@ export class MapView {
         const p = at(e);
         const m = { x: (p.x - this.left) / this.scale, y: (p.y - this.top) / this.scale };
         const hit = this.tokens.at(m.x, m.y);
+        const door = hit ? undefined : this.doorAt(m);
+        if (door) knock = { door, ...p };
         // A click beside the tokens lets go of the one selected; moving the map doesn't.
-        beside = hit ? undefined : p;
+        beside = hit || door ? undefined : p;
         if (hit) this.on.select(hit.id);
         // Not theirs: it's only looked at, and the drag moves the map.
         if (hit && (this.on.mayMove?.(hit.id) ?? true)) {
@@ -549,8 +620,11 @@ export class MapView {
         if (e.pointerType !== "touch" && !this.boxing && !this.pathing) {
           const p = at(e);
           const over = this.tokens.at((p.x - this.left) / this.scale, (p.y - this.top) / this.scale);
+          const door = over ? undefined : this.doorAt({ x: (p.x - this.left) / this.scale, y: (p.y - this.top) / this.scale })?.id;
           host.classList.toggle("on-token", !!over);
-          if (this.tokens.point(over?.id)) this.ask();
+          host.classList.toggle("on-door", !!door);
+          if (this.tokens.point(over?.id) || door !== this.overDoor) this.ask();
+          this.overDoor = door;
         }
         return;
       }
@@ -599,6 +673,8 @@ export class MapView {
       }
       down.delete(e.pointerId);
       const p = at(e);
+      if (knock && e.type === "pointerup" && Math.hypot(p.x - knock.x, p.y - knock.y) < 4) this.on.door?.(knock.door);
+      knock = undefined;
       if (beside && e.type === "pointerup" && Math.hypot(p.x - beside.x, p.y - beside.y) < 4) {
         if (this.pathing) this.corner(onMap(p));
         else this.on.select(undefined);

@@ -37,6 +37,19 @@ if (cover.on) await raw(VTT, "dm", "PUT", `${S}/cover`, { on: false, edition: co
 
 /** Only when the local companion counts it (branch vtt-load, packages/server/dev/local.ts). */
 const bridgeCost = async () => (await (await fetch(`${COMPANION}/bridge-cost`)).json().catch(() => undefined)) ?? { read: 0, written: 0 };
+const { sight } = JSON.parse(process.env.LOAD ?? "{}");
+// LOAD='{"sight":true}': with eyes, and as many walls as a big dungeon has. (The map made ready first, in Vision.)
+if (sight) {
+  const put = Array.from({ length: 300 }, (_, i) => {
+    const [x, y] = [((i * 733) % 88) * cell, ((i * 389) % 100) * cell];
+    return { id: crypto.randomUUID(), kind: "wall", points: [[x, y], [x + (i % 2 ? cell * 3 : 0), y + (i % 2 ? 0 : cell * 3)]] };
+  });
+  const old = (await (await raw(VTT, "dm", "GET", `${S}/walls`)).json()).walls;
+  await raw(VTT, "dm", "PATCH", `${S}/walls`, { remove: old.map((w) => w.id), put });
+  await raw(VTT, "dm", "DELETE", `${S}/seen`);
+}
+const r1 = await raw(VTT, "dm", "PUT", `${S}/sight`, { on: !!sight, shared: false });
+if (!r1.ok) throw new Error("Open the scene and turn Vision on once first.");
 const before = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await bridgeCost() };
 const people = {};
 const waiting = [];
@@ -49,7 +62,7 @@ const numbers = async () => {
 for (const who of ["dm", ...PLAYERS]) {
   count.worker++;
   count.room++;
-  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=2`, { headers: { "x-table-who": who, origin: VTT } });
+  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=3`, { headers: { "x-table-who": who, origin: VTT } });
   await new Promise((r, f) => (s.once("open", r), s.once("error", f)));
   s.on("close", (code) => {
     console.log(who, "was shown out:", code);
@@ -88,11 +101,11 @@ for (let turn = 0; turn < TURNS; turn++) {
   const others = ["dm", ...PLAYERS].filter((w) => w !== who);
   for (let i = 1; i <= 24; i++) {
     const x = to.x - 24 + i + 0.25;
-    if (i === 12) drags.push(told(`"x":${x}`, others));
+    if (i === 12 && !sight) drags.push(told(`"x":${x}`, others));
     people[who]({ type: "drag", token: id, x, y: to.y });
     await sleep(4);
   }
-  const seen = told(`"x":${to.x}`, ["dm", ...PLAYERS]);
+  const seen = told(`"x":${to.x}`, sight ? [...new Set(["dm", who])] : ["dm", ...PLAYERS]);
   if (who === "dm") await ask("dm", "PATCH", `${C}/tokens/${id}`, to);
   else people[who]({ type: "move", token: id, ...to });
   took.push(await seen);

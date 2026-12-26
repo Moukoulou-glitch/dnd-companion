@@ -10,7 +10,7 @@ import type { RoomAnswer, RoomApi } from "./room";
 import type { Viewer } from "./live";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
-import { LIVE_VERSION } from "../../vtt/src/shared/live";
+import { LIVE_VERSION, Sight } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
   COMPANION: Bridge;
@@ -80,6 +80,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "That name or grid can't be kept.", "bad-request");
     }
     if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
+    const sight = /^\/([0-9a-f-]{36})\/(sight|seen)$/.exec(rest);
+    if (sight?.[2] === "sight" && req.method === "PUT") {
+      const s = Sight.safeParse(await body());
+      return s.success ? answer(await room.setSight(sight[1]!, s.data)) : fail(400, "That can't be set.", "bad-request");
+    }
+    if (sight?.[2] === "seen" && req.method === "DELETE") return answer(await room.forget(sight[1]!));
     const walls = /^\/([0-9a-f-]{36})\/walls$/.exec(rest)?.[1];
     if (walls && req.method === "GET") return answer(await room.walls(walls));
     if (walls && req.method === "PATCH") {
@@ -135,6 +141,17 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return batch ? answer(await room.addTiles(one[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
     }
     const t = /^\/([0-9a-f-]{36})\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    const b = /^\/([0-9a-f-]{36})\/(blocks|minis)$/.exec(rest);
+    if (b?.[2] === "minis" && req.method === "POST") {
+      const batch = await bytes(BATCH_BYTES + 100_000);
+      return batch ? answer(await room.addMinis(b[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
+    }
+    if (b?.[2] === "blocks" && req.method === "GET") {
+      const q = new URL(req.url).searchParams;
+      const at = (q.get("at") ?? "").split("_").flatMap((x) => { const m = /^(\d{1,3})\.(\d{1,3})$/.exec(x); return m ? [{ x: Number(m[1]), y: Number(m[2]) }] : []; });
+      const got = await room.blocks(b[1]!, q.has("small"), at, email);
+      return file(got && { type: "application/octet-stream", body: got, cut: true });
+    }
     const p = /^\/([0-9a-f-]{36})\/pack\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
     if (p && req.method === "GET") {
       const pack = await room.pack(p[1]!, Number(p[2]), Number(p[3]), Number(p[4]), dm);

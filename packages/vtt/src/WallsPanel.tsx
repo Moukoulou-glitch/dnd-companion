@@ -107,7 +107,7 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
         </div>
       )}
       <p className="muted small" role="status">
-        {walls.length === 0 ? "No walls yet. Players aren't affected by walls until vision is added." : `${(["wall", "door", "window"] as const).map((k) => [walls.filter((w) => w.kind === k).length, k] as const).map(([n, k]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}. Only you see them.`}
+        {walls.length === 0 ? "No walls yet. They count for players once Vision is on." : `${(["wall", "door", "window"] as const).map((k) => [walls.filter((w) => w.kind === k).length, k] as const).map(([n, k]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}. Only you see them.`}
       </p>
       <div className="stack">
         <button className="btn plainer" disabled={!undo} onClick={undo}>
