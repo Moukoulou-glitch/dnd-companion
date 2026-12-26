@@ -1,15 +1,22 @@
 import { Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import { imageUrl } from "./api";
-import type { Vitals } from "./shared/live";
+import type { Faint, Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
 import type { Token } from "./shared/table";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** Not quite there. */ faint?: Faint };
 /** The DM's, with the name to show (its own label, or its character's). */
-export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
+export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
+/** How much of one that's not quite there is seen, and how much that comes and goes; and what's said of it. */
+const FAINT: Record<Faint, { alpha: number; by: number; text: string }> = {
+  invisible: { alpha: 0.45, by: 0.15, text: "Invisible" },
+  ethereal: { alpha: 0.38, by: 0.12, text: "On the Ethereal Plane" },
+  illusion: { alpha: 0.5, by: 0.12, text: "An illusion" },
+  hidden: { alpha: 0.5, by: 0, text: "Hidden" },
+};
 interface Made {
   token: Drawn;
   /** Where it's drawn: on its way to where it is. */
@@ -18,6 +25,8 @@ interface Made {
   /** Drawn for a size of 100, scaled to the grid's. */
   body: Container;
   face: Container;
+  /** How much of it is seen: on its way to how much should be. */
+  alpha: number;
   label: Text;
   ac: Text;
   looks: string;
@@ -105,7 +114,7 @@ export class TokenLayer {
       const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
-        const was = m && { x: m.x, y: m.y };
+        const was = m && { x: m.x, y: m.y, alpha: m.alpha };
         if (m) this.drop1(t.id);
         m = Object.assign(this.make(t, looks), was);
         this.made.set(t.id, m);
@@ -113,8 +122,6 @@ export class TokenLayer {
       // It stands somewhere new: whoever dragged it let go.
       if (m.token.x !== t.x || m.token.y !== t.y) this.others.delete(t.id);
       m.token = t;
-      m.body.alpha = t.hidden ? 0.5 : t.down ? 0.55 : 1;
-      m.label.alpha = t.hidden ? 0.7 : 1;
       this.world.addChild(m.body);
     }
     if (this.started) this.world.addChild(this.ring);
@@ -137,7 +144,7 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
     if (t.image)
@@ -155,6 +162,16 @@ export class TokenLayer {
     body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
     this.labels.addChild(m.ac, m.label);
     return m;
+  }
+  private alphaOf(t: Drawn, now: number): number {
+    const f = t.faint && FAINT[t.faint];
+    const base = t.hidden ? 0.5 : t.down ? 0.55 : 1;
+    // Each in its own time, slowly in and out of sight.
+    return f ? Math.min(base, f.alpha + (this.still.matches ? 0 : f.by * Math.sin(now / 620 + ((t.x + t.y) % 7)))) : base;
+  }
+  /** Whether one of them comes and goes: another frame is needed, but not at once. */
+  get shimmers(): boolean {
+    return !this.still.matches && [...this.made.values()].some((m) => m.token.faint && FAINT[m.token.faint].by);
   }
   private picture(id: string): Promise<Texture | undefined> {
     let p = this.pictures.get(id);
@@ -232,6 +249,7 @@ export class TokenLayer {
   draw(scale: number, left: number, top: number): boolean {
     const now = performance.now();
     const step = this.still.matches ? 1 : 1 - Math.exp(-Math.min(50, now - this.last) / 55);
+    const before = this.last;
     this.last = now;
     let more = false;
     this.ring.clear();
@@ -252,6 +270,14 @@ export class TokenLayer {
         [m.x, m.y] = [m.x + (to.x - m.x) * step, m.y + (to.y - m.y) * step];
         more = true;
       }
+      const alpha = this.alphaOf(t, now);
+      if (Math.abs(alpha - m.alpha) < 0.02) m.alpha = alpha;
+      else {
+        m.alpha += (alpha - m.alpha) * (this.still.matches ? 1 : 1 - Math.exp(-Math.min(100, now - before) / 180));
+        more ||= !t.faint;
+      }
+      m.body.alpha = m.alpha;
+      m.label.alpha = t.hidden || t.faint ? 0.7 : 1;
       const { x, y } = m;
       const side = t.size * this.cell;
       m.body.position.set(x, y);
@@ -279,12 +305,13 @@ export class TokenLayer {
   private numbers(m: Made, x: number, y: number, side: number, told: boolean) {
     const n = m.token.numbers;
     m.ac.visible = !!n && side >= 54;
-    const alpha = m.token.hidden ? 0.6 : 1;
+    const alpha = m.token.hidden || m.token.faint ? 0.6 : 1;
+    const faint = m.token.faint ? FAINT[m.token.faint].text : "";
     if (m.token.down) {
       const a = side * 0.26;
       this.bars.moveTo(x - a, y - a).lineTo(x + a, y + a).moveTo(x + a, y - a).lineTo(x - a, y + a).stroke({ color: 0xc23b48, width: Math.max(3, side * 0.09), cap: "round", alpha });
     }
-    if (told && !n && m.token.health) this.tell(m.token.health, x, y + side / 2);
+    if (told && !n && (m.token.health || faint)) this.tell([m.token.health, faint].filter(Boolean).join(" · "), x, y + side / 2);
     if (!n) return;
     if (side >= 18) {
       const w = side * 0.78;
@@ -310,7 +337,7 @@ export class TokenLayer {
       m.ac.position.set(Math.round(cx), Math.round(cy));
     }
     if (told) {
-      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}`, x, y + side / 2);
+      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}`, x, y + side / 2);
     }
   }
   /** Words under the name of the one pointed at or selected. */

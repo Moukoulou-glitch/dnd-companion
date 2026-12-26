@@ -19,12 +19,13 @@ import { LightsPanel } from "./LightsPanel";
 import { useThings } from "./useThings";
 import type { Light } from "./shared/lights";
 import type { Wall } from "./shared/walls";
+import { ScreenPanel } from "./ScreenPanel";
 import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
 import { useFog } from "./useFog";
 import { useRoom } from "./useRoom";
 import { RoomNote } from "./PlayerScreen";
-import { Vitals, type Sight } from "./shared/live";
+import { Vitals, type Screen, type Sight } from "./shared/live";
 import { nextName, useTokens } from "./useTokens";
 
 const SNAP = "tabletop-snap";
@@ -65,7 +66,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen">();
+  const [screen, setScreen] = useState<Screen>();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
@@ -129,6 +131,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       if (m.type !== "dm") return;
       setShown(m.shown);
       setHere(m.here);
+      setScreen(m.screen);
       if (m.scene !== scene.id) return;
       setSight(m.sight);
       heard(m.tokens);
@@ -154,7 +157,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, [walling, lighting, tool, lamp, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
-  const senses = JSON.stringify(chosen?.numbers?.senses ?? {});
+  const senses = JSON.stringify(chosen?.numbers?.senses ?? chosen?.senses ?? {});
   useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, senses: JSON.parse(senses) as Record<string, number> } : undefined), [eyes, !!chosen, walls, lights, sight.ambient, tokens, senses, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
@@ -223,11 +226,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   /** The combat's monsters onto the map, side by side in the middle of the screen, each as big as its stat block says. */
   const placeAll = async (monsters: Fighter[], hidden: boolean) => {
     try {
-      const of = await facts([...new Set(monsters.flatMap((f) => (f.creature && !f.size ? [f.creature] : [])))]);
+      const of = await facts([...new Set(monsters.flatMap((f) => f.creature ?? []))]);
       const near = view.current!.middle();
       for (const f of monsters) {
         const size = f.size ? across(f.size) : ((f.creature && of[f.creature]?.size) || 1);
-        const made = await place({ monster: f.key, size, color: "#c23b48", hidden }, near, latest.current);
+        const made = await place({ monster: f.key, size, ...(f.creature && of[f.creature] ? { senses: of[f.creature]!.senses } : {}), color: "#c23b48", hidden }, near, latest.current);
         latest.current = [...latest.current, { ...made, name: "" }];
       }
     } catch {
@@ -344,6 +347,16 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           Lights
         </button>
         <button
+          aria-expanded={panel === "screen" && !chosen}
+          title="A second screen for the players round the table"
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(panel === "screen" && !chosen ? undefined : "screen");
+          }}
+        >
+          Players' screen
+        </button>
+        <button
           aria-expanded={panel === "grid" && !chosen}
           onClick={() => {
             setSelected(undefined);
@@ -393,8 +406,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { image, color, shape, size, rotation, hidden, glow, label, name, x, y } = chosen;
-            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, senses: own, label, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(own ? { senses: own } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}
@@ -460,6 +473,24 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           }}
           picked={light}
           pick={setLight}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {!chosen && panel === "screen" && screen && (
+        <ScreenPanel
+          campaign={campaign}
+          screen={screen}
+          characters={characters}
+          fighting={!!fight?.turn}
+          eyes={sight.on}
+          shown={shown === scene.id}
+          set={(s) => {
+            setScreen(s);
+            api.setScreen(campaign, s).catch((e) => setError(asError(e)));
+          }}
           close={() => {
             setPanel(undefined);
             back();

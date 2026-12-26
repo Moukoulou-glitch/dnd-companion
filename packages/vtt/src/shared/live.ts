@@ -21,6 +21,8 @@ export const Vitals = z.object({
   conditions: z.array(z.string().max(60)).max(40),
   /** How many squares it takes across, as it is now. */
   size: z.number().refine((n) => (SIZES as readonly number[]).includes(n)).optional(),
+  /** Can't be seen: a condition, or a spell that brings it. */
+  invisible: z.boolean().optional(),
   /** How far each special sense reaches, in feet. */
   senses: z.record(z.string().max(40), z.number().min(0).max(100_000)).optional(),
 });
@@ -41,8 +43,18 @@ export const ToRoom = z.discriminatedUnion("type", [
 ]);
 export type ToRoom = z.infer<typeof ToRoom>;
 
+export const Faint = z.enum(["invisible", "ethereal", "illusion", "hidden"]);
+export type Faint = z.infer<typeof Faint>;
+/**
+ * The one screen the players share round a table: whose eyes it sees through. `turn`: in a combat, of whose turn it is.
+ * `who`: otherwise; all of the party's, or one character's. `monsters`: on a monster's turn, the last character's
+ * still, the monster's own (never one that's hidden), or as when there's no combat.
+ */
+export const Screen = z.object({ turn: z.boolean(), who: z.string().max(100), monsters: z.enum(["last", "own", "who"]) }).strict();
+export type Screen = z.infer<typeof Screen>;
+export const SCREEN: Screen = { turn: true, who: "all", monsters: "last" };
 /** A token as a player gets it: no character's id, no word on who else is hidden. */
-export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional() });
+export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional() });
 export type SeenToken = z.infer<typeof SeenToken>;
 /** Not its name: "Ambush at the mill" tells too much. */
 export const SeenScene = z.object({ id: z.string(), map: SceneMap, grid: Grid, /** What of it is open (fog.ts); none: all of it. */ cover: z.string().nullable(), /** What their characters see of it (look.ts); none: no eyes needed, all of it. */ sight: Looked.nullable(), memory: z.boolean() });
@@ -66,13 +78,13 @@ export type SeenFight = z.infer<typeof SeenFight>;
 
 export const FromRoom = z.discriminatedUnion("type", [
   /** A player's whole view. */
-  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor) }),
+  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional() }),
   /** A player's: what of a scene they've seen so far (blocks.ts), told when there's more of it. */
   z.object({ type: z.literal("seen"), scene: z.string(), bits: z.string() }),
   /** The door they tried is locked. */
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
-  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0) }),
+  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }) }),
   /** A player's: the combat (none: no combat), told when it changes. */
   z.object({ type: z.literal("order"), fight: SeenFight.nullable() }),
   /** The DM's: the same, all of it. */

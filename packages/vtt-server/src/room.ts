@@ -11,12 +11,14 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { Fight } from "@dnd/vtt-contract";
-import { Vitals, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
+import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
 export interface Sql {
   exec(query: string, ...values: unknown[]): { toArray(): Record<string, unknown>[] };
 }
+/** Whose view: a player's characters, or the screen they share round a table. */
+export type Whose = string[] | "screen";
 export type RoomAnswer<T> = { ok: true; value: T } | { ok: false; error: "not-found" | "bad-request" | "incomplete" | "too-many" };
 
 /** What the Worker asks of a room. `dm`: whether the DM asks; a player gets only what they may see. */
@@ -56,7 +58,8 @@ export interface RoomApi {
   changeToken(id: string, change: TokenChange): Promise<RoomAnswer<Token>>;
   deleteToken(id: string): Promise<RoomAnswer<{ ok: true }>>;
   addImage(body: ArrayBuffer): Promise<RoomAnswer<{ image: string }>>;
-  image(id: string, dm: boolean, characters: string[]): Promise<{ type: string; body: ArrayBuffer } | null>;
+  setScreen(screen: Screen): Promise<RoomAnswer<{ ok: true }>>;
+  image(id: string, dm: boolean, whose: Whose): Promise<{ type: string; body: ArrayBuffer } | null>;
 }
 
 const DAY = 86_400_000;
@@ -316,10 +319,11 @@ export class RoomStore {
     return { ok: true, value: { ok: true } };
   }
   /** What these characters' tokens see of a scene; nothing when it takes no eyes. */
-  private inSight(scene: SceneRow, characters: string[]): Look | undefined {
+  private inSight(scene: SceneRow, whose: Whose): Look | undefined {
     const s = this.sight(scene.id);
     if (!s.on) return undefined;
-    const key = `${scene.id} ${s.shared ? "" : characters.join()}`;
+    const one = whose === "screen" ? this.through() : undefined;
+    const key = `${scene.id} ${whose === "screen" ? `screen ${one ?? ""}` : s.shared ? `shared ${whose.join()}` : whose.join()}`;
     const had = this.looks.get(key);
     if (had) return had;
     const eyes = this.eyes.at(scene.id, this.wallsEdition(scene.id), scene, () => {
@@ -329,11 +333,13 @@ export class RoomStore {
     const all = this.tokens(scene.id);
     const tokens = all.ok ? all.value.tokens : [];
     const cell = gridOf(scene.grid).size;
-    const viewers = tokens.filter((t) => t.character && !t.hidden && (s.shared || characters.includes(t.character))).map((t) => ({ x: t.x, y: t.y, ...sensesOf(this.vitals(t.character!)?.senses, cell, t.size) }));
+    // One that hides still sees, for its own player.
+    const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(t.character) || (s.shared && !t.hidden)));
+    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
-    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => glowing(l, l, cell)), ...tokens.flatMap((t) => (t.glow && !t.hidden ? [glowing(t.glow, t, cell, t.size)] : []))];
-    const look = new Look(eyes, viewers, glows, s.ambient);
+    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, t.size) }] : []))];
+    const look = new Look(eyes, viewers, glows.filter((x) => !x.g.darkness).map((x) => x.at), s.ambient, glows.filter((x) => x.g.darkness).map((x) => ({ x: x.at.x, y: x.at.y, radius: x.at.bright })));
     this.looks.set(key, look);
     return look;
   }
@@ -354,10 +360,11 @@ export class RoomStore {
     return s;
   }
   private who(scene: string, email: string) {
+    if (email === "the screen") return email;
     return this.sight(scene).shared ? "the party" : email;
   }
   /** What a player sees now, with what they've seen when they remember it; and whether it's other than before. None: no eyes needed. */
-  lookAround(email: string, characters: string[]): { scene: string; bits: string; more: boolean } | undefined {
+  lookAround(email: string, characters: Whose): { scene: string; bits: string; more: boolean } | undefined {
     const id = this.shown();
     const row = id ? this.scene(id) : undefined;
     const look = row && this.inSight(row, characters);
@@ -504,6 +511,10 @@ export class RoomStore {
     if ((this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'fight'")[0]?.value ?? null) === text) return false;
     const was = this.fight();
     this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('fight', ?)", text);
+    const up = f?.order.find((e) => e.key === f.turn);
+    // The last character on the map to have had a turn: the shared screen stays with them while the monsters act.
+    const on = this.tokens(this.shown() ?? "");
+    if (!f || (up?.kind === "pc" && on.ok && on.value.tokens.some((t) => t.character === up.characterId))) this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('last', ?)", up?.characterId ?? null);
     let tokens = false;
     // In every scene: one waiting in the next room too.
     if (f)
@@ -520,7 +531,7 @@ export class RoomStore {
     return this.rows<{ id: string; data: string }>("SELECT id, data FROM tokens WHERE json_extract(data, '$.monster') IS NOT NULL").flatMap((r) => this.readToken(r));
   }
   /** The combat for one player. `seen`: the tokens on their screen. */
-  seenFight(characters: string[], seen: SeenToken[]): SeenFight | null {
+  seenFight(whose: Whose, seen: SeenToken[]): SeenFight | null {
     const f = this.fight();
     if (!f) return null;
     const shown = this.shown();
@@ -539,7 +550,7 @@ export class RoomStore {
       turn: turn < 0 ? null : turn,
       order: told.map((e) => {
         const its = on.filter((t) => (e.kind === "pc" ? !!e.characterId && t.character === e.characterId : t.monster === e.key));
-        return { name: e.name, monster: e.kind === "monster", mine: !!e.characterId && characters.includes(e.characterId), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null };
+        return { name: e.name, monster: e.kind === "monster", mine: !!e.characterId && whose !== "screen" && whose.includes(e.characterId), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null };
       }),
     };
   }
@@ -567,46 +578,87 @@ export class RoomStore {
     return news;
   }
   /** The table as one player sees it: the scene shown, its tokens that aren't hidden, theirs marked. */
-  table(characters: string[]): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[] } {
+  table(whose: Whose): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null } {
     const id = this.shown();
     if (!id) return { scene: null, tokens: [], doors: [] };
     const row = this.scene(id)!;
     const { map, grid } = sceneOut(row);
-    const look = this.inSight(row, characters);
+    const look = this.inSight(row, whose);
     const cover = this.coverRow(id);
     const over = this.coveredBy(id);
     const people = new Map(this.rows<{ character: string; name: string | null; vitals: string | null }>("SELECT character, name, vitals FROM people").map((r) => [r.character, r]));
     const all = this.tokens(id);
+    const through = whose === "screen" ? (this.through() ?? null) : undefined;
     const tokens = (all.ok ? all.value.tokens : []).flatMap((t): SeenToken[] => {
-      const mine = !!t.character && characters.includes(t.character);
-      if (t.hidden || (!mine && ((over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t))))) return [];
+      const mine = whose !== "screen" && !!t.character && whose.includes(t.character);
+      // The shared screen, seeing through all of the party, has each of them, as each has their own.
+      const own = mine || t.id === through || (through === null && !!t.character && !t.hidden);
+      const real = !!look && tokenInSight(look.real, grid.size, t);
+      if (!own && (t.hidden || (t.ethereal && !real) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t)))) return [];
       const who = t.character ? people.get(t.character) : undefined;
       const vitals = who?.vitals ? Vitals.omit({ senses: true }).safeParse(JSON.parse(who.vitals)) : undefined;
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: t.image, color: t.color, shape: t.shape, name: t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}) }];
+      const monster = t.monster ? this.fight()?.order.find((e) => e.key === t.monster) : undefined;
+      const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && !!monster?.conditions?.some((c) => c.toLowerCase() === "invisible"));
+      // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
+      const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
+      const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, t)) ? "invisible" : undefined;
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}) }];
     });
     const doors = (look ? this.eyes.doors(look.sees) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },
       tokens,
       doors: doors.map((d) => ({ id: d.id, ax: d.points[0]![0], ay: d.points[0]![1], bx: d.points.at(-1)![0], by: d.points.at(-1)![1], open: !!d.open })),
+      ...(through === undefined ? {} : { through }),
     };
+  }
+  /** How the players' shared screen sees. */
+  screen(): Screen {
+    const text = this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'screen'")[0]?.value;
+    const s = text ? Screen.safeParse(JSON.parse(text)) : undefined;
+    return s?.success ? s.data : SCREEN;
+  }
+  setScreen(s: Screen): RoomAnswer<{ ok: true }> {
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('screen', ?)", JSON.stringify(s));
+    return { ok: true, value: { ok: true } };
+  }
+  /** Whose eyes the shared screen sees through now: a token of the scene shown (none: all of the party's). */
+  private through(): string | undefined {
+    const scene = this.shown();
+    const all = scene ? this.tokens(scene) : undefined;
+    const on = all?.ok ? all.value.tokens : [];
+    const of = (character: string | null | undefined) => (character ? on.find((t) => t.character === character)?.id : undefined);
+    const s = this.screen();
+    const otherwise = s.who === "all" ? undefined : of(s.who);
+    const f = s.turn ? this.fight() : null;
+    const now = f?.order.find((e) => e.key === f.turn);
+    if (!now) return otherwise;
+    const last = () => of(this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'last'")[0]?.value) ?? otherwise;
+    if (now.kind === "pc") return of(now.characterId) ?? last();
+    if (s.monsters === "who") return otherwise;
+    // One that's hidden isn't given away by its eyes.
+    return (s.monsters === "own" ? on.find((t) => t.monster === now.key && !t.hidden && !t.ethereal)?.id : undefined) ?? last();
   }
   private sceneOf(token: string): string | undefined {
     return this.rows<{ scene: string }>("SELECT scene FROM tokens WHERE id = ?", token)[0]?.scene;
   }
   /** Whether a token is on this person's screen; dragged to `to`, whether it's still in sight there. */
-  sees(v: { dm: boolean; characters: string[]; look: string | null }, id: string, to?: { x: number; y: number }): boolean {
+  sees(v: { dm: boolean; characters: string[]; look: string | null; screen?: true | undefined }, id: string, to?: { x: number; y: number }): boolean {
     const scene = this.sceneOf(id);
     if (!scene) return false;
     if (v.dm) return v.look === scene;
-    const t = this.token(id);
-    if (!t || t.hidden || scene !== this.shown()) return false;
-    if (t.character && v.characters.includes(t.character)) return true;
-    const over = this.coveredBy(scene);
+    if (scene !== this.shown()) return false;
+    const whose: Whose = v.screen ? "screen" : v.characters;
+    // As their view was told to them: hidden, invisible, ethereal and all.
+    if (!this.table(whose).tokens.some((t) => t.id === id)) return false;
+    const t = this.token(id)!;
+    if (!to || (whose !== "screen" && t.character && whose.includes(t.character))) return true;
     const row = this.scene(scene)!;
     const cell = gridOf(row.grid).size;
-    const look = this.inSight(row, v.characters);
-    return [t, ...(to ? [{ ...t, ...to }] : [])].every((p) => (!over || tokenOpen(over, cell, p)) && (!look || tokenInSight(look.sees, cell, p)));
+    const over = this.coveredBy(scene);
+    const look = this.inSight(row, whose);
+    const there = { ...t, ...to };
+    return (!over || tokenOpen(over, cell, there)) && (!look || tokenInSight(t.ethereal ? look.real : look.sees, cell, there));
   }
   /** The DM moves any; a player, a character of theirs that they see. */
   mayMove(v: { dm: boolean; characters: string[]; look: string | null }, id: string): boolean {
@@ -616,7 +668,7 @@ export class RoomStore {
 
   /** Pictures no token and no character's look uses go, a day after they came (one may be on its way to a token). */
   private dropImages() {
-    this.sql.exec("DELETE FROM images WHERE created_at < ? AND id NOT IN (SELECT image FROM tokens WHERE image IS NOT NULL) AND id NOT IN (SELECT image FROM looks WHERE image IS NOT NULL)", this.now() - DAY);
+    this.sql.exec("DELETE FROM images WHERE created_at < ? AND id NOT IN (SELECT image FROM tokens WHERE image IS NOT NULL) AND id NOT IN (SELECT image FROM looks WHERE image IS NOT NULL) AND id NOT IN (SELECT json_extract(data, '$.truly.image') FROM tokens WHERE json_extract(data, '$.truly.image') IS NOT NULL)", this.now() - DAY);
   }
   private readToken(r: { id: string; data: string }): Token[] {
     const t = TokenData.safeParse(JSON.parse(r.data));
@@ -649,7 +701,7 @@ export class RoomStore {
     if (this.rows<{ n: number }>("SELECT COUNT(*) AS n FROM tokens WHERE scene = ?", scene)[0]!.n >= TOKENS_MAX) return { ok: false, error: "too-many" };
     const look = token.character ? this.rows<{ data: string }>("SELECT data FROM looks WHERE character = ?", token.character)[0] : undefined;
     const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...(look ? (JSON.parse(look.data) as object) : {}), ...token });
-    if (!t.success || !this.hasImage(t.data.image)) return { ok: false, error: "bad-request" };
+    if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     const id = crypto.randomUUID();
     const made = this.named(this.asBig(t.data, scene));
     this.sql.exec("INSERT INTO tokens (id, scene, image, data, created_at) VALUES (?, ?, ?, ?, ?)", id, scene, made.image, JSON.stringify(made), this.now());
@@ -661,7 +713,7 @@ export class RoomStore {
     if (!was) return { ok: false, error: "not-found" };
     const { id: _, ...now } = was;
     const t = TokenData.safeParse({ ...now, ...change });
-    if (!t.success || !this.hasImage(t.data.image)) return { ok: false, error: "bad-request" };
+    if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     // A beam that's carried turns the way its bearer goes.
     const { glow } = t.data;
     if (glow?.angle && glow.angle < 360 && !("glow" in change) && Math.hypot(t.data.x - was.x, t.data.y - was.y) > 1) t.data.glow = { ...glow, direction: towards(was, t.data) };
@@ -670,7 +722,7 @@ export class RoomStore {
     this.sql.exec("UPDATE tokens SET image = ?, data = ? WHERE id = ?", t.data.image, JSON.stringify(data), id);
     // A move says nothing new about its looks.
     if (["image", "color", "shape", "size", "fixed", "character"].some((k) => k in change)) this.remember(data);
-    if ("image" in change) this.dropImages();
+    if ("image" in change || "truly" in change) this.dropImages();
     return { ok: true, value: { id, ...data } };
   }
   deleteToken(id: string): RoomAnswer<{ ok: true }> {
@@ -686,9 +738,9 @@ export class RoomStore {
     this.sql.exec("INSERT INTO images (id, type, body, created_at) VALUES (?, ?, ?, ?)", id, type, body.slice().buffer, this.now());
     return { ok: true, value: { image: id } };
   }
-  image(id: string, dm: boolean, characters: string[] = []): { type: string; body: ArrayBuffer } | null {
+  image(id: string, dm: boolean, whose: Whose = []): { type: string; body: ArrayBuffer } | null {
     // A player's: only one on a token they see.
-    if (!dm && !this.table(characters).tokens.some((t) => t.image === id)) return null;
+    if (!dm && !this.table(whose).tokens.some((t) => t.image === id)) return null;
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM images WHERE id = ?", id)[0] ?? null;
   }
   pack(id: string, z: number, px: number, py: number, dm: boolean): { body: ArrayBuffer; keep: boolean } | null {

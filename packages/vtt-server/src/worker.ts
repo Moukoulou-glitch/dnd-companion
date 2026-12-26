@@ -2,12 +2,12 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { LightsChange } from "../../vtt/src/shared/lights";
-import type { Sight } from "../../vtt/src/shared/live";
+import type { Screen, Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
 import type { FogChange } from "../../vtt/src/shared/fog";
 import type { Env } from "./index";
 import { Live, type Seat, type Viewer } from "./live";
-import { RoomStore, type RoomApi, type Sql } from "./room";
+import { RoomStore, type RoomApi, type Sql, type Whose } from "./room";
 
 export { default } from "./index";
 
@@ -34,7 +34,7 @@ export class Room extends DurableObject<Env> implements RoomApi {
         // A bell may be lost; not for long.
         ctx.waitUntil(this.fought(v.campaign));
         const r = await env.COMPANION.characters(v.email, v.campaign);
-        return r.ok ? { characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
+        return r.ok ? { characters: v.screen ? [] : r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
       },
     );
     // Answered without waking the room: an open table costs nothing while nobody does anything.
@@ -199,7 +199,10 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async addImage(body: ArrayBuffer) {
     return this.whole(() => this.store.addImage(new Uint8Array(body)), false);
   }
-  async image(id: string, dm: boolean, characters: string[]) {
-    return this.store.image(id, dm, characters);
+  async setScreen(screen: Screen) {
+    return this.whole(() => this.store.setScreen(screen));
+  }
+  async image(id: string, dm: boolean, whose: Whose) {
+    return this.store.image(id, dm, whose);
   }
 }

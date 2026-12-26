@@ -10,6 +10,7 @@ export interface Numbers extends Glance {
   /** How many squares across it is now, and what made it so. */
   size: number;
   sizeWhy: string[];
+  invisible: boolean;
   /** Darkvision and the like: how far, in feet. */
   senses: Record<string, number>;
   /** What it uses that isn't on this device (book content): the numbers may be off. */
@@ -30,6 +31,8 @@ export interface CreatureFacts {
   resist: string[];
   immune: string[];
   vulnerable: string[];
+  /** In feet. */
+  senses: Record<string, number>;
 }
 /** What the DM does to a character from its token. */
 export type Change = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number } | { do: "condition"; name: string; on: boolean };

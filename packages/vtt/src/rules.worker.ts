@@ -39,6 +39,7 @@ function numbers(c: SavedCharacter): Numbers {
     sizeWhy: sheet.shape ? [sheet.shape.name] : sheet.size.why.map((w) => w.split(":")[0]!),
     // In another form, that form's own.
     senses: sheet.shape ? Object.fromEntries([...(sheet.shape.senses ?? "").matchAll(/([a-z]+) (\d+) ft/gi)].map((m) => [m[1]!.toLowerCase(), Number(m[2])])) : sheet.senses,
+    invisible: sheet.effects.some((e) => e.id === "condition:invisible" || e.includes.some((i) => i.id === "condition:invisible")),
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
     missing: [...new Set(lacks)],
@@ -69,7 +70,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
       return say({ is: "change" });
     }
   }
-  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [] }]] : []; })) });
+  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
   for (const c of m.characters) {
     try {
       say({ is: "numbers", id: c.id, numbers: numbers(c) });

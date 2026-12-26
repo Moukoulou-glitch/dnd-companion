@@ -26,7 +26,7 @@ async function gather(campaign: string, scene: Scene, characters: BridgeCharacte
     cover: { on: cover.on, shapes: cover.shapes },
   };
   const out: Entry[] = [{ name: `${folder}scene.json`, body: new TextEncoder().encode(JSON.stringify(about, null, 1)) }];
-  for (const id of new Set(tokens.flatMap((t) => t.image ?? []))) {
+  for (const id of new Set(tokens.flatMap((t) => [t.image, t.truly?.image]).filter((x): x is string => !!x))) {
     const res = await fetch(imageUrl(campaign, id), { credentials: "same-origin", redirect: "manual", signal });
     if (!res.ok) throw new ApiError("A token's picture didn't load. Try again.", "error");
     out.push({ name: folder + imageName(id), body: new Uint8Array(await res.arrayBuffer()) });
@@ -130,12 +130,12 @@ export async function restore(campaign: string, file: File, progress: Progress, 
       if (about.walls.length) await api.changeWalls(campaign, id, { remove: [], put: about.walls });
       if (about.lights.length) await api.changeLights(campaign, id, { remove: [], put: about.lights });
       const images = new Map<string, string>();
-      for (const t of about.tokens) if (t.image && !images.has(t.image)) images.set(t.image, (await api.addImage(campaign, await get(folder + imageName(t.image)))).image);
+      for (const old of new Set(about.tokens.flatMap((t) => [t.image, t.truly?.image]).filter((x): x is string => !!x))) images.set(old, (await api.addImage(campaign, await get(folder + imageName(old)))).image);
       for (const { who, ...t } of about.tokens) {
         const ours = !t.character || characters.some((c) => c.id === t.character);
         if (!ours) out.strangers++;
         signal.throwIfAborted();
-        await firmly(signal, () => api.addToken(campaign, id, { ...t, image: t.image && images.get(t.image)!, ...(ours ? {} : { character: null, label: (t.label || who || "Creature").slice(0, 40) }) }));
+        await firmly(signal, () => api.addToken(campaign, id, { ...t, image: t.image && images.get(t.image)!, ...(t.truly ? { truly: { ...t.truly, image: t.truly.image && images.get(t.truly.image)! } } : {}), ...(ours ? {} : { character: null, label: (t.label || who || "Creature").slice(0, 40) }) }));
       }
       if (about.cover.on || about.cover.shapes.length) {
         const { width: w, height: h } = about.map;

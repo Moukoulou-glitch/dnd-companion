@@ -195,6 +195,14 @@ export const TokenData = z
     fixed: z.boolean().optional(),
     /** The monster it stands for in the companion's combat, by its key there. */
     monster: z.string().regex(/^m:[A-Za-z0-9-]{1,60}$/).nullable().optional(),
+    /** Can't be seen, but isn't hiding: others know where it is. (One with a sheet, or in the combat, goes by its conditions too.) */
+    invisible: z.boolean().optional(),
+    /** On the Ethereal Plane: only truesight finds it. */
+    ethereal: z.boolean().optional(),
+    /** What truesight makes of it: another form (its name, its picture; none: as it looks), or that it isn't there at all. */
+    truly: z.object({ as: z.enum(["form", "illusion"]), name: z.string().trim().max(LABEL_MAX).nullable(), image: z.string().max(100).nullable() }).strict().nullable().optional(),
+    /** A creature's own senses, in feet, when it has no sheet: from its stat block. */
+    senses: z.record(z.string().max(40), z.number().min(0).max(100_000)).optional(),
     /** The light it carries. */
     glow: Glow.nullable().optional(),
   })

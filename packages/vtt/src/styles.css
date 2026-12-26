@@ -1089,3 +1089,10 @@ label.row,
   color: #fff;
   background: #1f6f63;
 }
+
+.btn.block {
+  display: grid;
+  place-items: center;
+  margin-bottom: 12px;
+  text-decoration: none;
+}

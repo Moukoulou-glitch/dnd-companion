@@ -3,7 +3,7 @@ import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, t
 import { Fog, type FogChange } from "./shared/fog";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
-import { LIVE_VERSION, Sight } from "./shared/live";
+import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -47,7 +47,9 @@ async function call<S extends z.ZodTypeAny>(method: string, path: string, schema
 }
 
 const get = <S extends z.ZodTypeAny>(path: string, schema: S, signal?: AbortSignal) => call("GET", path, schema, signal);
-const of = (campaign: string) => `/api/campaigns/${encodeURIComponent(campaign)}`;
+/** A campaign as the players' shared screen has it: the DM's to open, and told no more than a player is. */
+export const screenOf = (campaign: string) => `${campaign}/screen`;
+const of = (campaign: string) => `/api/campaigns/${campaign.split("/").map(encodeURIComponent).join("/")}`;
 
 export const api = {
   me: (s?: AbortSignal) => get("/api/me", VttMe, s),
@@ -78,6 +80,7 @@ export const api = {
   changeCharacter: (c: string, id: string, ops: CharacterOp[]) => call("POST", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, { ops }),
   takeBack: (c: string, id: string, ops: string[]) => call("DELETE", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, ops),
   fight: (c: string, fight: string, what: FightDo) => call("POST", `${of(c)}/fight/${encodeURIComponent(fight)}`, FightDone, undefined, what),
+  setScreen: (c: string, s: Screen) => call("PUT", `${of(c)}/screen`, Ok, undefined, s),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),
   addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),

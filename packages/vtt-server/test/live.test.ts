@@ -89,12 +89,14 @@ describe("3a: what each one at the table gets", () => {
 });
 
 describe("3a: who moves what", () => {
-  it("a player moves their own, and everyone sees it; nobody else's, nor one hidden or elsewhere", async () => {
+  it("a player moves their own, and everyone sees it (one that hides, only they do); nobody else's, nor one elsewhere", async () => {
     const r = room();
     const [mine, his, gone, away] = [r.add(r.mill, { character: "lyra" }), r.add(r.mill, { character: "borin" }), r.add(r.mill, { character: "lyra", hidden: true }), r.add(r.crypt, { character: "lyra" })];
     const [p, q] = [r.sit({ characters: ["lyra"] }), r.sit({ email: "q@x.gr", characters: ["borin"] })];
     for (const t of [mine, his, gone, away]) await r.say(p, { type: "move", token: t.id, x: 7, y: 8 });
-    expect([mine, his, gone, away].map((t) => r.store.token(t.id)!.x)).toEqual([7, 0, 0, 0]);
+    expect([mine, his, gone, away].map((t) => r.store.token(t.id)!.x)).toEqual([7, 0, 7, 0]);
+    expect(JSON.stringify(r.last(q))).not.toContain(gone.id);
+    expect((r.last(p) as { tokens: { id: string; faint?: string }[] }).tokens.find((t) => t.id === gone.id)!.faint).toBe("hidden");
     expect((r.last(q) as { tokens: { id: string; x: number }[] }).tokens.find((t) => t.id === mine.id)!.x).toBe(7);
     // Refused: shown where it is.
     expect((r.last(p) as { tokens: { id: string; x: number }[] }).tokens.find((t) => t.id === his.id)!.x).toBe(0);

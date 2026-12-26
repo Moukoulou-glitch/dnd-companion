@@ -32,6 +32,13 @@ export function GlowFields({ glow, change }: { glow: Glow; change: (g: Glow) => 
           ))}
         </select>
       </label>
+      {glow.darkness ? (
+        <>
+          {feet("bright", "Reaches (ft)")}
+          <p className="muted small">Magical darkness: no light shines in it and nobody sees into it, or past it, but with truesight, blindsight or Devil's Sight.</p>
+        </>
+      ) : (
+        <>
       <div className="row">
         {feet("bright", "Bright (ft)")}
         {feet("dim", "Then dim (ft)")}
@@ -63,6 +70,8 @@ export function GlowFields({ glow, change }: { glow: Glow; change: (g: Glow) => 
           <span className="grow">Direction {glow.direction ?? 0}°</span>
           <input type="range" aria-label="Direction in degrees" min={0} max={355} step={5} value={glow.direction ?? 0} onChange={(e) => change({ ...glow, direction: Number(e.target.value) })} />
         </label>
+      )}
+        </>
       )}
     </>
   );

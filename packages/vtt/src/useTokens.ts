@@ -126,7 +126,8 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
   };
   const shown: Shown[] = useMemo(() => tokens.map((t) => {
     const its = inFight(t);
-    return { ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : (its.fighter?.name ?? "Creature"))), ...numbersOf(t.character), ...its };
+    const seenAs: Shown["faint"] = t.ethereal ? "ethereal" : t.invisible || its.fighter?.conditions?.includes("invisible") || (t.character && (numbers.get(t.character) as Numbers | undefined)?.invisible) ? "invisible" : undefined;
+    return { ...(seenAs ? { faint: seenAs } : {}), ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : (its.fighter?.name ?? "Creature"))), ...numbersOf(t.character), ...its };
   }), [tokens, characters, numbers, fight]);
   return { tokens: shown, ready, change, add, remove, heard };
 }

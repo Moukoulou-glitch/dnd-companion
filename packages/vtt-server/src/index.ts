@@ -12,7 +12,7 @@ import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
 import { z } from "zod";
-import { LIVE_VERSION, Sight } from "../../vtt/src/shared/live";
+import { LIVE_VERSION, Screen, Sight } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
   COMPANION: Bridge;
@@ -46,7 +46,7 @@ async function isCampaign(env: Env, email: string, campaign: string): Promise<bo
 }
 
 /** Scenes, maps and tokens: the DM's. A player may only fetch a tile or a picture, and the room says which. */
-async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string): Promise<Response> {
+async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string, screen = false): Promise<Response> {
   const fetches = req.method === "GET" && (what === "maps" || what === "images");
   if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
   const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
@@ -73,6 +73,10 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const { scene } = ((await body()) ?? {}) as { scene?: unknown };
     if (scene !== null && !(typeof scene === "string" && scene.length < 100)) return fail(400, "Which scene?", "bad-request");
     return answer(await room.show(scene));
+  }
+  if (what === "screen") {
+    const s = at === "PUT " ? Screen.safeParse(await body()) : undefined;
+    return s?.success ? answer(await room.setScreen(s.data)) : fail(400, "That can't be set.", "bad-request");
   }
   if (what === "scenes") {
     if (at === "GET ") return json(await room.scenes());
@@ -135,8 +139,8 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
     if (one && req.method === "GET") {
       // A player's own token shows under the cover too, so whose characters they are counts.
-      const r = dm ? undefined : await env.COMPANION.characters(email, campaign);
-      return file(await room.image(one, dm, r?.ok ? r.value.characters.filter((c) => c.mine).map((c) => c.id) : []));
+      const r = dm || screen ? undefined : await env.COMPANION.characters(email, campaign);
+      return file(await room.image(one, dm, screen ? "screen" : r?.ok ? r.value.characters.filter((c) => c.mine).map((c) => c.id) : []));
     }
   } else {
     if (at === "POST ") {
@@ -158,7 +162,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     if (b?.[2] === "blocks" && req.method === "GET") {
       const q = new URL(req.url).searchParams;
       const at = (q.get("at") ?? "").split("_").flatMap((x) => { const m = /^(\d{1,3})\.(\d{1,3})$/.exec(x); return m ? [{ x: Number(m[1]), y: Number(m[2]) }] : []; });
-      const got = await room.blocks(b[1]!, q.has("small"), at, email);
+      const got = await room.blocks(b[1]!, q.has("small"), at, screen ? "the screen" : email);
       return file(got && { type: "application/octet-stream", body: got, cut: true });
     }
     const p = /^\/([0-9a-f-]{36})\/pack\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
@@ -172,7 +176,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
 }
 
 export async function handle(req: Request, env: Env, ctx?: AccessContext, fetcher?: (u: string) => Promise<Response>): Promise<Response> {
-  const path = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
+  let path = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
   const api = path.startsWith("/api/");
   const email = await signedIn(req, env, ctx, fetcher);
   if (!email) return api ? fail(401, "Not signed in.", "signed-out") : page(401, "Not signed in", "Reload this page to sign in.");
@@ -190,7 +194,14 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
     if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
     // An older companion than this tabletop needs: said, never guessed around.
     if ((await env.COMPANION.contract()) < CONTRACT_VERSION) return fail(503, "The companion is being updated. Try again in a few minutes.", "version-mismatch");
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown)(\/.*)?$/.exec(path);
+    // The screen the players share round a table: the DM's to open, and it gets no more than a player would.
+    const shared = /^(\/api\/campaigns\/[0-9a-f-]{36})\/screen(\/(?:live|maps|images)(?:\/.*)?)$/.exec(path);
+    if (shared) {
+      if (!me.admin || req.method !== "GET") return fail(404, "That campaign isn't one of yours.", "not-found");
+      path = shared[1]! + shared[2]!;
+    }
+    const screen = !!shared;
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen)(\/.*)?$/.exec(path);
     const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
     if (live) {
       // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.
@@ -200,7 +211,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ ok: true });
       // A browser lets any page open a socket here with this person's sign-in: only our own may.
       if (req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
-      const viewer: Viewer = { email, campaign: live[1]!, dm: me.admin, characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), checked: Date.now(), look: null };
+      const viewer: Viewer = { email, campaign: live[1]!, dm: me.admin && !screen, characters: screen ? [] : r.value.characters.filter((c) => c.mine).map((c) => c.id), checked: Date.now(), look: null, ...(screen ? { screen: true as const } : {}) };
       const names = Object.fromEntries(r.value.characters.map((c) => [c.id, c.name]));
       // A request of our own: nothing the browser sent goes to the room as our word.
       return await env.ROOMS.get(env.ROOMS.idFromName(live[1]!) as never).fetch(new Request("https://room/live", { headers: { upgrade: "websocket", "x-viewer": encodeURIComponent(JSON.stringify({ viewer, names })) } }));
@@ -238,7 +249,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       await env.ROOMS.get(env.ROOMS.idFromName(change[1]!) as never).saved();
       return json(r.value);
     }
-    if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");
+    if (room) return await inRoom(req, env, email, me.admin && !screen, room[1]!, room[2]!, room[3] ?? "", screen);
     if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");
     if (path === "/api/me") return json({ email, dm: me.admin, companion: env.COMPANION_URL });
     if (path === "/api/campaigns") {

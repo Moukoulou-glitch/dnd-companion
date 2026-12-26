@@ -354,11 +354,13 @@ export class MapView {
     if (!t || !at) return this.unveil();
     const cell = this.grid.size;
     const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1 })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size }] : []))];
+    const lit = glows.map(({ g, x, y, size }) => ({ dark: !!g.darkness, at: glowing(g, { x, y }, cell, size) }));
     const look = new Look(
       this.theirs,
       [{ x: at.x, y: at.y, ...sensesOf(t.senses, cell, chosen.size) }],
-      glows.map(({ g, x, y, size }) => glowing(g, { x, y }, cell, size)),
+      lit.filter((l) => !l.dark).map((l) => l.at),
       t.ambient,
+      lit.filter((l) => l.dark).map((l) => ({ x: l.at.x, y: l.at.y, radius: l.at.bright })),
     );
     this.veiled().set(look.told(), undefined);
   }
@@ -369,10 +371,18 @@ export class MapView {
   }
   /** A point of the map, to the middle of the screen; near enough to see who stands there. */
   look(x: number, y: number) {
+    if (this.fitted) this.scale = this.smallest();
     this.scale = Math.min(MAX_ZOOM, Math.max(this.scale, 70 / this.grid.size));
     this.left = this.host.clientWidth / 2 - x * this.scale;
     this.top = this.host.clientHeight / 2 - y * this.scale;
     this.move();
+  }
+  /** The same for a screen nobody sits at: not when it shows all of the map, and at the zoom it's at. `other`: someone else; else, only when they've gone out of it. */
+  follow(x: number, y: number, other: boolean) {
+    if (this.ready && this.fitted) return;
+    const [w, h] = [this.host.clientWidth, this.host.clientHeight];
+    const [sx, sy] = [this.left + x * this.scale, this.top + y * this.scale];
+    if (other || sx < w * 0.1 || sx > w * 0.9 || sy < h * 0.1 || sy > h * 0.9) this.look(x, y);
   }
   setTokens(tokens: Drawn[], selected: string | undefined, group?: ReadonlySet<string>) {
     this.tokens.set(tokens, selected, group);
@@ -451,13 +461,13 @@ export class MapView {
       const [w, h] = [this.host.clientWidth, this.host.clientHeight];
       this.ground.filterArea = new Rectangle(0, 0, w, h);
       this.veil.draw(this.app.renderer, w, h, this.scale, this.world.x, this.world.y, this.calm.matches);
-      // Flames move by themselves; no more often than they need to.
-      if (this.veil.moving && !this.calm.matches && !this.flame && document.visibilityState === "visible")
-        this.flame = setTimeout(() => {
-          this.flame = undefined;
-          this.ask();
-        }, 66);
     }
+    // Flames, and those one half sees, move by themselves; no more often than they need to.
+    if ((this.veil?.moving || this.tokens.shimmers) && !this.calm.matches && !this.flame && document.visibilityState === "visible")
+      this.flame = setTimeout(() => {
+        this.flame = undefined;
+        this.ask();
+      }, 66);
     this.drawDoors();
     this.want();
     this.lines();
