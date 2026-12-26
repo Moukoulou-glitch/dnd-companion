@@ -131,13 +131,18 @@ export function chains(points: Corner[]): Corner[][] {
 export function moveCorner(walls: Wall[], from: Corner, to: Corner): Wall[] {
   return walls.flatMap((w) => (w.points.some((c) => same(c, from)) ? [{ ...w, points: w.points.map((c) => (same(c, from) ? to : c)) }] : []));
 }
+/** Things (walls, lights) that go, and that come, by their ids. */
+export interface Change<T> {
+  remove: string[];
+  put: T[];
+}
 /** The change that takes another back. */
-export function inverse(walls: Wall[], c: WallsChange): WallsChange {
+export function inverse<T extends { id: string }>(walls: T[], c: Change<T>): Change<T> {
   const was = new Map(walls.map((w) => [w.id, w]));
   const touched = new Set([...c.remove, ...c.put.map((w) => w.id)]);
   return { remove: c.put.filter((w) => !was.has(w.id)).map((w) => w.id), put: [...touched].flatMap((id) => was.get(id) ?? []) };
 }
-export function applied(walls: Wall[], c: WallsChange): Wall[] {
+export function applied<T extends { id: string }>(walls: T[], c: Change<T>): T[] {
   const gone = new Set([...c.remove, ...c.put.map((w) => w.id)]);
   return [...walls.filter((w) => !gone.has(w.id)), ...c.put];
 }

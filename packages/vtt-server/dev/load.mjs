@@ -37,8 +37,8 @@ if (cover.on) await raw(VTT, "dm", "PUT", `${S}/cover`, { on: false, edition: co
 
 /** Only when the local companion counts it (branch vtt-load, packages/server/dev/local.ts). */
 const bridgeCost = async () => (await (await fetch(`${COMPANION}/bridge-cost`)).json().catch(() => undefined)) ?? { read: 0, written: 0 };
-const { sight } = JSON.parse(process.env.LOAD ?? "{}");
-// LOAD='{"sight":true}': with eyes, and as many walls as a big dungeon has. (The map made ready first, in Vision.)
+const { sight, dark } = JSON.parse(process.env.LOAD ?? "{}");
+// LOAD='{"sight":true,"dark":true}' adds the night, 20 lights and a torch for everyone. LOAD='{"sight":true}': with eyes, and as many walls as a big dungeon has. (The map made ready first, in Vision.)
 if (sight) {
   const put = Array.from({ length: 300 }, (_, i) => {
     const [x, y] = [((i * 733) % 88) * cell, ((i * 389) % 100) * cell];
@@ -48,7 +48,13 @@ if (sight) {
   await raw(VTT, "dm", "PATCH", `${S}/walls`, { remove: old.map((w) => w.id), put });
   await raw(VTT, "dm", "DELETE", `${S}/seen`);
 }
-const r1 = await raw(VTT, "dm", "PUT", `${S}/sight`, { on: !!sight, shared: false, memory: false });
+if (dark) {
+  const old = (await (await raw(VTT, "dm", "GET", `${S}/lights`)).json()).lights;
+  const put = Array.from({ length: 20 }, (_, i) => ({ id: crypto.randomUUID(), x: ((i * 733) % 88) * cell, y: ((i * 389) % 100) * cell, bright: 20, dim: 20, color: "#ffb469", effect: "flame" }));
+  await raw(VTT, "dm", "PATCH", `${S}/lights`, { remove: old.map((l) => l.id), put });
+  for (const p of PLAYERS) await raw(VTT, "dm", "PATCH", `${C}/tokens/${own[p]}`, { glow: { bright: 20, dim: 20, color: "#ffb469", effect: "flame" } });
+}
+const r1 = await raw(VTT, "dm", "PUT", `${S}/sight`, { on: !!sight, shared: false, memory: false, ambient: dark ? "dark" : "day" });
 if (!r1.ok) throw new Error("Open the scene and turn Vision on once first.");
 const before = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await bridgeCost() };
 const people = {};
@@ -62,7 +68,7 @@ const numbers = async () => {
 for (const who of ["dm", ...PLAYERS]) {
   count.worker++;
   count.room++;
-  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=4`, { headers: { "x-table-who": who, origin: VTT } });
+  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=5`, { headers: { "x-table-who": who, origin: VTT } });
   await new Promise((r, f) => (s.once("open", r), s.once("error", f)));
   s.on("close", (code) => {
     console.log(who, "was shown out:", code);

@@ -9,6 +9,8 @@ export interface Numbers extends Glance {
   /** How many squares across it is now, and what made it so. */
   size: number;
   sizeWhy: string[];
+  /** Darkvision and the like: how far, in feet. */
+  senses: Record<string, number>;
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }

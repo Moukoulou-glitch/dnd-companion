@@ -37,6 +37,8 @@ function numbers(c: SavedCharacter): Numbers {
     ...glance(ch, sheet, registry),
     size: across(sheet.shape?.size ?? sheet.size.now),
     sizeWhy: sheet.shape ? [sheet.shape.name] : sheet.size.why.map((w) => w.split(":")[0]!),
+    // In another form, that form's own.
+    senses: sheet.shape ? Object.fromEntries([...(sheet.shape.senses ?? "").matchAll(/([a-z]+) (\d+) ft/gi)].map((m) => [m[1]!.toLowerCase(), Number(m[2])])) : sheet.senses,
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
     missing: [...new Set(lacks)],

@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
 import type { Drawing, WallTool } from "./WallTool";
 import type { Grid } from "./shared/table";
-import type { WallTools } from "./useWalls";
+import type { Things } from "./useThings";
 import type { Wall } from "./shared/walls";
 
 type Does = "pick" | Wall["kind"];
 
 /** Walls, doors and windows: drawing them, and changing one. */
-export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: WallTool; tools: WallTools; grid: Grid; picked: ReadonlySet<string>; pick: (ids: string[]) => void; close: () => void }) {
+export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: WallTool; tools: Things<Wall>; grid: Grid; picked: ReadonlySet<string>; pick: (ids: string[]) => void; close: () => void }) {
   const [does, setDoes] = useState<Does>("wall");
   const [how, setHow] = useState<"corners" | "room" | "hand">("corners");
   const [snapping, setSnapping] = useState(false);
   const [sure, setSure] = useState(false);
-  const { walls, change, undo } = tools;
+  const { all: walls, change, undo } = tools;
   const one = picked.size === 1 ? walls.find((w) => picked.has(w.id)) : undefined;
   useEffect(() => {
     const d: Drawing = does === "pick" ? { does } : { does: "draw", kind: does, how };

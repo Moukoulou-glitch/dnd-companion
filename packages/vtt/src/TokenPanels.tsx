@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
+import { KINDS, kindOf } from "./shared/lights";
 import { followsSize, LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
 import { initials, type Shown } from "./TokenLayer";
 import type { Books } from "./useNumbers";
@@ -173,6 +174,7 @@ function NumbersOf({ token }: { token: Shown }) {
       </p>
       <p>{n.classes}</p>
       {n.conditions.length > 0 && <p>Conditions: {n.conditions.join(", ")}</p>}
+      {(n.senses.darkvision ?? 0) > 0 && <p>Darkvision {n.senses.darkvision} ft</p>}
       {n.concentration && <p>Concentrating on {n.concentration}</p>}
       {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
     </div>
@@ -260,6 +262,20 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           <input type="color" value={token.color} onChange={(e) => change({ color: e.target.value.toLowerCase() })} />
         </label>
       </div>
+      <label className="stack">
+        <span>Carries a light</span>
+        <select
+          className="field"
+          value={token.glow ? (kindOf(token.glow) ?? "own") : ""}
+          onChange={(e) => change({ glow: KINDS.find((k) => k.name === e.target.value)?.glow ?? null })}
+        >
+          <option value="">No</option>
+          {token.glow && !kindOf(token.glow) && <option value="own">Its own</option>}
+          {KINDS.map((k) => (
+            <option key={k.name}>{k.name}</option>
+          ))}
+        </select>
+      </label>
       <label className="row">
         <span className="grow">Turn</span>
         <input type="range" min={0} max={345} step={15} value={token.rotation} onChange={(e) => change({ rotation: Number(e.target.value) })} />
@@ -271,7 +287,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
       {setEyes && (
         <label className="row check">
           <input type="checkbox" checked={!!eyes} onChange={(e) => setEyes(e.target.checked)} />
-          <span>Try out what it sees past the walls (only on your screen)</span>
+          <span>Try out what it sees (only on your screen)</span>
         </label>
       )}
       <div className="ask-do">

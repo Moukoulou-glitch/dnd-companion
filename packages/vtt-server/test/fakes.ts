@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
 import type { Sight } from "../../vtt/src/shared/live.js";
+import type { LightsChange } from "../../vtt/src/shared/lights.js";
 import type { WallsChange } from "../../vtt/src/shared/walls.js";
 import type { FogChange } from "../../vtt/src/shared/fog.js";
 import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
@@ -35,6 +36,8 @@ export function rooms() {
           setSight: async (id: string, x: Sight) => s.setSight(id, x),
           forget: async (id: string) => s.forget(id),
           blocks: async (m: string, small: boolean, at: { x: number; y: number }[], email: string) => s.blocks(m, small, at, email),
+          lights: async (id: string) => s.lights(id),
+          changeLights: async (id: string, c: LightsChange) => s.changeLights(id, c),
           walls: async (id: string) => s.walls(id),
           changeWalls: async (id: string, c: WallsChange) => s.changeWalls(id, c),
           cover: async (id: string) => s.cover(id),

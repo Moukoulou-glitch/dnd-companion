@@ -3,6 +3,7 @@
  * vtt-contract (which the companion is built from too).
  */
 import { z } from "zod";
+import { Glow } from "./lights";
 
 // ---- Maps and scenes (the tabletop's own; kept in each campaign's room) ----
 
@@ -192,6 +193,8 @@ export const TokenData = z
     hidden: z.boolean(),
     /** Its size is the DM's choice. Otherwise a character's token is as big as the character is now (Giant's Might). */
     fixed: z.boolean().optional(),
+    /** The light it carries. */
+    glow: Glow.nullable().optional(),
   })
   .strict();
 export type TokenData = z.infer<typeof TokenData>;

@@ -71,7 +71,7 @@ export function VisionPanel({ campaign, scene, map, sight, walls, close }: { cam
             <input type="checkbox" checked={sight.memory} onChange={(e) => void set({ ...sight, memory: e.target.checked })} />
             <span>Where they've been stays in sight, dim, without the creatures in it</span>
           </label>
-          <p className="muted small">A character without a token here sees nothing. Everything is lit as by day for now: lights and darkness come next.</p>
+          <p className="muted small">A character without a token here sees nothing. How light it is, and by what, is set in Lights.</p>
           {sight.memory && (sure ? (
             <button
               className="btn danger"

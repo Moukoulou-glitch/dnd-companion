@@ -32,9 +32,9 @@ export function unpackBits(map: Size, bytes: Uint8Array): Seen {
   if (bytes.length === Math.ceil(s.bits.length / 8)) for (let i = 0; i < s.bits.length; i++) s.bits[i] = (bytes[i >> 3]! >> (i & 7)) & 1;
   return s;
 }
-/** Whether any of a block has been seen. */
+/** Whether any of a block has been seen, or of what touches it: a sliver of it may be in sight between the squares. */
 export function blockSeen(s: Seen, x: number, y: number): boolean {
-  for (let j = y * 8; j < Math.min(s.down, y * 8 + 8); j++) for (let i = x * 8; i < Math.min(s.across, x * 8 + 8); i++) if (s.bits[j * s.across + i]) return true;
+  for (let j = Math.max(0, y * 8 - 1); j < Math.min(s.down, y * 8 + 9); j++) for (let i = Math.max(0, x * 8 - 1); i < Math.min(s.across, x * 8 + 9); i++) if (s.bits[j * s.across + i]) return true;
   return false;
 }
 /**
@@ -85,13 +85,13 @@ export function inside(p: Polygon, { x, y }: Point): boolean {
   return is;
 }
 /** Whether any of a token is in sight: the middle of a square it stands on, or well towards that square's corners. */
-export function tokenInSight(areas: Polygon[], cell: number, t: { x: number; y: number; size: number }): boolean {
+export function tokenInSight(sees: (p: Point) => boolean, cell: number, t: { x: number; y: number; size: number }): boolean {
   const n = Math.max(1, Math.round(t.size));
   const by = cell * 0.35 * Math.min(1, t.size);
   for (let i = 0; i < n; i++)
     for (let j = 0; j < n; j++) {
       const [x, y] = [t.x + (i - (n - 1) / 2) * cell, t.y + (j - (n - 1) / 2) * cell];
-      for (const [dx, dy] of [[0, 0], [-by, -by], [by, -by], [by, by], [-by, by]] as const) if (areas.some((a) => inside(a, { x: x + dx, y: y + dy }))) return true;
+      for (const [dx, dy] of [[0, 0], [-by, -by], [by, -by], [by, by], [-by, by]] as const) if (sees({ x: x + dx, y: y + dy })) return true;
     }
   return false;
 }

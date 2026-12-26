@@ -1,6 +1,7 @@
 import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
+import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, type Sight } from "./shared/live";
 import { z } from "zod";
@@ -65,6 +66,8 @@ export const api = {
   addMinis: (c: string, map: string, batch: Uint8Array) => call("POST", `${of(c)}/maps/${map}/minis`, Added, undefined, batch),
   setSight: (c: string, scene: string, s: Sight) => call("PUT", `${of(c)}/scenes/${scene}/sight`, Ok, undefined, s),
   forget: (c: string, scene: string) => call("DELETE", `${of(c)}/scenes/${scene}/seen`, Ok),
+  lights: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/lights`, Lights),
+  changeLights: (c: string, scene: string, l: LightsChange) => call("PATCH", `${of(c)}/scenes/${scene}/lights`, WallsKept, undefined, l),
   walls: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/walls`, Walls),
   changeWalls: (c: string, scene: string, w: WallsChange) => call("PATCH", `${of(c)}/scenes/${scene}/walls`, WallsKept, undefined, w),
   fog: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/cover`, Fog),

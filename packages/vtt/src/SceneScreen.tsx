@@ -10,13 +10,17 @@ import { TokenPanel, TokensPanel } from "./TokenPanels";
 import { useNumbers } from "./useNumbers";
 import { WallTool } from "./WallTool";
 import { WallsPanel } from "./WallsPanel";
-import { useWalls } from "./useWalls";
+import { LightTool } from "./LightTool";
+import { LightsPanel } from "./LightsPanel";
+import { useThings } from "./useThings";
+import type { Light } from "./shared/lights";
+import type { Wall } from "./shared/walls";
 import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
 import { useFog } from "./useFog";
 import { useRoom } from "./useRoom";
 import { RoomNote } from "./PlayerScreen";
-import { Vitals } from "./shared/live";
+import { Vitals, type Sight } from "./shared/live";
 import { nextName, useTokens } from "./useTokens";
 
 const SNAP = "tabletop-snap";
@@ -57,18 +61,34 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights">();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
   const [shown, setShown] = useState<string | null>();
-  const [sight, setSight] = useState({ on: false, shared: false, memory: false });
+  const [sight, setSight] = useState<Sight>({ on: false, shared: false, memory: false, ambient: "day" });
   const [here, setHere] = useState<string[]>([]);
   const { numbers, books, late, now: askNow } = useNumbers(campaign, here.length > 0);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
-  const wallTools = useWalls(campaign, scene.id, setError);
-  const { walls } = wallTools;
+  const wallTools = useThings<Wall>(async () => {
+    const r = await api.walls(campaign, scene.id);
+    return { edition: r.edition, all: r.walls };
+  }, (c) => api.changeWalls(campaign, scene.id, c), scene.id, setError);
+  const walls = wallTools.all;
+  const lightTools = useThings<Light>(async () => {
+    const r = await api.lights(campaign, scene.id);
+    return { edition: r.edition, all: r.lights };
+  }, (c) => api.changeLights(campaign, scene.id, c), scene.id, setError);
+  const lights = lightTools.all;
+  const [light, setLight] = useState<string>();
+  const changeLight = useRef(lightTools.change);
+  changeLight.current = lightTools.change;
+  const [lamp] = useState(() => new LightTool({ change: (c) => changeLight.current(c), pick: setLight, redraw: () => view.current?.redraw() }));
+  useEffect(() => {
+    Object.assign(lamp, { lights, cell: grid.size, picked: light });
+    view.current?.redraw();
+  }, [lamp, lights, grid, light]);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const pickWalls = useCallback((ids: string[], more = false) => setPicked((was) => new Set(more ? [...was, ...ids] : ids)), []);
   /** Tokens selected together. */
@@ -104,6 +124,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       heard(m.tokens);
       fog.heard(m.cover);
       wallTools.heard(m.walls);
+      lightTools.heard(m.lights);
     },
     (say) => {
       say({ type: "look", scene: scene.id });
@@ -115,13 +136,16 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
+  const lighting = panel === "lights" && !chosen;
   useEffect(() => {
-    view.current?.setTool(walling ? tool : undefined);
+    view.current?.setTool(walling ? tool : lighting ? lamp : undefined);
+    if (!lighting) setLight(undefined);
     if (!walling) pickWalls([]);
-  }, [walling, tool, scene]);
+  }, [walling, lighting, tool, lamp, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
-  useEffect(() => view.current?.tryEyes(eyes ? walls : undefined), [eyes, walls, scene]);
+  const dark = chosen?.numbers?.senses.darkvision ?? 0;
+  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, dark } : undefined), [eyes, !!chosen, walls, lights, sight.ambient, tokens, dark, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
   const place = async (t: Omit<NewToken, "x" | "y">, near = view.current!.middle(), others = tokens) => {
@@ -249,6 +273,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           Vision
         </button>
         <button
+          aria-expanded={lighting}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(lighting ? undefined : "lights");
+          }}
+        >
+          Lights
+        </button>
+        <button
           aria-expanded={panel === "grid" && !chosen}
           onClick={() => {
             setSelected(undefined);
@@ -272,7 +305,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             void place({ ...look, character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
-          {...(walls.length ? { eyes, setEyes } : {})}
+          {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}
           close={() => {
             setSelected(undefined);
             back();
@@ -318,6 +351,23 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           grid={grid}
           picked={picked}
           pick={pickWalls}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {lighting && (
+        <LightsPanel
+          tool={lamp}
+          things={lightTools}
+          sight={sight}
+          setSight={(s) => {
+            setSight(s);
+            api.setSight(campaign, scene.id, s).catch((e) => setError(asError(e)));
+          }}
+          picked={light}
+          pick={setLight}
           close={() => {
             setPanel(undefined);
             back();

@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Sprite, Texture, type BLEND_MODES } from "pixi.js";
+import { Application, Container, Graphics, Rectangle, Sprite, Texture, type BLEND_MODES } from "pixi.js";
 import { drawGrid } from "./drawGrid";
 import { TokenLayer, type Drawn } from "./TokenLayer";
 import { NO_GRID, PACK, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
@@ -10,8 +10,10 @@ import { blockStates } from "./shared/blocks";
 import type { SeenDoor } from "./shared/live";
 import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
-import { sight, splitWalls } from "./shared/vision";
-import { blocks, type Wall } from "./shared/walls";
+import { Eyes } from "./shared/eyes";
+import { reach, type Ambient, type Glow, type Light } from "./shared/lights";
+import { Look, type Looked } from "./shared/look";
+import type { Wall } from "./shared/walls";
 import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
 
 interface Tile {
@@ -50,6 +52,15 @@ export interface TokenEvents {
   /** A door clicked. */
   door?(d: SeenDoor): void;
 }
+/** A scene as one tries a token's eyes on it. */
+export interface Trying {
+  walls: Wall[];
+  lights: Light[];
+  ambient: Ambient;
+  /** Those that carry a light, and how far the one selected sees in the dark, in feet. */
+  tokens: (Drawn & { glow?: Glow | null | undefined })[];
+  dark: number;
+}
 const KEEP = 400;
 /** Packs of tiles on their way at once. */
 const AT_ONCE = 6;
@@ -83,9 +94,10 @@ export class MapView {
   /** Walls being drawn (WallTool), over the tokens. */
   private readonly drawing = new Graphics();
   private tool?: Tool | undefined;
-  /** The DM's: what the token selected can't see, tried out. */
-  private readonly unseen = new Graphics();
-  private eyes?: { walls: ReturnType<typeof splitWalls>; from?: string } | undefined;
+  /** The DM's: the token selected, its eyes tried out: the scene as they'd see it. */
+  private eyes?: Trying | undefined;
+  private readonly theirs = new Eyes();
+  private tries = 0;
   /** Where the shade was last drawn from ("": there's none); nothing: to be drawn anew. */
   private eyesDrawn?: string | undefined;
   private boxing?: (box: Box) => void;
@@ -125,9 +137,10 @@ export class MapView {
     this.host.appendChild(this.app.canvas);
     // The coarsest below: what's seen while the sharper tiles come.
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
-    this.world.addChild(this.gridLines, this.shade, this.unseen);
+    this.world.addChild(this.gridLines, this.shade);
+    this.ground.addChild(this.world);
     this.above.addChild(this.doorSigns, this.tokens.world, this.drawing, this.box);
-    this.app.stage.addChild(this.world, this.above, this.tokens.labels);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -149,6 +162,7 @@ export class MapView {
     this.off.abort();
     this.sizes?.disconnect();
     cancelAnimationFrame(this.asked);
+    clearTimeout(this.flame);
     for (const t of this.tiles.values()) this.forget(t);
     this.tiles.clear();
     for (const s of this.replaced.values()) s.texture.destroy(true);
@@ -233,21 +247,32 @@ export class MapView {
   }
   /** Over the dark: what one sees of tokens and doors is told, not covered. */
   private readonly above = new Container();
+  /** The map as it lies, and what eyes make of it. */
+  private readonly ground = new Container();
   /** A player's with eyes: what they see and have seen of the map (none: it takes no eyes). */
-  setSight(s: { areas: number[][]; seen: Seen; memory: boolean; cover?: Uint8Array | undefined } | undefined) {
+  setSight(s: { look: Looked; seen: Seen; memory: boolean; cover?: Uint8Array | undefined } | undefined) {
     if (!s) {
       if (!this.blocks) return;
       this.blocks = undefined;
-      this.veil?.sprite.removeFromParent();
-      this.veil?.destroy();
-      this.veil = undefined;
+      this.unveil();
     } else {
       this.blocks ??= new BlockSource(this.campaign, this.map);
       this.blocks.states = blockStates(this.map, s.seen, s.cover);
-      this.veil ??= new Veil(this.map);
-      this.veil.set(s.areas, s.seen, s.memory);
+      this.veiled().set(s.look, s.memory ? s.seen : undefined);
     }
     this.setOpen(this.open);
+  }
+  private veiled(): Veil {
+    if (!this.veil) {
+      this.veil = new Veil();
+      this.ground.filters = [this.veil.filter];
+    }
+    return this.veil;
+  }
+  private unveil() {
+    this.ground.filters = [];
+    this.veil?.destroy();
+    this.veil = undefined;
   }
   setDoors(doors: SeenDoor[]) {
     this.doors = doors;
@@ -303,29 +328,37 @@ export class MapView {
     this.host.classList.toggle("boxing", !!tool);
     this.redraw();
   }
+  private flame?: ReturnType<typeof setTimeout> | undefined;
+  private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
   redraw() {
     this.ask();
   }
-  /** Shades what one doesn't see among these walls: the token selected, also while it's dragged. */
-  tryEyes(walls: Wall[] | undefined) {
-    const { width: w, height: h } = this.map;
-    const edge = [[0, 0, w, 0], [w, 0, w, h], [w, h, 0, h], [0, h, 0, 0]].map(([ax, ay, bx, by]) => ({ ax: ax!, ay: ay!, bx: bx!, by: by! }));
-    this.eyes = walls && { walls: splitWalls([...blocks(walls), ...edge]) };
+  /** The scene as the token selected sees it, also while it's dragged; none: as the DM does. */
+  tryEyes(t: Trying | undefined) {
+    this.eyes = t;
     this.eyesDrawn = undefined;
+    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls);
     this.ask();
   }
   private look1() {
-    const id = this.eyes && this.tokens.chosen()?.id;
-    const at = id ? this.tokens.shownAt(id) : undefined;
-    const key = at ? `${at.x} ${at.y}` : "";
+    // A player's own eyes are the room's to say.
+    if (this.blocks) return;
+    const t = this.eyes;
+    const chosen = t && this.tokens.chosen();
+    const at = chosen && this.tokens.shownAt(chosen.id);
+    const key = at ? `${chosen.id} ${at.x} ${at.y}` : "";
     if (key === this.eyesDrawn) return;
     this.eyesDrawn = key;
-    this.unseen.clear();
-    if (!at) return;
-    const { width, height } = this.map;
-    const area = sight({ x: Math.max(1, Math.min(width - 1, at.x)), y: Math.max(1, Math.min(height - 1, at.y)) }, this.eyes!.walls, Math.max(width, height));
-    this.unseen.rect(0, 0, width, height).fill({ color: 0x05070c, alpha: 0.72 });
-    if (area.length > 2) this.unseen.poly(area).cut();
+    if (!t || !at) return this.unveil();
+    const cell = this.grid.size;
+    const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1 })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size }] : []))];
+    const look = new Look(
+      this.theirs,
+      [{ x: at.x, y: at.y, dark: reach(t.dark, cell, chosen.size) }],
+      glows.map(({ g, x, y, size }) => ({ x, y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size), color: g.color, effect: g.effect })),
+      t.ambient,
+    );
+    this.veiled().set(look.told(), undefined);
   }
   /** Dragged by someone else. */
   dragged(id: string, x: number, y: number) {
@@ -411,9 +444,17 @@ export class MapView {
     this.world.position.set(Math.round(this.left), Math.round(this.top));
     this.above.scale.set(this.scale);
     this.above.position.copyFrom(this.world.position);
+    this.look1();
     if (this.veil) {
-      if (!this.veil.sprite.parent) this.app.stage.addChildAt(this.veil.sprite, 1);
-      this.veil.draw(this.app.renderer, this.host.clientWidth, this.host.clientHeight, this.scale, this.world.x, this.world.y);
+      const [w, h] = [this.host.clientWidth, this.host.clientHeight];
+      this.ground.filterArea = new Rectangle(0, 0, w, h);
+      this.veil.draw(this.app.renderer, w, h, this.scale, this.world.x, this.world.y, this.calm.matches);
+      // Flames move by themselves; no more often than they need to.
+      if (this.veil.moving && !this.calm.matches && !this.flame && document.visibilityState === "visible")
+        this.flame = setTimeout(() => {
+          this.flame = undefined;
+          this.ask();
+        }, 66);
     }
     this.drawDoors();
     this.want();
@@ -421,7 +462,6 @@ export class MapView {
     this.drawing.clear();
     this.tool?.draw(this.drawing, this.scale);
     const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
-    this.look1();
     this.app.render();
     if (more) this.ask();
   }

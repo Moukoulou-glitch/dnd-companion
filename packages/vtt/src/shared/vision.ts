@@ -153,15 +153,16 @@ export class Seen {
     const [i, j] = [Math.floor(x / this.step), Math.floor(y / this.step)];
     return i >= 0 && j >= 0 && i < this.across && j < this.down && this.bits[j * this.across + i] !== 0;
   }
-  /** Marks the squares an area's edge passes through. How many are new. */
-  outline(area: Polygon): number {
+  /** Marks the squares an area's edge passes through (where `where` says so, by the point and the square). How many are new. */
+  outline(area: Polygon, where?: (p: Point, square: number) => boolean): number {
     let fresh = 0;
     for (let i = 0, k = area.length - 1; i < area.length; k = i++) {
       const [a, b] = [area[k]!, area[i]!];
       const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (this.step / 2)));
       for (let s = 0; s <= n; s++) {
-        const [x, y] = [Math.floor((a.x + ((b.x - a.x) * s) / n) / this.step), Math.floor((a.y + ((b.y - a.y) * s) / n) / this.step)];
-        if (x < 0 || y < 0 || x >= this.across || y >= this.down || this.bits[y * this.across + x]) continue;
+        const p = { x: a.x + ((b.x - a.x) * s) / n, y: a.y + ((b.y - a.y) * s) / n };
+        const [x, y] = [Math.floor(p.x / this.step), Math.floor(p.y / this.step)];
+        if (x < 0 || y < 0 || x >= this.across || y >= this.down || this.bits[y * this.across + x] || (where && !where(p, y * this.across + x))) continue;
         this.bits[y * this.across + x] = 1;
         fresh++;
       }

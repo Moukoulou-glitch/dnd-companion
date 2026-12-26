@@ -1,74 +1,220 @@
-import { BlurFilter, Container, Graphics, RenderTexture, Sprite, Texture, type Renderer } from "pixi.js";
+import { BlurFilter, Container, Filter, GlProgram, Graphics, Matrix, RenderTexture, Sprite, Texture, type Renderer } from "pixi.js";
+import { bytesOf } from "./shared/fog";
+import { GLOW_STEP, type Looked } from "./shared/look";
 import type { Seen } from "./shared/vision";
 
-/** Drawn at half the screen's size: it's soft anyway. */
+/** What's in sight and the light are drawn at half the screen's size: they're soft anyway. */
 const HALF = 0.5;
+/** How light a place is where nothing gives light: by day, at dusk, in the dark. */
+const AMBIENT = { day: [1, 1, 1], dusk: [0.46, 0.49, 0.6], dark: [0, 0, 0] } as const;
+/** How bright the edge of bright light is, and of dim, against its middle. */
+const [BRIGHT_EDGE, DIM_EDGE] = [0.86, 0.26];
 
-/** The dark over a player's map: whole where they've never been, thin where they remember (if they do), gone where they see. */
+const vertex = `
+in vec2 aPosition;
+out vec2 vTextureCoord;
+out vec2 vScreen;
+uniform vec4 uInputSize;
+uniform vec4 uOutputFrame;
+uniform vec4 uOutputTexture;
+void main(void) {
+  vec2 p = aPosition * uOutputFrame.zw + uOutputFrame.xy;
+  p.x = p.x * (2.0 / uOutputTexture.x) - 1.0;
+  p.y = p.y * (2.0 * uOutputTexture.z / uOutputTexture.y) - uOutputTexture.z;
+  gl_Position = vec4(p, 0.0, 1.0);
+  vTextureCoord = aPosition * (uOutputFrame.zw * uInputSize.zw);
+  vScreen = aPosition;
+}`;
+// The map times its light, where it's in sight; grey where eyes see in the dark; dim where it's remembered.
+const fragment = `
+in vec2 vTextureCoord;
+in vec2 vScreen;
+out vec4 finalColor;
+uniform sampler2D uTexture;
+uniform sampler2D uLit;
+uniform sampler2D uEyes;
+uniform vec3 uAmbient;
+uniform float uMemory;
+void main(void) {
+  vec4 c = texture(uTexture, vTextureCoord);
+  vec3 e = texture(uEyes, vScreen).rgb;
+  vec3 l = uAmbient + texture(uLit, vScreen).rgb;
+  float dark = 1.0 - step(0.01, uAmbient.r);
+  // Dim light is bright to eyes like these; darkness is dim, and without colour.
+  l = max(l, vec3(e.g * 0.92 * (1.0 - dark)));
+  l = min(l, vec3(1.12));
+  float lum = clamp(max(l.r, max(l.g, l.b)), 0.0, 1.0);
+  float grey = dot(c.rgb, vec3(0.3, 0.59, 0.11));
+  vec3 night = grey * vec3(0.56, 0.62, 0.72) * e.g * dark * (1.0 - lum);
+  vec3 past = c.rgb * 0.4 * e.b * uMemory;
+  finalColor = vec4(mix(past, c.rgb * l + night, e.r), c.a);
+}`;
+
+/** A disc, soft at its rim: how far eyes see in the dark. */
+const DISC = 256;
+let disc: Texture | undefined;
+function discTexture(): Texture {
+  if (disc) return disc;
+  const canvas = new OffscreenCanvas(DISC, DISC);
+  const c = canvas.getContext("2d")!;
+  const g = c.createRadialGradient(DISC / 2, DISC / 2, 0, DISC / 2, DISC / 2, DISC / 2 - 1);
+  g.addColorStop(0, "#fff");
+  g.addColorStop(0.9, "rgba(255,255,255,0.85)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  c.fillStyle = g;
+  c.fillRect(0, 0, DISC, DISC);
+  return (disc = Texture.from(canvas as unknown as HTMLCanvasElement));
+}
+
+/** What a player's eyes make of the map: light, dark, and black where they don't see. A filter over the map. */
 export class Veil {
-  readonly sprite = new Sprite();
-  private readonly scene = new Container();
-  private readonly dark = new Graphics();
+  readonly filter: Filter;
+  private readonly sight = new Container();
   private readonly known = new Sprite();
-  private readonly world = new Container();
   private readonly areas = new Graphics();
-  private readonly soft = new BlurFilter({ strength: 3, quality: 3 });
-  private readonly sharp = new Container();
-  private readonly now = new Sprite();
-  private target?: RenderTexture;
-  private light?: RenderTexture;
+  private readonly night = new Graphics();
+  private readonly lamps = new Container();
+  private readonly soft = [new BlurFilter({ strength: 2.5, quality: 3 }), new BlurFilter({ strength: 3, quality: 3 })] as const;
+  private readonly eyesRoot = new Container();
+  private readonly litRoot = new Container();
+  private eyes = RenderTexture.create({ width: 4, height: 4 });
+  private lit = RenderTexture.create({ width: 4, height: 4 });
+  private flames: { sprite: Sprite; effect: "flame" | "pulse"; phase: number }[] = [];
 
-  constructor(private readonly map: { width: number; height: number }) {
-    this.known.blendMode = "erase";
-    // Made soft first, in a picture of its own: a filter and this blend don't go together.
-    this.areas.filters = [this.soft];
-    this.sharp.addChild(this.areas);
-    this.now.blendMode = "erase";
-    this.world.addChild(this.known);
-    this.scene.addChild(this.dark, this.world, this.now);
-    this.sprite.scale.set(1 / HALF);
+  constructor() {
+    for (const c of [this.known, this.areas, this.night]) c.blendMode = "add";
+    this.known.tint = 0x0000ff;
+    this.sight.addChild(this.known, this.areas, this.night);
+    this.sight.filters = [this.soft[0]];
+    this.eyesRoot.addChild(this.sight);
+    this.lamps.filters = [this.soft[1]];
+    this.litRoot.addChild(this.lamps);
+    this.filter = new Filter({
+      glProgram: GlProgram.from({ vertex, fragment, name: "sight" }),
+      resources: { uLit: this.lit.source, uEyes: this.eyes.source, sightUniforms: { uAmbient: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" }, uMemory: { value: 0, type: "f32" } } },
+      resolution: "inherit",
+    });
   }
-  /** What's in sight, and what has been. */
-  set(areas: number[][], seen: Seen, memory: boolean) {
-    this.known.alpha = memory ? 0.42 : 0;
+  private get uniforms(): { uAmbient: Float32Array; uMemory: number } {
+    return (this.filter.resources as { sightUniforms: { uniforms: { uAmbient: Float32Array; uMemory: number } } }).sightUniforms.uniforms;
+  }
+  /** Whether something in it moves by itself. */
+  get moving(): boolean {
+    return this.flames.length > 0;
+  }
+  set(look: Looked, seen: Seen | undefined) {
+    this.uniforms.uAmbient.set(AMBIENT[look.ambient]);
+    this.uniforms.uMemory = seen ? 1 : 0;
     this.areas.clear();
-    for (const a of areas) if (a.length > 5) this.areas.poly(a).fill(0xffffff);
-    const canvas = new OffscreenCanvas(seen.across, seen.down);
-    const c = canvas.getContext("2d")!;
-    const px = c.createImageData(seen.across, seen.down);
-    seen.bits.forEach((b, i) => b && px.data.fill(255, i * 4, i * 4 + 4));
-    c.putImageData(px, 0, 0);
+    this.night.clear();
+    for (const e of look.eyes) {
+      if (e.area.length < 6) continue;
+      this.areas.poly(e.area).fill(0xff0000);
+      const near = e.dark > 0 ? within(e.area, e.x - e.dark, e.y - e.dark, e.x + e.dark, e.y + e.dark) : [];
+      if (near.length) {
+        const by = (2 * e.dark) / DISC;
+        // Each one's own, only where that one sees.
+        // (Only as far as the disc goes: past its edge it would begin again.)
+        this.night.poly(near).fill({ texture: discTexture(), color: 0x00ff00, matrix: new Matrix(by, 0, 0, by, e.x - e.dark, e.y - e.dark), textureSpace: "global" });
+      }
+    }
+    this.lamps.removeChildren().forEach((c) => c.destroy({ texture: true, textureSource: true }));
+    this.flames = [];
+    for (const g of look.glows) {
+      const sprite = lamp(g);
+      this.lamps.addChild(sprite);
+      if (g.effect !== "steady") this.flames.push({ sprite, effect: g.effect, phase: (g.x * 7 + g.y * 13) % 100 });
+    }
     const old = this.known.texture;
-    this.known.texture = Texture.from(canvas as unknown as HTMLCanvasElement, true);
-    this.known.texture.source.scaleMode = "linear";
-    this.known.setSize(seen.across * seen.step, seen.down * seen.step);
+    this.known.visible = !!seen;
+    if (seen) {
+      const canvas = new OffscreenCanvas(seen.across, seen.down);
+      const c = canvas.getContext("2d")!;
+      const px = c.createImageData(seen.across, seen.down);
+      seen.bits.forEach((b, i) => b && px.data.fill(255, i * 4, i * 4 + 4));
+      c.putImageData(px, 0, 0);
+      this.known.texture = Texture.from(canvas as unknown as HTMLCanvasElement, true);
+      this.known.texture.source.scaleMode = "linear";
+      this.known.setSize(seen.across * seen.step, seen.down * seen.step);
+    } else this.known.texture = Texture.EMPTY;
     if (old !== Texture.EMPTY) old.destroy(true);
   }
   /** Before the frame it's part of. */
-  draw(renderer: Renderer, width: number, height: number, scale: number, left: number, top: number) {
-    const [w, h] = [Math.ceil(width * HALF), Math.ceil(height * HALF)];
-    if (!this.target || this.target.width !== w || this.target.height !== h) {
-      this.target?.destroy(true);
-      this.light?.destroy(true);
-      this.target = RenderTexture.create({ width: w, height: h });
-      this.light = RenderTexture.create({ width: w, height: h });
-      this.now.texture = this.light;
-      this.target.source.scaleMode = "linear";
-      this.sprite.texture = this.target;
-      this.dark.clear().rect(0, 0, w, h).fill(0x000000);
+  draw(renderer: Renderer, width: number, height: number, scale: number, left: number, top: number, still: boolean) {
+    const [w, h] = [Math.max(1, Math.ceil(width * HALF)), Math.max(1, Math.ceil(height * HALF))];
+    if (this.eyes.width !== w || this.eyes.height !== h) for (const t of [this.eyes, this.lit]) t.resize(w, h);
+    const now = performance.now() / 1000;
+    if (!still)
+      for (const f of this.flames) {
+        const t = now + f.phase;
+        f.sprite.alpha = f.effect === "flame" ? 0.92 + 0.045 * Math.sin(t * 9.1) + 0.035 * Math.sin(t * 14.7 + 1.3) + 0.03 * Math.sin(t * 5.3) : 0.8 + 0.2 * Math.sin(t * 1.6);
+      }
+    for (const c of [this.sight, this.lamps]) {
+      c.scale.set(scale * HALF);
+      c.position.set(left * HALF, top * HALF);
     }
-    this.world.scale.set(scale * HALF);
-    this.world.position.set(left * HALF, top * HALF);
-    this.sharp.scale.copyFrom(this.world.scale);
-    this.sharp.position.copyFrom(this.world.position);
-    renderer.render({ container: this.sharp, target: this.light!, clear: true, clearColor: [0, 0, 0, 0] });
-    renderer.render({ container: this.scene, target: this.target, clear: true, clearColor: [0, 0, 0, 0] });
+    renderer.render({ container: this.eyesRoot, target: this.eyes, clear: true, clearColor: [0, 0, 0, 1] });
+    renderer.render({ container: this.litRoot, target: this.lit, clear: true, clearColor: [0, 0, 0, 1] });
   }
   destroy() {
-    this.target?.destroy(true);
-    this.light?.destroy(true);
-    this.sharp.destroy({ children: true });
     if (this.known.texture !== Texture.EMPTY) this.known.texture.destroy(true);
-    this.scene.destroy({ children: true });
+    this.lamps.removeChildren().forEach((c) => c.destroy({ texture: true, textureSource: true }));
+    this.eyesRoot.destroy({ children: true });
+    this.litRoot.destroy({ children: true });
+    this.eyes.destroy(true);
+    this.lit.destroy(true);
+    this.filter.destroy();
   }
+}
+
+/** The part of an area (x, y, x, y…) in a box. */
+function within(area: number[], left: number, top: number, right: number, bottom: number): number[] {
+  let points = area;
+  for (const [axis, edge, sign] of [[0, left, 1], [0, right, -1], [1, top, 1], [1, bottom, -1]] as const) {
+    const out: number[] = [];
+    for (let i = 0; i < points.length; i += 2) {
+      const j = (i + points.length - 2) % points.length;
+      const [a, b] = [(points[j + axis]! - edge) * sign, (points[i + axis]! - edge) * sign];
+      if (a > 0 !== b > 0) {
+        const t = a / (a - b);
+        out.push(points[j]! + (points[i]! - points[j]!) * t, points[j + 1]! + (points[i + 1]! - points[j + 1]!) * t);
+      }
+      if (b > 0) out.push(points[i]!, points[i + 1]!);
+    }
+    points = out;
+    if (points.length < 6) return [];
+  }
+  return points;
+}
+/** A light as it falls: its colour, less and less of it, where the room said it's lit. */
+function lamp(g: Looked["glows"][number]): Sprite {
+  const [x0, y0, w, h] = g.at;
+  const bits = bytesOf(g.bits);
+  const on = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : (bits[(y * w + x) >> 3]! >> ((y * w + x) & 7)) & 1);
+  const canvas = new OffscreenCanvas(w, h);
+  const c = canvas.getContext("2d")!;
+  const px = c.createImageData(w, h);
+  // Its own colour, but never so much of it that the map's is lost.
+  const color = [1, 3, 5].map((i) => 0.45 + 0.55 * (parseInt(g.color.slice(i, i + 2), 16) / 255));
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      px.data[i + 3] = 255;
+      let soft = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) soft += on(x + dx, y + dy);
+      if (!soft) continue;
+      const d = Math.hypot((x0 + x + 0.5) * GLOW_STEP - g.x, (y0 + y + 0.5) * GLOW_STEP - g.y);
+      const much = d <= g.bright ? 1.1 - (1.1 - BRIGHT_EDGE) * (d / Math.max(1, g.bright)) ** 2 : BRIGHT_EDGE - (BRIGHT_EDGE - DIM_EDGE) * ((d - g.bright) / Math.max(1, g.dim - g.bright)) ** 0.7;
+      // Its last stretch goes out softly.
+      const end = Math.max(0, Math.min(1, (g.dim - d) / Math.max(GLOW_STEP, g.dim * 0.08)));
+      for (let k = 0; k < 3; k++) px.data[i + k] = 255 * Math.min(1, much * end * (Math.min(9, soft * 1.5) / 9) * color[k]!);
+    }
+  c.putImageData(px, 0, 0);
+  const texture = Texture.from(canvas as unknown as HTMLCanvasElement, true);
+  texture.source.scaleMode = "linear";
+  const s = new Sprite(texture);
+  s.blendMode = "add";
+  s.position.set(x0 * GLOW_STEP, y0 * GLOW_STEP);
+  s.setSize(w * GLOW_STEP, h * GLOW_STEP);
+  return s;
 }

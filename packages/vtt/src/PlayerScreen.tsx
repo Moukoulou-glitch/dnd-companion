@@ -72,7 +72,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
   const areas = JSON.stringify(eyes ?? null);
   const bits = seen && seen.scene === table?.scene?.id ? seen.bits : "";
   useEffect(() => {
-    if (map) view.current?.setSight(eyes ? { areas: eyes, memory: !!table?.scene?.memory, seen: unpackBits(map, bytesOf(bits)), ...(cover == null ? {} : { cover: fromText(map, cover) ?? new Uint8Array() }) } : undefined);
+    if (map) view.current?.setSight(eyes ? { look: eyes, memory: !!table?.scene?.memory, seen: unpackBits(map, bytesOf(bits)), ...(cover == null ? {} : { cover: fromText(map, cover) ?? new Uint8Array() }) } : undefined);
   }, [areas, bits, cover, table?.scene?.memory, map?.id]);
   useEffect(() => view.current?.setDoors(table?.doors ?? []), [table?.doors, map?.id]);
   useEffect(() => {
@@ -97,7 +97,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     view.current?.look(next.x, next.y);
     host.current?.focus({ preventScroll: true });
   };
-  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : eyes?.length === 0 ? "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it." : undefined;
+  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : eyes?.eyes.length === 0 ? "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it." : undefined;
   return (
     <div className="table dark" ref={frame}>
       <div ref={host} className="map" tabIndex={0} role="application" aria-label="Map. Arrow keys move it, plus and minus zoom, 0 shows all of it. With your token selected, arrow keys move the token." />

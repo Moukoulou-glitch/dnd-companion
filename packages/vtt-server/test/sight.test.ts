@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CLOSED, FromRoom, type ToRoom } from "../../vtt/src/shared/live.js";
-import { MINI_Z, SEEN_STEP, blockSeen, blockStates, note, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks.js";
+import { MINI_Z, SEEN_STEP, blockSeen, blockStates, inside, note, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks.js";
 import { bytesOf, cutState, OPEN, tileIndex, toText } from "../../vtt/src/shared/fog.js";
 import { packTiles, tileCount, tilesAt, unpackTiles, levelsOf, type NewToken, type TileOf } from "../../vtt/src/shared/table.js";
+import { KINDS, type Ambient } from "../../vtt/src/shared/lights.js";
+import { Eyes } from "../../vtt/src/shared/eyes.js";
 import type { Wall } from "../../vtt/src/shared/walls.js";
 import { Live, type Seat, type Viewer } from "../src/live.js";
 import { RoomStore } from "../src/room.js";
@@ -21,7 +23,7 @@ const WALLS: Wall[] = [
   { id: id(2), kind: "door", points: [[512, 200], [512, 300]] },
   { id: id(3), kind: "wall", points: [[512, 300], [512, 512]] },
 ];
-function table(on = true, shared = false, memory = true) {
+function table(on = true, shared = false, memory = true, ambient: Ambient = "day") {
   const s = new RoomStore(sql());
   const { map } = s.startMap({ name: "Two rooms", ...SIZE });
   const tiles: TileOf[] = [];
@@ -33,9 +35,9 @@ function table(on = true, shared = false, memory = true) {
   const scene = value(s.finishMap(map)).id;
   value(s.changeScene(scene, { grid: { type: "square", size: 64, x: 0, y: 0, color: "#ffffff", opacity: 0.3, line: 1 } }));
   value(s.changeWalls(scene, { remove: [], put: WALLS }));
-  expect(s.setSight(scene, { on: true, shared, memory })).toEqual({ ok: false, error: "incomplete" });
+  expect(s.setSight(scene, { on: true, shared, memory, ambient })).toEqual({ ok: false, error: "incomplete" });
   value(s.addMinis(map, packTiles(Array.from({ length: 8 }, (_, i) => ({ z: MINI_Z, x: i % 4, y: Math.floor(i / 4), body: pic(2) })))));
-  value(s.setSight(scene, { on, shared, memory }));
+  value(s.setSight(scene, { on, shared, memory, ambient }));
   s.show(scene);
   const add = (x: number, y: number, more: Partial<NewToken>) => value(s.addToken(scene, { x, y, ...more })).id;
   const every = Array.from({ length: 8 }, (_, i) => ({ x: i % 4, y: Math.floor(i / 4) }));
@@ -73,7 +75,7 @@ describe("4d: what's been seen", () => {
   });
   it("a token round a corner shows as soon as a good part of it does", () => {
     const room = [[{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }]];
-    const at = (x: number, size = 1) => tokenInSight(room, 50, { x, y: 50, size });
+    const at = (x: number, size = 1) => tokenInSight((p) => room.some((a) => inside(a, p)), 50, { x, y: 50, size });
     expect([at(75), at(115), at(125), at(140, 2), at(175, 2)]).toEqual([true, true, false, true, false]);
   });
 });
@@ -90,7 +92,7 @@ describe("4d: a player sees through their own eyes", () => {
     expect(r.s.table(["borin"]).tokens.map((t) => t.id)).toEqual([far, borin]);
     expect(JSON.stringify(r.s.table(["lyra"]))).not.toMatch(/Lich/);
     expect([r.s.sees(p, near), r.s.sees(p, near, { x: 700, y: 100 }), r.s.sees(p, far), r.s.mayMove(p, lyra)]).toEqual([true, false, false, true]);
-    expect(r.s.table(["nobody"])).toMatchObject({ tokens: [], doors: [], scene: { sight: [] } });
+    expect(r.s.table(["nobody"])).toMatchObject({ tokens: [], doors: [], scene: { sight: { eyes: [] } } });
   });
   it("only the blocks they've seen, large or small; nothing in the ordinary way", () => {
     const r = table();
@@ -224,5 +226,105 @@ describe("4d: what's read is read once, until something changes", () => {
     expect(s.table([]).tokens).toEqual([]);
     s.startOver();
     expect(s.table([]).tokens).toEqual([]);
+  });
+});
+
+describe("4e: light and dark", () => {
+  const TORCH = KINDS[0]!.glow;
+  const NOW = { hp: 9, max: 9, temp: 0, ac: 10, conditions: [], size: 1 };
+  const light = (n: number, x: number, y: number, more = {}) => ({ ...TORCH, id: id(n), x, y, ...more });
+  const names = (r: ReturnType<typeof table>, who = "lyra") => r.s.table([who]).tokens.map((t) => t.name).sort();
+  /** By dark: Lyra at one end of the first room; the square is 64, so 20 feet are 4 of them and a bit. */
+  function night() {
+    const r = table(true, false, false, "dark");
+    r.s.setNames({ lyra: "Lyra" });
+    r.add(40, 250, { character: "lyra" });
+    r.add(200, 250, { label: "Near" });
+    r.add(470, 60, { label: "Far" });
+    return r;
+  }
+  it("without light one sees nothing but oneself, and gets none of the map", () => {
+    const r = night();
+    expect(names(r)).toEqual(["Lyra"]);
+    r.s.lookAround("l@x.gr", ["lyra"]);
+    expect(r.gets("l@x.gr")).toEqual([]);
+  });
+  it("darkvision from the sheet: as far as it reaches, and no further; nothing is lit by it for others", () => {
+    const r = night();
+    r.add(100, 100, { character: "borin" });
+    r.s.setVitals({ lyra: { ...NOW, senses: { darkvision: 15 } } });
+    expect(names(r)).toEqual(["Creature", "Lyra", "Near"]);
+    r.s.setVitals({ lyra: { ...NOW, senses: { darkvision: 60 } } });
+    expect(names(r)).toContain("Far");
+    expect(names(r, "borin")).toEqual(["Creature"]);
+    // Others aren't told how far one sees.
+    expect(JSON.stringify(r.s.table(["borin"]))).not.toContain("darkvision");
+  });
+  it("a torch lights what's round it, from afar too, but not through a wall", () => {
+    const r = night();
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 470, 100)] }));
+    expect(names(r)).toEqual(["Far", "Lyra", "Near"]);
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 470, 100, { bright: 5, dim: 5 })] }));
+    expect(names(r)).toEqual(["Far", "Lyra"]);
+    r.s.lookAround("l@x.gr", ["lyra"]);
+    // The lit corner, and at most what touches it: none of where she stands, nor of the far end.
+    const got = r.gets("l@x.gr");
+    expect([got.includes("10:1"), got.some((k) => /^[03]/.test(k))]).toEqual([true, false]);
+    // Beyond the wall: neither the light nor what it falls on.
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 560, 100)] }));
+    expect([names(r), r.s.table(["lyra"]).scene!.sight!.glows]).toEqual([["Lyra"], []]);
+    value(r.s.changeWalls(r.scene, { remove: [id(1), id(3)], put: [] }));
+    expect(names(r)).toContain("Far");
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 560, 100, { off: true })] }));
+    expect(names(r)).toEqual(["Lyra"]);
+  });
+  it("one that's carried goes along; a hidden creature's doesn't give it away", () => {
+    const r = night();
+    const guard = r.add(300, 250, { label: "Guard", glow: TORCH });
+    expect(names(r)).toEqual(["Far", "Guard", "Lyra", "Near"]);
+    value(r.s.changeToken(guard, { x: 900 }));
+    expect(names(r)).toEqual(["Lyra"]);
+    value(r.s.changeToken(guard, { x: 300, hidden: true }));
+    expect([names(r), r.s.table(["lyra"]).scene!.sight!.glows]).toEqual([["Lyra"], []]);
+  });
+  it("of a light partly in sight, only that part is told", () => {
+    const r = night();
+    // Its door open, the second room's light falls on a strip of it from where Lyra stands.
+    value(r.s.changeWalls(r.scene, { remove: [], put: [{ ...WALLS[1]!, open: true }] }));
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 700, 100)] }));
+    const { glows } = r.s.table(["lyra"]).scene!.sight!;
+    expect(glows.length).toBe(1);
+    const [x0, y0, w] = glows[0]!.at;
+    const bits = bytesOf(glows[0]!.bits);
+    const on = (x: number, y: number) => ((bits[((Math.floor(y / 16) - y0) * w + Math.floor(x / 16) - x0) >> 3]! >> (((Math.floor(y / 16) - y0) * w + Math.floor(x / 16) - x0) & 7)) & 1) === 1;
+    expect([on(700, 250), on(700, 60), on(540, 60)]).toEqual([true, false, false]);
+  });
+  it("by dusk all in sight is seen; nonsense isn't kept; a deleted scene's lights go with it", () => {
+    const r = table(true, false, false, "dusk");
+    r.add(40, 250, { character: "lyra" });
+    r.add(470, 60, { label: "Far" });
+    expect(names(r)).toContain("Far");
+    expect(r.s.table(["lyra"]).scene!.sight!.ambient).toBe("dusk");
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 5, 5)] }));
+    expect(r.s.lightsEdition(r.scene)).toBe(1);
+    r.s.deleteScene(r.scene);
+    expect([r.s.lights(r.scene).ok, r.s.lightsEdition(r.scene)]).toEqual([false, 0]);
+  });
+});
+
+describe("4e: what's worked out is kept, but not without end", () => {
+  it("a few of the big ones, the latest", () => {
+    const e = new Eyes().at("s", 1, SIZE, () => []);
+    let made = 0;
+    const big = (n: number) => e.once(`${n}`, () => ++made, true);
+    for (let i = 0; i < 24; i++) big(i);
+    big(3);
+    expect(made).toBe(24);
+    big(99);
+    big(3);
+    expect(made).toBe(26);
+    e.at("s", 2, SIZE, () => []);
+    big(99);
+    expect(made).toBe(27);
   });
 });
