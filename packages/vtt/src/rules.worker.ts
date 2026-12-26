@@ -14,6 +14,9 @@ let registry = ContentRegistry.fromValidated(packs);
 const standIns = new Map<string, string>();
 let packsMade = 0;
 
+/** Squares across, by the size's name ("Medium or Small" in a stat block: its larger). */
+const across = (size: string) => ([["gargantuan", 4], ["huge", 3], ["large", 2], ["medium", 1], ["small", 1], ["tiny", 0.5]] as const).find(([n]) => size.toLowerCase().includes(n))?.[1] ?? 1;
+
 function numbers(c: SavedCharacter): Numbers {
   const snapshot = Character.parse(c.data.snapshot);
   const ops = parseOps(c.data.ops);
@@ -32,6 +35,8 @@ function numbers(c: SavedCharacter): Numbers {
   if (ops.length !== c.data.ops.length) lacks.push("some of its latest changes: reload this page");
   return {
     ...glance(ch, sheet, registry),
+    size: across(sheet.shape?.size ?? sheet.size.now),
+    sizeWhy: sheet.shape ? [sheet.shape.name] : sheet.size.why.map((w) => w.split(":")[0]!),
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
     missing: [...new Set(lacks)],

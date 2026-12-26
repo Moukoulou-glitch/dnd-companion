@@ -2,7 +2,7 @@
  * A campaign's room: its scenes and maps, in the room's own database (a Durable Object's SQLite). Nothing about a
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
-import { Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, levelsOf, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
+import { Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
 import { COVERED, OPEN, fromText, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
 import { Vitals, type SeenScene, type SeenToken } from "../../vtt/src/shared/live";
 
@@ -241,6 +241,11 @@ export class RoomStore {
       const text = JSON.stringify(v);
       if (this.rows<{ vitals: string | null }>("SELECT vitals FROM people WHERE character = ?", id)[0]?.vitals === text) continue;
       this.sql.exec("INSERT INTO people (character, vitals) VALUES (?, ?) ON CONFLICT(character) DO UPDATE SET vitals = excluded.vitals", id, text);
+      for (const r of this.rows<{ id: string; scene: string; data: string }>("SELECT id, scene, data FROM tokens WHERE json_extract(data, '$.character') = ?", id)) {
+        const { id: token, ...t } = this.readToken(r)[0] ?? { id: "" };
+        const now = token ? this.asBig(t as TokenData, r.scene) : t;
+        if (now !== t) this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify(now), token);
+      }
       news = true;
     }
     return news;
@@ -298,9 +303,17 @@ export class RoomStore {
   private hasImage(id: string | null): boolean {
     return id === null || this.rows("SELECT id FROM images WHERE id = ?", id).length > 0;
   }
+  /** A token that goes by its character's size, at that size (the same one when there's nothing to change). */
+  private asBig(t: TokenData, scene: string): TokenData {
+    if (!followsSize(t)) return t;
+    const text = this.rows<{ vitals: string | null }>("SELECT vitals FROM people WHERE character = ?", t.character)[0]?.vitals;
+    const v = text ? Vitals.safeParse(JSON.parse(text)) : undefined;
+    if (!v?.success || !v.data.size || v.data.size === t.size) return t;
+    return { ...t, ...resized(gridOf(this.scene(scene)!.grid), t, v.data.size), fixed: false };
+  }
   /** How a character's token looks now, kept for the next one. */
-  private remember({ character, image, color, shape, size }: TokenData) {
-    if (character) this.sql.exec("INSERT OR REPLACE INTO looks (character, image, data) VALUES (?, ?, ?)", character, image, JSON.stringify({ image, color, shape, size }));
+  private remember({ character, image, color, shape, size, fixed }: TokenData) {
+    if (character) this.sql.exec("INSERT OR REPLACE INTO looks (character, image, data) VALUES (?, ?, ?)", character, image, JSON.stringify({ image, color, shape, size, fixed }));
   }
   tokens(scene: string): RoomAnswer<{ tokens: Token[] }> {
     if (!this.scene(scene)) return { ok: false, error: "not-found" };
@@ -313,9 +326,10 @@ export class RoomStore {
     const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...(look ? (JSON.parse(look.data) as object) : {}), ...token });
     if (!t.success || !this.hasImage(t.data.image)) return { ok: false, error: "bad-request" };
     const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO tokens (id, scene, image, data, created_at) VALUES (?, ?, ?, ?, ?)", id, scene, t.data.image, JSON.stringify(t.data), this.now());
-    this.remember(t.data);
-    return { ok: true, value: { id, ...t.data } };
+    const made = this.asBig(t.data, scene);
+    this.sql.exec("INSERT INTO tokens (id, scene, image, data, created_at) VALUES (?, ?, ?, ?, ?)", id, scene, made.image, JSON.stringify(made), this.now());
+    this.remember(made);
+    return { ok: true, value: { id, ...made } };
   }
   changeToken(id: string, change: TokenChange): RoomAnswer<Token> {
     const was = this.token(id);
@@ -323,11 +337,12 @@ export class RoomStore {
     const { id: _, ...now } = was;
     const t = TokenData.safeParse({ ...now, ...change });
     if (!t.success || !this.hasImage(t.data.image)) return { ok: false, error: "bad-request" };
-    this.sql.exec("UPDATE tokens SET image = ?, data = ? WHERE id = ?", t.data.image, JSON.stringify(t.data), id);
+    const data = "character" in change || "fixed" in change ? this.asBig(t.data, this.sceneOf(id)!) : t.data;
+    this.sql.exec("UPDATE tokens SET image = ?, data = ? WHERE id = ?", t.data.image, JSON.stringify(data), id);
     // A move says nothing new about its looks.
-    if (["image", "color", "shape", "size", "character"].some((k) => k in change)) this.remember(t.data);
+    if (["image", "color", "shape", "size", "fixed", "character"].some((k) => k in change)) this.remember(data);
     if ("image" in change) this.dropImages();
-    return { ok: true, value: { id, ...t.data } };
+    return { ok: true, value: { id, ...data } };
   }
   deleteToken(id: string): RoomAnswer<{ ok: true }> {
     if (!this.rows("SELECT id FROM tokens WHERE id = ?", id).length) return { ok: false, error: "not-found" };

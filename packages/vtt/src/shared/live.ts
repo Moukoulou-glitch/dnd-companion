@@ -1,6 +1,6 @@
 /** What travels over a room's socket. Built for each person: what they may not see isn't in it, not marked as hidden. */
 import { z } from "zod";
-import { Grid, MAP_SIDE, SceneMap, Token } from "./table";
+import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
 export const LIVE_VERSION = 2;
@@ -16,6 +16,8 @@ export const Vitals = z.object({
   temp: z.number().int().min(0).max(100_000),
   ac: z.number().int().min(0).max(1000),
   conditions: z.array(z.string().max(60)).max(40),
+  /** How many squares it takes across, as it is now. */
+  size: z.number().refine((n) => (SIZES as readonly number[]).includes(n)).optional(),
 });
 export type Vitals = z.infer<typeof Vitals>;
 

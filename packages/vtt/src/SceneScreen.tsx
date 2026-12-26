@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
-import { freePlace, snap, type Grid, type NewToken, type Scene } from "./shared/table";
+import { freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -201,7 +201,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           token={chosen}
           characters={characters}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
-          change={(c) => change(chosen.id, c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
+          change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
             const { id: _, name, x, y, ...look } = chosen;
             void place({ ...look, character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);

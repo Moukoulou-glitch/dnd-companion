@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
-import { LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
+import { followsSize, LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
 import { initials, type Shown } from "./TokenLayer";
 import type { Books } from "./useNumbers";
 
@@ -238,7 +238,8 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
       </label>
       <label className="stack">
         <span>Size</span>
-        <select className="field" value={token.size} onChange={(e) => change({ size: Number(e.target.value) })}>
+        <select className="field" value={followsSize(token) ? "own" : token.size} onChange={(e) => change(e.target.value === "own" ? { fixed: false } : { size: Number(e.target.value), fixed: true })}>
+          {token.character && <option value="own">As the character: {(SIZE_NAMES.find(([n]) => n === (token.numbers?.size ?? token.size))?.[1] ?? "") + (token.numbers?.sizeWhy.length ? ` (${token.numbers.sizeWhy.join(", ")})` : "")}</option>}
           {SIZE_NAMES.map(([n, text]) => (
             <option key={n} value={n}>
               {text}

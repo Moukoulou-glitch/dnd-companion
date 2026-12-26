@@ -6,6 +6,9 @@ export interface Numbers extends Glance {
   /** The saved version they're from. */
   version: number;
   classes: string;
+  /** How many squares across it is now, and what made it so. */
+  size: number;
+  sizeWhy: string[];
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
