@@ -1,5 +1,6 @@
 import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
+import { Fog, type FogChange } from "./shared/fog";
 import { LIVE_VERSION } from "./shared/live";
 import { z } from "zod";
 
@@ -60,6 +61,9 @@ export const api = {
   addToken: (c: string, scene: string, token: NewToken) => call("POST", `${of(c)}/scenes/${scene}/tokens`, Token, undefined, token),
   changeToken: (c: string, id: string, change: TokenChange) => call("PATCH", `${of(c)}/tokens/${id}`, Token, undefined, change),
   deleteToken: (c: string, id: string) => call("DELETE", `${of(c)}/tokens/${id}`, Ok),
+  fog: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/cover`, Fog),
+  changeFog: (c: string, scene: string, f: FogChange) => call("PUT", `${of(c)}/scenes/${scene}/cover`, Ok, undefined, f),
+  fogTiles: (c: string, scene: string, edition: number, first: boolean, batch: Uint8Array) => call("POST", `${of(c)}/scenes/${scene}/cover/tiles?edition=${edition}${first ? "&first" : ""}`, Added, undefined, batch),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),
   addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),

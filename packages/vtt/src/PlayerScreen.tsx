@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { MapView } from "./MapView";
+import { fromText } from "./shared/fog";
 import type { SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import { useRoom } from "./useRoom";
@@ -56,6 +57,11 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
   useEffect(() => {
     if (table?.scene) view.current?.setGrid(table.scene.grid);
   }, [grid, map?.id]);
+  const cover = table?.scene?.cover;
+  useEffect(() => {
+    // One that can't be read opens nothing.
+    if (map) view.current?.setOpen(cover == null ? undefined : (fromText(map, cover) ?? new Uint8Array()));
+  }, [cover, map?.id]);
   useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected, map?.id]);
   useEffect(() => {
     document.title = "Table · Tabletop";

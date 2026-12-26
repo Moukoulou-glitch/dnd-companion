@@ -8,6 +8,7 @@ import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } 
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
 import type { Viewer } from "./live";
+import { FogChange } from "../../vtt/src/shared/fog";
 import { LIVE_VERSION } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
@@ -50,8 +51,8 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many tokens as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
   const body = async () => (await req.json().catch(() => undefined)) as unknown;
   const at = `${req.method} ${rest}`;
-  /** A file kept here never changes: kept by this browser too (never by anything in between). */
-  const file = (f: { type: string; body: ArrayBuffer } | null) => (f ? new Response(f.body, { headers: { ...GUARD, "content-type": f.type, "cache-control": "private, max-age=31536000, immutable" } }) : fail(404, "It isn't here any more.", "not-found"));
+  /** A file kept here never changes, but for a tile cut at the cover's edge: kept by this browser too (never by anything in between). */
+  const file = (f: { type: string; body: ArrayBuffer; cut?: boolean } | null) => (f ? new Response(f.body, { headers: { ...GUARD, "content-type": f.type, "cache-control": f.cut ? "no-store" : "private, max-age=31536000, immutable" } }) : fail(404, "It isn't here any more.", "not-found"));
   /** What was sent, unless it's more than `most` bytes. */
   const bytes = async (most: number) => {
     if (Number(req.headers.get("content-length") ?? 0) > most) return undefined;
@@ -78,6 +79,17 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "That name or grid can't be kept.", "bad-request");
     }
     if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
+    const cover = /^\/([0-9a-f-]{36})\/cover(\/tiles)?$/.exec(rest);
+    if (cover && !cover[2] && req.method === "GET") return answer(await room.cover(cover[1]!));
+    if (cover && !cover[2] && req.method === "PUT") {
+      const change = FogChange.safeParse(await body());
+      return change.success ? answer(await room.changeCover(cover[1]!, change.data)) : fail(400, "That can't be covered.", "bad-request");
+    }
+    if (cover?.[2] && req.method === "POST") {
+      const q = new URL(req.url).searchParams;
+      const batch = await bytes(BATCH_BYTES + 100_000);
+      return batch ? answer(await room.coverTiles(cover[1]!, Number(q.get("edition")), q.has("first"), batch)) : fail(413, "Too much at once.", "bad-request");
+    }
     const inScene = /^\/([0-9a-f-]{36})\/tokens$/.exec(rest)?.[1];
     if (inScene && req.method === "GET") return answer(await room.tokens(inScene));
     if (inScene && req.method === "POST") {
@@ -99,7 +111,11 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return picture ? answer(await room.addImage(picture), 201) : fail(413, "That picture is too big.", "bad-request");
     }
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
-    if (one && req.method === "GET") return file(await room.image(one, dm));
+    if (one && req.method === "GET") {
+      // A player's own token shows under the cover too, so whose characters they are counts.
+      const r = dm ? undefined : await env.COMPANION.characters(email, campaign);
+      return file(await room.image(one, dm, r?.ok ? r.value.characters.filter((c) => c.mine).map((c) => c.id) : []));
+    }
   } else {
     if (at === "POST ") {
       const map = NewMap.safeParse(await body());

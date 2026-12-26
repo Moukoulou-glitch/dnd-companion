@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
+import type { FogChange } from "../../vtt/src/shared/fog.js";
 import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -27,6 +28,10 @@ export function rooms() {
         made.set(name, {
           fetch: async (r: Request) => new Response(decodeURIComponent(r.headers.get("x-viewer")!)),
           show: async (id: string | null) => s.show(id),
+          saved: async () => undefined,
+          cover: async (id: string) => s.cover(id),
+          coverTiles: async (id: string, e: number, f: boolean, b: ArrayBuffer) => s.coverTiles(id, e, f, new Uint8Array(b)),
+          changeCover: async (id: string, c: FogChange) => s.changeCover(id, c),
           scenes: async () => s.scenes(0),
           startMap: async (m: NewMap) => s.startMap(m),
           addTiles: async (m: string, b: ArrayBuffer) => s.addTiles(m, new Uint8Array(b)),
@@ -39,7 +44,7 @@ export function rooms() {
           changeToken: async (id: string, c: TokenChange) => s.changeToken(id, c),
           deleteToken: async (id: string) => s.deleteToken(id),
           addImage: async (b: ArrayBuffer) => s.addImage(new Uint8Array(b)),
-          image: async (id: string, dm: boolean) => s.image(id, dm),
+          image: async (id: string, dm: boolean, characters: string[]) => s.image(id, dm, characters),
         });
       }
       return made.get(name)!;

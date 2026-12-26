@@ -1,11 +1,19 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
+import type { FogChange } from "../../vtt/src/shared/fog";
 import type { Env } from "./index";
 import { Live, type Seat, type Viewer } from "./live";
 import { RoomStore, type RoomApi, type Sql } from "./room";
 
 export { default } from "./index";
+
+/** The companion's bell, rung when it saves a character. Reached only through its service binding: no address. */
+export class Bell extends WorkerEntrypoint<Env> {
+  async saved(campaign: string) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
+  }
+}
 
 export class Room extends DurableObject<Env> implements RoomApi {
   private readonly store: RoomStore;
@@ -67,6 +75,18 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async show(scene: string | null) {
     return this.whole(() => this.store.show(scene));
   }
+  async saved() {
+    this.live.saved();
+  }
+  async cover(scene: string) {
+    return this.store.cover(scene);
+  }
+  async coverTiles(scene: string, edition: number, first: boolean, batch: ArrayBuffer) {
+    return this.whole(() => this.store.coverTiles(scene, edition, first, new Uint8Array(batch)), false);
+  }
+  async changeCover(scene: string, change: FogChange) {
+    return this.whole(() => this.store.changeCover(scene, change));
+  }
   async scenes() {
     return this.store.scenes(this.ctx.storage.sql.databaseSize);
   }
@@ -103,7 +123,7 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async addImage(body: ArrayBuffer) {
     return this.whole(() => this.store.addImage(new Uint8Array(body)), false);
   }
-  async image(id: string, dm: boolean) {
-    return this.store.image(id, dm);
+  async image(id: string, dm: boolean, characters: string[]) {
+    return this.store.image(id, dm, characters);
   }
 }

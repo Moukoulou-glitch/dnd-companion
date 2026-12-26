@@ -46,7 +46,7 @@ export class Live {
   private view(v: Viewer): FromRoom {
     if (!v.dm) return { type: "table", ...this.store.table(v.characters) };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here() };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0 };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {
@@ -69,6 +69,10 @@ export class Live {
   }
   left() {
     this.dms();
+  }
+  /** The companion saved a character: the DM's browser asks for it now, not at its next round. */
+  saved() {
+    for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });
   }
   changed() {
     for (const s of this.seats()) this.tell(s, this.view(s.viewer));
@@ -96,7 +100,7 @@ export class Live {
         return;
       case "drag": {
         if (!this.store.mayMove(v, m.token)) return;
-        for (const o of this.seats()) if (o !== s && !this.same(o, s) && this.store.sees(o.viewer, m.token)) this.tell(o, { type: "drag", token: m.token, x: m.x, y: m.y });
+        for (const o of this.seats()) if (o !== s && !this.same(o, s) && this.store.sees(o.viewer, m.token, m)) this.tell(o, { type: "drag", token: m.token, x: m.x, y: m.y });
         return;
       }
       case "move":

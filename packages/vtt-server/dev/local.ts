@@ -1,7 +1,7 @@
 /** The local tabletop: the real Worker, signed in as whoever was picked at the local table (the same cookie). */
 import { handle, type Env } from "../src/index";
 
-export { Room } from "../src/worker";
+export { Bell, Room } from "../src/worker";
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {

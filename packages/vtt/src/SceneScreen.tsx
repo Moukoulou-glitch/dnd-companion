@@ -8,6 +8,8 @@ import { MapView } from "./MapView";
 import { GridPanel } from "./GridPanel";
 import { TokenPanel, TokensPanel } from "./TokenPanels";
 import { useNumbers } from "./useNumbers";
+import { FogPanel } from "./FogPanel";
+import { useFog } from "./useFog";
 import { useRoom } from "./useRoom";
 import { RoomNote } from "./PlayerScreen";
 import { Vitals } from "./shared/live";
@@ -51,14 +53,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover">();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
   const [shown, setShown] = useState<string | null>();
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late } = useNumbers(campaign, here.length > 0);
+  const { numbers, books, late, now: askNow } = useNumbers(campaign, here.length > 0);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
+  const fog = useFog(campaign, scene.id, scene.map, setError);
   /** Each character's numbers as the room last got them from here: only what changed is told. */
   const told = useRef(new Map<string, string>());
   const tell = (say: ReturnType<typeof useRoom>["say"]) => {
@@ -73,10 +76,13 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     campaign,
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
+      if (m.type === "saved") return askNow();
       if (m.type !== "dm") return;
       setShown(m.shown);
       setHere(m.here);
-      if (m.scene === scene.id) heard(m.tokens);
+      if (m.scene !== scene.id) return;
+      heard(m.tokens);
+      fog.heard(m.cover);
     },
     (say) => {
       say({ type: "look", scene: scene.id });
@@ -84,6 +90,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       tell(say);
     },
   );
+  useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
   const back = () => host.current?.focus({ preventScroll: true });
@@ -168,6 +175,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           Tokens
         </button>
         <button
+          aria-expanded={panel === "cover" && !chosen}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(panel === "cover" && !chosen ? undefined : "cover");
+          }}
+        >
+          Cover
+        </button>
+        <button
           aria-expanded={panel === "grid" && !chosen}
           onClick={() => {
             setSelected(undefined);
@@ -210,6 +226,19 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             latest.current = [...latest.current, { ...made, name: "" }];
           }}
           select={setSelected}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {!chosen && panel === "cover" && view.current && (
+        <FogPanel
+          view={view.current}
+          fog={fog}
+          grid={grid}
+          snapping={snapping}
+          setSnapping={setSnapping}
           close={() => {
             setPanel(undefined);
             back();

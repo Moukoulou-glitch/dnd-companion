@@ -1,8 +1,10 @@
-import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Application, Container, Graphics, Sprite, Texture, type BLEND_MODES } from "pixi.js";
 import { drawGrid } from "./drawGrid";
 import { TokenLayer, type Drawn } from "./TokenLayer";
 import { NO_GRID, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
 import { tileUrl } from "./api";
+import { paintOpen } from "./cutTiles";
+import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
 
 interface Tile {
   z: number;
@@ -12,6 +14,10 @@ interface Tile {
   /** When it was last on the screen: the longest unseen go first. */
   seen: number;
   failed?: number;
+  /** What of it was open when it was asked for. */
+  state: number;
+  /** The one it takes the place of, until it's here. */
+  old?: { sprite: Sprite; texture: Texture };
 }
 /** A box on the map, in its pixels. */
 export interface Box {
@@ -44,12 +50,18 @@ export class MapView {
   private readonly levels: Container[] = [];
   private readonly gridLines = new Graphics();
   private readonly box = new Graphics();
+  /** The DM's: a shade over what the players don't see. */
+  private readonly shade = new Sprite();
+  /** A player's: what's open of each tile (none: all of it). */
+  private open?: Uint8Array;
   private readonly tokens: TokenLayer;
   private grid: Grid = NO_GRID;
   /** Tokens let go go to the nearest place on the grid (Alt: not this time). */
   snapping = true;
   private gridDrawn = "";
   private boxing?: (box: Box) => void;
+  private pathing?: (points: { x: number; y: number }[]) => void;
+  private path: { x: number; y: number }[] = [];
   private readonly tiles = new Map<string, Tile>();
   private readonly off = new AbortController();
   private waiting: { key: string; z: number; x: number; y: number }[] = [];
@@ -84,9 +96,12 @@ export class MapView {
     this.host.appendChild(this.app.canvas);
     // The coarsest below: what's seen while the sharper tiles come.
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
-    this.world.addChild(this.gridLines, this.tokens.world, this.box);
+    this.world.addChild(this.gridLines, this.shade, this.tokens.world, this.box);
     this.app.stage.addChild(this.world, this.tokens.labels);
     this.tokens.start(this.app.renderer.resolution);
+    // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
+    const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
+    if (blends.state?.blendModesMap && blends.gl) blends.state.blendModesMap["on-map"] = [blends.gl.DST_ALPHA, blends.gl.ONE_MINUS_SRC_ALPHA, blends.gl.ZERO, blends.gl.ONE];
     this.listen();
     this.sizes = new ResizeObserver(() => {
       this.app.renderer.resize(Math.max(1, this.host.clientWidth), Math.max(1, this.host.clientHeight));
@@ -104,11 +119,10 @@ export class MapView {
     this.off.abort();
     this.sizes?.disconnect();
     cancelAnimationFrame(this.asked);
-    for (const t of this.tiles.values()) {
-      t.stop.abort();
-      t.texture?.destroy(true);
-    }
+    for (const t of this.tiles.values()) this.forget(t);
     this.tiles.clear();
+    for (const s of this.replaced.values()) s.texture.destroy(true);
+    if (this.shade.texture !== Texture.EMPTY) this.shade.texture.destroy(true);
     this.tokens.destroy();
     if (this.ready) this.app.destroy(true, { children: true });
   }
@@ -146,6 +160,57 @@ export class MapView {
     this.tokens.setCell(grid.size);
     this.ask();
   }
+  /** The DM's shade, from the shapes; none: nothing is covered. */
+  setShade(shapes: Shape[] | undefined) {
+    const old = this.shade.texture;
+    this.shade.visible = !!shapes;
+    if (shapes) {
+      // As fine as a picture this big may be; it's only a shade, the players' tiles are cut to the pixel.
+      const by = Math.min(1, 2048 / Math.max(this.map.width, this.map.height));
+      const canvas = new OffscreenCanvas(Math.ceil(this.map.width * by), Math.ceil(this.map.height * by));
+      const c = canvas.getContext("2d")!;
+      c.setTransform(by, 0, 0, by, 0, 0);
+      paintOpen(c, shapes, "#000");
+      c.globalCompositeOperation = "source-out";
+      c.fillStyle = "#05070c";
+      c.fillRect(0, 0, this.map.width, this.map.height);
+      this.shade.texture = Texture.from(canvas as unknown as HTMLCanvasElement, true);
+      this.shade.setSize(this.map.width, this.map.height);
+      this.shade.alpha = 0.66;
+    } else this.shade.texture = Texture.EMPTY;
+    if (old !== Texture.EMPTY) old.destroy(true);
+    this.ask();
+  }
+  /** A player's: which tiles there are for them now. Those covered since go at once; those cut anew, when they're here. */
+  setOpen(open: Uint8Array | undefined) {
+    this.open = open;
+    // No grid over the dark: it would only say how big the map is.
+    this.gridLines.blendMode = (open ? "on-map" : "normal") as BLEND_MODES;
+    for (const [key, t] of this.tiles) {
+      const [z, x, y] = key.split("/").map(Number) as [number, number, number];
+      const now = this.stateOf({ z, x, y });
+      if (now === t.state) continue;
+      this.tiles.delete(key);
+      const seen = t.sprite ? { sprite: t.sprite, texture: t.texture! } : t.old;
+      if (now === COVERED || !seen) this.forget(t);
+      else {
+        t.stop.abort();
+        this.replaced.set(key, seen);
+      }
+    }
+    this.ask();
+  }
+  private readonly replaced = new Map<string, { sprite: Sprite; texture: Texture }>();
+  private stateOf(t: { z: number; x: number; y: number }): number {
+    return this.open ? (this.open[tileIndex(this.map, t)] ?? COVERED) : OPEN;
+  }
+  private forget(t: Tile) {
+    t.stop.abort();
+    for (const s of [t, t.old]) {
+      s?.sprite?.destroy();
+      s?.texture?.destroy(true);
+    }
+  }
   /** Dragged by someone else. */
   dragged(id: string, x: number, y: number) {
     this.tokens.dragOther(id, x, y);
@@ -172,6 +237,38 @@ export class MapView {
     this.boxing = done;
     this.host.classList.toggle("boxing", !!done);
     if (!done) this.box.clear();
+    this.ask();
+  }
+
+  /** Corners clicked one after the other: told when they're closed (nothing: back to moving the map). */
+  drawPath(done?: (points: { x: number; y: number }[]) => void) {
+    this.pathing = done;
+    this.path = [];
+    this.host.classList.toggle("boxing", !!(done || this.boxing));
+    this.clearDrawn();
+  }
+  clearDrawn() {
+    this.box.clear();
+    this.path = [];
+    this.ask();
+  }
+  private corner(p: { x: number; y: number }) {
+    const near = (q: { x: number; y: number } | undefined, by: number) => !!q && Math.hypot(q.x - p.x, q.y - p.y) * this.scale < by;
+    if (this.path.length > 2 && (near(this.path[0], 12) || near(this.path.at(-1), 4))) return this.closePath();
+    if (!near(this.path.at(-1), 4) && this.path.length < 120) this.path.push(p);
+    this.drawnPath(p);
+  }
+  private closePath() {
+    const done = this.path;
+    if (done.length > 2) this.pathing?.(done);
+  }
+  private drawnPath(to: { x: number; y: number }) {
+    this.box.clear();
+    const all = [...this.path, to];
+    if (this.path.length > 1) this.box.poly(all).fill({ color: 0x55bcb1, alpha: 0.18 });
+    all.forEach((p, i) => (i ? this.box.lineTo(p.x, p.y) : this.box.moveTo(p.x, p.y)));
+    this.box.stroke({ color: 0x55bcb1, width: 2 / this.scale });
+    if (this.path[0]) this.box.circle(this.path[0].x, this.path[0].y, 6 / this.scale).fill(0x55bcb1);
     this.ask();
   }
 
@@ -226,7 +323,7 @@ export class MapView {
       const { across, down } = tilesAt(width, height, z);
       const from = (v: number) => Math.max(0, Math.floor(-v / side));
       const to = (v: number, screen: number, n: number) => Math.min(n - 1, Math.floor((screen - v) / side));
-      for (let y = from(this.top); y <= to(this.top, this.host.clientHeight, down); y++) for (let x = from(this.left); x <= to(this.left, this.host.clientWidth, across); x++) need.push({ key: `${z}/${x}/${y}`, z, x, y });
+      for (let y = from(this.top); y <= to(this.top, this.host.clientHeight, down); y++) for (let x = from(this.left); x <= to(this.left, this.host.clientWidth, across); x++) if (this.stateOf({ z, x, y }) !== COVERED) need.push({ key: `${z}/${x}/${y}`, z, x, y });
     }
     const keys = new Set(need.map((n) => n.key));
     // Sharper than the screen can show: hidden, not dropped (zooming back in shows it at once).
@@ -235,9 +332,15 @@ export class MapView {
       if (keys.has(key)) t.seen = this.drawn;
       else if (!t.sprite && !t.failed) {
         // Not here yet, and scrolled past.
-        t.stop.abort();
+        this.forget(t);
         this.tiles.delete(key);
       }
+    }
+    for (const [key, t] of this.replaced) {
+      if (keys.has(key)) continue;
+      t.sprite.destroy();
+      t.texture.destroy(true);
+      this.replaced.delete(key);
     }
     // The middle of the screen first.
     const mid = (n: { z: number; x: number; y: number }) => Math.hypot(((n.x + 0.5) * TILE * 2 ** n.z) * this.scale + this.left - this.host.clientWidth / 2, ((n.y + 0.5) * TILE * 2 ** n.z) * this.scale + this.top - this.host.clientHeight / 2);
@@ -246,8 +349,7 @@ export class MapView {
     if (this.tiles.size > KEEP) {
       const old = [...this.tiles].filter(([key, t]) => t.sprite && !keys.has(key)).sort((a, b) => a[1].seen - b[1].seen);
       for (const [key, t] of old.slice(0, this.tiles.size - KEEP)) {
-        t.sprite!.destroy();
-        t.texture!.destroy(true);
+        this.forget(t);
         this.tiles.delete(key);
       }
     }
@@ -255,7 +357,9 @@ export class MapView {
   private load() {
     while (this.loading < AT_ONCE && this.waiting.length) {
       const n = this.waiting.shift()!;
-      const t: Tile = { z: n.z, stop: new AbortController(), seen: this.drawn };
+      const old = this.replaced.get(n.key);
+      this.replaced.delete(n.key);
+      const t: Tile = { z: n.z, stop: new AbortController(), seen: this.drawn, state: this.stateOf(n), ...(old ? { old } : {}) };
       this.tiles.set(n.key, t);
       this.loading++;
       void this.fetchTile(n, t).finally(() => {
@@ -266,7 +370,7 @@ export class MapView {
   }
   private async fetchTile(n: { key: string; z: number; x: number; y: number }, t: Tile) {
     try {
-      const res = await fetch(tileUrl(this.campaign, this.map.id, n.z, n.x, n.y), { credentials: "same-origin", redirect: "manual", signal: t.stop.signal });
+      const res = await fetch(tileUrl(this.campaign, this.map.id, n.z, n.x, n.y) + (t.state > OPEN ? `?f=${t.state}` : ""), { credentials: "same-origin", redirect: "manual", signal: t.stop.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const bitmap = await createImageBitmap(await res.blob());
       if (this.gone || t.stop.signal.aborted) return bitmap.close();
@@ -276,6 +380,9 @@ export class MapView {
       t.sprite.position.set(n.x * TILE * by, n.y * TILE * by);
       t.sprite.scale.set(by);
       this.levels[n.z]!.addChild(t.sprite);
+      t.old?.sprite.destroy();
+      t.old?.texture.destroy(true);
+      delete t.old;
       this.ask();
     } catch {
       if (this.gone || t.stop.signal.aborted) return;
@@ -323,7 +430,8 @@ export class MapView {
         corner = { ...onMap(at(e)), id: e.pointerId };
         return;
       }
-      if (e.button === 0 && !down.size && !held && !this.boxing) {
+      if (e.button === 0 && !down.size && !held && this.pathing) beside = at(e);
+      else if (e.button === 0 && !down.size && !held && !this.boxing) {
         const p = at(e);
         const m = { x: (p.x - this.left) / this.scale, y: (p.y - this.top) / this.scale };
         const hit = this.tokens.at(m.x, m.y);
@@ -359,8 +467,9 @@ export class MapView {
         return this.ask();
       }
       const was = down.get(e.pointerId);
+      if (this.pathing && this.path.length) this.drawnPath(onMap(at(e)));
       if (!was) {
-        if (e.pointerType !== "touch" && !this.boxing) {
+        if (e.pointerType !== "touch" && !this.boxing && !this.pathing) {
           const p = at(e);
           const over = this.tokens.at((p.x - this.left) / this.scale, (p.y - this.top) / this.scale);
           host.classList.toggle("on-token", !!over);
@@ -404,7 +513,10 @@ export class MapView {
       }
       down.delete(e.pointerId);
       const p = at(e);
-      if (beside && e.type === "pointerup" && Math.hypot(p.x - beside.x, p.y - beside.y) < 4) this.on.select(undefined);
+      if (beside && e.type === "pointerup" && Math.hypot(p.x - beside.x, p.y - beside.y) < 4) {
+        if (this.pathing) this.corner(onMap(p));
+        else this.on.select(undefined);
+      }
       beside = undefined;
       if (!down.size) host.classList.remove("moving");
     };
@@ -412,6 +524,10 @@ export class MapView {
     host.addEventListener("pointercancel", up, on);
     host.addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (this.pathing && (e.key === "Enter" || e.key === "Escape")) {
+        e.preventDefault();
+        return e.key === "Enter" ? this.closePath() : this.clearDrawn();
+      }
       const chosen = this.tokens.chosen();
       if (chosen) {
         // The one selected moves by a square, instead of the map.
