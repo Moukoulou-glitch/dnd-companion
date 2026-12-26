@@ -163,6 +163,9 @@ function BookContent({ books, lacking }: { books: Books; lacking: boolean | unde
   );
 }
 
+/** Those that count on the map. */
+const SENSES = ["darkvision", "blindsight", "truesight", "devil's sight"];
+
 function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
   const n = token.numbers;
   if (!token.character) return null;
@@ -182,7 +185,7 @@ function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
       <HurtForm typed act={(h) => changes.act(who, [{ name: token.name, character: who, change: h }])} />
       <SentNote changes={changes} on={who} />
       <Conditions on={n.conditions} set={(name, on) => void changes.act(who, [{ name: token.name, character: who, change: { do: "condition", name, on } }])} />
-      {(n.senses.darkvision ?? 0) > 0 && <p>Darkvision {n.senses.darkvision} ft</p>}
+      {SENSES.some((s) => n.senses[s]) && <p>{SENSES.filter((s) => n.senses[s]).map((s) => `${s.replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())} ${n.senses[s]} ft`).join(", ")}</p>}
       {n.concentration && <p>Concentrating on {n.concentration}</p>}
       {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
     </div>

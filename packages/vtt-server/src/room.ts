@@ -8,7 +8,7 @@ import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, blockSeen, packBits, seenOf, token
 import type { Seen } from "../../vtt/src/shared/vision";
 import { Eyes } from "../../vtt/src/shared/eyes";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
-import { Look, glowing } from "../../vtt/src/shared/look";
+import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { Fight } from "@dnd/vtt-contract";
 import { Vitals, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
@@ -329,7 +329,7 @@ export class RoomStore {
     const all = this.tokens(scene.id);
     const tokens = all.ok ? all.value.tokens : [];
     const cell = gridOf(scene.grid).size;
-    const viewers = tokens.filter((t) => t.character && !t.hidden && (s.shared || characters.includes(t.character))).map((t) => ({ x: t.x, y: t.y, dark: reach(this.vitals(t.character!)?.senses?.darkvision ?? 0, cell, t.size) }));
+    const viewers = tokens.filter((t) => t.character && !t.hidden && (s.shared || characters.includes(t.character))).map((t) => ({ x: t.x, y: t.y, ...sensesOf(this.vitals(t.character!)?.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
     const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => glowing(l, l, cell)), ...tokens.flatMap((t) => (t.glow && !t.hidden ? [glowing(t.glow, t, cell, t.size)] : []))];

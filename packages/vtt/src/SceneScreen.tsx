@@ -154,8 +154,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, [walling, lighting, tool, lamp, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
-  const dark = chosen?.numbers?.senses.darkvision ?? 0;
-  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, dark } : undefined), [eyes, !!chosen, walls, lights, sight.ambient, tokens, dark, scene]);
+  const senses = JSON.stringify(chosen?.numbers?.senses ?? {});
+  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, senses: JSON.parse(senses) as Record<string, number> } : undefined), [eyes, !!chosen, walls, lights, sight.ambient, tokens, senses, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
   const place = async (t: Omit<NewToken, "x" | "y">, near = view.current!.middle(), others = tokens) => {

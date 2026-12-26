@@ -12,7 +12,7 @@ import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
 import { Eyes } from "./shared/eyes";
 import { reach, type Ambient, type Glow, type Light } from "./shared/lights";
-import { Look, glowing, type Looked } from "./shared/look";
+import { sensesOf, Look, glowing, type Looked } from "./shared/look";
 import type { Wall } from "./shared/walls";
 import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
 
@@ -59,9 +59,9 @@ export interface Trying {
   walls: Wall[];
   lights: Light[];
   ambient: Ambient;
-  /** Those that carry a light, and how far the one selected sees in the dark, in feet. */
+  /** Those that carry a light, and the senses of the one selected, in feet. */
   tokens: (Drawn & { glow?: Glow | null | undefined })[];
-  dark: number;
+  senses: Record<string, number> | undefined;
 }
 const KEEP = 400;
 /** Packs of tiles on their way at once. */
@@ -356,7 +356,7 @@ export class MapView {
     const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1 })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size }] : []))];
     const look = new Look(
       this.theirs,
-      [{ x: at.x, y: at.y, dark: reach(t.dark, cell, chosen.size) }],
+      [{ x: at.x, y: at.y, ...sensesOf(t.senses, cell, chosen.size) }],
       glows.map(({ g, x, y, size }) => glowing(g, { x, y }, cell, size)),
       t.ambient,
     );

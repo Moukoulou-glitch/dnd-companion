@@ -15,15 +15,24 @@ const N = z.number();
 /** As told to a page. Everything in the map's pixels; `area`: x, y, x, y…; `bits`: which squares of `at` (first across, first down, how many across, down) are lit and in sight. */
 export const Looked = z.object({
   ambient: Ambient,
-  eyes: z.array(z.object({ x: N, y: N, dark: N, area: z.array(N) })),
+  eyes: z.array(z.object({ x: N, y: N, dark: N, truth: N, area: z.array(N) })),
   glows: z.array(z.object({ x: N, y: N, bright: N, dim: N, color: z.string(), effect: z.enum(["steady", "flame", "pulse"]), angle: N, direction: N, vivid: z.boolean(), at: z.tuple([N, N, N, N]), bits: z.string() })),
 });
 export type Looked = z.infer<typeof Looked>;
 
 export interface Viewer extends Point {
-  /** How far they see in the dark. */
+  /** How far they make things out in the dark, in shades of grey: darkvision, or blindsight, which needs no eyes. */
   dark: number;
+  /** How far darkness is nothing to them, colours and all: truesight, Devil's Sight. */
+  truth: number;
 }
+/** How far someone's own senses reach on a map, from the sheet's feet. None of them passes a wall. */
+export function sensesOf(senses: Record<string, number> | undefined, cell: number, size: number): Pick<Viewer, "dark" | "truth"> {
+  const best = (...of: string[]) => reach(Math.max(0, ...of.map((s) => senses?.[s] ?? 0)), cell, size);
+  return { dark: best("darkvision", "blindsight"), truth: best("truesight", "devil's sight") };
+}
+/** How far they need no light. */
+const near = (v: Viewer) => Math.max(v.dark, v.truth);
 /** `bright`: how far; `dim`: how far in all. */
 export interface Glowing extends Point {
   bright: number;
@@ -52,7 +61,7 @@ export class Look {
     glows: Glowing[],
     private readonly ambient: Ambient,
   ) {
-    this.who = viewers.map((v) => `${v.x} ${v.y} ${v.dark}`).join(";");
+    this.who = viewers.map((v) => `${v.x} ${v.y} ${v.dark} ${v.truth}`).join(";");
     this.key = `${this.who}|${ambient}|${glows.map(glowKey).join(";")}`;
     this.areas = viewers.map((v) => eyes.from(v));
     // Without anyone to see it there's no light to work out.
@@ -64,7 +73,7 @@ export class Look {
   /** Whether a point is seen: in sight, and lit or near enough for eyes that see in the dark. */
   sees = (p: Point): boolean => {
     let light: boolean | undefined = this.ambient !== "dark" || undefined;
-    return this.viewers.some((v, i) => inside(this.areas[i]!, p) && (Math.hypot(v.x - p.x, v.y - p.y) <= v.dark || (light ??= this.isLit(p))));
+    return this.viewers.some((v, i) => inside(this.areas[i]!, p) && (Math.hypot(v.x - p.x, v.y - p.y) <= near(v) || (light ??= this.isLit(p))));
   };
   /** Marks what's seen. How much of it is new. */
   mark(seen: Seen): number {
@@ -91,8 +100,8 @@ export class Look {
     }, true);
     this.viewers.forEach((v, i) => {
       const area = this.areas[i]!;
-      if (v.dark > 0) fresh += seen.fill(area, { ...v, radius: v.dark });
-      fresh += seen.fill(area, undefined, lit) + seen.outline(area, (p) => Math.hypot(p.x - v.x, p.y - v.y) <= v.dark);
+      if (near(v) > 0) fresh += seen.fill(area, { x: v.x, y: v.y, radius: near(v) });
+      fresh += seen.fill(area, undefined, lit) + seen.outline(area, (p) => Math.hypot(p.x - v.x, p.y - v.y) <= near(v));
     });
     return fresh;
   }
@@ -100,7 +109,7 @@ export class Look {
   told(): Looked {
     return this.eyes.once(`told ${this.key}`, () => ({
       ambient: this.ambient,
-      eyes: this.viewers.map((v, i) => ({ x: Math.round(v.x), y: Math.round(v.y), dark: Math.round(v.dark), area: this.areas[i]!.flatMap((p) => [Math.round(p.x), Math.round(p.y)]) })),
+      eyes: this.viewers.map((v, i) => ({ x: Math.round(v.x), y: Math.round(v.y), dark: Math.round(v.dark), truth: Math.round(v.truth), area: this.areas[i]!.flatMap((p) => [Math.round(p.x), Math.round(p.y)]) })),
       // Each light by itself: when one moves, the others are as they were.
       glows: this.lit.flatMap((l) => this.eyes.once(`glow ${glowKey(l.glow)}|${this.who}`, () => this.inSight(l)) ?? []),
     }));
