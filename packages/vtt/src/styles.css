@@ -204,13 +204,17 @@ ul {
 }
 .scenes-head {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px;
   margin-bottom: 16px;
 }
 .scenes-head h2 {
-  margin: 0;
+  margin: 0 auto 0 0;
+}
+.scene-do .plain {
+  padding: 0 8px;
+  white-space: nowrap;
 }
 .empty {
   padding: 32px;

@@ -33,6 +33,7 @@ export function rooms() {
           show: async (id: string | null) => s.show(id),
           saved: async () => undefined,
           addMinis: async (m: string, b: ArrayBuffer) => s.addMinis(m, new Uint8Array(b)),
+          sightOf: async (id: string) => s.sightOf(id),
           setSight: async (id: string, x: Sight) => s.setSight(id, x),
           forget: async (id: string) => s.forget(id),
           blocks: async (m: string, small: boolean, at: { x: number; y: number }[], email: string) => s.blocks(m, small, at, email),

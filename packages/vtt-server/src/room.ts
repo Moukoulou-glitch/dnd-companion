@@ -27,6 +27,7 @@ export interface RoomApi {
   saved(): Promise<void>;
   /** Small copies of a map's blocks, made in the DM's browser: a player's sight needs them. */
   addMinis(map: string, batch: ArrayBuffer): Promise<RoomAnswer<{ added: number }>>;
+  sightOf(scene: string): Promise<RoomAnswer<Sight>>;
   setSight(scene: string, sight: Sight): Promise<RoomAnswer<{ ok: true }>>;
   forget(scene: string): Promise<RoomAnswer<{ ok: true }>>;
   /** Blocks of the map in play that this player has seen something of. */
@@ -279,6 +280,9 @@ export class RoomStore {
   sight(scene: string): Sight {
     const r = this.rows<{ is_on: number; shared: number; memory: number; ambient: string }>("SELECT is_on, shared, memory, ambient FROM sights WHERE scene = ?", scene)[0];
     return { on: !!r?.is_on, shared: !!r?.shared, memory: !!r?.memory, ambient: Ambient.catch("day").parse(r?.ambient) };
+  }
+  sightOf(scene: string): RoomAnswer<Sight> {
+    return this.scene(scene) ? { ok: true, value: this.sight(scene) } : { ok: false, error: "not-found" };
   }
   setSight(scene: string, s: Sight): RoomAnswer<{ ok: true }> {
     const row = this.scene(scene);

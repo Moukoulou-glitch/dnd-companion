@@ -82,6 +82,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     }
     if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
     const sight = /^\/([0-9a-f-]{36})\/(sight|seen)$/.exec(rest);
+    if (sight?.[2] === "sight" && req.method === "GET") return answer(await room.sightOf(sight[1]!));
     if (sight?.[2] === "sight" && req.method === "PUT") {
       const s = Sight.safeParse(await body());
       return s.success ? answer(await room.setSight(sight[1]!, s.data)) : fail(400, "That can't be set.", "bad-request");

@@ -1,0 +1,163 @@
+import type { BridgeCharacter } from "@dnd/vtt-contract";
+import { api, ApiError, imageUrl } from "./api";
+import { makeMinis } from "./minis";
+import { saveCover } from "./saveCover";
+import { Backup, FORMAT, allTiles, imageName, safeName, scenesIn, tileName } from "./shared/backup";
+import { BATCH_BYTES, BATCH_TILES, packTiles, tileCount, type Scene, type TileOf } from "./shared/table";
+import { unzip, zip, type Entry } from "./shared/zip";
+import { tileBytes } from "./tiles";
+
+type Progress = (done: number) => void;
+const refuse = (text: string) => new ApiError(text, "bad-file");
+
+/** One scene, whole: its map as it's kept, and all that stands on it. Read only. */
+async function gather(campaign: string, scene: Scene, characters: BridgeCharacter[], folder: string, progress: Progress, signal: AbortSignal): Promise<Entry[]> {
+  const [{ tokens }, { walls }, { lights }, cover, sight] = await Promise.all([api.tokens(campaign, scene.id, signal), api.walls(campaign, scene.id), api.lights(campaign, scene.id), api.fog(campaign, scene.id), api.sight(campaign, scene.id)]);
+  const about: Backup = {
+    format: FORMAT,
+    version: 1,
+    name: scene.name,
+    map: { width: scene.map.width, height: scene.map.height },
+    grid: scene.grid,
+    sight,
+    tokens: tokens.map(({ id: _, ...t }) => ({ ...t, who: t.label || characters.find((c) => c.id === t.character)?.name || "" })),
+    walls,
+    lights,
+    cover: { on: cover.on, shapes: cover.shapes },
+  };
+  const out: Entry[] = [{ name: `${folder}scene.json`, body: new TextEncoder().encode(JSON.stringify(about, null, 1)) }];
+  for (const id of new Set(tokens.flatMap((t) => t.image ?? []))) {
+    const res = await fetch(imageUrl(campaign, id), { credentials: "same-origin", redirect: "manual", signal });
+    if (!res.ok) throw new ApiError("A token's picture didn't load. Try again.", "error");
+    out.push({ name: folder + imageName(id), body: new Uint8Array(await res.arrayBuffer()) });
+  }
+  // In the order they're asked for sixteen at a time: neighbours together.
+  const tiles = allTiles(scene.map).sort((a, b) => a.z - b.z || (a.y >> 2) - (b.y >> 2) || (a.x >> 2) - (b.x >> 2) || a.y - b.y || a.x - b.x);
+  for (let i = 0; i < tiles.length; i += 64) {
+    out.push(...(await Promise.all(tiles.slice(i, i + 64).map(async (t) => ({ name: folder + tileName(t), body: await tileBytes(campaign, scene.map.id, t) })))));
+    signal.throwIfAborted();
+    progress(Math.min(1, (i + 64) / tiles.length));
+  }
+  return out;
+}
+/** A file with these scenes, a folder for each. */
+export async function backUp(campaign: string, scenes: Scene[], progress: Progress, signal: AbortSignal): Promise<Blob> {
+  const { characters } = await api.campaign(campaign, signal);
+  const all = scenes.reduce((n, s) => n + tileCount(s.map.width, s.map.height), 0);
+  const entries: Entry[] = [];
+  const folders = new Set<string>();
+  let before = 0;
+  for (const s of scenes) {
+    let folder = safeName(s.name);
+    for (let n = 2; folders.has(folder.toLowerCase()); n++) folder = `${safeName(s.name)} ${n}`;
+    folders.add(folder.toLowerCase());
+    const mine = tileCount(s.map.width, s.map.height);
+    entries.push(...(await gather(campaign, s, characters, `${folder}/`, (d) => progress((before + d * mine) / all), signal)));
+    before += mine;
+  }
+  return new Blob(zip(entries) as Uint8Array<ArrayBuffer>[], { type: "application/zip" });
+}
+
+/** A moment's lost connection doesn't lose it all. */
+async function firmly<T>(signal: AbortSignal, go: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await go();
+    } catch (e) {
+      if (signal.aborted || tries === 4 || !(e instanceof ApiError) || !["offline", "companion-down", "error"].includes(e.code)) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * tries));
+    }
+  }
+}
+export interface Restored {
+  scenes: string[];
+  /** Tokens whose character isn't in this campaign: kept, by name only. */
+  strangers: number;
+}
+/** The scenes of a file, made again beside those there are: nothing that's here is changed. One that doesn't come whole isn't left behind. */
+export async function restore(campaign: string, file: File, progress: Progress, signal: AbortSignal): Promise<Restored> {
+  const inside = unzip(new Uint8Array(await file.arrayBuffer()));
+  const folders = inside && scenesIn(inside.keys());
+  if (!inside || !folders?.length) throw refuse("That isn't a backup from here. Pick a .zip file you downloaded with Back up.");
+  const get = async (name: string) => {
+    const read = inside.get(name);
+    if (!read) throw refuse(`The backup isn't whole: ${name} is missing.`);
+    return read().catch((e: Error) => {
+      throw refuse(e.message);
+    });
+  };
+  // All of them are looked over before anything is made.
+  const plans: { folder: string; about: Backup }[] = [];
+  for (const folder of folders) {
+    let json: unknown;
+    try {
+      json = JSON.parse(new TextDecoder().decode(await get(`${folder}scene.json`)));
+    } catch (e) {
+      throw e instanceof ApiError ? e : refuse("The backup can't be read.");
+    }
+    const about = Backup.safeParse(json);
+    if (!about.success) throw refuse("This backup was made by another version of the tabletop, or has been changed. Reload the page and try again.");
+    if (allTiles(about.data.map).some((t) => !inside.has(folder + tileName(t)))) throw refuse(`The backup isn't whole: some of ${about.data.name}'s map is missing.`);
+    plans.push({ folder, about: about.data });
+  }
+  const { characters } = await api.campaign(campaign, signal);
+  const all = plans.reduce((n, p) => n + tileCount(p.about.map.width, p.about.map.height), 0);
+  const out: Restored = { scenes: [], strangers: 0 };
+  let sent = 0;
+  for (const { folder, about } of plans) {
+    const { map } = await api.startMap(campaign, { name: about.name, ...about.map }, signal);
+    let made: Scene | undefined;
+    try {
+      let batch: (TileOf & { body: Uint8Array })[] = [];
+      let bytes = 0;
+      const send = async () => {
+        if (!batch.length) return;
+        const [packed, n] = [packTiles(batch), batch.length];
+        [batch, bytes] = [[], 0];
+        await firmly(signal, () => api.sendTiles(campaign, map, packed, signal));
+        progress(((sent += n) / all) * 0.95);
+      };
+      for (const t of allTiles(about.map)) {
+        const body = await get(folder + tileName(t));
+        if (batch.length === BATCH_TILES || bytes + body.length > BATCH_BYTES) await send();
+        batch.push({ ...t, body });
+        bytes += body.length;
+      }
+      await send();
+      made = await firmly(signal, () => api.finishMap(campaign, map, signal));
+      const id = made.id;
+      await api.changeScene(campaign, id, { grid: about.grid });
+      if (about.walls.length) await api.changeWalls(campaign, id, { remove: [], put: about.walls });
+      if (about.lights.length) await api.changeLights(campaign, id, { remove: [], put: about.lights });
+      const images = new Map<string, string>();
+      for (const t of about.tokens) if (t.image && !images.has(t.image)) images.set(t.image, (await api.addImage(campaign, await get(folder + imageName(t.image)))).image);
+      for (const { who, ...t } of about.tokens) {
+        const ours = !t.character || characters.some((c) => c.id === t.character);
+        if (!ours) out.strangers++;
+        signal.throwIfAborted();
+        await firmly(signal, () => api.addToken(campaign, id, { ...t, image: t.image && images.get(t.image)!, ...(ours ? {} : { character: null, label: (t.label || who || "Creature").slice(0, 40) }) }));
+      }
+      if (about.cover.on || about.cover.shapes.length) {
+        const { width: w, height: h } = about.map;
+        const nothing = { edition: 0, states: new Uint8Array(tileCount(w, h)) };
+        await saveCover(campaign, id, made.map, nothing, about.cover.on, about.cover.shapes, { open: true, points: [[-9, -9], [w + 9, -9], [w + 9, h + 9], [-9, h + 9]] });
+      }
+      if (about.sight.on) await makeMinis(campaign, made.map, () => undefined, signal);
+      await api.setSight(campaign, id, about.sight);
+      out.scenes.push(about.name);
+    } catch (e) {
+      if (made) await api.deleteScene(campaign, made.id).catch(() => undefined);
+      throw e;
+    }
+  }
+  progress(1);
+  return out;
+}
+/** Hands a file to the browser to keep. */
+export function hand(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}

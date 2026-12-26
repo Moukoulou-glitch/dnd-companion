@@ -3,7 +3,7 @@ import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, t
 import { Fog, type FogChange } from "./shared/fog";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
-import { LIVE_VERSION, type Sight } from "./shared/live";
+import { LIVE_VERSION, Sight } from "./shared/live";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -64,6 +64,7 @@ export const api = {
   changeToken: (c: string, id: string, change: TokenChange) => call("PATCH", `${of(c)}/tokens/${id}`, Token, undefined, change),
   deleteToken: (c: string, id: string) => call("DELETE", `${of(c)}/tokens/${id}`, Ok),
   addMinis: (c: string, map: string, batch: Uint8Array) => call("POST", `${of(c)}/maps/${map}/minis`, Added, undefined, batch),
+  sight: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/sight`, Sight),
   setSight: (c: string, scene: string, s: Sight) => call("PUT", `${of(c)}/scenes/${scene}/sight`, Ok, undefined, s),
   forget: (c: string, scene: string) => call("DELETE", `${of(c)}/scenes/${scene}/seen`, Ok),
   lights: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/lights`, Lights),

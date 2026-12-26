@@ -94,6 +94,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async addMinis(map: string, batch: ArrayBuffer) {
     return this.whole(() => this.store.addMinis(map, new Uint8Array(batch)), false);
   }
+  async sightOf(scene: string) {
+    return this.store.sightOf(scene);
+  }
   async setSight(scene: string, sight: Sight) {
     return this.whole(() => this.store.setSight(scene, sight));
   }

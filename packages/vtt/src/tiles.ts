@@ -25,9 +25,13 @@ function pack(url: string): Promise<Map<string, Uint8Array>> {
   return p;
 }
 export const packOf = (t: TileOf) => `${t.z}/${Math.floor(t.x / PACK)}/${Math.floor(t.y / PACK)}`;
-/** A tile's picture. `version`: which one, when it isn't the map's own whole one. */
-export async function loadTile(campaign: string, map: string, t: TileOf, version = ""): Promise<ImageBitmap> {
+/** A tile as it's kept. */
+export async function tileBytes(campaign: string, map: string, t: TileOf, version = ""): Promise<Uint8Array> {
   const body = (await pack(packUrl(campaign, map, packOf(t), version))).get(`${t.z}/${t.x}/${t.y}`);
   if (!body) throw new Error("Some of the map didn't load.");
-  return createImageBitmap(new Blob([body as Uint8Array<ArrayBuffer>], { type: "image/webp" }));
+  return body;
+}
+/** A tile's picture. `version`: which one, when it isn't the map's own whole one. */
+export async function loadTile(campaign: string, map: string, t: TileOf, version = ""): Promise<ImageBitmap> {
+  return createImageBitmap(new Blob([(await tileBytes(campaign, map, t, version)) as Uint8Array<ArrayBuffer>], { type: "image/webp" }));
 }
