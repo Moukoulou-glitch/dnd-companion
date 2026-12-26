@@ -1,0 +1,184 @@
+/**
+ * What can be seen from a point, among walls. Exact: no rays sent out blindly, only the walls' own ends matter.
+ * Used where it decides (the room) and where it's drawn (the page).
+ */
+export interface Wall {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+}
+export interface Point {
+  x: number;
+  y: number;
+}
+export type Polygon = Point[];
+
+/** Walls that cross are cut where they do, so that of two in a direction one is always the nearer. Once, when they change. */
+export function splitWalls(walls: Wall[]): Wall[] {
+  const out: Wall[] = [];
+  for (const [i, w] of walls.entries()) {
+    const cuts = [0, 1];
+    const [dx, dy] = [w.bx - w.ax, w.by - w.ay];
+    for (const [j, o] of walls.entries()) {
+      if (i === j) continue;
+      const [ex, ey] = [o.bx - o.ax, o.by - o.ay];
+      const d = dx * ey - dy * ex;
+      if (Math.abs(d) < 1e-9) continue;
+      const t = ((o.ax - w.ax) * ey - (o.ay - w.ay) * ex) / d;
+      const u = ((o.ax - w.ax) * dy - (o.ay - w.ay) * dx) / d;
+      if (t > 1e-6 && t < 1 - 1e-6 && u > -1e-6 && u < 1 + 1e-6) cuts.push(t);
+    }
+    cuts.sort((a, b) => a - b);
+    for (let k = 1; k < cuts.length; k++) if (cuts[k]! - cuts[k - 1]! > 1e-6) out.push({ ax: w.ax + dx * cuts[k - 1]!, ay: w.ay + dy * cuts[k - 1]!, bx: w.ax + dx * cuts[k]!, by: w.ay + dy * cuts[k]! });
+  }
+  return out;
+}
+
+/**
+ * The area in sight of a point, no further than `range` (a square of that half-side; a circle is the light's or the
+ * eye's own matter). `walls` from splitWalls. A wall the point stands on doesn't blind it.
+ */
+export function sight(from: Point, walls: Wall[], range: number): Polygon {
+  const { x: ox, y: oy } = from;
+  // Everything ends at the range's own four walls.
+  const r = range;
+  const near: Wall[] = [
+    { ax: -r, ay: -r, bx: r, by: -r },
+    { ax: r, ay: -r, bx: r, by: r },
+    { ax: r, ay: r, bx: -r, by: r },
+    { ax: -r, ay: r, bx: -r, by: -r },
+  ];
+  for (const w of walls) {
+    const c = clip(w.ax - ox, w.ay - oy, w.bx - ox, w.by - oy, r);
+    if (c) near.push(c);
+  }
+  interface Side extends Wall {
+    from: number;
+    to: number;
+  }
+  const sides: Side[] = [];
+  const angles: number[] = [-Math.PI, Math.PI];
+  for (const w of near) {
+    const turn = w.ax * w.by - w.ay * w.bx;
+    // Seen edge on: it hides nothing.
+    if (Math.abs(turn) < 1e-6) continue;
+    const s = turn > 0 ? w : { ax: w.bx, ay: w.by, bx: w.ax, by: w.ay };
+    const [from, to] = [Math.atan2(s.ay, s.ax), Math.atan2(s.by, s.bx)];
+    angles.push(from, to);
+    // Across the line behind (−π, π): in two.
+    if (from > to) sides.push({ ...s, from, to: Math.PI }, { ...s, from: -Math.PI, to });
+    else sides.push({ ...s, from, to });
+  }
+  angles.sort((a, b) => a - b);
+  sides.sort((a, b) => a.from - b.from);
+  const out: Polygon = [];
+  let open: Side[] = [];
+  let next = 0;
+  /** How far a wall is along a direction. */
+  const far = (s: Wall, c: number, d: number) => {
+    const [ex, ey] = [s.bx - s.ax, s.by - s.ay];
+    return (s.ax * ey - s.ay * ex) / (c * ey - d * ex);
+  };
+  const put = (x: number, y: number) => {
+    const p = out[out.length - 1];
+    if (!p || Math.abs(p.x - ox - x) > 0.01 || Math.abs(p.y - oy - y) > 0.01) out.push({ x: ox + x, y: oy + y });
+  };
+  let last: Side | undefined;
+  for (let i = 1; i < angles.length; i++) {
+    const [a, b] = [angles[i - 1]!, angles[i]!];
+    if (b - a < 1e-10) continue;
+    const mid = (a + b) / 2;
+    while (next < sides.length && sides[next]!.from <= mid) open.push(sides[next++]!);
+    // Between two ends the nearest wall stays the nearest: asked once, in the middle.
+    const [c, d] = [Math.cos(mid), Math.sin(mid)];
+    let best: Side | undefined;
+    let at = Infinity;
+    let live = 0;
+    for (const s of open) {
+      if (s.to < mid) continue;
+      open[live++] = s;
+      const f = far(s, c, d);
+      if (f > 0 && f < at) [at, best] = [f, s];
+    }
+    open.length = live;
+    if (!best) continue;
+    // The same wall going on: its corner is where it ends, not at each end of what's behind it.
+    if (best !== last) {
+      if (last) edge(last, a);
+      edge(best, a);
+    }
+    last = best;
+  }
+  if (last) edge(last, Math.PI);
+  function edge(s: Side, angle: number) {
+    const [c, d] = [Math.cos(angle), Math.sin(angle)];
+    const f = far(s, c, d);
+    put(c * f, d * f);
+  }
+  return out;
+}
+/** A wall within a box around the origin, or nothing. */
+function clip(ax: number, ay: number, bx: number, by: number, r: number): Wall | undefined {
+  if ((ax > r && bx > r) || (ax < -r && bx < -r) || (ay > r && by > r) || (ay < -r && by < -r)) return undefined;
+  let from = 0;
+  let to = 1;
+  const [dx, dy] = [bx - ax, by - ay];
+  for (const [p, q] of [[-dx, ax + r], [dx, r - ax], [-dy, ay + r], [dy, r - ay]] as const) {
+    if (p === 0) {
+      if (q < 0) return undefined;
+    } else if (p < 0) from = Math.max(from, q / p);
+    else to = Math.min(to, q / p);
+    if (from >= to) return undefined;
+  }
+  return { ax: ax + dx * from, ay: ay + dy * from, bx: ax + dx * to, by: ay + dy * to };
+}
+
+/** What of a map is seen, or has been: a bit for each small square of it. */
+export class Seen {
+  readonly across: number;
+  readonly down: number;
+  readonly bits: Uint8Array;
+  constructor(
+    readonly width: number,
+    readonly height: number,
+    /** The side of one, in the map's pixels. */
+    readonly step: number,
+  ) {
+    this.across = Math.ceil(width / step);
+    this.down = Math.ceil(height / step);
+    this.bits = new Uint8Array(this.across * this.down);
+  }
+  at(x: number, y: number): boolean {
+    const [i, j] = [Math.floor(x / this.step), Math.floor(y / this.step)];
+    return i >= 0 && j >= 0 && i < this.across && j < this.down && this.bits[j * this.across + i] !== 0;
+  }
+  /** Marks the squares whose middle is in an area (within a circle, if there's one), and where `only` says so. */
+  fill(area: Polygon, circle?: Point & { radius: number }, only?: Seen) {
+    const { step } = this;
+    let [top, bottom] = [Infinity, -Infinity];
+    for (const p of area) [top, bottom] = [Math.min(top, p.y), Math.max(bottom, p.y)];
+    const xs: number[] = [];
+    for (let j = Math.max(0, Math.floor(top / step)); j < Math.min(this.down, Math.ceil(bottom / step)); j++) {
+      const y = (j + 0.5) * step;
+      xs.length = 0;
+      for (let i = 0, k = area.length - 1; i < area.length; k = i++) {
+        const [a, b] = [area[i]!, area[k]!];
+        if (a.y > y !== b.y > y) xs.push(((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x);
+      }
+      xs.sort((a, b) => a - b);
+      let [left, right] = [-Infinity, Infinity];
+      if (circle) {
+        const h = circle.radius ** 2 - (y - circle.y) ** 2;
+        if (h <= 0) continue;
+        [left, right] = [circle.x - Math.sqrt(h), circle.x + Math.sqrt(h)];
+      }
+      for (let i = 0; i + 1 < xs.length; i += 2) {
+        const from = Math.max(0, Math.ceil(Math.max(left, xs[i]!) / step - 0.5));
+        const to = Math.min(this.across - 1, Math.floor(Math.min(right, xs[i + 1]!) / step - 0.5));
+        const row = j * this.across;
+        for (let x = from; x <= to; x++) if (!only || only.bits[row + x]) this.bits[row + x] = 1;
+      }
+    }
+  }
+}

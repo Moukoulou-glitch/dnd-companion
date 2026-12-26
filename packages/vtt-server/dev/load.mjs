@@ -35,7 +35,9 @@ await raw(VTT, "dm", "PUT", `${C}/shown`, { scene: scene.id });
 const cover = await (await raw(VTT, "dm", "GET", `${S}/cover`)).json();
 if (cover.on) await raw(VTT, "dm", "PUT", `${S}/cover`, { on: false, edition: cover.edition, shapes: cover.shapes, states: cover.states, drew: 0 });
 
-const before = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await (await fetch(`${COMPANION}/bridge-cost`)).json() };
+/** Only when the local companion counts it (branch vtt-load, packages/server/dev/local.ts). */
+const bridgeCost = async () => (await (await fetch(`${COMPANION}/bridge-cost`)).json().catch(() => undefined)) ?? { read: 0, written: 0 };
+const before = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await bridgeCost() };
 const people = {};
 const waiting = [];
 let known = {};
@@ -111,7 +113,7 @@ console.timeEnd("ran for");
 const pings = (7 * MINUTES * 60) / 25;
 const dragged = (await Promise.race([Promise.all(drags), sleep(3000).then(() => [])])).sort((a, b) => a - b);
 took.sort((a, b) => a - b);
-const after = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await (await fetch(`${COMPANION}/bridge-cost`)).json() };
+const after = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await bridgeCost() };
 const part = (list, p) => list.length ? `${Math.round(list[Math.floor(list.length * p)])} ms` : "?";
 console.log(`A move at everyone's: usually ${part(took, 0.5)}, 95 in 100 within ${part(took, 0.95)}, at worst ${part(took, 0.9999)}. A drag: ${part(dragged, 0.5)}, ${part(dragged, 0.95)}.`);
 const pc = (n, of) => `${Math.round(n).toLocaleString("en")} (${((100 * n) / of).toFixed(1)}%)`;
