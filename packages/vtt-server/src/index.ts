@@ -8,6 +8,7 @@ import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } 
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
 import type { Viewer } from "./live";
+import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
 import { LIVE_VERSION } from "../../vtt/src/shared/live";
 
@@ -48,7 +49,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
   if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
   const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
   const answer = <T>(r: RoomAnswer<T>, status = 200) =>
-    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many tokens as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
+    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many of these as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
   const body = async () => (await req.json().catch(() => undefined)) as unknown;
   const at = `${req.method} ${rest}`;
   /** A file kept here never changes, but for a tile cut at the cover's edge: kept by this browser too (never by anything in between). */
@@ -79,6 +80,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "That name or grid can't be kept.", "bad-request");
     }
     if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
+    const walls = /^\/([0-9a-f-]{36})\/walls$/.exec(rest)?.[1];
+    if (walls && req.method === "GET") return answer(await room.walls(walls));
+    if (walls && req.method === "PATCH") {
+      const change = WallsChange.safeParse(await body());
+      return change.success ? answer(await room.changeWalls(walls, change.data)) : fail(400, "Those walls can't be kept.", "bad-request");
+    }
     const cover = /^\/([0-9a-f-]{36})\/cover(\/tiles)?$/.exec(rest);
     if (cover && !cover[2] && req.method === "GET") return answer(await room.cover(cover[1]!));
     if (cover && !cover[2] && req.method === "PUT") {

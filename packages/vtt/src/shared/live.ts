@@ -45,7 +45,7 @@ export const FromRoom = z.discriminatedUnion("type", [
   /** A player's whole view. */
   z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken) }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
-  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number() }),
+  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0) }),
   /** The DM's: a character was saved in the companion just now. */
   z.object({ type: z.literal("saved") }),
   z.object({ type: z.literal("drag"), token: z.string(), x: z.number(), y: z.number() }),

@@ -1,0 +1,135 @@
+import { useEffect, useState } from "react";
+import type { Drawing, WallTool } from "./WallTool";
+import type { Grid } from "./shared/table";
+import type { WallTools } from "./useWalls";
+import type { Wall } from "./shared/walls";
+
+type Does = "pick" | Wall["kind"];
+
+/** Walls, doors and windows: drawing them, and changing one. */
+export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: WallTool; tools: WallTools; grid: Grid; picked: string | undefined; pick: (id: string | undefined) => void; close: () => void }) {
+  const [does, setDoes] = useState<Does>("wall");
+  const [how, setHow] = useState<"corners" | "room" | "hand">("corners");
+  const [snapping, setSnapping] = useState(false);
+  const [sure, setSure] = useState(false);
+  const { walls, change, undo } = tools;
+  const one = walls.find((w) => w.id === picked);
+  useEffect(() => {
+    const d: Drawing = does === "pick" ? { does } : { does: "draw", kind: does, how };
+    tool.drawing = d;
+  }, [tool, does, how]);
+  useEffect(() => {
+    tool.snapping = snapping;
+  }, [tool, snapping]);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.code !== "KeyZ" || e.shiftKey || !undo) return;
+      e.preventDefault();
+      undo();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [undo]);
+  const radio = <T extends string>(name: string, now: T, set: (v: T) => void, all: [T, string][]) => (
+    <fieldset>
+      <legend>{name}</legend>
+      <div className={all.length === 3 ? "types three" : "types"}>
+        {all.map(([v, text]) => (
+          <label key={v}>
+            <input type="radio" name={name} checked={now === v} onChange={() => set(v)} />
+            <span>{text}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+  const put = (w: Wall) => change({ remove: [], put: [w] });
+  const flag = (w: Wall, what: "open" | "locked" | "secret", text: string) => (
+    <label className="row check">
+      <input type="checkbox" checked={!!w[what]} onChange={(e) => put({ ...w, [what]: e.target.checked })} />
+      <span>{text}</span>
+    </label>
+  );
+  const hint =
+    does === "pick"
+      ? "Click a wall, door or window. Drag its corners to move them."
+      : does !== "wall"
+        ? `Click where the ${does} starts, then where it ends. On a wall it takes that piece's place.`
+        : how === "corners"
+          ? "Click corner after corner. Double click or Enter ends the wall, Backspace takes back a corner, Esc starts over."
+          : how === "room"
+            ? "Drag a box: four walls at once."
+            : "Drag along the wall, as you'd trace it.";
+  return (
+    <section className="panel" aria-label="Walls">
+      <div className="panel-head">
+        <h2>Walls</h2>
+        <button className="plain" onClick={close}>
+          Close
+        </button>
+      </div>
+      {radio<Does>("Tool", does, (v) => (setDoes(v), pick(undefined)), [["wall", "Wall"], ["door", "Door"], ["window", "Window"], ["pick", "Select"]])}
+      {does === "wall" && radio("Draw", how, setHow, [["corners", "Corners"], ["room", "Room"], ["hand", "Freehand"]])}
+      <p className="small">{hint}</p>
+      {does !== "pick" && grid.type === "square" && (
+        <label className="row check">
+          <input type="checkbox" checked={snapping} onChange={(e) => setSnapping(e.target.checked)} />
+          <span>Corners line up with the grid</span>
+        </label>
+      )}
+      {does !== "pick" && <p className="muted small">New corners join others nearby. Hold Alt to place one freely.</p>}
+      {does === "pick" && one && (
+        <div className="numbers">
+          <label className="stack">
+            <span>This is a</span>
+            <select className="field" value={one.kind} onChange={(e) => put({ id: one.id, kind: e.target.value as Wall["kind"], points: one.points })}>
+              <option value="wall">Wall</option>
+              {(one.points.length === 2 || one.kind === "door") && <option value="door">Door</option>}
+              <option value="window">Window</option>
+            </select>
+          </label>
+          {one.kind === "door" && (
+            <>
+              {flag(one, "open", "Open")}
+              {flag(one, "locked", "Locked: players can't open it")}
+              {flag(one, "secret", "Secret: players see a wall")}
+            </>
+          )}
+          <button
+            className="btn danger"
+            onClick={() => {
+              change({ remove: [one.id], put: [] });
+              pick(undefined);
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+      <p className="muted small" role="status">
+        {walls.length === 0 ? "No walls yet. Players aren't affected by walls until vision is added." : `${(["wall", "door", "window"] as const).map((k) => [walls.filter((w) => w.kind === k).length, k] as const).map(([n, k]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}. Only you see them.`}
+      </p>
+      <div className="stack">
+        <button className="btn plainer" disabled={!undo} onClick={undo}>
+          Undo
+        </button>
+        {sure ? (
+          <button
+            className="btn danger"
+            onClick={() => {
+              setSure(false);
+              pick(undefined);
+              change({ remove: walls.map((w) => w.id), put: [] });
+            }}
+          >
+            Yes, delete all of them
+          </button>
+        ) : (
+          <button className="btn plainer" disabled={!walls.length} onClick={() => setSure(true)}>
+            Delete all walls
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -807,3 +807,6 @@ label.row,
   background: var(--panel-raised);
   color: var(--text);
 }
+.types.three {
+  grid-template-columns: 1fr 1fr 1fr;
+}

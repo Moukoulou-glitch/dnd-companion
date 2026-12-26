@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
+import type { WallsChange } from "../../vtt/src/shared/walls.js";
 import type { FogChange } from "../../vtt/src/shared/fog.js";
 import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
 
@@ -29,6 +30,8 @@ export function rooms() {
           fetch: async (r: Request) => new Response(decodeURIComponent(r.headers.get("x-viewer")!)),
           show: async (id: string | null) => s.show(id),
           saved: async () => undefined,
+          walls: async (id: string) => s.walls(id),
+          changeWalls: async (id: string, c: WallsChange) => s.changeWalls(id, c),
           cover: async (id: string) => s.cover(id),
           coverTiles: async (id: string, e: number, f: boolean, b: ArrayBuffer) => s.coverTiles(id, e, f, new Uint8Array(b)),
           changeCover: async (id: string, c: FogChange) => s.changeCover(id, c),

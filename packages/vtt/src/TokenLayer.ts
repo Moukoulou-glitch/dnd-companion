@@ -187,6 +187,10 @@ export class TokenLayer {
   chosen(): Drawn | undefined {
     return this.selected ? this.made.get(this.selected)?.token : undefined;
   }
+  /** Where it's drawn now, on its way or in the hand. */
+  shownAt(id: string): { x: number; y: number } | undefined {
+    return this.made.get(id);
+  }
   where(id: string): { x: number; y: number } | undefined {
     return this.made.get(id)?.token;
   }

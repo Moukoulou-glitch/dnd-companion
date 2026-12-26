@@ -4,6 +4,9 @@ import { TokenLayer, type Drawn } from "./TokenLayer";
 import { NO_GRID, PACK, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
 import { loadTile, packOf } from "./tiles";
 import { paintOpen } from "./cutTiles";
+import type { Tool } from "./WallTool";
+import { sight, splitWalls } from "./shared/vision";
+import { blocks, type Wall } from "./shared/walls";
 import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
 
 interface Tile {
@@ -60,6 +63,13 @@ export class MapView {
   /** Tokens let go go to the nearest place on the grid (Alt: not this time). */
   snapping = true;
   private gridDrawn = "";
+  /** Walls being drawn (WallTool), over the tokens. */
+  private readonly drawing = new Graphics();
+  private tool?: Tool | undefined;
+  /** The DM's: what the token selected can't see, tried out. */
+  private readonly unseen = new Graphics();
+  private eyes?: { walls: ReturnType<typeof splitWalls>; from?: string } | undefined;
+  private eyesDrawn = "";
   private boxing?: (box: Box) => void;
   private pathing?: (points: { x: number; y: number }[]) => void;
   private path: { x: number; y: number }[] = [];
@@ -97,7 +107,7 @@ export class MapView {
     this.host.appendChild(this.app.canvas);
     // The coarsest below: what's seen while the sharper tiles come.
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
-    this.world.addChild(this.gridLines, this.shade, this.tokens.world, this.box);
+    this.world.addChild(this.gridLines, this.shade, this.unseen, this.tokens.world, this.drawing, this.box);
     this.app.stage.addChild(this.world, this.tokens.labels);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
@@ -221,6 +231,36 @@ export class MapView {
       s?.texture?.destroy(true);
     }
   }
+  /** What the pointer does on the map from now on (none: moves it, and the tokens). */
+  setTool(tool: Tool | undefined) {
+    this.tool = tool;
+    this.host.classList.toggle("boxing", !!tool);
+    this.redraw();
+  }
+  redraw() {
+    this.ask();
+  }
+  /** Shades what one doesn't see among these walls: the token selected, also while it's dragged. */
+  tryEyes(walls: Wall[] | undefined) {
+    const { width: w, height: h } = this.map;
+    const edge = [[0, 0, w, 0], [w, 0, w, h], [w, h, 0, h], [0, h, 0, 0]].map(([ax, ay, bx, by]) => ({ ax: ax!, ay: ay!, bx: bx!, by: by! }));
+    this.eyes = walls && { walls: splitWalls([...blocks(walls), ...edge]) };
+    this.eyesDrawn = "";
+    this.ask();
+  }
+  private look1() {
+    const id = this.eyes && this.tokens.chosen()?.id;
+    const at = id ? this.tokens.shownAt(id) : undefined;
+    const key = at ? `${at.x} ${at.y}` : "";
+    if (key === this.eyesDrawn) return;
+    this.eyesDrawn = key;
+    this.unseen.clear();
+    if (!at) return;
+    const { width, height } = this.map;
+    const area = sight({ x: Math.max(1, Math.min(width - 1, at.x)), y: Math.max(1, Math.min(height - 1, at.y)) }, this.eyes!.walls, Math.max(width, height));
+    this.unseen.rect(0, 0, width, height).fill({ color: 0x05070c, alpha: 0.72 });
+    if (area.length > 2) this.unseen.poly(area).cut();
+  }
   /** Dragged by someone else. */
   dragged(id: string, x: number, y: number) {
     this.tokens.dragOther(id, x, y);
@@ -305,7 +345,10 @@ export class MapView {
     this.world.position.set(Math.round(this.left), Math.round(this.top));
     this.want();
     this.lines();
+    this.drawing.clear();
+    this.tool?.draw(this.drawing, this.scale);
     const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
+    this.look1();
     this.app.render();
     if (more) this.ask();
   }
@@ -437,11 +480,27 @@ export class MapView {
     let held: { id: string; pointer: number; dx: number; dy: number; from: { x: number; y: number }; moved: boolean } | undefined;
     let beside: { x: number; y: number } | undefined;
     const down = new Map<number, { x: number; y: number }>();
+    /** The pointer the tool has taken, and a click that may be one for it. */
+    let taken: number | undefined;
+    let clicked: { x: number; y: number } | undefined;
+    const exact = (e: PointerEvent): [number, number] => {
+      const p = at(e);
+      return [(p.x - this.left) / this.scale, (p.y - this.top) / this.scale];
+    };
     host.addEventListener("pointerdown", (e) => {
       if (e.button > 1) return;
       e.preventDefault();
       host.focus({ preventScroll: true });
       host.setPointerCapture(e.pointerId);
+      if (this.tool && e.button === 0 && !down.size) {
+        if (this.tool.down(exact(e), e.altKey)) {
+          taken = e.pointerId;
+          return;
+        }
+        clicked = at(e);
+        down.set(e.pointerId, at(e));
+        return;
+      }
       // Drawing a box: the first finger or the left button (the middle one still moves the map).
       if (this.boxing && e.button === 0 && !corner && !down.size) {
         corner = { ...onMap(at(e)), id: e.pointerId };
@@ -465,6 +524,7 @@ export class MapView {
       host.classList.add("moving");
     }, on);
     host.addEventListener("pointermove", (e) => {
+      if (this.tool && (taken === e.pointerId || !down.size)) return this.tool.move(exact(e), e.altKey);
       if (corner?.id === e.pointerId) {
         const b = boxTo(e);
         this.box.clear().rect(b.x, b.y, b.width, b.height).fill({ color: 0x55bcb1, alpha: 0.18 }).stroke({ color: 0x55bcb1, width: 2 / this.scale });
@@ -505,6 +565,15 @@ export class MapView {
       down.set(e.pointerId, now);
     }, on);
     const up = (e: PointerEvent) => {
+      if (taken === e.pointerId) {
+        taken = undefined;
+        return this.tool?.up(exact(e), e.altKey);
+      }
+      if (clicked && this.tool) {
+        const p = at(e);
+        if (e.type === "pointerup" && Math.hypot(p.x - clicked.x, p.y - clicked.y) < 4) this.tool.click(exact(e), e.altKey);
+      }
+      clicked = undefined;
       if (held?.pointer === e.pointerId) {
         const t = this.tokens.drop();
         host.classList.remove("moving");
@@ -541,6 +610,7 @@ export class MapView {
     host.addEventListener("pointercancel", up, on);
     host.addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (this.tool?.key(e.key)) return e.preventDefault();
       if (this.pathing && (e.key === "Enter" || e.key === "Escape")) {
         e.preventDefault();
         return e.key === "Enter" ? this.closePath() : this.clearDrawn();

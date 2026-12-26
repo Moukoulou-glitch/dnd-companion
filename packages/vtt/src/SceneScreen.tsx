@@ -8,6 +8,9 @@ import { MapView } from "./MapView";
 import { GridPanel } from "./GridPanel";
 import { TokenPanel, TokensPanel } from "./TokenPanels";
 import { useNumbers } from "./useNumbers";
+import { WallTool } from "./WallTool";
+import { WallsPanel } from "./WallsPanel";
+import { useWalls } from "./useWalls";
 import { FogPanel } from "./FogPanel";
 import { useFog } from "./useFog";
 import { useRoom } from "./useRoom";
@@ -53,7 +56,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls">();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
@@ -62,6 +65,17 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const { numbers, books, late, now: askNow } = useNumbers(campaign, here.length > 0);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
+  const wallTools = useWalls(campaign, scene.id, setError);
+  const { walls } = wallTools;
+  const [wall, setWall] = useState<string>();
+  const [eyes, setEyes] = useState(false);
+  const change1 = useRef(wallTools.change);
+  change1.current = wallTools.change;
+  const [tool] = useState(() => new WallTool({ change: (c) => change1.current(c), pick: setWall, redraw: () => view.current?.redraw() }));
+  useEffect(() => {
+    Object.assign(tool, { walls, grid, picked: wall });
+    view.current?.redraw();
+  }, [tool, walls, grid, wall]);
   /** Each character's numbers as the room last got them from here: only what changed is told. */
   const told = useRef(new Map<string, string>());
   const tell = (say: ReturnType<typeof useRoom>["say"]) => {
@@ -83,6 +97,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       if (m.scene !== scene.id) return;
       heard(m.tokens);
       fog.heard(m.cover);
+      wallTools.heard(m.walls);
     },
     (say) => {
       say({ type: "look", scene: scene.id });
@@ -93,6 +108,12 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
+  const walling = panel === "walls" && !chosen;
+  useEffect(() => {
+    view.current?.setTool(walling ? tool : undefined);
+    if (!walling) setWall(undefined);
+  }, [walling, tool, scene]);
+  useEffect(() => view.current?.tryEyes(eyes ? walls : undefined), [eyes, walls, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
   const place = async (t: Omit<NewToken, "x" | "y">, near = view.current!.middle(), others = tokens) => {
@@ -184,6 +205,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           Cover
         </button>
         <button
+          aria-expanded={walling}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(walling ? undefined : "walls");
+          }}
+        >
+          Walls
+        </button>
+        <button
           aria-expanded={panel === "grid" && !chosen}
           onClick={() => {
             setSelected(undefined);
@@ -207,6 +237,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             void place({ ...look, character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
+          {...(walls.length ? { eyes, setEyes } : {})}
           close={() => {
             setSelected(undefined);
             back();
@@ -239,6 +270,19 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           grid={grid}
           snapping={snapping}
           setSnapping={setSnapping}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {walling && (
+        <WallsPanel
+          tool={tool}
+          tools={wallTools}
+          grid={grid}
+          picked={wall}
+          pick={setWall}
           close={() => {
             setPanel(undefined);
             back();

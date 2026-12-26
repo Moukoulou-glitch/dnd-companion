@@ -180,7 +180,7 @@ function NumbersOf({ token }: { token: Shown }) {
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, characters, change, copy, remove, close }: { campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes }: { eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -268,6 +268,12 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
         <input type="checkbox" checked={token.hidden} onChange={(e) => change({ hidden: e.target.checked })} />
         <span>Hidden from players</span>
       </label>
+      {setEyes && (
+        <label className="row check">
+          <input type="checkbox" checked={!!eyes} onChange={(e) => setEyes(e.target.checked)} />
+          <span>Try out what it sees past the walls (only on your screen)</span>
+        </label>
+      )}
       <div className="ask-do">
         <button className="plain" onClick={remove}>
           Delete

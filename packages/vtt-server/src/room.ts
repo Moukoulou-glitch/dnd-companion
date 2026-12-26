@@ -4,6 +4,7 @@
  */
 import { PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
 import { COVERED, OPEN, fromText, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
+import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { Vitals, type SeenScene, type SeenToken } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
@@ -19,6 +20,8 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
+  walls(scene: string): Promise<RoomAnswer<Walls>>;
+  changeWalls(scene: string, change: WallsChange): Promise<RoomAnswer<{ edition: number }>>;
   cover(scene: string): Promise<RoomAnswer<Fog>>;
   coverTiles(scene: string, edition: number, first: boolean, batch: ArrayBuffer): Promise<RoomAnswer<{ added: number }>>;
   changeCover(scene: string, change: FogChange): Promise<RoomAnswer<{ ok: true }>>;
@@ -83,6 +86,9 @@ export class RoomStore {
     // 3a: which scene the players see; characters' names and numbers as last told (the companion's, never changed here).
     sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS people (character TEXT PRIMARY KEY, name TEXT, vitals TEXT)");
+    // 4c: walls, doors and windows, and how many times a scene's have changed.
+    sql.exec("CREATE TABLE IF NOT EXISTS walls (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
+    sql.exec("CREATE TABLE IF NOT EXISTS wall_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
     // 3b: what of a scene is covered, and its tiles cut without it (by the DM's browser), by edition.
     sql.exec("CREATE TABLE IF NOT EXISTS covers (scene TEXT PRIMARY KEY, is_on INTEGER NOT NULL, edition INTEGER NOT NULL, shapes TEXT NOT NULL, states TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS cut_tiles (scene TEXT NOT NULL, tile INTEGER NOT NULL, edition INTEGER NOT NULL, type TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY (scene, tile, edition))");
@@ -155,12 +161,38 @@ export class RoomStore {
     if (!s) return { ok: false, error: "not-found" };
     this.sql.exec("DELETE FROM scenes WHERE id = ?", id);
     this.sql.exec("DELETE FROM tokens WHERE scene = ?", id);
-    this.sql.exec("DELETE FROM covers WHERE scene = ?", id);
+    for (const t of ["covers", "walls", "wall_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
     this.sql.exec("DELETE FROM cut_tiles WHERE scene = ?", id);
     this.dropImages();
     if (!this.rows("SELECT id FROM scenes WHERE map = ? LIMIT 1", s.map).length) this.dropMap(s.map);
     return { ok: true, value: { ok: true } };
   }
+  // ---- Walls ----
+
+  wallsEdition(scene: string): number {
+    return this.rows<{ edition: number }>("SELECT edition FROM wall_editions WHERE scene = ?", scene)[0]?.edition ?? 0;
+  }
+  walls(scene: string): RoomAnswer<Walls> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    const walls = this.rows<{ data: string }>("SELECT data FROM walls WHERE scene = ?", scene).flatMap((r) => {
+      const w = Wall.safeParse(JSON.parse(r.data));
+      return w.success ? [w.data] : [];
+    });
+    return { ok: true, value: { edition: this.wallsEdition(scene), walls } };
+  }
+  changeWalls(scene: string, { remove, put }: WallsChange): RoomAnswer<{ edition: number }> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    const after = new Set(this.rows<{ id: string }>("SELECT id FROM walls WHERE scene = ?", scene).map((r) => r.id));
+    for (const id of remove) after.delete(id);
+    for (const w of put) after.add(w.id);
+    if (after.size > WALLS_MAX) return { ok: false, error: "too-many" };
+    for (const id of remove) this.sql.exec("DELETE FROM walls WHERE scene = ? AND id = ?", scene, id);
+    for (const w of put) this.sql.exec("INSERT OR REPLACE INTO walls (scene, id, data) VALUES (?, ?, ?)", scene, w.id, JSON.stringify(w));
+    const edition = this.wallsEdition(scene) + 1;
+    this.sql.exec("INSERT OR REPLACE INTO wall_editions (scene, edition) VALUES (?, ?)", scene, edition);
+    return { ok: true, value: { edition } };
+  }
+
   // ---- What's covered ----
 
   private coverRow(scene: string): { on: boolean; edition: number; shapes: string; states: string } {
