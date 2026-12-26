@@ -48,7 +48,7 @@ if (sight) {
   await raw(VTT, "dm", "PATCH", `${S}/walls`, { remove: old.map((w) => w.id), put });
   await raw(VTT, "dm", "DELETE", `${S}/seen`);
 }
-const r1 = await raw(VTT, "dm", "PUT", `${S}/sight`, { on: !!sight, shared: false });
+const r1 = await raw(VTT, "dm", "PUT", `${S}/sight`, { on: !!sight, shared: false, memory: false });
 if (!r1.ok) throw new Error("Open the scene and turn Vision on once first.");
 const before = { room: await (await fetch(`${VTT}/cost`)).json(), bridge: await bridgeCost() };
 const people = {};
@@ -62,7 +62,7 @@ const numbers = async () => {
 for (const who of ["dm", ...PLAYERS]) {
   count.worker++;
   count.room++;
-  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=3`, { headers: { "x-table-who": who, origin: VTT } });
+  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=4`, { headers: { "x-table-who": who, origin: VTT } });
   await new Promise((r, f) => (s.once("open", r), s.once("error", f)));
   s.on("close", (code) => {
     console.log(who, "was shown out:", code);

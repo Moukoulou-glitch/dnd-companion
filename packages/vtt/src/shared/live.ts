@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 3;
+export const LIVE_VERSION = 4;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -40,9 +40,9 @@ export type ToRoom = z.infer<typeof ToRoom>;
 export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional() });
 export type SeenToken = z.infer<typeof SeenToken>;
 /** Not its name: "Ambush at the mill" tells too much. */
-export const SeenScene = z.object({ id: z.string(), map: SceneMap, grid: Grid, /** What of it is open (fog.ts); none: all of it. */ cover: z.string().nullable(), /** Its areas in sight, each a line of x, y, x, y…; none: no eyes needed, all of it is. */ sight: z.array(z.array(z.number())).nullable() });
-/** How a scene is seen. `shared`: what one of the party sees, all of them do. */
-export const Sight = z.object({ on: z.boolean(), shared: z.boolean() }).strict();
+export const SeenScene = z.object({ id: z.string(), map: SceneMap, grid: Grid, /** What of it is open (fog.ts); none: all of it. */ cover: z.string().nullable(), /** Its areas in sight, each a line of x, y, x, y…; none: no eyes needed, all of it is. */ sight: z.array(z.array(z.number())).nullable(), memory: z.boolean() });
+/** How a scene is seen. `shared`: what one of the party sees, all of them do. `memory`: where they've been stays, dim; otherwise it's black. */
+export const Sight = z.object({ on: z.boolean(), shared: z.boolean(), memory: z.boolean() }).strict();
 export type Sight = z.infer<typeof Sight>;
 /** A door in sight. Whether it's locked is found out by trying. */
 export const SeenDoor = z.object({ id: z.string(), ax: z.number(), ay: z.number(), bx: z.number(), by: z.number(), open: z.boolean() });
@@ -57,7 +57,7 @@ export const FromRoom = z.discriminatedUnion("type", [
   /** The door they tried is locked. */
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
-  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false }) }),
+  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false }) }),
   /** The DM's: a character was saved in the companion just now. */
   z.object({ type: z.literal("saved") }),
   z.object({ type: z.literal("drag"), token: z.string(), x: z.number(), y: z.number() }),

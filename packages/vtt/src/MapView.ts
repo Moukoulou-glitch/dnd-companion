@@ -43,6 +43,10 @@ export interface TokenEvents {
   drag?(id: string, x: number, y: number): void;
   move(id: string, x: number, y: number): void;
   remove(id: string): void;
+  /** Several at once, in a box drawn over them (none given: the left button moves the map too). */
+  many?(ids: string[]): void;
+  /** Several moved as one. */
+  moveAll?(to: { id: string; x: number; y: number }[]): void;
   /** A door clicked. */
   door?(d: SeenDoor): void;
 }
@@ -229,7 +233,7 @@ export class MapView {
   /** Over the dark: what one sees of tokens and doors is told, not covered. */
   private readonly above = new Container();
   /** A player's with eyes: what they see and have seen of the map (none: it takes no eyes). */
-  setSight(s: { areas: number[][]; seen: Seen; cover?: Uint8Array | undefined } | undefined) {
+  setSight(s: { areas: number[][]; seen: Seen; memory: boolean; cover?: Uint8Array | undefined } | undefined) {
     if (!s) {
       if (!this.blocks) return;
       this.blocks = undefined;
@@ -240,7 +244,7 @@ export class MapView {
       this.blocks ??= new BlockSource(this.campaign, this.map);
       this.blocks.states = blockStates(this.map, s.seen, s.cover);
       this.veil ??= new Veil(this.map);
-      this.veil.set(s.areas, s.seen);
+      this.veil.set(s.areas, s.seen, s.memory);
     }
     this.setOpen(this.open);
   }
@@ -334,8 +338,8 @@ export class MapView {
     this.top = this.host.clientHeight / 2 - y * this.scale;
     this.move();
   }
-  setTokens(tokens: Drawn[], selected: string | undefined) {
-    this.tokens.set(tokens, selected);
+  setTokens(tokens: Drawn[], selected: string | undefined, group?: ReadonlySet<string>) {
+    this.tokens.set(tokens, selected, group);
     this.ask();
   }
   /** The middle of the screen, on the map. */
@@ -552,17 +556,22 @@ export class MapView {
     let taken: number | undefined;
     let knock: { door: SeenDoor; x: number; y: number } | undefined;
     let clicked: { x: number; y: number } | undefined;
+    /** The right button: it moves the map, whatever's in hand; a click with it ends what's being drawn. */
+    let right: { x: number; y: number } | undefined;
+    /** A box being drawn over tokens with the left one. */
+    let lasso: { x: number; y: number; id: number; screen: { x: number; y: number } } | undefined;
+    host.addEventListener("contextmenu", (e) => e.preventDefault(), on);
     const exact = (e: PointerEvent): [number, number] => {
       const p = at(e);
       return [(p.x - this.left) / this.scale, (p.y - this.top) / this.scale];
     };
     host.addEventListener("pointerdown", (e) => {
-      if (e.button > 1) return;
+      if (e.button > 2) return;
       e.preventDefault();
       host.focus({ preventScroll: true });
       host.setPointerCapture(e.pointerId);
       if (this.tool && e.button === 0 && !down.size) {
-        if (this.tool.down(exact(e), e.altKey)) {
+        if (this.tool.down(exact(e), { free: e.altKey, straight: e.shiftKey }, e.pointerType !== "touch")) {
           taken = e.pointerId;
           return;
         }
@@ -591,11 +600,22 @@ export class MapView {
           return;
         }
       }
+      if (e.button === 0 && e.pointerType !== "touch" && this.on.many && !down.size && !this.tool && !this.boxing && !this.pathing && beside) {
+        lasso = { ...onMap(beside), id: e.pointerId, screen: beside };
+        beside = undefined;
+        return;
+      }
+      if (e.button === 2) right = at(e);
       down.set(e.pointerId, at(e));
       host.classList.add("moving");
     }, on);
     host.addEventListener("pointermove", (e) => {
-      if (this.tool && (taken === e.pointerId || !down.size)) return this.tool.move(exact(e), e.altKey);
+      if (this.tool && (taken === e.pointerId || !down.size)) return this.tool.move(exact(e), { free: e.altKey, straight: e.shiftKey });
+      if (lasso?.id === e.pointerId) {
+        const p = onMap(at(e));
+        this.box.clear().rect(Math.min(p.x, lasso.x), Math.min(p.y, lasso.y), Math.abs(p.x - lasso.x), Math.abs(p.y - lasso.y)).fill({ color: 0xf2d27a, alpha: 0.12 }).stroke({ color: 0xf2d27a, width: 1.5 / this.scale });
+        return this.ask();
+      }
       if (corner?.id === e.pointerId) {
         const b = boxTo(e);
         this.box.clear().rect(b.x, b.y, b.width, b.height).fill({ color: 0x55bcb1, alpha: 0.18 }).stroke({ color: 0x55bcb1, width: 2 / this.scale });
@@ -641,21 +661,43 @@ export class MapView {
     const up = (e: PointerEvent) => {
       if (taken === e.pointerId) {
         taken = undefined;
-        return this.tool?.up(exact(e), e.altKey);
+        return this.tool?.up(exact(e), { free: e.altKey, straight: e.shiftKey });
+      }
+      if (lasso?.id === e.pointerId) {
+        const [p, s, l] = [onMap(at(e)), at(e), lasso];
+        lasso = undefined;
+        this.box.clear();
+        if (e.type === "pointerup") {
+          if (Math.hypot(s.x - l.screen.x, s.y - l.screen.y) < 4) this.on.select(undefined);
+          else this.on.many?.(this.tokens.within({ x: Math.min(p.x, l.x), y: Math.min(p.y, l.y), width: Math.abs(p.x - l.x), height: Math.abs(p.y - l.y) }));
+        }
+        return this.ask();
+      }
+      if (right) {
+        const p = at(e);
+        if (e.type === "pointerup" && Math.hypot(p.x - right.x, p.y - right.y) < 4) {
+          if (this.pathing) this.closePath();
+          else this.tool?.key("Enter");
+        }
+        right = undefined;
       }
       if (clicked && this.tool) {
         const p = at(e);
-        if (e.type === "pointerup" && Math.hypot(p.x - clicked.x, p.y - clicked.y) < 4) this.tool.click(exact(e), e.altKey);
+        if (e.type === "pointerup" && Math.hypot(p.x - clicked.x, p.y - clicked.y) < 4) this.tool.click(exact(e), { free: e.altKey, straight: e.shiftKey });
       }
       clicked = undefined;
       if (held?.pointer === e.pointerId) {
+        const with_ = this.tokens.together(held.id);
+        const was = this.tokens.where(held.id);
         const t = this.tokens.drop();
         host.classList.remove("moving");
         const { id, moved } = held;
         held = undefined;
         if (t && moved && e.type === "pointerup") {
           const to = this.snapping && !e.altKey ? snap(this.grid, t.size, t.x, t.y) : t;
-          this.on.move(id, to.x, to.y);
+          // The rest of a group go as far as this one did: they keep their places among them.
+          if (with_.length && was && this.on.moveAll) this.on.moveAll([{ id, x: to.x, y: to.y }, ...with_.map((o) => ({ id: o.id, x: o.x + to.x - was.x, y: o.y + to.y - was.y }))]);
+          else this.on.move(id, to.x, to.y);
         } else if (moved) {
           // Not let go, only lost (a call came in): the others see it back where it stands.
           const at = this.tokens.where(id);

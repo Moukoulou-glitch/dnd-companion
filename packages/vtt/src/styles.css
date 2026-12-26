@@ -813,3 +813,7 @@ label.row,
 .map.on-door {
   cursor: pointer;
 }
+/* A player's: what isn't theirs to see is black, and so is what's around the map. */
+.table.dark {
+  background: #000;
+}

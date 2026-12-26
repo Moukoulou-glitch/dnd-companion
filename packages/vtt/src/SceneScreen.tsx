@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
 import { freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
@@ -62,22 +62,25 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
   const [shown, setShown] = useState<string | null>();
-  const [sight, setSight] = useState({ on: false, shared: false });
+  const [sight, setSight] = useState({ on: false, shared: false, memory: false });
   const [here, setHere] = useState<string[]>([]);
   const { numbers, books, late, now: askNow } = useNumbers(campaign, here.length > 0);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
   const wallTools = useWalls(campaign, scene.id, setError);
   const { walls } = wallTools;
-  const [wall, setWall] = useState<string>();
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const pickWalls = useCallback((ids: string[], more = false) => setPicked((was) => new Set(more ? [...was, ...ids] : ids)), []);
+  /** Tokens selected together. */
+  const [group, setGroup] = useState<ReadonlySet<string>>(new Set());
   const [eyes, setEyes] = useState(false);
   const change1 = useRef(wallTools.change);
   change1.current = wallTools.change;
-  const [tool] = useState(() => new WallTool({ change: (c) => change1.current(c), pick: setWall, redraw: () => view.current?.redraw() }));
+  const [tool] = useState(() => new WallTool({ change: (c) => change1.current(c), pick: pickWalls, redraw: () => view.current?.redraw() }));
   useEffect(() => {
-    Object.assign(tool, { walls, grid, picked: wall });
+    Object.assign(tool, { walls, grid, picked });
     view.current?.redraw();
-  }, [tool, walls, grid, wall]);
+  }, [tool, walls, grid, picked]);
   /** Each character's numbers as the room last got them from here: only what changed is told. */
   const told = useRef(new Map<string, string>());
   const tell = (say: ReturnType<typeof useRoom>["say"]) => {
@@ -114,7 +117,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const walling = panel === "walls" && !chosen;
   useEffect(() => {
     view.current?.setTool(walling ? tool : undefined);
-    if (!walling) setWall(undefined);
+    if (!walling) pickWalls([]);
   }, [walling, tool, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
@@ -129,7 +132,19 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const latest = useRef(tokens);
   latest.current = tokens;
   // The view tells what happens on the map; what to do about it is always the latest.
-  const now = { select: setSelected, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, door: (id: string) => {
+  const now = {
+    select: (id: string | undefined) => {
+      setSelected(id);
+      // One of a group taken hold of: they stay together.
+      setGroup((g) => (id && g.has(id) ? g : new Set()));
+    },
+    many: (ids: string[]) => {
+      setSelected(ids.length === 1 ? ids[0] : undefined);
+      setGroup(new Set(ids.length > 1 ? ids : []));
+    },
+    moveAll: (to: { id: string; x: number; y: number }[]) => {
+      for (const t of to) change(t.id, { x: t.x, y: t.y });
+    }, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, door: (id: string) => {
     const w = walls.find((x) => x.id === id);
     if (w) wallTools.change({ remove: [], put: [{ ...w, open: !w.open }] });
   } };
@@ -139,6 +154,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     document.title = `${scene.name} · Tabletop`;
     const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing, {
       select: (id) => on.current.select(id),
+      many: (ids) => on.current.many(ids),
+      moveAll: (to) => on.current.moveAll(to),
       move: (id, x, y) => on.current.move(id, x, y),
       drag: (id, x, y) => on.current.drag(id, x, y),
       remove: (id) => on.current.remove(id),
@@ -157,7 +174,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       v.destroy();
     };
   }, [campaign, scene]);
-  useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected]);
+  useEffect(() => view.current?.setTokens(tokens, selected, group), [tokens, selected, group]);
   useEffect(() => {
     if (view.current) view.current.snapping = snapping;
     try {
@@ -299,8 +316,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           tool={tool}
           tools={wallTools}
           grid={grid}
-          picked={wall}
-          pick={setWall}
+          picked={picked}
+          pick={pickWalls}
           close={() => {
             setPanel(undefined);
             back();

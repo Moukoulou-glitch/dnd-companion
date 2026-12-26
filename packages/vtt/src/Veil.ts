@@ -4,7 +4,7 @@ import type { Seen } from "./shared/vision";
 /** Drawn at half the screen's size: it's soft anyway. */
 const HALF = 0.5;
 
-/** The dark over a player's map: whole where they've never been, thin where they remember, gone where they see. */
+/** The dark over a player's map: whole where they've never been, thin where they remember (if they do), gone where they see. */
 export class Veil {
   readonly sprite = new Sprite();
   private readonly scene = new Container();
@@ -20,7 +20,6 @@ export class Veil {
 
   constructor(private readonly map: { width: number; height: number }) {
     this.known.blendMode = "erase";
-    this.known.alpha = 0.42;
     // Made soft first, in a picture of its own: a filter and this blend don't go together.
     this.areas.filters = [this.soft];
     this.sharp.addChild(this.areas);
@@ -30,7 +29,8 @@ export class Veil {
     this.sprite.scale.set(1 / HALF);
   }
   /** What's in sight, and what has been. */
-  set(areas: number[][], seen: Seen) {
+  set(areas: number[][], seen: Seen, memory: boolean) {
+    this.known.alpha = memory ? 0.42 : 0;
     this.areas.clear();
     for (const a of areas) if (a.length > 5) this.areas.poly(a).fill(0xffffff);
     const canvas = new OffscreenCanvas(seen.across, seen.down);
@@ -55,7 +55,7 @@ export class Veil {
       this.now.texture = this.light;
       this.target.source.scaleMode = "linear";
       this.sprite.texture = this.target;
-      this.dark.clear().rect(0, 0, w, h).fill(0x0c1018);
+      this.dark.clear().rect(0, 0, w, h).fill(0x000000);
     }
     this.world.scale.set(scale * HALF);
     this.world.position.set(left * HALF, top * HALF);

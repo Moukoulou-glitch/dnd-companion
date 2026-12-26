@@ -43,8 +43,10 @@ export class TokenLayer {
   private readonly bars = new Graphics();
   private readonly info = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } } });
   private selected?: string;
+  /** Several selected together (the DM's): they move as one. */
+  private group: ReadonlySet<string> = new Set();
   private pointed?: string;
-  private dragged?: { id: string; x: number; y: number };
+  private dragged?: { id: string; x: number; y: number; /** How far it has come: the rest of its group too. */ dx: number; dy: number };
   /** Dragged by someone else: where, and since when. */
   private readonly others = new Map<string, { x: number; y: number; at: number }>();
   private last = 0;
@@ -72,7 +74,7 @@ export class TokenLayer {
       if (this.gone) return;
       const all = [...this.made.values()].map((m) => m.token);
       for (const id of [...this.made.keys()]) this.drop1(id);
-      this.set(all, this.selected);
+      this.set(all, this.selected, this.group);
       this.changed();
     });
   }
@@ -85,8 +87,9 @@ export class TokenLayer {
     this.cell = size;
   }
 
-  set(tokens: Drawn[], selected: string | undefined) {
+  set(tokens: Drawn[], selected: string | undefined, group: ReadonlySet<string> = new Set()) {
     this.selected = selected;
+    this.group = group;
     const here = new Set(tokens.map((t) => t.id));
     for (const id of [...this.made.keys()]) if (!here.has(id)) this.drop1(id);
     // The big ones below: a dragon doesn't hide who's under its wing.
@@ -191,11 +194,20 @@ export class TokenLayer {
   shownAt(id: string): { x: number; y: number } | undefined {
     return this.made.get(id);
   }
+  /** Those that go along when this one's dragged. */
+  together(id: string): Drawn[] {
+    return this.group.has(id) ? [...this.group].flatMap((g) => (g === id ? [] : (this.made.get(g)?.token ?? []))) : [];
+  }
+  /** Those whose middle is in a box on the map. */
+  within(b: { x: number; y: number; width: number; height: number }): string[] {
+    return [...this.made.values()].filter(({ token: t }) => t.x >= b.x && t.y >= b.y && t.x <= b.x + b.width && t.y <= b.y + b.height).map((m) => m.token.id);
+  }
   where(id: string): { x: number; y: number } | undefined {
     return this.made.get(id)?.token;
   }
   drag(id: string, x: number, y: number) {
-    this.dragged = { id, x, y };
+    const t = this.made.get(id)?.token;
+    this.dragged = { id, x, y, dx: t ? x - t.x : 0, dy: t ? y - t.y : 0 };
   }
   /** Someone else is dragging it. */
   dragOther(id: string, x: number, y: number) {
@@ -221,7 +233,8 @@ export class TokenLayer {
     const told = this.pointed && this.made.has(this.pointed) ? this.pointed : this.selected;
     for (const m of this.made.values()) {
       const t = m.token;
-      const held = this.dragged?.id === t.id ? this.dragged : undefined;
+      const d = this.dragged;
+      const held = d?.id === t.id ? d : d && this.group.has(d.id) && this.group.has(t.id) ? { x: t.x + d.dx, y: t.y + d.dy } : undefined;
       const other = this.others.get(t.id);
       // No word for a while: they lost their line in the middle of it.
       if (other && now - other.at > 10_000) this.others.delete(t.id);
@@ -242,7 +255,7 @@ export class TokenLayer {
       if (named) this.labels.addChild(m.label);
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
       this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told);
-      if (t.id !== this.selected) continue;
+      if (t.id !== this.selected && !this.group.has(t.id)) continue;
       const r = side / 2 + 4 / scale;
       (t.shape === "circle" ? this.ring.circle(x, y, r) : this.ring.roundRect(x - r, y - r, 2 * r, 2 * r, side * 0.08)).stroke({ color: 0xf2d27a, width: 3 / scale });
     }    return more;

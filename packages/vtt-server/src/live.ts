@@ -46,7 +46,7 @@ export class Live {
   private view(v: Viewer): FromRoom {
     if (!v.dm) return { type: "table", ...this.store.table(v.characters) };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false } };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false } };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {

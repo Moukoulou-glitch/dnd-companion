@@ -108,6 +108,8 @@ export class RoomStore {
     sql.exec("CREATE TABLE IF NOT EXISTS sights (scene TEXT PRIMARY KEY, is_on INTEGER NOT NULL, shared INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS seen (scene TEXT NOT NULL, who TEXT NOT NULL, bits BLOB NOT NULL, PRIMARY KEY (scene, who))");
     sql.exec("CREATE TABLE IF NOT EXISTS minis (key INTEGER PRIMARY KEY, body BLOB NOT NULL)");
+    // 4d2: whether what was seen stays in sight, dim.
+    if (!this.rows<{ name: string }>("PRAGMA table_info(sights)").some((c) => c.name === "memory")) this.sql.exec("ALTER TABLE sights ADD COLUMN memory INTEGER NOT NULL DEFAULT 0");
     // 4c: walls, doors and windows, and how many times a scene's have changed.
     sql.exec("CREATE TABLE IF NOT EXISTS walls (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
     sql.exec("CREATE TABLE IF NOT EXISTS wall_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
@@ -235,8 +237,8 @@ export class RoomStore {
   /** What's been seen, as kept: one of a scene for each who. */
   private readonly memory = new Map<string, Seen>();
   sight(scene: string): Sight {
-    const r = this.rows<{ is_on: number; shared: number }>("SELECT is_on, shared FROM sights WHERE scene = ?", scene)[0];
-    return { on: !!r?.is_on, shared: !!r?.shared };
+    const r = this.rows<{ is_on: number; shared: number; memory: number }>("SELECT is_on, shared, memory FROM sights WHERE scene = ?", scene)[0];
+    return { on: !!r?.is_on, shared: !!r?.shared, memory: !!r?.memory };
   }
   setSight(scene: string, s: Sight): RoomAnswer<{ ok: true }> {
     const row = this.scene(scene);
@@ -247,7 +249,7 @@ export class RoomStore {
       const at = tilesAt(row.width, row.height, 0);
       if (have !== at.across * at.down) return { ok: false, error: "incomplete" };
     }
-    this.sql.exec("INSERT OR REPLACE INTO sights (scene, is_on, shared) VALUES (?, ?, ?)", scene, s.on ? 1 : 0, s.shared ? 1 : 0);
+    this.sql.exec("INSERT OR REPLACE INTO sights (scene, is_on, shared, memory) VALUES (?, ?, ?, ?)", scene, s.on ? 1 : 0, s.shared ? 1 : 0, s.memory ? 1 : 0);
     return { ok: true, value: { ok: true } };
   }
   addMinis(id: string, batch: Uint8Array): RoomAnswer<{ added: number }> {
@@ -291,16 +293,23 @@ export class RoomStore {
   private who(scene: string, email: string) {
     return this.sight(scene).shared ? "the party" : email;
   }
-  /** What a player sees now is added to what they've seen: all of it, and whether there's more than before. None: no eyes needed. */
+  /** What a player sees now, with what they've seen when they remember it; and whether it's other than before. None: no eyes needed. */
   lookAround(email: string, characters: string[]): { scene: string; bits: string; more: boolean } | undefined {
     const id = this.shown();
     const row = id ? this.scene(id) : undefined;
     const areas = row && this.inSight(row, characters);
     if (!row || !areas) return undefined;
     const who = this.who(row.id, email);
-    const seen = this.seenBy(row, who);
+    const was = this.seenBy(row, who);
+    // Without memory there's only what they see now: the rest of the map isn't theirs any more, on the screen or off it.
+    const { memory } = this.sight(row.id);
+    const seen = memory ? was : seenOf(row);
     let more = 0;
     for (const a of areas) more += note(seen, a);
+    if (!memory) {
+      more = seen.bits.some((b, i) => b !== was.bits[i]) ? 1 : 0;
+      this.memory.set(`${row.id} ${who}`, seen);
+    }
     const bits = packBits(seen);
     if (more) this.sql.exec("INSERT OR REPLACE INTO seen (scene, who, bits) VALUES (?, ?, ?)", row.id, who, bits.buffer);
     return { scene: row.id, bits: toText(bits), more: more > 0 };
@@ -451,7 +460,7 @@ export class RoomStore {
     });
     const doors = (areas ? this.eyes.doors(areas) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
-      scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: areas?.map((a) => a.flatMap((p) => [Math.round(p.x), Math.round(p.y)])) ?? null },
+      scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: areas?.map((a) => a.flatMap((p) => [Math.round(p.x), Math.round(p.y)])) ?? null, memory: this.sight(id).memory },
       tokens,
       doors: doors.map((d) => ({ id: d.id, ax: d.points[0]![0], ay: d.points[0]![1], bx: d.points.at(-1)![0], by: d.points.at(-1)![1], open: !!d.open })),
     };

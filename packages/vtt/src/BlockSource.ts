@@ -54,6 +54,8 @@ export class BlockSource {
   private readonly full: Asker;
   private readonly small: Asker;
   private readonly minis = new Map<string, Uint8Array>();
+  /** The latest whole ones, as they came: walking back into a room asks for nothing. */
+  private readonly wholes = new Map<string, Uint8Array>();
   private readonly made = new Map<string, { canvas: OffscreenCanvas; has: Map<string, number> }>();
   /** What there is of each tile, by level (blockStates). */
   states: Uint32Array[] = [];
@@ -69,7 +71,13 @@ export class BlockSource {
   }
   async tile(t: TileOf): Promise<ImageBitmap> {
     if (!t.z) {
-      const body = await this.full.get(t);
+      const k = `${t.x}.${t.y} ${this.state(t)}`;
+      const body = this.wholes.get(k) ?? (await this.full.get(t));
+      if (body) {
+        this.wholes.delete(k);
+        this.wholes.set(k, body);
+        if (this.wholes.size > 600) this.wholes.delete(this.wholes.keys().next().value!);
+      }
       if (!body) throw new Error("Some of the map didn't load.");
       return decode(body);
     }

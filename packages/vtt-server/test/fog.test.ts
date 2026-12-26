@@ -141,7 +141,7 @@ describe("3b: what a player is sent", () => {
     const p = { dm: false, characters: ["lyra"], look: null };
     expect([s.sees(p, near), s.sees(p, near, { x: 60, y: 60 }), s.sees(p, near, { x: 550, y: 50 }), s.sees(p, far), s.mayMove(p, mine)]).toEqual([true, true, false, false, true]);
     // Nor its shapes and areas' number, only what's open of each tile.
-    expect(Object.keys(s.table([]).scene!).sort()).toEqual(["cover", "grid", "id", "map", "sight"]);
+    expect(Object.keys(s.table([]).scene!).sort()).toEqual(["cover", "grid", "id", "map", "memory", "sight"]);
     value(s.changeCover(scene, { on: false, edition: 1, shapes: [], states: states([]), drew: 0 }));
     expect(s.table([]).tokens.length).toBe(3);
   });

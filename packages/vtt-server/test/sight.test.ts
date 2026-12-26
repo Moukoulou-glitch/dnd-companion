@@ -21,7 +21,7 @@ const WALLS: Wall[] = [
   { id: id(2), kind: "door", points: [[512, 200], [512, 300]] },
   { id: id(3), kind: "wall", points: [[512, 300], [512, 512]] },
 ];
-function table(on = true, shared = false) {
+function table(on = true, shared = false, memory = true) {
   const s = new RoomStore(sql());
   const { map } = s.startMap({ name: "Two rooms", ...SIZE });
   const tiles: TileOf[] = [];
@@ -33,9 +33,9 @@ function table(on = true, shared = false) {
   const scene = value(s.finishMap(map)).id;
   value(s.changeScene(scene, { grid: { type: "square", size: 64, x: 0, y: 0, color: "#ffffff", opacity: 0.3, line: 1 } }));
   value(s.changeWalls(scene, { remove: [], put: WALLS }));
-  expect(s.setSight(scene, { on: true, shared })).toEqual({ ok: false, error: "incomplete" });
+  expect(s.setSight(scene, { on: true, shared, memory })).toEqual({ ok: false, error: "incomplete" });
   value(s.addMinis(map, packTiles(Array.from({ length: 8 }, (_, i) => ({ z: MINI_Z, x: i % 4, y: Math.floor(i / 4), body: pic(2) })))));
-  value(s.setSight(scene, { on, shared }));
+  value(s.setSight(scene, { on, shared, memory }));
   s.show(scene);
   const add = (x: number, y: number, more: Partial<NewToken>) => value(s.addToken(scene, { x, y, ...more })).id;
   const every = Array.from({ length: 8 }, (_, i) => ({ x: i % 4, y: Math.floor(i / 4) }));
@@ -119,6 +119,18 @@ describe("4d: a player sees through their own eyes", () => {
     expect(r.s.table(["lyra"]).tokens.length).toBe(1);
     r.s.forget(r.scene);
     expect(r.gets("l@x.gr")).toEqual([]);
+  });
+  it("without memory: only what they see now, on the screen and off it", () => {
+    const r = table(true, false, false);
+    const lyra = r.add(100, 250, { character: "lyra" });
+    const first = r.s.lookAround("l@x.gr", ["lyra"])!;
+    expect([first.more, r.s.lookAround("l@x.gr", ["lyra"])!.more, r.s.table(["lyra"]).scene!.memory]).toEqual([true, false, false]);
+    value(r.s.changeToken(lyra, { x: 950 }));
+    expect(r.s.lookAround("l@x.gr", ["lyra"])!.more).toBe(true);
+    // The first room is gone, but for the blocks along the wall between them.
+    expect(r.gets("l@x.gr").filter((k) => k.startsWith("0"))).toEqual([]);
+    value(r.s.changeToken(lyra, { x: 100 }));
+    expect(r.s.lookAround("l@x.gr", ["lyra"])!.bits).toBe(first.bits);
   });
   it("shared: what one sees, all do", () => {
     const r = table(true, true);
