@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
+import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
 import { across } from "./shared/numbers";
 import { LABEL_MAX, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
@@ -71,11 +72,12 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [shown, setShown] = useState<string | null>();
   const [sight, setSight] = useState<Sight>({ on: false, shared: false, memory: false, ambient: "day" });
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late, now: askNow, sizes, work } = useNumbers(campaign, here.length > 0);
+  const { numbers, books, late, now: askNow, facts, hand: people } = useNumbers(campaign, here.length > 0);
   /** The companion's combat, while there's one. */
-  const [fight, setFight] = useState<Fight | null>(null);
-  const hand = useFightDo(campaign, fight, setError);
-  const changes = useChanges(campaign, work, askNow, setError);
+  const [heardFight, setFight] = useState<Fight | null>(null);
+  const hand = useFightDo(campaign, heardFight, setError);
+  const fight = hand.fight;
+  const changes = useChanges(campaign, people, hand, setError);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
   const wallTools = useThings<Wall>(async () => {
@@ -170,7 +172,13 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       // One of a group taken hold of: they stay together.
       setGroup((g) => (id && g.has(id) ? g : new Set()));
     },
+    toggle: (id: string) => {
+      const next = new Set(group.size ? group : selected ? [selected] : []);
+      if (!next.delete(id)) next.add(id);
+      now.many([...next]);
+    },
     many: (ids: string[]) => {
+      if (ids.length > 1) setPanel(undefined);
       setSelected(ids.length === 1 ? ids[0] : undefined);
       setGroup(new Set(ids.length > 1 ? ids : []));
     },
@@ -187,6 +195,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing, {
       select: (id) => on.current.select(id),
       many: (ids) => on.current.many(ids),
+      toggle: (id) => on.current.toggle(id),
       moveAll: (to) => on.current.moveAll(to),
       move: (id, x, y) => on.current.move(id, x, y),
       drag: (id, x, y) => on.current.drag(id, x, y),
@@ -214,10 +223,10 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   /** The combat's monsters onto the map, side by side in the middle of the screen, each as big as its stat block says. */
   const placeAll = async (monsters: Fighter[], hidden: boolean) => {
     try {
-      const of = await sizes([...new Set(monsters.flatMap((f) => (f.creature && !f.size ? [f.creature] : [])))]);
+      const of = await facts([...new Set(monsters.flatMap((f) => (f.creature && !f.size ? [f.creature] : [])))]);
       const near = view.current!.middle();
       for (const f of monsters) {
-        const size = f.size ? across(f.size) : ((f.creature && of[f.creature]) || 1);
+        const size = f.size ? across(f.size) : ((f.creature && of[f.creature]?.size) || 1);
         const made = await place({ label: f.name.slice(0, LABEL_MAX), monster: f.key, size, color: "#c23b48", hidden }, near, latest.current);
         latest.current = [...latest.current, { ...made, name: "" }];
       }
@@ -361,14 +370,25 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           reveal={(ids) => ids.forEach((id) => change(id, { hidden: false }))}
         />
       )}
-      {chosen && (
+      {group.size > 1 && (
+        <GroupPanel
+          tokens={tokens.filter((t) => group.has(t.id))}
+          changes={changes}
+          facts={facts}
+          one={(id) => now.many([id])}
+          close={() => {
+            now.many([]);
+            back();
+          }}
+        />
+      )}
+      {chosen && group.size < 2 && (
         <TokenPanel
           key={chosen.id}
           campaign={campaign}
           token={chosen}
           characters={characters}
           fight={fight}
-          hand={hand}
           changes={changes}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}

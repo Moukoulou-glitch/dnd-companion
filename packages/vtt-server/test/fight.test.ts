@@ -92,6 +92,23 @@ describe("5a: the companion's combat, at the tabletop", () => {
     expect(await monster("Goblin")).toMatchObject({ hp: 0, conditions: ["prone"], health: "down" });
     expect((await phone(DM, "GET", `/api/combat/${id}/log`)).data.log.map((l: { text: string }) => l.text)).toContain("Goblin is down.");
   });
+  it("several monsters at once, each its own; undone only where nothing has changed since; one that's gone is passed over", async () => {
+    const id = await begun();
+    const [ogre, goblin] = [(await monster("Ogre")).key, (await monster("Goblin")).key];
+    const hps = async () => [(await monster("Ogre")).hp, (await monster("Goblin")).hp];
+    expect(await act({ do: "many", changes: [{ do: "hurt", key: ogre, amount: 20 }, { do: "hurt", key: goblin, amount: 3 }] })).toEqual({ ok: true, value: {} });
+    expect(await hps()).toEqual([39, 4]);
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "monster", key: goblin, hp: 1 });
+    const back = (key: string, now: number, to: number) => ({ do: "set" as const, key, now: { hp: now, temp: 0 }, to: { hp: to, temp: 0 } });
+    expect(await act({ do: "many", changes: [back(ogre, 39, 59), back(goblin, 4, 7), { do: "hurt", key: "m:gone", amount: 1 }] })).toEqual({ ok: true, value: { missed: 2 } });
+    expect(await hps()).toEqual([59, 1]);
+    expect(await act({ do: "many", changes: [{ do: "hurt", key: "m:gone", amount: 1 }] })).toEqual({ ok: false, error: "refused" });
+  });
+  it("says what the DM's own creatures resist: the tabletop has the others' stat blocks", async () => {
+    const id = await begun();
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "add", monsters: [{ name: "Wisp", hp: 5, custom: { immune: ["fire"], text: "Secret notes" } }] });
+    expect((await monster("Wisp")).defenses).toEqual({ resist: [], immune: ["fire"], vulnerable: [] });
+  });
   it("the turn moves once however many press it; those at 0 are passed over", async () => {
     await begun();
     await act({ do: "hurt", key: (await monster("Ogre")).key, amount: 99 });

@@ -73,8 +73,11 @@ const summary = (r: Omit<Row, "data">) => ({ id: r.id, owner: r.owner, name: r.n
 const TAG_KINDS = ["player", "character", "level", "campaign", "general"] as const;
 type Tags = Partial<Record<(typeof TAG_KINDS)[number], string>>;
 /** The tags' table, made the first time it's needed (no step in Cloudflare's console). */
+const tagsReady = new WeakSet<object>();
 export async function tagsTable(env: Env): Promise<void> {
+  if (tagsReady.has(env.DB)) return;
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS character_tags (id TEXT PRIMARY KEY, tags TEXT NOT NULL)").run();
+  tagsReady.add(env.DB);
 }
 /** The DM's campaign clocks, one per Campaign tag, made the first time they're needed. */
 async function clocksTable(env: Env): Promise<void> {
@@ -146,8 +149,11 @@ async function peacefulCampaigns(env: Env): Promise<Set<string>> {
   return new Set(((await env.DB.prepare("SELECT name FROM campaign_peaceful").all<{ name: string }>()).results ?? []).map((r) => r.name));
 }
 const NO_FRIENDLY_FIRE = "Friendly fire is off in this campaign: no attacks or harmful spells on another player's character. Your DM can turn it on.";
+const activeReady = new WeakSet<object>();
 async function activeTable(env: Env): Promise<void> {
+  if (activeReady.has(env.DB)) return;
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_active (name TEXT PRIMARY KEY, since INTEGER NOT NULL)").run();
+  activeReady.add(env.DB);
 }
 export async function activeCampaigns(env: Env): Promise<Set<string>> {
   await activeTable(env);

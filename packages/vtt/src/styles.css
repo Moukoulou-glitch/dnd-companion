@@ -1016,3 +1016,76 @@ label.row,
 .panel .sent p:first-child {
   color: var(--text);
 }
+
+.sent .was {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+.shares-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.shares {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.shares li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.shares .grow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+}
+.shares .hint {
+  flex-basis: 100%;
+  color: var(--gold);
+}
+.link {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.link:hover {
+  color: var(--teal);
+}
+.share {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.share button {
+  min-width: 36px;
+  min-height: 40px;
+  padding: 0 7px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 0;
+  cursor: pointer;
+}
+.share button + button {
+  border-left: 1px solid var(--line);
+}
+.share button[aria-checked="true"] {
+  color: #fff;
+  background: #1f6f63;
+}

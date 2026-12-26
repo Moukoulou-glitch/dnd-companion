@@ -4,7 +4,7 @@
  */
 import packs from "virtual:content-packs";
 import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
-import { open, work } from "./shared/change";
+import { Opened } from "./shared/change";
 import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
@@ -23,9 +23,11 @@ function lend(refs: ReturnType<typeof referencesOf>) {
   }
 }
 
+/** Those read before, open: what's new in them is all that's worked out. */
+let opened = new Opened(registry, lend);
+
 function numbers(c: SavedCharacter): Numbers {
-  const { ops, log } = open(c, registry, lend);
-  const ch = log.character;
+  const { ops, character: ch } = opened.open(c);
   const sheet = derive(ch, registry);
   // What it uses now (not what it once did, or a form that isn't in the content here).
   const lacks = referencesOf(ch, []).flatMap((r) => standIns.get(r.id) ?? []);
@@ -49,6 +51,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     // Read anew on the content without them: a file taken off leaves nothing behind.
     registry = ContentRegistry.fromValidated(packs);
     standIns.clear();
+    opened = new Opened(registry, lend);
     try {
       const { pack, report } = bookPack(m.files, registry);
       if (m.files.length) registry.add(pack);
@@ -60,13 +63,13 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
   }
   if (m.do === "change") {
     try {
-      return say({ is: "change", worked: work(m.character, m.change, registry, lend) });
+      return say({ is: "change", worked: opened.work(m.character, m.change) });
     } catch (err) {
       console.error(err);
       return say({ is: "change" });
     }
   }
-  if (m.do === "sizes") return say({ is: "sizes", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, across(c.size)]] : []; })) });
+  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [] }]] : []; })) });
   for (const c of m.characters) {
     try {
       say({ is: "numbers", id: c.id, numbers: numbers(c) });
