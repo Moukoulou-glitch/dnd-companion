@@ -6,8 +6,8 @@ import { z } from "zod";
 import { inside, note } from "./blocks";
 import type { Eyes } from "./eyes";
 import { toText } from "./fog";
-import { Ambient } from "./lights";
-import { Seen, type Point, type Polygon } from "./vision";
+import { Ambient, reach, type Glow } from "./lights";
+import { Seen, wedge, type Point, type Polygon } from "./vision";
 
 /** Lit places are told in small squares of this side: soft shadows, and nothing of a wall they don't see. */
 export const GLOW_STEP = 16;
@@ -16,7 +16,7 @@ const N = z.number();
 export const Looked = z.object({
   ambient: Ambient,
   eyes: z.array(z.object({ x: N, y: N, dark: N, area: z.array(N) })),
-  glows: z.array(z.object({ x: N, y: N, bright: N, dim: N, color: z.string(), effect: z.enum(["steady", "flame", "pulse"]), at: z.tuple([N, N, N, N]), bits: z.string() })),
+  glows: z.array(z.object({ x: N, y: N, bright: N, dim: N, color: z.string(), effect: z.enum(["steady", "flame", "pulse"]), angle: N, direction: N, vivid: z.boolean(), at: z.tuple([N, N, N, N]), bits: z.string() })),
 });
 export type Looked = z.infer<typeof Looked>;
 
@@ -30,9 +30,14 @@ export interface Glowing extends Point {
   dim: number;
   color: string;
   effect: "steady" | "flame" | "pulse";
+  angle?: number | undefined;
+  direction?: number | undefined;
+  vivid?: boolean | undefined;
 }
+/** A light on a map: its distances from feet, where it stands (or who carries it, that many squares big). */
+export const glowing = (g: Glow, at: Point, cell: number, size = 1): Glowing => ({ ...g, x: at.x, y: at.y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size) });
 
-const glowKey = (g: Glowing) => `${g.x} ${g.y} ${g.bright} ${g.dim} ${g.color} ${g.effect}`;
+const glowKey = (g: Glowing) => `${g.x} ${g.y} ${g.bright} ${g.dim} ${g.color} ${g.effect} ${g.angle ?? 360} ${g.direction ?? 0} ${g.vivid ?? ""}`;
 const shifted = (area: Polygon, x: number, y: number): Polygon => area.map((p) => ({ x: p.x - x, y: p.y - y }));
 
 export class Look {
@@ -51,7 +56,7 @@ export class Look {
     this.key = `${this.who}|${ambient}|${glows.map(glowKey).join(";")}`;
     this.areas = viewers.map((v) => eyes.from(v));
     // Without anyone to see it there's no light to work out.
-    this.lit = viewers.length ? glows.filter((g) => g.dim > 0).map((glow) => ({ glow, area: eyes.from(glow, glow.dim) })) : [];
+    this.lit = viewers.length ? glows.filter((g) => g.dim > 0).map((glow) => ({ glow, area: eyes.once(`area ${glowKey(glow)}`, () => wedge(eyes.from(glow, glow.dim), glow, glow.direction ?? 0, glow.angle ?? 360)) })) : [];
   }
   private isLit(p: Point): boolean {
     return this.lit.some(({ glow: g, area }) => Math.hypot(g.x - p.x, g.y - p.y) <= g.dim && inside(area, p));
@@ -121,6 +126,6 @@ export class Look {
       if (!b) return;
       for (let y = Math.max(0, Math.floor(i / n) - 1); y <= Math.min(n - 1, Math.floor(i / n) + 1); y++) for (let x = Math.max(0, (i % n) - 1); x <= Math.min(n - 1, (i % n) + 1); x++) bits[(y * n + x) >> 3]! |= 1 << ((y * n + x) & 7);
     });
-    return any ? { x: Math.round(g.x), y: Math.round(g.y), bright: Math.round(g.bright), dim: Math.round(g.dim), color: g.color, effect: g.effect, at: [x0, y0, n, n], bits: toText(bits) } : undefined;
+    return any ? { x: Math.round(g.x), y: Math.round(g.y), bright: Math.round(g.bright), dim: Math.round(g.dim), color: g.color, effect: g.effect, angle: g.angle ?? 360, direction: g.direction ?? 0, vivid: !!g.vivid, at: [x0, y0, n, n], bits: toText(bits) } : undefined;
   }
 }

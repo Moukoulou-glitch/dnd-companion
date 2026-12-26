@@ -12,7 +12,7 @@ import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
 import { Eyes } from "./shared/eyes";
 import { reach, type Ambient, type Glow, type Light } from "./shared/lights";
-import { Look, type Looked } from "./shared/look";
+import { Look, glowing, type Looked } from "./shared/look";
 import type { Wall } from "./shared/walls";
 import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
 
@@ -355,7 +355,7 @@ export class MapView {
     const look = new Look(
       this.theirs,
       [{ x: at.x, y: at.y, dark: reach(t.dark, cell, chosen.size) }],
-      glows.map(({ g, x, y, size }) => ({ x, y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size), color: g.color, effect: g.effect })),
+      glows.map(({ g, x, y, size }) => glowing(g, { x, y }, cell, size)),
       t.ambient,
     );
     this.veiled().set(look.told(), undefined);

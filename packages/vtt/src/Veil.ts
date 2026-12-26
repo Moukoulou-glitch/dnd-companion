@@ -46,8 +46,16 @@ void main(void) {
   float lum = clamp(max(l.r, max(l.g, l.b)), 0.0, 1.0);
   float grey = dot(c.rgb, vec3(0.3, 0.59, 0.11));
   vec3 night = grey * vec3(0.56, 0.62, 0.72) * e.g * dark * (1.0 - lum);
+  vec3 seen = c.rgb * l + night;
+  // A light of whole colour dyes what it falls on, by day too: a red one makes green grass red, not black.
+  vec3 g = texture(uLit, vScreen).rgb;
+  float most = max(g.r, max(g.g, g.b));
+  float least = min(g.r, min(g.g, g.b));
+  float pure = most > 0.02 ? smoothstep(0.6, 0.95, (most - least) / most) : 0.0;
+  vec3 dyed = (grey * 1.5 + 0.05) * (g / max(most, 0.02)) * max(most, lum);
+  seen = mix(seen, dyed, pure * 0.88 * smoothstep(0.0, 0.45, most));
   vec3 past = c.rgb * 0.4 * e.b * uMemory;
-  finalColor = vec4(mix(past, c.rgb * l + night, e.r), c.a);
+  finalColor = vec4(mix(past, seen, e.r), c.a);
 }`;
 
 /** A disc, soft at its rim: how far eyes see in the dark. */
@@ -194,8 +202,11 @@ function lamp(g: Looked["glows"][number]): Sprite {
   const canvas = new OffscreenCanvas(w, h);
   const c = canvas.getContext("2d")!;
   const px = c.createImageData(w, h);
-  // Its own colour, but never so much of it that the map's is lost.
-  const color = [1, 3, 5].map((i) => 0.45 + 0.55 * (parseInt(g.color.slice(i, i + 2), 16) / 255));
+  // Its own colour, but never so much of it that the map's is lost; unless it's wanted whole.
+  const own = [1, 3, 5].map((i) => parseInt(g.color.slice(i, i + 2), 16) / 255);
+  const most = Math.max(...own, 0.01);
+  const color = own.map((v) => (g.vivid ? v / most : 0.45 + 0.55 * v));
+  const half = g.angle / 2;
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4;
@@ -205,9 +216,12 @@ function lamp(g: Looked["glows"][number]): Sprite {
       if (!soft) continue;
       const d = Math.hypot((x0 + x + 0.5) * GLOW_STEP - g.x, (y0 + y + 0.5) * GLOW_STEP - g.y);
       const much = d <= g.bright ? 1.1 - (1.1 - BRIGHT_EDGE) * (d / Math.max(1, g.bright)) ** 2 : BRIGHT_EDGE - (BRIGHT_EDGE - DIM_EDGE) * ((d - g.bright) / Math.max(1, g.dim - g.bright)) ** 0.7;
+      // A beam's sides are soft too.
+      const off = Math.abs(((((Math.atan2((y0 + y + 0.5) * GLOW_STEP - g.y, (x0 + x + 0.5) * GLOW_STEP - g.x) * 180) / Math.PI + 90 - g.direction) % 360) + 540) % 360 - 180);
+      const side = g.angle >= 360 || d < GLOW_STEP * 2 ? 1 : Math.max(0, Math.min(1, (half - off) / Math.min(6, half / 3)));
       // Its last stretch goes out softly.
       const end = Math.max(0, Math.min(1, (g.dim - d) / Math.max(GLOW_STEP, g.dim * 0.08)));
-      for (let k = 0; k < 3; k++) px.data[i + k] = 255 * Math.min(1, much * end * (Math.min(9, soft * 1.5) / 9) * color[k]!);
+      for (let k = 0; k < 3; k++) px.data[i + k] = 255 * Math.min(1, much * end * side * (Math.min(9, soft * 1.5) / 9) * color[k]!);
     }
   c.putImageData(px, 0, 0);
   const texture = Texture.from(canvas as unknown as HTMLCanvasElement, true);

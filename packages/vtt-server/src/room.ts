@@ -7,8 +7,8 @@ import { COVERED, OPEN, fromText, openAt, tileIndex, toText, tokenOpen, type Fog
 import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
 import type { Seen } from "../../vtt/src/shared/vision";
 import { Eyes } from "../../vtt/src/shared/eyes";
-import { Ambient, LIGHTS_MAX, Light, reach, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
-import { Look } from "../../vtt/src/shared/look";
+import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
+import { Look, glowing } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { Vitals, type SeenDoor, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
@@ -325,7 +325,7 @@ export class RoomStore {
     const viewers = tokens.filter((t) => t.character && !t.hidden && (s.shared || characters.includes(t.character))).map((t) => ({ x: t.x, y: t.y, dark: reach(this.vitals(t.character!)?.senses?.darkvision ?? 0, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
-    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ ...l, size: 1 })), ...tokens.flatMap((t) => (t.glow && !t.hidden ? [{ ...t.glow, x: t.x, y: t.y, size: t.size }] : []))].map((g) => ({ x: g.x, y: g.y, bright: reach(g.bright, cell, g.size), dim: reach(g.bright + g.dim, cell, g.size), color: g.color, effect: g.effect }));
+    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => glowing(l, l, cell)), ...tokens.flatMap((t) => (t.glow && !t.hidden ? [glowing(t.glow, t, cell, t.size)] : []))];
     const look = new Look(eyes, viewers, glows, s.ambient);
     this.looks.set(key, look);
     return look;
@@ -591,6 +591,9 @@ export class RoomStore {
     const { id: _, ...now } = was;
     const t = TokenData.safeParse({ ...now, ...change });
     if (!t.success || !this.hasImage(t.data.image)) return { ok: false, error: "bad-request" };
+    // A beam that's carried turns the way its bearer goes.
+    const { glow } = t.data;
+    if (glow?.angle && glow.angle < 360 && !("glow" in change) && Math.hypot(t.data.x - was.x, t.data.y - was.y) > 1) t.data.glow = { ...glow, direction: towards(was, t.data) };
     const data = "character" in change || "fixed" in change ? this.asBig(t.data, this.sceneOf(id)!) : t.data;
     this.sql.exec("UPDATE tokens SET image = ?, data = ? WHERE id = ?", t.data.image, JSON.stringify(data), id);
     // A move says nothing new about its looks.

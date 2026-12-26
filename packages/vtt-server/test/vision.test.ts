@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Seen, sight, splitWalls, type Point, type Polygon, type Wall } from "../../vtt/src/shared/vision.js";
+import { Seen, sight, splitWalls, wedge, type Point, type Polygon, type Wall } from "../../vtt/src/shared/vision.js";
 
 let seed = 11;
 const rnd = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
@@ -66,5 +66,27 @@ describe("4b: what's in sight", () => {
     expect([lit.at(50, 50), lit.at(75, 50), lit.at(95, 95), lit.at(150, 50), lit.at(-5, 5)]).toEqual([true, true, false, false, false]);
     seen.fill([{ x: 50, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 50, y: 100 }], undefined, lit);
     expect([seen.at(45, 50), seen.at(55, 50), seen.at(150, 50)]).toEqual([false, true, false]);
+  });
+});
+
+describe("4f: a beam", () => {
+  it("is what's in sight, and within its degrees: any width, any way", () => {
+    const walls = splitWalls(Array.from({ length: 60 }, () => wall(rnd(2000), rnd(2000), rnd(2000), rnd(2000))));
+    let looked = 0;
+    for (let round = 0; round < 60; round++) {
+      const eye = { x: 400 + rnd(1200) + 0.31, y: 400 + rnd(1200) + 0.57 };
+      const area = sight(eye, walls, 700);
+      const [direction, angle] = [rnd(360), 5 + rnd(355)];
+      const beam = wedge(area, eye, direction, angle);
+      for (let i = 0; i < 200; i++) {
+        const p = { x: eye.x + rnd(1300) - 650 + 0.13, y: eye.y + rnd(1300) - 650 + 0.29 };
+        const off = Math.abs(((((Math.atan2(p.y - eye.y, p.x - eye.x) * 180) / Math.PI + 90 - direction) % 360) + 540) % 360 - 180);
+        // Right on its side, either will do.
+        if (Math.abs(off - angle / 2) < 0.2) continue;
+        looked++;
+        expect(inside(beam, p), JSON.stringify({ round, eye, p, direction, angle })).toBe(inside(area, p) && off < angle / 2);
+      }
+    }
+    expect(looked).toBeGreaterThan(8000);
   });
 });

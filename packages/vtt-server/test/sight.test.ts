@@ -287,6 +287,22 @@ describe("4e: light and dark", () => {
     value(r.s.changeToken(guard, { x: 300, hidden: true }));
     expect([names(r), r.s.table(["lyra"]).scene!.sight!.glows]).toEqual([["Lyra"], []]);
   });
+  it("a beam lights only the way it points; one that's carried turns the way its bearer goes", () => {
+    const r = night();
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 330, 250, { angle: 60, direction: 270 })] }));
+    expect(names(r)).toEqual(["Lyra", "Near"]);
+    value(r.s.changeLights(r.scene, { remove: [], put: [light(1, 330, 250, { angle: 60, direction: 36 })] }));
+    expect(names(r)).toEqual(["Far", "Lyra"]);
+    value(r.s.changeLights(r.scene, { remove: [id(1)], put: [] }));
+    const guard = r.add(330, 400, { label: "Guard", glow: { ...TORCH, angle: 60, direction: 90 } });
+    const way = () => value(r.s.tokens(r.scene)).tokens.find((t) => t.id === guard)!.glow!.direction;
+    value(r.s.changeToken(guard, { x: 330, y: 250 }));
+    expect(way()).toBe(0);
+    value(r.s.changeToken(guard, { x: 300 }));
+    expect([way(), names(r).includes("Near"), names(r).includes("Far")]).toEqual([270, true, false]);
+    value(r.s.changeToken(guard, { label: "Watch" }));
+    expect(way()).toBe(270);
+  });
   it("of a light partly in sight, only that part is told", () => {
     const r = night();
     // Its door open, the second room's light falls on a strip of it from where Lyra stands.

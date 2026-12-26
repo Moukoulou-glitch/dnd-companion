@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { LightTool } from "./LightTool";
-import { KINDS, kindOf, type Ambient, type Glow, type Light } from "./shared/lights";
+import { KINDS, glowOf, kindOf, type Ambient, type Glow, type Light } from "./shared/lights";
 import type { Sight } from "./shared/live";
 import type { Things } from "./useThings";
 
@@ -14,6 +14,7 @@ const TELLS: Record<Ambient, string> = {
 /** The same few choices for any light, on the map or carried. */
 export function GlowFields({ glow, change }: { glow: Glow; change: (g: Glow) => void }) {
   const kind = kindOf(glow);
+  const angle = glow.angle ?? 360;
   const feet = (name: "bright" | "dim", text: string) => (
     <label className="stack grow">
       <span>{text}</span>
@@ -24,7 +25,7 @@ export function GlowFields({ glow, change }: { glow: Glow; change: (g: Glow) => 
     <>
       <label className="stack">
         <span>Kind</span>
-        <select className="field" value={kind ?? ""} onChange={(e) => change(KINDS.find((k) => k.name === e.target.value)!.glow)}>
+        <select className="field" value={kind ?? ""} onChange={(e) => change({ ...(glow.direction !== undefined ? { direction: glow.direction } : {}), ...KINDS.find((k) => k.name === e.target.value)!.glow })}>
           {!kind && <option value="">Your own</option>}
           {KINDS.map((k) => (
             <option key={k.name}>{k.name}</option>
@@ -49,6 +50,20 @@ export function GlowFields({ glow, change }: { glow: Glow; change: (g: Glow) => 
           <input type="color" value={glow.color} onChange={(e) => change({ ...glow, color: e.target.value.toLowerCase() })} />
         </label>
       </div>
+      <label className="row check">
+        <input type="checkbox" checked={!!glow.vivid} onChange={(e) => change(glowOf({ ...glow, vivid: e.target.checked }))} />
+        <span>Full colour: what it falls on takes its colour</span>
+      </label>
+      <label className="row">
+        <span className="grow">Width {angle === 360 ? "all round" : `${angle}°`}</span>
+        <input type="range" aria-label="Width in degrees" min={10} max={360} step={5} value={angle} onChange={(e) => change(Number(e.target.value) === 360 ? glowOf({ ...glow, angle: undefined, direction: undefined }) : { ...glow, angle: Number(e.target.value), direction: glow.direction ?? 0 })} />
+      </label>
+      {angle < 360 && (
+        <label className="row">
+          <span className="grow">Direction {glow.direction ?? 0}°</span>
+          <input type="range" aria-label="Direction in degrees" min={0} max={355} step={5} value={glow.direction ?? 0} onChange={(e) => change({ ...glow, direction: Number(e.target.value) })} />
+        </label>
+      )}
     </>
   );
 }
@@ -96,7 +111,8 @@ export function LightsPanel({ tool, things, sight, setSight, picked, pick, close
       {!sight.on && <p className="problem">Players see light and dark only while Vision is on for this scene.</p>}
       {one ? (
         <div className="numbers">
-          <GlowFields glow={{ bright: one.bright, dim: one.dim, color: one.color, effect: one.effect }} change={(g) => change({ remove: [], put: [{ ...one, ...g }] })} />
+          <GlowFields glow={glowOf(one)} change={(g) => change({ remove: [], put: [{ id: one.id, x: one.x, y: one.y, ...(one.off ? { off: true } : {}), ...g }] })} />
+          {one.angle !== undefined && one.angle < 360 && <p className="muted small">Or drag the white dot on the map to aim it.</p>}
           <label className="row check">
             <input type="checkbox" checked={!one.off} onChange={(e) => change({ remove: [], put: [{ ...one, off: !e.target.checked }] })} />
             <span>Lit</span>

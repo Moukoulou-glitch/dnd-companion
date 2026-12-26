@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
+import { GlowFields } from "./LightsPanel";
 import { KINDS, kindOf } from "./shared/lights";
 import { followsSize, LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
 import { initials, type Shown } from "./TokenLayer";
@@ -276,6 +277,12 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           ))}
         </select>
       </label>
+      {token.glow && (
+        <div className="numbers">
+          <GlowFields glow={token.glow} change={(glow) => change({ glow })} />
+          {token.glow.angle !== undefined && token.glow.angle < 360 && <p className="muted small">It turns the way its bearer moves.</p>}
+        </div>
+      )}
       <label className="row">
         <span className="grow">Turn</span>
         <input type="range" min={0} max={345} step={15} value={token.rotation} onChange={(e) => change({ rotation: Number(e.target.value) })} />

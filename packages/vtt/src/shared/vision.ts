@@ -118,6 +118,38 @@ export function sight(from: Point, walls: Wall[], range: number): Polygon {
   }
   return out;
 }
+/** The part of an area seen from its middle that lies within so many degrees about a direction (0: up the map, clockwise). */
+export function wedge(area: Polygon, from: Point, direction: number, angle: number): Polygon {
+  if (angle >= 360 || area.length < 3) return area;
+  const [turn, wide] = [Math.PI * 2, (angle * Math.PI) / 180];
+  const start = ((direction - 90) * Math.PI) / 180 - wide / 2;
+  const past = area.map((p) => (((Math.atan2(p.y - from.y, p.x - from.x) - start) % turn) + turn) % turn);
+  // The corners come in order round the middle: from the first past the start.
+  let first = 0;
+  past.forEach((a, i) => a < past[(i + past.length - 1) % past.length]! - Math.PI && (first = i));
+  /** Where the area ends along a direction. */
+  const end = (a: number): Point => {
+    const [c, d] = [Math.cos(a), Math.sin(a)];
+    let best = 0;
+    for (let i = 0, j = area.length - 1; i < area.length; j = i++) {
+      const [p, q] = [area[j]!, area[i]!];
+      const [ex, ey] = [q.x - p.x, q.y - p.y];
+      const by = c * ey - d * ex;
+      if (Math.abs(by) < 1e-9) continue;
+      const t = ((p.x - from.x) * ey - (p.y - from.y) * ex) / by;
+      const u = ((p.x - from.x) * d - (p.y - from.y) * c) / by;
+      if (t > 0 && u >= -1e-9 && u <= 1 + 1e-9) best = Math.max(best, t);
+    }
+    return { x: from.x + c * best, y: from.y + d * best };
+  };
+  const out: Polygon = [{ x: from.x, y: from.y }, end(start)];
+  for (let k = 0; k < area.length; k++) {
+    const i = (first + k) % area.length;
+    if (past[i]! > 1e-9 && past[i]! < wide - 1e-9) out.push(area[i]!);
+  }
+  out.push(end(start + wide));
+  return out;
+}
 /** A wall within a box around the origin, or nothing. */
 function clip(ax: number, ay: number, bx: number, by: number, r: number): Wall | undefined {
   if ((ax > r && bx > r) || (ax < -r && bx < -r) || (ay > r && by > r) || (ay < -r && by < -r)) return undefined;
