@@ -2,6 +2,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { LightsChange } from "../../vtt/src/shared/lights";
+import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts";
 import type { Screen, Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
 import type { FogChange } from "../../vtt/src/shared/fog";
@@ -198,6 +199,30 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async addImage(body: ArrayBuffer) {
     return this.whole(() => this.store.addImage(new Uint8Array(body)), false);
+  }
+  async handouts() {
+    return this.store.handouts();
+  }
+  async addPicture(body: ArrayBuffer) {
+    return this.whole(() => this.store.addPicture(new Uint8Array(body)), false);
+  }
+  /** A change to what's beside the map: told to everyone, without the map. */
+  private handed<T>(change: () => T): T {
+    const r = this.whole(change, false);
+    this.live.handed();
+    return r;
+  }
+  async addHandout(h: HandoutData) {
+    return this.handed(() => this.store.addHandout(h));
+  }
+  async changeHandout(id: string, change: HandoutChange) {
+    return this.handed(() => this.store.changeHandout(id, change));
+  }
+  async deleteHandout(id: string) {
+    return this.handed(() => this.store.deleteHandout(id));
+  }
+  async putBefore(id: string | null) {
+    return this.handed(() => this.store.putBefore(id));
   }
   async setScreen(screen: Screen) {
     return this.whole(() => this.store.setScreen(screen));

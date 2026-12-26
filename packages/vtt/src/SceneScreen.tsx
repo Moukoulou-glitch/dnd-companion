@@ -19,6 +19,8 @@ import { LightsPanel } from "./LightsPanel";
 import { useThings } from "./useThings";
 import type { Light } from "./shared/lights";
 import type { Wall } from "./shared/walls";
+import { HandoutsPanel } from "./HandoutsPanel";
+import type { Handout, Showing } from "./shared/handouts";
 import { ScreenPanel } from "./ScreenPanel";
 import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
@@ -66,7 +68,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts">();
+  const [handouts, setHandouts] = useState<{ all: Handout[]; showing: Showing | null }>({ all: [], showing: null });
   const [screen, setScreen] = useState<Screen>();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
@@ -128,6 +131,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "saved") return askNow();
       if (m.type === "fight") return setFight(m.fight);
+      if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), showing: m.showing });
       if (m.type !== "dm") return;
       setShown(m.shown);
       setHere(m.here);
@@ -347,6 +351,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           Lights
         </button>
         <button
+          aria-expanded={panel === "handouts" && !chosen}
+          onClick={() => {
+            setSelected(undefined);
+            setPanel(panel === "handouts" && !chosen ? undefined : "handouts");
+          }}
+        >
+          Handouts
+        </button>
+        <button
           aria-expanded={panel === "screen" && !chosen}
           title="A second screen for the players round the table"
           onClick={() => {
@@ -473,6 +486,18 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           }}
           picked={light}
           pick={setLight}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {!chosen && panel === "handouts" && (
+        <HandoutsPanel
+          campaign={campaign}
+          handouts={handouts.all}
+          showing={handouts.showing}
+          characters={characters}
           close={() => {
             setPanel(undefined);
             back();

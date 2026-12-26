@@ -286,6 +286,58 @@ describe("6b: the players' shared screen", () => {
     expect(r.screen.got.join("")).not.toMatch(/4321|Troll/);
   });
 
+  it("the eyes picked on it: any creature's in the combat, all of the party's, or as it was; till the next turn", async () => {
+    const r = party();
+    const eyes = () => r.screen.got.map((g) => FromRoom.parse(JSON.parse(g))).flatMap((m) => (m.type === "order" ? [m.fight] : [])).at(-1)!.order.map((e) => e.eyes);
+    const see = (of: string | null) => r.say(r.screen, { type: "eyes", of });
+    r.turn("lyra");
+    expect(eyes()).toEqual([r.lyra, r.borin, r.ogre]);
+    expect(r.last(r.screen)).toMatchObject({ picked: false, party: [{ token: r.lyra, name: "Lyra" }, { token: r.borin, name: "Borin" }] });
+    await see(r.borin);
+    expect([r.names(), r.last(r.screen).through, r.last(r.screen).picked]).toEqual([["Borin", "By Borin"], r.borin, true]);
+    await see(r.ogre);
+    expect(r.names()).toEqual(["By the ogre", "Ogre"]);
+    await see("all");
+    expect([r.names(), r.last(r.screen).through]).toEqual([ALL, null]);
+    await see(null);
+    expect(r.names()).toEqual(["By Lyra", "Lyra"]);
+    await see(r.ogre);
+    // The same turn told again (someone was hurt): it stays. The next one: theirs.
+    r.turn("lyra", { hp: 3 });
+    expect(r.names()).toEqual(["By the ogre", "Ogre"]);
+    r.turn("borin");
+    expect([r.names(), r.last(r.screen).picked]).toEqual([["Borin", "By Borin"], false]);
+    // Not by turns: it stays till another is picked, or the DM sets it anew.
+    r.set({ turn: false });
+    await see(r.lyra);
+    r.turn(M(1));
+    expect(r.names()).toEqual(["By Lyra", "Lyra"]);
+    r.set({ who: "borin" });
+    expect(r.names()).toEqual(["Borin", "By Borin"]);
+  });
+  it("and with no combat too; never a hidden creature's, and nobody else picks", async () => {
+    const r = party();
+    await r.say(r.screen, { type: "eyes", of: r.lyra });
+    expect(r.names()).toEqual(["By Lyra", "Lyra"]);
+    const p = r.sit({ characters: ["borin"] });
+    await r.say(p, { type: "eyes", of: r.borin });
+    expect(r.last(r.screen).through).toBe(r.lyra);
+    expect(JSON.stringify(r.last(p))).not.toMatch(/party|picked|through/);
+    r.turn("lyra");
+    await r.say(r.screen, { type: "eyes", of: r.ogre });
+    value(r.s.changeToken(r.ogre, { hidden: true }));
+    r.live.changed();
+    expect([r.names(), r.last(r.screen).through]).toEqual([["By Lyra", "Lyra"], r.lyra]);
+    expect(p.got.join("")).not.toContain('"eyes":"');
+  });
+  it("a creature on the Ethereal Plane isn't in the players' order, but for who sees it", () => {
+    const r = party();
+    value(r.s.changeToken(r.ogre, { ethereal: true }));
+    r.turn("lyra");
+    const p = r.sit({ characters: ["lyra"] });
+    expect(p.got.join("") + r.screen.got.at(-1)).not.toContain("Ogre");
+  });
+
   const RED = "11111111-1111-4111-8111-111111111111";
   let env: Env;
   beforeEach(() => {

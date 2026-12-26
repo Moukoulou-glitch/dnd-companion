@@ -76,6 +76,16 @@ export class Live {
     this.fights.set(key, text);
     this.tell(s, m);
   }
+  /** What there is to look at beside the map. */
+  private handout(s: Seat) {
+    const v = s.viewer;
+    const all = v.dm ? this.store.handouts() : this.store.handoutsOf(whose(v));
+    const now = this.store.before();
+    this.tell(s, { type: "handouts", all, showing: now && all.some((h) => h.id === now.id) ? now : null });
+  }
+  handed() {
+    for (const s of this.seats()) this.handout(s);
+  }
   private readonly fights = new WeakMap<object, string>();
   /** The combat changed. */
   fought() {
@@ -102,6 +112,7 @@ export class Live {
 
   /** Someone sat down, or something changed: everyone's view, as it is for them now. */
   joined(s: Seat) {
+    this.handout(s);
     this.seen(s, true);
     const view = this.view(s.viewer);
     this.fight(s, view, true);
@@ -160,6 +171,10 @@ export class Live {
         if (r === "done") return this.changed();
         return this.tell(s, r === "locked" ? { type: "locked" } : this.view(v));
       }
+      case "eyes":
+        if (!v.screen) return;
+        this.store.pick(m.of);
+        return this.changed();
       case "look":
         if (!v.dm) return;
         s.keep({ ...v, look: m.scene });
@@ -180,7 +195,9 @@ export class Live {
         return false;
       }
       this.store.setNames(ok.names);
+      const other = ok.characters.join() !== s.viewer.characters.join();
       s.keep({ ...s.viewer, characters: ok.characters, checked: this.now() });
+      if (other) this.handout(s);
     } catch {
       // The companion can't be asked just now: no reason to throw anyone out in the middle of a fight. Asked again
       // with the next message; past STALE_MS the socket closes all the same.
