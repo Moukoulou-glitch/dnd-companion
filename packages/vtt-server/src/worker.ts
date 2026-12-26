@@ -20,7 +20,7 @@ export class Room extends DurableObject<Env> implements RoomApi {
   private readonly live: Live;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.store = new RoomStore(ctx.storage.sql as unknown as Sql);
+    this.store = new RoomStore(this.sqlOf(ctx));
     this.live = new Live(
       this.store,
       () => ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).map((w) => this.seat(w)),
@@ -31,6 +31,10 @@ export class Room extends DurableObject<Env> implements RoomApi {
     );
     // Answered without waking the room: an open table costs nothing while nobody does anything.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  /** The room's database (the local tabletop counts what it costs). */
+  protected sqlOf(ctx: DurableObjectState): Sql {
+    return ctx.storage.sql as unknown as Sql;
   }
   /** Who a socket belongs to is kept with it, so the room may sleep between messages. */
   private seat(socket: WebSocket): Seat & { socket: WebSocket } {

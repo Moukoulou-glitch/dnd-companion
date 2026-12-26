@@ -7,7 +7,8 @@
   "main": "src/index.ts",
   "scripts": {
     "deploy": "wrangler deploy",
-    "table": "wrangler dev -c wrangler.local.toml --port 8789"
+    "table": "wrangler dev -c wrangler.local.toml --port 8789",
+    "table:load": "node dev/load.mjs"
   },
   "dependencies": {
     "@dnd/vtt-contract": "0.1.0"

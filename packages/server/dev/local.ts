@@ -5,9 +5,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { handle, type Env } from "../src/index";
 import { ring, savedBy } from "../src/vtt";
+import { VttBridge as RealBridge } from "../src/worker";
 
 // For the local tabletop (packages/vtt-server), as on Cloudflare.
-export { VttBridge } from "../src/worker";
+const bridgeCost = { read: 0, written: 0 };
+export class VttBridge extends RealBridge {
+  constructor(ctx: ExecutionContext, env: Env) {
+    super(ctx, { ...env, DB: counted(env.DB, bridgeCost) });
+  }
+}
 
 const PEOPLE = ["dm", "p1", "p2", "p3", "p4", "p5", "p6", "stranger"];
 const LOCAL = new Set(["localhost", "127.0.0.1"]);
@@ -17,10 +23,10 @@ const costs = new AsyncLocalStorage<{ read: number; written: number }>();
 /** One wrapper for the Worker's life: the server remembers by it which tables it has made ready. */
 let counting: D1Database | undefined;
 /** Counts what each request costs the database, as Cloudflare would (rows read and written). */
-function counted(db: D1Database): D1Database {
+function counted(db: D1Database, into?: { read: number; written: number }): D1Database {
   const add = (m: unknown) => {
     const x = (m ?? {}) as { rows_read?: number; rows_written?: number };
-    const cost = costs.getStore();
+    const cost = into ?? costs.getStore();
     if (!cost) return;
     cost.read += x.rows_read ?? 0;
     cost.written += x.rows_written ?? 0;
@@ -52,6 +58,7 @@ export default {
   async fetch(req: Request, env: Env, run: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (!LOCAL.has(url.hostname)) return new Response("The local table answers on localhost only.", { status: 403 });
+    if (url.pathname === "/bridge-cost") return Response.json(bridgeCost);
     const as = /^\/as\/([a-z0-9]+)$/.exec(url.pathname);
     if (as && PEOPLE.includes(as[1]!)) return new Response(null, { status: 302, headers: { location: "/", "set-cookie": `who=${as[1]}; Path=/; SameSite=Lax` } });
     const who = req.headers.get("x-table-who") ?? /(?:^|;\s*)who=([a-z0-9]+)/.exec(req.headers.get("cookie") ?? "")?.[1];
