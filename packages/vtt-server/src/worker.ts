@@ -107,7 +107,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
           this.bells = 0;
           this.asked = Date.now();
           const r = await this.env.COMPANION.fight(campaign);
-          if (r.ok && this.whole(() => this.store.setFight(r.value), false)) this.live.fought();
+          const news = r.ok && this.whole(() => this.store.setFight(r.value), false);
+          // A new name is on its token too: everyone's view, not the order alone.
+          if (news) news.tokens ? this.live.changed() : this.live.fought();
         }
       } catch (e) {
         // It stays as last heard; the next bell or the next to sit down asks again.

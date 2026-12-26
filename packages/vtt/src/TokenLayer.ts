@@ -3,7 +3,7 @@ import { imageUrl } from "./api";
 import type { Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
 import type { Token } from "./shared/table";
-import type { Fighter } from "@dnd/vtt-contract";
+import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
 export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string };
@@ -26,7 +26,10 @@ const UNIT = 100;
 
 /** The first letters of a name's first two words. */
 export const initials = (name: string) =>
+  // One under another name: the letters players see.
   name
+    .split(DM_MASK)
+    .at(-1)!
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)

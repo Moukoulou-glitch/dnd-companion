@@ -104,6 +104,14 @@ describe("5a: the companion's combat, at the tabletop", () => {
     expect(await hps()).toEqual([59, 1]);
     expect(await act({ do: "many", changes: [{ do: "hurt", key: "m:gone", amount: 1 }] })).toEqual({ ok: false, error: "refused" });
   });
+  it("P2: one under another name comes with its real one, for the DM's screen; revealed, there's one name again", async () => {
+    const id = await begun();
+    const { key } = await monster("Ogre");
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "monster", key, alias: "Γριά Μάρθα" });
+    expect(await monster("Γριά Μάρθα")).toMatchObject({ key, trueName: "Ogre" });
+    await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "monster", key, alias: null, reveal: true });
+    expect(await monster("Ogre")).not.toHaveProperty("trueName");
+  });
   it("says what the DM's own creatures resist: the tabletop has the others' stat blocks", async () => {
     const id = await begun();
     await phone(DM, "POST", `/api/admin/combat/${id}`, { action: "add", monsters: [{ name: "Wisp", hp: 5, custom: { immune: ["fire"], text: "Secret notes" } }] });
@@ -170,7 +178,10 @@ describe("5a: what each one at the table is told of it", () => {
       return r.value;
     };
     const order = (s: { got: string[] }) => s.got.flatMap((g) => { const m = FromRoom.parse(JSON.parse(g)); return m.type === "order" ? [m.fight] : []; }).at(-1) as SeenFight | null;
-    const now = (f: Fight | null) => store.setFight(f) && live.fought();
+    const now = (f: Fight | null) => {
+      const news = store.setFight(f);
+      if (news) news.tokens ? live.changed() : live.fought();
+    };
     return { store, live, sit, add, order, now };
   }
   it("a player: names, turns and how hurt, never a monster's numbers or key", () => {
@@ -205,5 +216,49 @@ describe("5a: what each one at the table is told of it", () => {
     expect(t.store.setFight({ ...F })).toBe(false);
     t.live.changed();
     expect(said()).toBe(n);
+  });
+
+  const under = (f: Fight, name: string, trueName?: string): Fight => ({ ...f, seq: f.seq + 1, order: f.order.map((e) => (e.key === M(1) ? { ...e, name, ...(trueName ? { trueName } : { trueName: undefined }) } : e)) });
+  const label = (t: ReturnType<typeof table>, id: string) => { const r = t.store.tokens(t.store.shown()!); return r.ok && r.value.tokens.find((x) => x.id === id)?.label; };
+  const names = (s: { got: string[] }) => s.got.flatMap((g) => { const m = FromRoom.parse(JSON.parse(g)); return m.type === "table" ? [m.tokens.map((x) => x.name)] : []; }).at(-1);
+  it("P2: a monster under another name: its token follows, there and back; its real name reaches no player", () => {
+    const t = table();
+    t.now(F);
+    const p = t.sit({ characters: ["lyra"] });
+    const dm = t.sit({ dm: true });
+    t.now(under(F, "Γριά Μάρθα", "Doppelganger"));
+    // Placed while it's under another name: with no label, with its real name (an older page), or linked afterwards.
+    const ids = [t.add({ monster: M(1) }).id, t.add({ monster: M(1), label: "Doppelganger" }).id];
+    const linked = t.add({ label: "Doppelganger", hidden: true });
+    expect(t.store.changeToken(linked.id, { monster: M(1) })).toMatchObject({ ok: true, value: { label: "Γριά Μάρθα" } });
+    t.store.changeToken(linked.id, { hidden: false });
+    t.live.changed();
+    expect(names(p)).toEqual(["Γριά Μάρθα", "Γριά Μάρθα", "Γριά Μάρθα"]);
+    expect(t.order(p)!.order[1]).toMatchObject({ name: "Γριά Μάρθα" });
+    t.now(under(F, "Μάρθα η μάγισσα", "Doppelganger"));
+    expect(names(p)).toEqual(Array(3).fill("Μάρθα η μάγισσα"));
+    for (const w of ["Doppelganger", "trueName"]) expect(p.got.join(""), w).not.toContain(w);
+    expect(dm.got.join("")).toContain('"trueName":"Doppelganger"');
+    // Revealed: now, and only now, it's theirs to know.
+    t.now(under(F, "Doppelganger"));
+    expect(names(p)).toEqual(Array(3).fill("Doppelganger"));
+    // The combat over, it keeps the last name everyone knew.
+    t.now(null);
+    expect(ids.map((id) => label(t, id))).toEqual(["Doppelganger", "Doppelganger"]);
+  });
+  it("P2: given another name after it was placed; one the DM named by hand keeps that, till it's emptied", () => {
+    const t = table();
+    t.now(under(F, "Doppelganger"));
+    const auto = t.add({ monster: M(1) });
+    const byHand = t.add({ monster: M(1) });
+    t.store.changeToken(byHand.id, { label: "The stranger" });
+    const p = t.sit({ characters: ["lyra"] });
+    const from = p.got.length;
+    t.now(under(F, "Γριά Μάρθα", "Doppelganger"));
+    expect([label(t, auto.id), label(t, byHand.id)]).toEqual(["Γριά Μάρθα", "The stranger"]);
+    expect(p.got.slice(from).join("")).not.toContain("Doppelganger");
+    expect(t.store.changeToken(byHand.id, { label: null })).toMatchObject({ value: { label: "Γριά Μάρθα" } });
+    // Moving one says nothing of its name.
+    expect(t.store.changeToken(auto.id, { x: 5 })).toMatchObject({ value: { label: "Γριά Μάρθα" } });
   });
 });

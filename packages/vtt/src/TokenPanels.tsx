@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { BridgeCharacter, Fight } from "@dnd/vtt-contract";
+import { dmName, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
 import { FighterPart } from "./FightDm";
@@ -251,7 +251,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
             <option value="">Not in it</option>
             {monsters.map((f) => (
               <option key={f.key} value={f.key}>
-                {f.name}
+                {dmName(f, f.name)}
               </option>
             ))}
           </select>
@@ -260,6 +260,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
       <label className="stack">
         <span>Label</span>
         <input className="field" value={label} maxLength={LABEL_MAX} placeholder={token.character ? "The character's name" : "Name"} onChange={(e) => setLabel(e.target.value)} onBlur={keepLabel} onKeyDown={(e) => e.key === "Enter" && keepLabel()} />
+        {token.fighter && <span className="muted small">{token.label === token.fighter.name.slice(0, LABEL_MAX).trim() ? "What players see. It follows its name in the combat." : "What players see: a name of yours. Empty it to follow its name in the combat."}</span>}
       </label>
       <label className="stack">
         <span>Size</span>

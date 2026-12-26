@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
+import { dmName, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { api, type ApiError } from "./api";
 import type { NewToken, Token, TokenChange } from "./shared/table";
 import type { Numbers } from "./shared/numbers";
@@ -124,6 +124,9 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
     const f: Fighter | undefined = fight?.order.find((x) => (x.kind === "pc" ? !!t.character && x.characterId === t.character : !t.character && !!t.monster && x.key === t.monster));
     return f ? { ...(f.kind === "monster" ? { fighter: f, ...(f.hp === 0 ? { down: true } : {}) } : {}), ...(f.key === fight!.turn ? { turn: true } : {}) } : {};
   };
-  const shown: Shown[] = useMemo(() => tokens.map((t) => ({ ...t, name: t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : "Creature"), ...numbersOf(t.character), ...inFight(t) })), [tokens, characters, numbers, fight]);
+  const shown: Shown[] = useMemo(() => tokens.map((t) => {
+    const its = inFight(t);
+    return { ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : (its.fighter?.name ?? "Creature"))), ...numbersOf(t.character), ...its };
+  }), [tokens, characters, numbers, fight]);
   return { tokens: shown, ready, change, add, remove, heard };
 }

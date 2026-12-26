@@ -4,7 +4,7 @@ import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
 import { across } from "./shared/numbers";
-import { LABEL_MAX, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
+import { freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -227,7 +227,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       const near = view.current!.middle();
       for (const f of monsters) {
         const size = f.size ? across(f.size) : ((f.creature && of[f.creature]?.size) || 1);
-        const made = await place({ label: f.name.slice(0, LABEL_MAX), monster: f.key, size, color: "#c23b48", hidden }, near, latest.current);
+        const made = await place({ monster: f.key, size, color: "#c23b48", hidden }, near, latest.current);
         latest.current = [...latest.current, { ...made, name: "" }];
       }
     } catch {
@@ -393,8 +393,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { image, color, shape, size, rotation, hidden, glow, name, x, y } = chosen;
-            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), character: null, label: nextName(name, tokens.map((t) => t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, label, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { settled, type Fight, type FightDo, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
+import { dmName, settled, type Fight, type FightDo, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
 import type { Changes } from "./useChanges";
 import { SentNote } from "./SentNote";
@@ -87,7 +87,7 @@ export function FightDm({ fight, tokens, hand, find, place, reveal }: { fight: F
       rows={fight.order.map((f) => {
         const t = tokenOf(f);
         const n = t?.character ? t.numbers : undefined;
-        return { key: f.key, name: f.name, init: f.init, monster: f.kind === "monster", ...(f.out ? { out: true } : {}), ...(f.kind === "monster" ? { note: hpOf(f), down: f.hp === 0 } : n ? { note: `${n.hp}/${n.max}` } : {}), token: t?.id ?? null };
+        return { key: f.key, name: dmName(f, f.name), init: f.init, monster: f.kind === "monster", ...(f.out ? { out: true } : {}), ...(f.kind === "monster" ? { note: hpOf(f), down: f.hp === 0 } : n ? { note: `${n.hp}/${n.max}` } : {}), token: t?.id ?? null };
       })}
     >
       {hand.said && (
@@ -105,7 +105,7 @@ export function FightDm({ fight, tokens, hand, find, place, reveal }: { fight: F
               void place(away, hidden).finally(() => setPlacing(false));
             }}
           >
-            {away.length === 1 ? `Place ${away[0]!.name}` : `Place ${away.length} monsters`}
+            {away.length === 1 ? `Place ${dmName(away[0]!, away[0]!.name)}` : `Place ${away.length} monsters`}
           </button>
           <label className="check">
             <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
@@ -152,11 +152,11 @@ export function FighterPart({ f, changes }: { f: Fighter; changes: Changes }) {
         </strong>{" "}
         HP <strong>{f.ac}</strong> AC
       </p>
-      <HurtForm act={(h) => changes.act(f.key, [{ name: f.name, monster: f, change: { do: h.do === "damage" ? "hurt" : h.do, key: f.key, amount: h.amount } }])} />
+      <HurtForm act={(h) => changes.act(f.key, [{ name: dmName(f, f.name), monster: f, change: { do: h.do === "damage" ? "hurt" : h.do, key: f.key, amount: h.amount } }])} />
       <SentNote changes={changes} on={f.key} />
       {!!f.effects?.length && <p>Effects: {f.effects.join(", ")}</p>}
       {f.concentration && <p>Concentrating on {f.concentration}</p>}
-      <Conditions on={on} set={(c, to) => void changes.act(f.key, [{ name: f.name, monster: f, change: { do: "conditions", key: f.key, conditions: to ? [...on, c] : on.filter((x) => x !== c) } }])} />
+      <Conditions on={on} set={(c, to) => void changes.act(f.key, [{ name: dmName(f, f.name), monster: f, change: { do: "conditions", key: f.key, conditions: to ? [...on, c] : on.filter((x) => x !== c) } }])} />
     </div>
   );
 }

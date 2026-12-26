@@ -40,7 +40,10 @@ export const Fighter = z.object({
   key: z.string(),
   kind: z.enum(["pc", "monster"]),
   characterId: z.string().optional(),
+  /** What everyone is told it's called. */
   name: z.string(),
+  /** What a monster under another name really is: for the DM's eyes alone, never in what a player gets. */
+  trueName: z.string().optional(),
   init: z.number().nullable(),
   /** Sits out for now. */
   out: z.boolean().optional(),
@@ -60,6 +63,9 @@ export const Fighter = z.object({
   health: z.string().optional(),
 });
 export type Fighter = z.infer<typeof Fighter>;
+/** Its name as the DM reads it: "Doppelganger 🎭 Old Martha" for one under another name. */
+export const DM_MASK = " 🎭 ";
+export const dmName = (f: { trueName?: string | undefined }, name: string) => (f.trueName ? `${f.trueName}${DM_MASK}${name}` : name);
 /** The DM's combat, in the order of its turns. `turn`: whose it is now, by key (none: not begun). */
 export const Fight = z.object({ id: z.string(), round: z.number(), turn: z.string().nullable(), seq: z.number(), order: z.array(Fighter) });
 export type Fight = z.infer<typeof Fight>;

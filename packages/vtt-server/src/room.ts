@@ -2,7 +2,7 @@
  * A campaign's room: its scenes and maps, in the room's own database (a Durable Object's SQLite). Nothing about a
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
-import { PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
+import { LABEL_MAX, PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
 import { COVERED, OPEN, fromText, openAt, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
 import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
 import type { Seen } from "../../vtt/src/shared/vision";
@@ -485,12 +485,39 @@ export class RoomStore {
     const f = text ? Fight.safeParse(JSON.parse(text)) : undefined;
     return f?.success ? f.data : null;
   }
-  /** Whether it's news. */
-  setFight(f: Fight | null): boolean {
+  /**
+   * A token of a monster in the combat goes by the combat's name for it, as it is now: under another name, under
+   * another still, or revealed. One the DM named otherwise keeps that. `was`: the names it had till now.
+   */
+  private named(t: TokenData, f = this.fight(), was: Fight | null = null): TokenData {
+    if (!t.monster || t.character) return t;
+    const of = (x: Fight | null) => x?.order.find((e) => e.key === t.monster);
+    const now = of(f);
+    if (!now) return t;
+    const cut = (name: string) => name.trim().slice(0, LABEL_MAX).trim();
+    const its = [now, of(was)].flatMap((e) => (e ? [e.name, ...(e.trueName ? [e.trueName] : [])] : [])).map(cut);
+    return t.label === null || its.includes(t.label) ? { ...t, label: cut(now.name) } : t;
+  }
+  /** Whether it's news, and whether tokens changed their names with it. */
+  setFight(f: Fight | null): false | { tokens: boolean } {
     const text = f && JSON.stringify(f);
     if ((this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'fight'")[0]?.value ?? null) === text) return false;
+    const was = this.fight();
     this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('fight', ?)", text);
-    return true;
+    let tokens = false;
+    // In every scene: one waiting in the next room too.
+    if (f)
+      for (const r of this.monsterTokens()) {
+        const { id, ...t } = r;
+        const now = this.named(t, f, was);
+        if (now.label === t.label) continue;
+        this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify(now), id);
+        tokens = true;
+      }
+    return { tokens };
+  }
+  private monsterTokens(): Token[] {
+    return this.rows<{ id: string; data: string }>("SELECT id, data FROM tokens WHERE json_extract(data, '$.monster') IS NOT NULL").flatMap((r) => this.readToken(r));
   }
   /** The combat for one player. `seen`: the tokens on their screen. */
   seenFight(characters: string[], seen: SeenToken[]): SeenFight | null {
@@ -500,7 +527,7 @@ export class RoomStore {
     const here = shown ? this.tokens(shown) : undefined;
     const on = here?.ok ? here.value.tokens : [];
     // In any scene: one waiting hidden in the next room isn't given away by its turn.
-    const monsters = this.rows<{ id: string; data: string }>("SELECT id, data FROM tokens WHERE json_extract(data, '$.monster') IS NOT NULL").flatMap((r) => this.readToken(r));
+    const monsters = this.monsterTokens();
     const told = f.order.filter((e) => {
       const its = e.kind === "monster" ? monsters.filter((t) => t.monster === e.key) : [];
       return !its.length || its.some((t) => !t.hidden);
@@ -624,7 +651,7 @@ export class RoomStore {
     const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...(look ? (JSON.parse(look.data) as object) : {}), ...token });
     if (!t.success || !this.hasImage(t.data.image)) return { ok: false, error: "bad-request" };
     const id = crypto.randomUUID();
-    const made = this.asBig(t.data, scene);
+    const made = this.named(this.asBig(t.data, scene));
     this.sql.exec("INSERT INTO tokens (id, scene, image, data, created_at) VALUES (?, ?, ?, ?, ?)", id, scene, made.image, JSON.stringify(made), this.now());
     this.remember(made);
     return { ok: true, value: { id, ...made } };
@@ -638,7 +665,8 @@ export class RoomStore {
     // A beam that's carried turns the way its bearer goes.
     const { glow } = t.data;
     if (glow?.angle && glow.angle < 360 && !("glow" in change) && Math.hypot(t.data.x - was.x, t.data.y - was.y) > 1) t.data.glow = { ...glow, direction: towards(was, t.data) };
-    const data = "character" in change || "fixed" in change ? this.asBig(t.data, this.sceneOf(id)!) : t.data;
+    const sized = "character" in change || "fixed" in change ? this.asBig(t.data, this.sceneOf(id)!) : t.data;
+    const data = "monster" in change || "label" in change ? this.named(sized) : sized;
     this.sql.exec("UPDATE tokens SET image = ?, data = ? WHERE id = ?", t.data.image, JSON.stringify(data), id);
     // A move says nothing new about its looks.
     if (["image", "color", "shape", "size", "fixed", "character"].some((k) => k in change)) this.remember(data);

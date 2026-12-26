@@ -215,7 +215,7 @@ export function bridge(env: Env): Bridge {
         if (typeof size === "string") sizes.set(id, size);
       }
       const out = order.map((e): Fighter => {
-        const who = { key: e.key, kind: e.kind, name: e.name, init: e.init, ...(e.out ? { out: true } : {}) };
+        const who = { key: e.key, kind: e.kind, name: e.name, init: e.init, ...(e.out ? { out: true } : {}), ...(e.trueName ? { trueName: e.trueName } : {}) };
         if (e.kind === "pc") return { ...who, ...(e.characterId ? { characterId: e.characterId } : {}) };
         const size = e.creature ? sizes.get(e.creature) : undefined;
         const own = e.creature ? defenses.get(e.creature) : e.custom ? defensesOf(e.custom) : undefined;
@@ -268,7 +268,7 @@ export function bridge(env: Env): Bridge {
         return `${name.replace(/\s*\(recharge[^)]*\)/i, "")}: ${n}, ${n >= rechargeAt(name) ? "ready" : "not yet"}`;
       });
       if (back.length) await ask({ action: "monster", key: up.key, recharge: up.recharge.filter((x) => !back.includes(x)) });
-      return { ok: true, value: { said: `${up.name}'s recharge: ${lines.join("; ")}.` } };
+      return { ok: true, value: { said: `${up.trueName ?? up.name}'s recharge: ${lines.join("; ")}.` } };
     },
   };
 }
