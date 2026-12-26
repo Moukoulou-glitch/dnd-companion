@@ -21,3 +21,5 @@ export * from "./artifacts.js";
 export { BG_SKILLS, NO_PICK, backgroundForBuild, backgroundPicks } from "./backgroundChoices.js";
 export { targetCountFromText } from "./books/spells.js";
 export * from "./metamagic.js";
+export { glance, type Glance } from "./glance.js";
+export { missingRefs, referencesOf, standInPack, type ContentRef } from "./standIns.js";

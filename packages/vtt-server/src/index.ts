@@ -1,0 +1,201 @@
+/**
+ * The tabletop's Worker. Who's signed in comes from Cloudflare Access, as in the companion; whether they may come
+ * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
+ * companion's database.
+ */
+import { CONTRACT_VERSION, type Bridge } from "@dnd/vtt-contract";
+import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
+import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
+import type { RoomAnswer, RoomApi } from "./room";
+import type { Viewer } from "./live";
+import { FogChange } from "../../vtt/src/shared/fog";
+import { LIVE_VERSION } from "../../vtt/src/shared/live";
+
+export interface Env extends AuthEnv {
+  COMPANION: Bridge;
+  /** One room for each campaign, by its id. */
+  ROOMS: { idFromName(name: string): unknown; get(id: never): RoomApi };
+  ASSETS?: Fetcher;
+  /** The companion's address, for the page's link to it. */
+  COMPANION_URL: string;
+}
+
+const GUARD = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "same-origin" };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
+const fail = (status: number, error: string, code: string) => json({ error, code }, status);
+const page = (status: number, title: string, text: string) =>
+  new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui;padding:24px;max-width:520px;margin:auto;background:#141a26;color:#e8e1cf"><h1>${title}</h1><p>${text}</p>`, {
+    status,
+    headers: { ...GUARD, "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+
+/** The campaigns this Worker has checked lately, for each person: a map's tiles don't ask the companion again each time. */
+const checked = new Map<string, number>();
+const CHECKED_MS = 5 * 60_000;
+async function isCampaign(env: Env, email: string, campaign: string): Promise<boolean> {
+  const key = `${email} ${campaign}`;
+  if ((checked.get(key) ?? 0) > Date.now()) return true;
+  const r = await env.COMPANION.campaigns(email);
+  if (!r.ok || !r.value.some((c) => c.id === campaign)) return false;
+  if (checked.size > 1000) checked.clear();
+  checked.set(key, Date.now() + CHECKED_MS);
+  return true;
+}
+
+/** Scenes, maps and tokens: the DM's. A player may only fetch a tile or a picture, and the room says which. */
+async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string): Promise<Response> {
+  const fetches = req.method === "GET" && (what === "maps" || what === "images");
+  if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
+  const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
+  const answer = <T>(r: RoomAnswer<T>, status = 200) =>
+    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many tokens as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
+  const body = async () => (await req.json().catch(() => undefined)) as unknown;
+  const at = `${req.method} ${rest}`;
+  /** A file kept here never changes, but for a tile cut at the cover's edge: kept by this browser too (never by anything in between). */
+  const file = (f: { type: string; body: ArrayBuffer; cut?: boolean } | null) => (f ? new Response(f.body, { headers: { ...GUARD, "content-type": f.type, "cache-control": f.cut ? "no-store" : "private, max-age=31536000, immutable" } }) : fail(404, "It isn't here any more.", "not-found"));
+  /** What was sent, unless it's more than `most` bytes. */
+  const bytes = async (most: number) => {
+    if (Number(req.headers.get("content-length") ?? 0) > most) return undefined;
+    const b = await req.arrayBuffer();
+    return b.byteLength > most ? undefined : b;
+  };
+  /** A token stands only for a character of this campaign. */
+  const ours = async (character: string | null | undefined) => {
+    if (!character) return true;
+    const r = await env.COMPANION.characters(email, campaign);
+    return r.ok && r.value.characters.some((c) => c.id === character);
+  };
+  if (what === "shown") {
+    if (at !== "PUT ") return fail(405, "Not allowed.", "bad-request");
+    const { scene } = ((await body()) ?? {}) as { scene?: unknown };
+    if (scene !== null && !(typeof scene === "string" && scene.length < 100)) return fail(400, "Which scene?", "bad-request");
+    return answer(await room.show(scene));
+  }
+  if (what === "scenes") {
+    if (at === "GET ") return json(await room.scenes());
+    const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
+    if (one && req.method === "PATCH") {
+      const change = SceneChange.safeParse(await body());
+      return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "That name or grid can't be kept.", "bad-request");
+    }
+    if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
+    const cover = /^\/([0-9a-f-]{36})\/cover(\/tiles)?$/.exec(rest);
+    if (cover && !cover[2] && req.method === "GET") return answer(await room.cover(cover[1]!));
+    if (cover && !cover[2] && req.method === "PUT") {
+      const change = FogChange.safeParse(await body());
+      return change.success ? answer(await room.changeCover(cover[1]!, change.data)) : fail(400, "That can't be covered.", "bad-request");
+    }
+    if (cover?.[2] && req.method === "POST") {
+      const q = new URL(req.url).searchParams;
+      const batch = await bytes(BATCH_BYTES + 100_000);
+      return batch ? answer(await room.coverTiles(cover[1]!, Number(q.get("edition")), q.has("first"), batch)) : fail(413, "Too much at once.", "bad-request");
+    }
+    const inScene = /^\/([0-9a-f-]{36})\/tokens$/.exec(rest)?.[1];
+    if (inScene && req.method === "GET") return answer(await room.tokens(inScene));
+    if (inScene && req.method === "POST") {
+      const token = NewToken.safeParse(await body());
+      if (!token.success || !(await ours(token.data.character))) return fail(400, "That token can't be added.", "bad-request");
+      return answer(await room.addToken(inScene, token.data), 201);
+    }
+  } else if (what === "tokens") {
+    const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
+    if (one && req.method === "PATCH") {
+      const change = TokenChange.safeParse(await body());
+      if (!change.success || !(await ours(change.data.character))) return fail(400, "That change can't be made.", "bad-request");
+      return answer(await room.changeToken(one, change.data));
+    }
+    if (one && req.method === "DELETE") return answer(await room.deleteToken(one));
+  } else if (what === "images") {
+    if (at === "POST ") {
+      const picture = await bytes(IMAGE_BYTES);
+      return picture ? answer(await room.addImage(picture), 201) : fail(413, "That picture is too big.", "bad-request");
+    }
+    const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
+    if (one && req.method === "GET") {
+      // A player's own token shows under the cover too, so whose characters they are counts.
+      const r = dm ? undefined : await env.COMPANION.characters(email, campaign);
+      return file(await room.image(one, dm, r?.ok ? r.value.characters.filter((c) => c.mine).map((c) => c.id) : []));
+    }
+  } else {
+    if (at === "POST ") {
+      const map = NewMap.safeParse(await body());
+      return map.success ? json(await room.startMap(map.data), 201) : fail(400, "That map is too big, or has no name.", "bad-request");
+    }
+    const one = /^\/([0-9a-f-]{36})\/(tiles|done)$/.exec(rest);
+    if (one && req.method === "POST" && one[2] === "done") return answer(await room.finishMap(one[1]!), 201);
+    if (one && req.method === "POST") {
+      const batch = await bytes(BATCH_BYTES + 400_000);
+      return batch ? answer(await room.addTiles(one[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
+    }
+    const t = /^\/([0-9a-f-]{36})\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    if (t && req.method === "GET") return file(await room.tile(t[1]!, Number(t[2]), Number(t[3]), Number(t[4]), dm));
+  }
+  return fail(405, "Not allowed.", "bad-request");
+}
+
+export async function handle(req: Request, env: Env, ctx?: AccessContext, fetcher?: (u: string) => Promise<Response>): Promise<Response> {
+  const path = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
+  const api = path.startsWith("/api/");
+  const email = await signedIn(req, env, ctx, fetcher);
+  if (!email) return api ? fail(401, "Not signed in.", "signed-out") : page(401, "Not signed in", "Reload this page to sign in.");
+  try {
+    const me = await env.COMPANION.me(email);
+    if (!me.allowed) return api ? fail(403, "This account isn't on the list.", "no-access") : page(403, "No access yet", "You're signed in, but this account isn't on the list. Ask your DM to add it, then reload this page.");
+    if (!api) {
+      if (!env.ASSETS) return new Response("Not found", { status: 404 });
+      const res = await env.ASSETS.fetch(req);
+      const out = new Response(res.body, res);
+      for (const [k, v] of Object.entries(GUARD)) out.headers.set(k, v);
+      return out;
+    }
+    // A change comes from this page only: another site's can't use someone's sign-in to make one.
+    if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
+    // An older companion than this tabletop needs: said, never guessed around.
+    if ((await env.COMPANION.contract()) < CONTRACT_VERSION) return fail(503, "The companion is being updated. Try again in a few minutes.", "version-mismatch");
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown)(\/.*)?$/.exec(path);
+    const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
+    if (live) {
+      // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.
+      if (new URL(req.url).searchParams.get("v") !== String(LIVE_VERSION)) return fail(409, "Reload this page for the latest version.", "reload");
+      const r = await env.COMPANION.characters(email, live[1]!);
+      if (!r.ok) return fail(404, "That campaign isn't one of yours.", "not-found");
+      if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ ok: true });
+      // A browser lets any page open a socket here with this person's sign-in: only our own may.
+      if (req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
+      const viewer: Viewer = { email, campaign: live[1]!, dm: me.admin, characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), checked: Date.now(), look: null };
+      const names = Object.fromEntries(r.value.characters.map((c) => [c.id, c.name]));
+      // A request of our own: nothing the browser sent goes to the room as our word.
+      return await env.ROOMS.get(env.ROOMS.idFromName(live[1]!) as never).fetch(new Request("https://room/live", { headers: { upgrade: "websocket", "x-viewer": encodeURIComponent(JSON.stringify({ viewer, names })) } }));
+    }
+    const saved = /^\/api\/campaigns\/([0-9a-f-]{36})\/saved$/.exec(path);
+    if (saved && req.method === "GET") {
+      const known = Object.fromEntries((new URL(req.url).searchParams.get("known") ?? "").split(",").flatMap((x) => { const m = /^([A-Za-z0-9_-]{1,100}):(\d{1,12})$/.exec(x); return m ? [[m[1]!, Number(m[2])]] : []; }));
+      const r = me.admin ? await env.COMPANION.saved(email, saved[1]!, known) : undefined;
+      if (!r?.ok) return fail(404, "That campaign isn't one of yours.", "not-found");
+      // Each character is JSON already: put in as it is, not read and written again.
+      const { changed, ...rest } = r.value;
+      const list = changed.map((c) => `${JSON.stringify({ id: c.id, name: c.name, version: c.version }).slice(0, -1)},"data":${c.data}}`);
+      return new Response(`${JSON.stringify(rest).slice(0, -1)},"changed":[${list.join(",")}]}`, { headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");
+    if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");
+    if (path === "/api/me") return json({ email, dm: me.admin, companion: env.COMPANION_URL });
+    if (path === "/api/campaigns") {
+      const r = await env.COMPANION.campaigns(email);
+      return r.ok ? json({ campaigns: r.value }) : fail(403, "This account isn't on the list.", "no-access");
+    }
+    const one = /^\/api\/campaigns\/([0-9a-f-]{36})$/.exec(path);
+    if (one) {
+      const r = await env.COMPANION.characters(email, one[1]!);
+      return r.ok ? json(r.value) : r.error === "denied" ? fail(403, "This account isn't on the list.", "no-access") : fail(404, "That campaign isn't one of yours.", "not-found");
+    }
+    return fail(404, "Unknown address.", "not-found");
+  } catch (e) {
+    console.error("companion", e);
+    return api ? fail(503, "The companion can't be reached right now.", "companion-down") : page(503, "One moment", "The companion can't be reached right now. Reload this page in a minute.");
+  }
+}
+
+export default {
+  fetch: (req: Request, env: Env, ctx: ExecutionContext) => handle(req, env, ctx as unknown as AccessContext),
+} satisfies ExportedHandler<Env>;

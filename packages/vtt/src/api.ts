@@ -1,0 +1,73 @@
+import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
+import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
+import { Fog, type FogChange } from "./shared/fog";
+import { LIVE_VERSION } from "./shared/live";
+import { z } from "zod";
+
+/** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
+const Saved = z.object({
+  active: z.boolean(),
+  versions: z.record(z.number()),
+  more: z.boolean(),
+  changed: z.array(z.object({ id: z.string(), name: z.string(), version: z.number(), data: z.object({ snapshot: z.unknown(), ops: z.array(z.unknown()), undone: z.unknown().optional() }) })),
+});
+const Added = z.object({ added: z.number() });
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<S extends z.ZodTypeAny>(method: string, path: string, schema: S, signal?: AbortSignal, sent?: unknown): Promise<z.infer<S>> {
+  const raw = sent instanceof Uint8Array;
+  let res: Response;
+  try {
+    res = await fetch(path, { method, ...(sent === undefined ? {} : { body: raw ? (sent as Uint8Array<ArrayBuffer>) : JSON.stringify(sent), headers: { "content-type": raw ? "application/octet-stream" : "application/json" } }), credentials: "same-origin", redirect: "manual", cache: "no-store", ...(signal ? { signal } : {}) });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new ApiError("No connection. Check your internet and try again.", "offline");
+  }
+  // A sign-in that ran out sends a redirect to the sign-in page: a reload follows it.
+  if (res.type === "opaqueredirect" || res.status === 401) throw new ApiError("Your sign-in has run out.", "signed-out");
+  const body: unknown = await res.json().catch(() => undefined);
+  if (!res.ok) {
+    const b = (body ?? {}) as { error?: string; code?: string };
+    throw new ApiError(b.error ?? `Something went wrong (${res.status}).`, b.code ?? "error");
+  }
+  const read = schema.safeParse(body);
+  if (!read.success) throw new ApiError("The answer didn't make sense here. Reload the page for the latest version.", "version-mismatch");
+  return read.data as z.infer<S>;
+}
+
+const get = <S extends z.ZodTypeAny>(path: string, schema: S, signal?: AbortSignal) => call("GET", path, schema, signal);
+const of = (campaign: string) => `/api/campaigns/${encodeURIComponent(campaign)}`;
+
+export const api = {
+  me: (s?: AbortSignal) => get("/api/me", VttMe, s),
+  campaigns: (s?: AbortSignal) => get("/api/campaigns", VttCampaigns, s),
+  campaign: (id: string, s?: AbortSignal) => get(of(id), VttCampaign, s),
+  saved: (c: string, known: Map<string, number>, s?: AbortSignal) => get(`${of(c)}/saved?known=${[...known].map(([id, v]) => `${encodeURIComponent(id)}:${v}`).join(",")}`, Saved, s),
+  scenes: (c: string, s?: AbortSignal) => get(`${of(c)}/scenes`, Scenes, s),
+  changeScene: (c: string, id: string, change: SceneChange) => call("PATCH", `${of(c)}/scenes/${id}`, Scene, undefined, change),
+  deleteScene: (c: string, id: string) => call("DELETE", `${of(c)}/scenes/${id}`, Ok),
+  startMap: (c: string, map: NewMap, s?: AbortSignal) => call("POST", `${of(c)}/maps`, MapStarted, s, map),
+  sendTiles: (c: string, map: string, batch: Uint8Array, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/tiles`, Added, s, batch),
+  finishMap: (c: string, map: string, s?: AbortSignal) => call("POST", `${of(c)}/maps/${map}/done`, Scene, s),
+  tokens: (c: string, scene: string, s?: AbortSignal) => get(`${of(c)}/scenes/${scene}/tokens`, Tokens, s),
+  addToken: (c: string, scene: string, token: NewToken) => call("POST", `${of(c)}/scenes/${scene}/tokens`, Token, undefined, token),
+  changeToken: (c: string, id: string, change: TokenChange) => call("PATCH", `${of(c)}/tokens/${id}`, Token, undefined, change),
+  deleteToken: (c: string, id: string) => call("DELETE", `${of(c)}/tokens/${id}`, Ok),
+  fog: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/cover`, Fog),
+  changeFog: (c: string, scene: string, f: FogChange) => call("PUT", `${of(c)}/scenes/${scene}/cover`, Ok, undefined, f),
+  fogTiles: (c: string, scene: string, edition: number, first: boolean, batch: Uint8Array) => call("POST", `${of(c)}/scenes/${scene}/cover/tiles?edition=${edition}${first ? "&first" : ""}`, Added, undefined, batch),
+  show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
+  whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),
+  addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),
+};
+export const liveUrl = (campaign: string) => `${location.origin.replace(/^http/, "ws")}${of(campaign)}/live?v=${LIVE_VERSION}`;
+export const imageUrl = (campaign: string, image: string) => `${of(campaign)}/images/${image}`;
+export const tileUrl = (campaign: string, map: string, z: number, x: number, y: number) => `${of(campaign)}/maps/${map}/${z}/${x}/${y}`;

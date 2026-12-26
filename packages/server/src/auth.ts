@@ -71,3 +71,21 @@ export async function verifiedEmail(req: Request, env: AuthEnv, fetcher: Fetcher
   const email = payload.email;
   return typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : undefined;
 }
+
+/**
+ * What Cloudflare itself attaches to a request when the Worker is protected by Access (ctx.access): set by
+ * Cloudflare's runtime, never by the browser.
+ */
+export interface AccessContext {
+  access?: { aud?: string; getIdentity?: () => Promise<{ email?: string } | undefined> };
+}
+
+/** The signed-in email: from Access's signed token, or else from Cloudflare's own ctx.access for this app. */
+export async function signedIn(req: Request, env: AuthEnv, ctx?: AccessContext, fetcher?: (u: string) => Promise<Response>): Promise<string | undefined> {
+  const fromToken = await verifiedEmail(req, env, fetcher);
+  if (fromToken) return fromToken;
+  const a = ctx?.access;
+  if (!a || a.aud !== env.ACCESS_AUD || !a.getIdentity) return undefined;
+  const email = (await a.getIdentity())?.email;
+  return typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : undefined;
+}

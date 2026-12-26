@@ -1,0 +1,293 @@
+import { useEffect, useRef, useState } from "react";
+import type { BridgeCharacter } from "@dnd/vtt-contract";
+import { imageUrl } from "./api";
+import { PictureDialog } from "./PictureDialog";
+import { LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
+import { initials, type Shown } from "./TokenLayer";
+import type { Books } from "./useNumbers";
+
+const SIZE_NAMES: [number, string][] = [
+  [0.5, "Tiny"],
+  [1, "Small, Medium"],
+  [2, "Large"],
+  [3, "Huge"],
+  [4, "Gargantuan"],
+  [5, "5 squares"],
+  [6, "6 squares"],
+];
+
+function Face({ campaign, token }: { campaign: string; token: Pick<Shown, "image" | "color" | "shape" | "name"> }) {
+  return (
+    <span className={`face ${token.shape}`} style={{ borderColor: token.color, color: token.color }}>
+      {token.image ? <img src={imageUrl(campaign, token.image)} alt="" /> : initials(token.name) || "?"}
+    </span>
+  );
+}
+
+/** Everyone in the scene, who could join it, and a creature of the DM's own. */
+export function TokensPanel({ campaign, tokens, characters, snapping, setSnapping, books, add, select, close }: { books: Books; campaign: string; tokens: Shown[]; characters: BridgeCharacter[]; snapping: boolean; setSnapping: (on: boolean) => void; add: (t: Omit<NewToken, "x" | "y">) => Promise<void>; select: (id: string) => void; close: () => void }) {
+  const [name, setName] = useState("");
+  const [size, setSize] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const away = characters.filter((c) => !tokens.some((t) => t.character === c.id));
+  const run = async (all: Omit<NewToken, "x" | "y">[]) => {
+    setBusy(true);
+    try {
+      for (const t of all) await add(t);
+    } catch {
+      /* said on the map */
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel" aria-label="Tokens">
+      <div className="panel-head">
+        <h2>Tokens</h2>
+        <button className="plain" onClick={close}>
+          Close
+        </button>
+      </div>
+      {away.length > 0 && (
+        <>
+          <div className="panel-head">
+            <h3>Characters not here yet</h3>
+            {away.length > 1 && (
+              <button className="plain" disabled={busy} onClick={() => void run(away.map((c) => ({ character: c.id })))}>
+                Add all
+              </button>
+            )}
+          </div>
+          <ul className="who-list">
+            {away.map((c) => (
+              <li key={c.id}>
+                <span className="grow">{c.name}</span>
+                <button className="plain" disabled={busy} aria-label={`Add ${c.name}`} onClick={() => void run([{ character: c.id }])}>
+                  Add
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) void run([{ label: name.trim(), size, color: "#c23b48" }]).then(() => setName(""));
+        }}
+      >
+        <h3>Add a creature</h3>
+        <input className="field" aria-label="Its name" placeholder="Name" maxLength={LABEL_MAX} value={name} onChange={(e) => setName(e.target.value)} />
+        <div className="row top">
+          <select className="field" aria-label="Its size" value={size} onChange={(e) => setSize(Number(e.target.value))}>
+            {SIZE_NAMES.map(([n, text]) => (
+              <option key={n} value={n}>
+                {text}
+              </option>
+            ))}
+          </select>
+          <button className="btn" disabled={busy || !name.trim()}>
+            Add
+          </button>
+        </div>
+      </form>
+      {tokens.length > 0 && (
+        <>
+          <h3>In this scene</h3>
+          <ul className="who-list">
+            {tokens.map((t) => (
+              <li key={t.id}>
+                <button className="who-pick" onClick={() => select(t.id)}>
+                  <Face campaign={campaign} token={t} />
+                  <span className="grow">{t.name}</span>
+                  {t.hidden && <span className="muted small">Hidden</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <BookContent books={books} lacking={tokens.some((t) => t.numbers?.missing.length)} />
+      <label className="row check">
+        <input type="checkbox" checked={snapping} onChange={(e) => setSnapping(e.target.checked)} />
+        <span>Tokens line up with the grid (hold Alt to place one freely)</span>
+      </label>
+    </section>
+  );
+}
+
+/** The DM's own book files, on this computer only, as in the companion: some numbers need them. */
+function BookContent({ books, lacking }: { books: Books; lacking: boolean | undefined }) {
+  const pick = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <h3>Book content</h3>
+      <p>
+        {books.files.length
+          ? `${books.files.length === 1 ? books.files[0] : `${books.files.length} files`}, kept on this computer only.`
+          : "Hit points and armor class are worked out here, on this computer. Load the same book file you use in the Companion, so that nothing from it is left out."}
+      </p>
+      {lacking && <p className="problem">Some characters use content that isn't loaded here. Their numbers may be off: select a token to see what's missing.</p>}
+      {books.note && (
+        <p role="status" className={books.bad ? "problem" : "fits"}>
+          {books.note}
+        </p>
+      )}
+      <div className="row">
+        <button className={books.files.length ? "plain" : "btn"} onClick={() => pick.current?.click()}>
+          {books.files.length ? "Load another" : "Load book file"}
+        </button>
+        {books.files.length > 0 && (
+          <button className="plain" onClick={() => void books.clear()}>
+            Remove
+          </button>
+        )}
+        <input
+          ref={pick}
+          type="file"
+          hidden
+          multiple
+          onChange={(e) => {
+            void books.load([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
+      </div>
+    </>
+  );
+}
+
+function NumbersOf({ token }: { token: Shown }) {
+  const n = token.numbers;
+  if (!token.character) return null;
+  if (token.unread) return <p className="problem">Its numbers can't be read here. Reload this page; if that doesn't help, open the character in the Companion.</p>;
+  if (!n) return <p>Reading its numbers from the Companion…</p>;
+  return (
+    <div className="numbers">
+      <p className="big">
+        <strong>
+          {n.hp}
+          {n.temp > 0 && <span className="temp"> + {n.temp}</span>} / {n.max}
+        </strong>{" "}
+        HP <strong>{n.ac}</strong> AC
+      </p>
+      <p>{n.classes}</p>
+      {n.conditions.length > 0 && <p>Conditions: {n.conditions.join(", ")}</p>}
+      {n.concentration && <p>Concentrating on {n.concentration}</p>}
+      {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
+    </div>
+  );
+}
+
+/** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
+export function TokenPanel({ campaign, token, characters, change, copy, remove, close }: { campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+  const [label, setLabel] = useState(token.label ?? "");
+  const [file, setFile] = useState<File>();
+  const pick = useRef<HTMLInputElement>(null);
+  useEffect(() => setLabel(token.label ?? ""), [token.id, token.label]);
+  const keepLabel = () => {
+    const v = label.trim() || null;
+    if (v !== token.label) change({ label: v });
+  };
+  const gone = token.character !== null && !characters.some((c) => c.id === token.character);
+  return (
+    <section className="panel" aria-label={`Token: ${token.name}`}>
+      <div className="panel-head">
+        <h2>{token.name}</h2>
+        <button className="plain" onClick={close}>
+          Close
+        </button>
+      </div>
+      <div className="row picture-row">
+        <Face campaign={campaign} token={token} />
+        <button className="plain" onClick={() => pick.current?.click()}>
+          {token.image ? "Change picture" : "Add a picture"}
+        </button>
+        {token.image && (
+          <button className="plain" onClick={() => change({ image: null })}>
+            Take off
+          </button>
+        )}
+        <input
+          ref={pick}
+          type="file"
+          hidden
+          accept="image/png,image/jpeg,image/webp"
+          onChange={(e) => {
+            setFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      <NumbersOf token={token} />
+      <label className="stack">
+        <span>Stands for</span>
+        <select className="field" value={token.character ?? ""} onChange={(e) => change({ character: e.target.value || null })}>
+          <option value="">A creature of yours</option>
+          {gone && <option value={token.character!}>A character no longer in this campaign</option>}
+          {characters.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="stack">
+        <span>Label</span>
+        <input className="field" value={label} maxLength={LABEL_MAX} placeholder={token.character ? "The character's name" : "Name"} onChange={(e) => setLabel(e.target.value)} onBlur={keepLabel} onKeyDown={(e) => e.key === "Enter" && keepLabel()} />
+      </label>
+      <label className="stack">
+        <span>Size</span>
+        <select className="field" value={token.size} onChange={(e) => change({ size: Number(e.target.value) })}>
+          {SIZE_NAMES.map(([n, text]) => (
+            <option key={n} value={n}>
+              {text}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="row">
+        <label className="stack grow">
+          <span>Shape</span>
+          <select className="field" value={token.shape} onChange={(e) => change({ shape: e.target.value as "circle" | "square" })}>
+            <option value="circle">Circle</option>
+            <option value="square">Square</option>
+          </select>
+        </label>
+        <label className="stack">
+          <span>Ring</span>
+          <input type="color" value={token.color} onChange={(e) => change({ color: e.target.value.toLowerCase() })} />
+        </label>
+      </div>
+      <label className="row">
+        <span className="grow">Turn</span>
+        <input type="range" min={0} max={345} step={15} value={token.rotation} onChange={(e) => change({ rotation: Number(e.target.value) })} />
+      </label>
+      <label className="row check">
+        <input type="checkbox" checked={token.hidden} onChange={(e) => change({ hidden: e.target.checked })} />
+        <span>Hidden from players</span>
+      </label>
+      <div className="ask-do">
+        <button className="plain" onClick={remove}>
+          Delete
+        </button>
+        <button className="btn" onClick={copy}>
+          Duplicate
+        </button>
+      </div>
+      {file && (
+        <PictureDialog
+          campaign={campaign}
+          file={file}
+          shape={token.shape}
+          color={token.color}
+          close={() => setFile(undefined)}
+          done={(image) => {
+            setFile(undefined);
+            change({ image });
+          }}
+        />
+      )}
+    </section>
+  );
+}

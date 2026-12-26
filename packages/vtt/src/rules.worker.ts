@@ -1,0 +1,63 @@
+/**
+ * The companion's own rules, run in the DM's browser beside the page: from a character as saved to the numbers on
+ * its token. Nothing here decides a rule; it only asks the companion's engine.
+ */
+import packs from "virtual:content-packs";
+import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
+import { Character } from "@dnd/schema";
+import { CharacterLog, HybridClock, parseOps, type Undone } from "@dnd/store";
+import type { FromRules, Numbers, SavedCharacter, ToRules } from "./shared/numbers";
+
+const say = (m: FromRules) => self.postMessage(m);
+let registry = ContentRegistry.fromValidated(packs);
+/** What stands in for something missing here: a character that uses one may be shown wrong. */
+const standIns = new Map<string, string>();
+let packsMade = 0;
+
+function numbers(c: SavedCharacter): Numbers {
+  const snapshot = Character.parse(c.data.snapshot);
+  const ops = parseOps(c.data.ops);
+  const refs = referencesOf(snapshot, ops);
+  const missing = missingRefs(registry, refs);
+  if (missing.length) {
+    const pack = standInPack(missing, ++packsMade);
+    registry.add(pack);
+    for (const d of pack.definitions) standIns.set(d.id, d.name);
+  }
+  const ch = new CharacterLog(snapshot, registry, new HybridClock("tabletop"), "tabletop", ops, c.data.undone as Undone | undefined).character;
+  const sheet = derive(ch, registry);
+  // What it uses now (not what it once did, or a form that isn't in the content here).
+  const lacks = referencesOf(ch, []).flatMap((r) => standIns.get(r.id) ?? []);
+  if (ch.shape && !sheet.shape) lacks.push("its form");
+  if (ops.length !== c.data.ops.length) lacks.push("some of its latest changes: reload this page");
+  return {
+    ...glance(ch, sheet, registry),
+    version: c.version,
+    classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
+    missing: [...new Set(lacks)],
+  };
+}
+
+self.onmessage = (e: MessageEvent<ToRules>) => {
+  const m = e.data;
+  if (m.do === "books") {
+    // Read anew on the content without them: a file taken off leaves nothing behind.
+    registry = ContentRegistry.fromValidated(packs);
+    standIns.clear();
+    try {
+      const { pack, report } = bookPack(m.files, registry);
+      if (m.files.length) registry.add(pack);
+      say({ is: "books", files: m.files.length, entries: m.files.length ? Object.values(report.added).reduce((a, b) => a + b, 0) + report.textAdded : 0 });
+    } catch (err) {
+      say({ is: "books", files: m.files.length, entries: 0, error: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+  for (const c of m.characters) {
+    try {
+      say({ is: "numbers", id: c.id, numbers: numbers(c) });
+    } catch {
+      say({ is: "numbers", id: c.id, failed: true });
+    }
+  }
+};

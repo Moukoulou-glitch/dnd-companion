@@ -1,0 +1,129 @@
+/** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
+import type { FogChange } from "../../vtt/src/shared/fog";
+import type { Env } from "./index";
+import { Live, type Seat, type Viewer } from "./live";
+import { RoomStore, type RoomApi, type Sql } from "./room";
+
+export { default } from "./index";
+
+/** The companion's bell, rung when it saves a character. Reached only through its service binding: no address. */
+export class Bell extends WorkerEntrypoint<Env> {
+  async saved(campaign: string) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
+  }
+}
+
+export class Room extends DurableObject<Env> implements RoomApi {
+  private readonly store: RoomStore;
+  private readonly live: Live;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.store = new RoomStore(ctx.storage.sql as unknown as Sql);
+    this.live = new Live(
+      this.store,
+      () => ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).map((w) => this.seat(w)),
+      async (v) => {
+        const r = await env.COMPANION.characters(v.email, v.campaign);
+        return r.ok ? { characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
+      },
+    );
+    // Answered without waking the room: an open table costs nothing while nobody does anything.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  /** Who a socket belongs to is kept with it, so the room may sleep between messages. */
+  private seat(socket: WebSocket): Seat & { socket: WebSocket } {
+    return {
+      socket,
+      viewer: socket.deserializeAttachment() as Viewer,
+      keep(v) {
+        this.viewer = v;
+        socket.serializeAttachment(v);
+      },
+      send: (text) => socket.send(text),
+      close: (code, why) => socket.close(code, why),
+    };
+  }
+  override async fetch(req: Request): Promise<Response> {
+    const { viewer, names } = JSON.parse(decodeURIComponent(req.headers.get("x-viewer")!)) as { viewer: Viewer; names: Record<string, string> };
+    const [theirs, ours] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(ours);
+    ours.serializeAttachment(viewer);
+    this.store.setNames(names);
+    this.live.joined(this.seat(ours));
+    return new Response(null, { status: 101, webSocket: theirs });
+  }
+  override async webSocketMessage(socket: WebSocket, text: string | ArrayBuffer) {
+    if (typeof text === "string") await this.live.said(this.seat(socket), socket, text);
+  }
+  override async webSocketClose(socket: WebSocket, code: number) {
+    // 1005 and 1006 are the browser's own words for "no word": they can't be said back.
+    socket.close(code === 1005 || code === 1006 ? 1000 : code);
+    this.live.left();
+  }
+  override async webSocketError() {
+    this.live.left();
+  }
+
+  /** All of a change or none of it; then everyone at the table sees it. */
+  private whole<T>(change: () => T, seen = true): T {
+    const r = this.ctx.storage.transactionSync(change);
+    if (seen) this.live.changed();
+    return r;
+  }
+  async show(scene: string | null) {
+    return this.whole(() => this.store.show(scene));
+  }
+  async saved() {
+    this.live.saved();
+  }
+  async cover(scene: string) {
+    return this.store.cover(scene);
+  }
+  async coverTiles(scene: string, edition: number, first: boolean, batch: ArrayBuffer) {
+    return this.whole(() => this.store.coverTiles(scene, edition, first, new Uint8Array(batch)), false);
+  }
+  async changeCover(scene: string, change: FogChange) {
+    return this.whole(() => this.store.changeCover(scene, change));
+  }
+  async scenes() {
+    return this.store.scenes(this.ctx.storage.sql.databaseSize);
+  }
+  async startMap(map: NewMap) {
+    return this.whole(() => this.store.startMap(map), false);
+  }
+  async addTiles(map: string, batch: ArrayBuffer) {
+    return this.whole(() => this.store.addTiles(map, new Uint8Array(batch)), false);
+  }
+  async finishMap(map: string) {
+    return this.whole(() => this.store.finishMap(map), false);
+  }
+  async changeScene(id: string, change: SceneChange) {
+    return this.whole(() => this.store.changeScene(id, change));
+  }
+  async deleteScene(id: string) {
+    return this.whole(() => this.store.deleteScene(id));
+  }
+  async tile(map: string, z: number, x: number, y: number, dm: boolean) {
+    return this.store.tile(map, z, x, y, dm);
+  }
+  async tokens(scene: string) {
+    return this.store.tokens(scene);
+  }
+  async addToken(scene: string, token: NewToken) {
+    return this.whole(() => this.store.addToken(scene, token));
+  }
+  async changeToken(id: string, change: TokenChange) {
+    return this.whole(() => this.store.changeToken(id, change));
+  }
+  async deleteToken(id: string) {
+    return this.whole(() => this.store.deleteToken(id));
+  }
+  async addImage(body: ArrayBuffer) {
+    return this.whole(() => this.store.addImage(new Uint8Array(body)), false);
+  }
+  async image(id: string, dm: boolean, characters: string[]) {
+    return this.store.image(id, dm, characters);
+  }
+}

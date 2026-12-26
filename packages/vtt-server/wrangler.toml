@@ -1,0 +1,33 @@
+# Cloudflare Worker for the tabletop: serves its page and /api. Nothing secret lives here.
+# Deploy the companion first: this one needs its VttBridge.
+name = "dnd-vtt"
+main = "src/worker.ts"
+compatibility_date = "2026-10-19"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "../vtt/dist"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
+[vars]
+TEAM_DOMAIN = "floral-sun-7dbe.cloudflareaccess.com"
+# From this Worker's own Access application (a public identifier). Another one's sign-in doesn't count here.
+ACCESS_AUD = "288ec9b1a1e2f6d59c00951371136bc615c42d033d246df72b0e1cb669b41d84"
+COMPANION_URL = "https://dnd-companion.micyemail.workers.dev/"
+
+[[services]]
+binding = "COMPANION"
+service = "dnd-companion"
+entrypoint = "VttBridge"
+
+# A room for each campaign: its scenes and maps, in the room's own database.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

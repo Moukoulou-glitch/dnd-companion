@@ -6,13 +6,18 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { verifiedEmail, type AuthEnv } from "./auth";
+import type { Bell } from "@dnd/vtt-contract";
+import { signedIn, type AccessContext, type AuthEnv } from "./auth";
+
+export type { AccessContext } from "./auth";
 
 export interface Env extends AuthEnv {
   DB: D1Database;
   ASSETS?: Fetcher;
   ADMIN_EMAIL: string;
   DEFAULT_LIMIT?: string;
+  /** The tabletop's bell (vtt.ts, ring). Without it nothing here changes. */
+  VTT?: Bell;
 }
 
 /** A saved character is at most this big (D1 keeps up to 2 MB in one value). */
@@ -26,25 +31,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const fail = (status: number, error: string, more: Record<string, unknown> = {}) => json({ error, ...more }, status);
 
 const defaultLimit = (env: Env) => Math.max(0, Number(env.DEFAULT_LIMIT ?? 6) || 6);
-const isAdmin = (env: Env, email: string) => email === env.ADMIN_EMAIL.trim().toLowerCase();
-
-/**
- * What Cloudflare itself attaches to a request when the Worker is protected by Access (ctx.access): set by
- * Cloudflare's runtime, never by the browser.
- */
-export interface AccessContext {
-  access?: { aud?: string; getIdentity?: () => Promise<{ email?: string } | undefined> };
-}
-
-/** The signed-in email: from Access's signed token, or else from Cloudflare's own ctx.access for this app. */
-async function signedIn(req: Request, env: Env, ctx?: AccessContext, fetcher?: (u: string) => Promise<Response>): Promise<string | undefined> {
-  const fromToken = await verifiedEmail(req, env, fetcher);
-  if (fromToken) return fromToken;
-  const a = ctx?.access;
-  if (!a || a.aud !== env.ACCESS_AUD || !a.getIdentity) return undefined;
-  const email = (await a.getIdentity())?.email;
-  return typeof email === "string" && email.includes("@") ? email.trim().toLowerCase() : undefined;
-}
+export const isAdmin = (env: Env, email: string) => email === env.ADMIN_EMAIL.trim().toLowerCase();
 
 /** Signed in and allowed: the admin, or a player on the list. */
 async function who(req: Request, env: Env, fetcher?: (u: string) => Promise<Response>, ctx?: AccessContext): Promise<Who | Response> {
@@ -86,7 +73,7 @@ const summary = (r: Omit<Row, "data">) => ({ id: r.id, owner: r.owner, name: r.n
 const TAG_KINDS = ["player", "character", "level", "campaign", "general"] as const;
 type Tags = Partial<Record<(typeof TAG_KINDS)[number], string>>;
 /** The tags' table, made the first time it's needed (no step in Cloudflare's console). */
-async function tagsTable(env: Env): Promise<void> {
+export async function tagsTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS character_tags (id TEXT PRIMARY KEY, tags TEXT NOT NULL)").run();
 }
 /** The DM's campaign clocks, one per Campaign tag, made the first time they're needed. */
@@ -162,14 +149,17 @@ const NO_FRIENDLY_FIRE = "Friendly fire is off in this campaign: no attacks or h
 async function activeTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaign_active (name TEXT PRIMARY KEY, since INTEGER NOT NULL)").run();
 }
-async function activeCampaigns(env: Env): Promise<Set<string>> {
+export async function activeCampaigns(env: Env): Promise<Set<string>> {
   await activeTable(env);
   return new Set(((await env.DB.prepare("SELECT name FROM campaign_active").all<{ name: string }>()).results ?? []).map((r) => r.name));
 }
 const NOT_IN_SESSION = "Your campaign isn't in session: your DM starts it.";
 /** Asks between party members (a save to make, an attack to answer), made the first time they're needed. */
 const asksReady = new WeakSet<object>();
-async function asksTable(env: Env): Promise<void> {
+const DAY_MS = 86400_000;
+/** The apps are given asks of the last 2 days; those older than this are cleared away. */
+const ASKS_KEPT_MS = 7 * DAY_MS;
+async function asksTable(env: Env, now: number): Promise<void> {
   if (asksReady.has(env.DB)) return;
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS party_asks (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, from_name TEXT NOT NULL, from_owner TEXT NOT NULL, target_id TEXT NOT NULL, target_name TEXT NOT NULL, target_owner TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, deadline INTEGER NOT NULL, answer TEXT, answered_at INTEGER, answered_by TEXT, target_seen INTEGER NOT NULL, from_seen INTEGER NOT NULL)",
@@ -179,6 +169,12 @@ async function asksTable(env: Env): Promise<void> {
   if (!cols.has("turn")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN turn TEXT").run();
   if (!cols.has("moves")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN moves TEXT").run();
   if (!cols.has("seq")) await env.DB.prepare("ALTER TABLE party_asks ADD COLUMN seq INTEGER NOT NULL DEFAULT 0").run();
+  // 0.5a: every open app asks every few seconds: found by time, not by reading every ask ever made. Old ones go
+  // each time a Worker starts.
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS party_asks_created ON party_asks (created_at)").run();
+  // 0.5c: and only those a side hasn't dealt with yet: a long fight's finished ones aren't read again at every question.
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS party_asks_open ON party_asks (created_at) WHERE target_seen = 0 OR from_seen = 0").run();
+  await env.DB.prepare("DELETE FROM party_asks WHERE created_at < ?").bind(now - ASKS_KEPT_MS).run();
   asksReady.add(env.DB);
 }
 const MAX_MOVES = 30;
@@ -229,7 +225,7 @@ const askOut = (r: AskRow) => ({
   seq: r.seq ?? 0,
 });
 /** A character's campaign: its Campaign tag (the first, when several are typed). */
-const campaignOf = (tags: string | null | undefined): string | undefined => {
+export const campaignOf = (tags: string | null | undefined): string | undefined => {
   if (!tags) return undefined;
   try {
     const c = ((JSON.parse(tags) as Tags).campaign ?? "").split(",")[0]!.trim();
@@ -745,7 +741,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     const body = await readBody(req);
     if (!body.ok) return body.res;
     await tagsTable(env);
-    await asksTable(env);
+    await asksTable(env, now);
     const fromId = String(body.value.from ?? "");
     const targetId = String(body.value.target ?? "");
     // C3: the DM's monster in a combat ("m:<id>"): asked by the DM, of a character in that combat's campaign.
@@ -804,11 +800,11 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   }
   // Asks to my characters and from them that their side hasn't dealt with yet (the DM: every campaign's).
   if (path === "/api/asks" && req.method === "GET") {
-    await asksTable(env);
-    const since = now - 2 * 86400_000;
+    await asksTable(env, now);
+    const since = now - 2 * DAY_MS;
     const rows = u.admin
       ? await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) ORDER BY created_at").bind(since).all<AskRow>()
-      : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
+      : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
     // The versions of my characters and my party's (the admin: every one): a device that is behind syncs at once,
     // so a change a party member sent shows on all my devices within seconds, not at the next sync.
     await tagsTable(env);
@@ -822,7 +818,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
   if (ak && req.method === "POST") {
     const body = await readBody(req);
     if (!body.ok) return body.res;
-    await asksTable(env);
+    await asksTable(env, now);
     const row = await env.DB.prepare("SELECT * FROM party_asks WHERE id = ?").bind(ak[1]!).first<AskRow>();
     if (!row) return fail(404, "No such ask.");
     const isTarget = row.target_owner === u.email || u.admin;
