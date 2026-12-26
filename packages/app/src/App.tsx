@@ -100,6 +100,7 @@ import { readerOf, reading, type Reader } from "./languages";
 import { encounterApi, joinedKey, useEncounters } from "./encounter";
 import { DmCombat } from "./components/DmCombat";
 import { CombatBubble } from "./components/CombatBubble";
+import { MessageBubble } from "./components/MessageBubble";
 import { withReceived } from "./crossEvents";
 import { AttackResumeContext, type AttackResume, type AttackResumeSlot } from "./attackResume";
 import { answerTurnEnd, noteTurns, stillToAsk, useTurnEnds } from "./legendaryTurns";
@@ -7207,11 +7208,10 @@ export function App() {
 
   const openRoster = () =>
     open(
-      "Characters",
+      isDm ? "Menu" : "Characters",
       () => <>
-        {isDm ? (
-          <DmCharacters list={dmPcs()} currentId={live.current.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} />
-        ) : (
+        {/* O1: the DM's characters are under the bar's ☰; here, the menu alone. */}
+        {!isDm && (
           <RosterList
             roster={s.roster}
             selectedId={s.selectedId}
@@ -7236,11 +7236,6 @@ export function App() {
         {s.account.kind === "cloud" && (
           <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(() => open("Sessions", () => (isDm ? <DmSessions {...(live.current.character ? { characterId: live.current.character.id } : {})} /> : <PlayerSessions {...(live.current.character ? { characterId: live.current.character.id } : {})} />)))}>
             {isDm ? "Sessions: write and send recaps" : "Sessions: notes of the campaign"}
-          </button>
-        )}
-        {s.account.kind === "cloud" && (
-          <button className="big" style={{ width: "100%", marginTop: 8 }} onClick={() => sub(openMessages)}>
-            Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}
           </button>
         )}
         {s.account.kind === "cloud" && s.account.me.admin && (
@@ -7297,15 +7292,6 @@ export function App() {
       <RageVeins show={rageAt} />
       <FxLayer school={spellSchool} spell={spellLook} feature={featureUsed} character={c} effects={sheet.effects} />
       <DiceStrip />
-      {inbox.newest && (
-        <button className="message-banner" onClick={openMessages}>
-          ✉ {inbox.newest.fromDm ? "Your DM" : inbox.newest.player}: {(() => {
-            const r = reading(inbox.newest, deviceReaders(), isDm);
-            return (r.read ? inbox.newest.body : r.text).split("\n")[0]!.slice(0, 90);
-          })()}
-          {inbox.unread > 1 ? ` (+${inbox.unread - 1} more)` : ""}
-        </button>
-      )}
       {(() => {
         // My turn in an exchange. The target (one of this phone's own characters, not one the DM opened): the open
         // one answers here, another gets a banner. The caster of a save spell: answering the target's Counterspell.
@@ -7453,7 +7439,7 @@ export function App() {
       {/* A glimpse doesn't make room above the name: the page doesn't jump for a moment's crest. */}
       <header className={`strip${crest && !glimpse ? " has-crest" : ""}${crest && glimpse ? " crest-glimpse" : ""}`}>
         {isDm && <DmBar list={dmPcs()} currentId={s.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} onAll={openDmCharacters} />}
-        <button className={`who${crest ? " has-crest" : ""}`} onClick={openRoster} aria-label={`${c.name}. Switch character`}>
+        <button className={`who${crest ? " has-crest" : ""}`} onClick={openRoster} aria-label={isDm ? `${c.name}. Menu` : `${c.name}. Switch character`}>
           <NameFx name={c.name} sheet={sheet} />
           {crest && !glimpse && <CrestSigil key={crestKey} spec={crest} />}
           <span className="who-class">{s.roster.find((r) => r.id === s.selectedId)?.summary}</span>
@@ -7732,6 +7718,7 @@ export function App() {
           ))}
         </div>
       )}
+      {s.account.kind === "cloud" && <MessageBubble unread={inbox.unread} {...newestLine(inbox, deviceReaders(), isDm)} onOpen={openMessages} />}
       {isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} {...(legendAlert ? { alert: legendAlert } : {})} />}
 
       {panel && (
@@ -7946,6 +7933,14 @@ function raceInfo(c: Character): { name: string; fixed: Partial<Record<Ability, 
   return r ? { name: r.name, fixed: r.grant?.abilityBonuses ?? {} } : undefined;
 }
 
+/** O1: the newest unread message in a line, for its bubble (a language nobody here reads stays unread). */
+function newestLine(inbox: Inbox, readers: Parameters<typeof reading>[1], isDm: boolean): { newest?: { id: string; text: string } } {
+  const m = inbox.newest;
+  if (!m) return {};
+  const r = reading(m, readers, isDm);
+  return { newest: { id: String(m.id), text: `${m.fromDm ? "Your DM" : m.player}: ${(r.read ? m.body : r.text).split("\n")[0]!.slice(0, 90)}` } };
+}
+
 function Welcome({
   create,
   readImport,
@@ -7988,6 +7983,7 @@ function Welcome({
   // The DM's Combat page polls only while it's open.
   const [combatOpen, setCombatOpen] = useState(false);
   const combatBox = useRef<HTMLDetailsElement>(null);
+  const messageBox = useRef<HTMLDetailsElement>(null);
   const [making, setMaking] = useState(false);
   /** The send panel reads the characters and campaigns afresh each time it's opened. */
   const [sendKey, setSendKey] = useState(0);
@@ -8013,7 +8009,7 @@ function Welcome({
           <p className="note">{account.kind === "cloud" ? "No characters on your account yet." : deleted.length ? "No characters here right now." : "No characters on this device yet."}</p>
           {account.kind === "cloud" && <AccountLine account={account} />}
           {account.kind === "cloud" && (
-            <details style={{ marginTop: 8 }}>
+            <details ref={messageBox} style={{ marginTop: 8 }}>
               <summary className="big">Messages{inbox.unread ? ` (${inbox.unread} new)` : ""}</summary>
               {/* Read again when something new arrives. */}
               {account.me.admin ? <DmMessages key={inbox.threads.map((t) => `${t.player}:${t.count}`).join("|")} onChange={() => void inbox.refresh()} /> : <PlayerMessages key={inbox.messages.length} readers={readers} onChange={() => void inbox.refresh()} />}
@@ -8075,6 +8071,22 @@ function Welcome({
             </>
           )}
         </>
+      )}
+      {account.kind === "cloud" && (
+        <MessageBubble
+          unread={inbox.unread}
+          {...newestLine(inbox, readers, account.me.admin)}
+          onOpen={() => {
+            setMaking(false);
+            // Drawn first, when a new character was being made.
+            setTimeout(() => {
+              const d = messageBox.current;
+              if (!d) return;
+              d.open = true;
+              d.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 0);
+          }}
+        />
       )}
       {!combatOpen && (
         <CombatBubble

@@ -6517,7 +6517,6 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
 .dm-chip.turn .dm-chip-name::before { content: "▸ "; color: var(--gold); }
 .dm-chip.going { opacity: 0.6; }
 .dm-chars { margin-bottom: 12px; }
-.dm-chars-camp { display: flex; align-items: center; gap: 8px; }
 .dm-char-row { width: 100%; text-align: left; }
 .dm-char-row small { color: var(--muted); font-weight: 400; }
 .dm-char-row .dm-chip-bar { margin-top: 5px; }
@@ -6528,3 +6527,35 @@ details.callout[open] > summary.callout-title::after { transform: rotate(90deg);
 .dm-bar { margin-bottom: 12px; }
 .strip.has-crest:has(.dm-bar) { padding-top: calc(8px + env(safe-area-inset-top)); }
 .strip.has-crest > .dm-bar { margin-bottom: 16px; }
+
+/* O1: campaigns fold; the bar's campaign is picked on it. */
+.dm-chars-camp { margin: 0 0 8px; text-transform: none; letter-spacing: normal; }
+.dm-chars-camp > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 2px; text-align: left; font-size: 1.3rem; font-weight: 800; line-height: 1.2; color: var(--text); }
+.dm-chars-camp > button:disabled { opacity: 1; }
+.dm-camp-name { min-width: 0; overflow-wrap: anywhere; }
+.dm-chars-camp small { margin-left: auto; font-size: 0.9rem; font-weight: 700; color: var(--muted); }
+.dm-camp-arrow { flex: none; font-size: 1rem; color: var(--muted); transition: transform 0.15s; }
+[aria-expanded="true"] > .dm-camp-arrow { transform: rotate(90deg); }
+.dm-bar-camp { position: relative; flex: none; display: flex; align-items: center; gap: 4px; max-width: 112px; height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 0.82rem; font-weight: 700; color: var(--muted); }
+.dm-bar-camp.pinned { color: var(--text); border-color: var(--gold); }
+.dm-bar-camp > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-bar-camp::after { content: "▾"; flex: none; }
+.dm-bar-camp select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.dm-bar-camp:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+/* O1: Messages: a small bubble at the bottom left, under any open sheet, prompt or toast. */
+.msg-bubble { position: fixed; left: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 15; display: flex; align-items: center; gap: 8px; max-width: min(290px, calc(100vw - 24px)); min-height: 44px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-raised); color: var(--text); font: inherit; text-align: left; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); opacity: 0.6; transition: transform 0.2s, opacity 0.2s; }
+.msg-bubble:hover, .msg-bubble:focus-visible { opacity: 1; transform: none; }
+.msg-bubble.away { transform: translateX(-38px); }
+.msg-bubble.new { opacity: 1; border-color: var(--teal); }
+.msg-bubble.open { padding-right: 16px; }
+.msg-bubble-icon { position: relative; display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; border-radius: 50%; font-size: 18px; }
+.msg-bubble.new .msg-bubble-icon { background: var(--teal); color: #06231f; }
+.msg-bubble-icon b { position: absolute; top: -5px; right: -6px; min-width: 19px; height: 19px; padding: 0 4px; border-radius: 10px; background: var(--hp); color: #fff; font-size: 11px; line-height: 19px; text-align: center; }
+.msg-bubble-text { min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+body:has(.combat-bubble) .msg-bubble.open { bottom: calc(140px + env(safe-area-inset-bottom)); }
+body:has(.combat-bubble):has(.damage-bubbles) .msg-bubble.open { bottom: calc(260px + env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: reduce) { .msg-bubble, .dm-camp-arrow { transition: none; } }
+/* The page's last lines scroll clear of it. */
+body:has(.msg-bubble) .app { padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
+main:has(> .msg-bubble) { padding-bottom: calc(132px + env(safe-area-inset-bottom)) !important; }
