@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { BridgeCharacter } from "@dnd/vtt-contract";
+import type { BridgeCharacter, Fight } from "@dnd/vtt-contract";
+import { Conditions, HurtForm } from "./HurtForm";
+import type { Changes } from "./useChanges";
+import { FighterPart, type FightHand } from "./FightDm";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
+import { GlowFields } from "./LightsPanel";
+import { KINDS, kindOf } from "./shared/lights";
 import { followsSize, LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
 import { initials, type Shown } from "./TokenLayer";
 import type { Books } from "./useNumbers";
@@ -157,11 +162,13 @@ function BookContent({ books, lacking }: { books: Books; lacking: boolean | unde
   );
 }
 
-function NumbersOf({ token }: { token: Shown }) {
+function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
   const n = token.numbers;
   if (!token.character) return null;
   if (token.unread) return <p className="problem">Its numbers can't be read here. Reload this page; if that doesn't help, open the character in the Companion.</p>;
   if (!n) return <p>Reading its numbers from the Companion…</p>;
+  const who = token.character;
+  const sent = changes.sent?.character === who ? changes.sent : undefined;
   return (
     <div className="numbers">
       <p className="big">
@@ -172,7 +179,24 @@ function NumbersOf({ token }: { token: Shown }) {
         HP <strong>{n.ac}</strong> AC
       </p>
       <p>{n.classes}</p>
-      {n.conditions.length > 0 && <p>Conditions: {n.conditions.join(", ")}</p>}
+      <HurtForm typed busy={changes.busy} act={(h) => changes.act(who, token.name, h)} />
+      {sent && (
+        <div className="sent" role="status">
+          <p>{sent.text}</p>
+          {sent.notes.map((x) => (
+            <p key={x} className="muted small">
+              {x}
+            </p>
+          ))}
+          {sent.ops.length > 0 && (
+            <button className="plain" disabled={changes.busy} onClick={() => void changes.undo()}>
+              Undo
+            </button>
+          )}
+        </div>
+      )}
+      <Conditions on={n.conditions} busy={changes.busy} set={(name, on) => void changes.act(who, token.name, { do: "condition", name, on })} />
+      {(n.senses.darkvision ?? 0) > 0 && <p>Darkvision {n.senses.darkvision} ft</p>}
       {n.concentration && <p>Concentrating on {n.concentration}</p>}
       {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
     </div>
@@ -180,7 +204,7 @@ function NumbersOf({ token }: { token: Shown }) {
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, characters, change, copy, remove, close }: { campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, hand, changes }: { changes: Changes; fight: Fight | null; hand: FightHand; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -189,6 +213,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
     const v = label.trim() || null;
     if (v !== token.label) change({ label: v });
   };
+  const monsters = fight?.order.filter((f) => f.kind === "monster") ?? [];
   const gone = token.character !== null && !characters.some((c) => c.id === token.character);
   return (
     <section className="panel" aria-label={`Token: ${token.name}`}>
@@ -219,7 +244,8 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           }}
         />
       </div>
-      <NumbersOf token={token} />
+      <NumbersOf token={token} changes={changes} />
+      {token.fighter && <FighterPart key={token.fighter.key} f={token.fighter} hand={hand} />}
       <label className="stack">
         <span>Stands for</span>
         <select className="field" value={token.character ?? ""} onChange={(e) => change({ character: e.target.value || null })}>
@@ -232,6 +258,19 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           ))}
         </select>
       </label>
+      {!token.character && monsters.length > 0 && (
+        <label className="stack">
+          <span>In the combat</span>
+          <select className="field" value={token.fighter?.key ?? ""} onChange={(e) => change({ monster: e.target.value || null })}>
+            <option value="">Not in it</option>
+            {monsters.map((f) => (
+              <option key={f.key} value={f.key}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="stack">
         <span>Label</span>
         <input className="field" value={label} maxLength={LABEL_MAX} placeholder={token.character ? "The character's name" : "Name"} onChange={(e) => setLabel(e.target.value)} onBlur={keepLabel} onKeyDown={(e) => e.key === "Enter" && keepLabel()} />
@@ -260,6 +299,26 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           <input type="color" value={token.color} onChange={(e) => change({ color: e.target.value.toLowerCase() })} />
         </label>
       </div>
+      <label className="stack">
+        <span>Carries a light</span>
+        <select
+          className="field"
+          value={token.glow ? (kindOf(token.glow) ?? "own") : ""}
+          onChange={(e) => change({ glow: KINDS.find((k) => k.name === e.target.value)?.glow ?? null })}
+        >
+          <option value="">No</option>
+          {token.glow && !kindOf(token.glow) && <option value="own">Its own</option>}
+          {KINDS.map((k) => (
+            <option key={k.name}>{k.name}</option>
+          ))}
+        </select>
+      </label>
+      {token.glow && (
+        <div className="numbers">
+          <GlowFields glow={token.glow} change={(glow) => change({ glow })} />
+          {token.glow.angle !== undefined && token.glow.angle < 360 && <p className="muted small">It turns the way its bearer moves.</p>}
+        </div>
+      )}
       <label className="row">
         <span className="grow">Turn</span>
         <input type="range" min={0} max={345} step={15} value={token.rotation} onChange={(e) => change({ rotation: Number(e.target.value) })} />
@@ -268,6 +327,12 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
         <input type="checkbox" checked={token.hidden} onChange={(e) => change({ hidden: e.target.checked })} />
         <span>Hidden from players</span>
       </label>
+      {setEyes && (
+        <label className="row check">
+          <input type="checkbox" checked={!!eyes} onChange={(e) => setEyes(e.target.checked)} />
+          <span>Try out what it sees (only on your screen)</span>
+        </label>
+      )}
       <div className="ask-do">
         <button className="plain" onClick={remove}>
           Delete

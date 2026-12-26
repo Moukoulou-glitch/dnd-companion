@@ -1,6 +1,9 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
+import type { LightsChange } from "../../vtt/src/shared/lights";
+import type { Sight } from "../../vtt/src/shared/live";
+import type { WallsChange } from "../../vtt/src/shared/walls";
 import type { FogChange } from "../../vtt/src/shared/fog";
 import type { Env } from "./index";
 import { Live, type Seat, type Viewer } from "./live";
@@ -13,6 +16,9 @@ export class Bell extends WorkerEntrypoint<Env> {
   async saved(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
   }
+  async fight(campaign: string) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).fought(campaign);
+  }
 }
 
 export class Room extends DurableObject<Env> implements RoomApi {
@@ -20,17 +26,23 @@ export class Room extends DurableObject<Env> implements RoomApi {
   private readonly live: Live;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.store = new RoomStore(ctx.storage.sql as unknown as Sql);
+    this.store = new RoomStore(this.sqlOf(ctx));
     this.live = new Live(
       this.store,
       () => ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).map((w) => this.seat(w)),
       async (v) => {
+        // A bell may be lost; not for long.
+        ctx.waitUntil(this.fought(v.campaign));
         const r = await env.COMPANION.characters(v.email, v.campaign);
         return r.ok ? { characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
       },
     );
     // Answered without waking the room: an open table costs nothing while nobody does anything.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  /** The room's database (the local tabletop counts what it costs). */
+  protected sqlOf(ctx: DurableObjectState): Sql {
+    return ctx.storage.sql as unknown as Sql;
   }
   /** Who a socket belongs to is kept with it, so the room may sleep between messages. */
   private seat(socket: WebSocket): Seat & { socket: WebSocket } {
@@ -52,6 +64,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
     ours.serializeAttachment(viewer);
     this.store.setNames(names);
     this.live.joined(this.seat(ours));
+    // What happened while nobody was here.
+    if (Date.now() - this.asked > 5000) this.ctx.waitUntil(this.fought(viewer.campaign));
     return new Response(null, { status: 101, webSocket: theirs });
   }
   override async webSocketMessage(socket: WebSocket, text: string | ArrayBuffer) {
@@ -68,15 +82,72 @@ export class Room extends DurableObject<Env> implements RoomApi {
 
   /** All of a change or none of it; then everyone at the table sees it. */
   private whole<T>(change: () => T, seen = true): T {
-    const r = this.ctx.storage.transactionSync(change);
+    let r: T;
+    try {
+      r = this.ctx.storage.transactionSync(change);
+    } catch (e) {
+      this.store.startOver();
+      throw e;
+    }
     if (seen) this.live.changed();
     return r;
   }
   async show(scene: string | null) {
     return this.whole(() => this.store.show(scene));
   }
+  /** One question at a time, the last one after the last bell: an older answer never lands on a newer one. */
+  private asking: Promise<void> | undefined;
+  private bells = 0;
+  private asked = 0;
+  async fought(campaign: string): Promise<void> {
+    this.bells++;
+    this.asking ??= (async () => {
+      try {
+        while (this.bells) {
+          this.bells = 0;
+          this.asked = Date.now();
+          const r = await this.env.COMPANION.fight(campaign);
+          if (r.ok && this.whole(() => this.store.setFight(r.value), false)) this.live.fought();
+        }
+      } catch (e) {
+        // It stays as last heard; the next bell or the next to sit down asks again.
+        console.warn("the companion's combat", e);
+      } finally {
+        this.bells = 0;
+        this.asking = undefined;
+      }
+    })();
+    return this.asking;
+  }
   async saved() {
     this.live.saved();
+  }
+  async addMinis(map: string, batch: ArrayBuffer) {
+    return this.whole(() => this.store.addMinis(map, new Uint8Array(batch)), false);
+  }
+  async sightOf(scene: string) {
+    return this.store.sightOf(scene);
+  }
+  async setSight(scene: string, sight: Sight) {
+    return this.whole(() => this.store.setSight(scene, sight));
+  }
+  async forget(scene: string) {
+    return this.whole(() => this.store.forget(scene));
+  }
+  async blocks(map: string, small: boolean, at: { x: number; y: number }[], email: string) {
+    return this.store.blocks(map, small, at, email);
+  }
+  async lights(scene: string) {
+    return this.store.lights(scene);
+  }
+  async changeLights(scene: string, change: LightsChange) {
+    return this.whole(() => this.store.changeLights(scene, change));
+  }
+  async walls(scene: string) {
+    return this.store.walls(scene);
+  }
+  async changeWalls(scene: string, change: WallsChange) {
+    return this.whole(() => this.store.changeWalls(scene, change));
   }
   async cover(scene: string) {
     return this.store.cover(scene);
@@ -107,6 +178,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async tile(map: string, z: number, x: number, y: number, dm: boolean) {
     return this.store.tile(map, z, x, y, dm);
+  }
+  async pack(map: string, z: number, x: number, y: number, dm: boolean) {
+    return this.store.pack(map, z, x, y, dm);
   }
   async tokens(scene: string) {
     return this.store.tokens(scene);

@@ -1094,7 +1094,7 @@ describe("C1: the DM's combat", () => {
     // The DM sets an initiative; then ends the combat for everyone.
     e = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "init", key: "pc:e1", init: 25 })).data;
     expect(e.order[0].characterId).toBe("e1");
-    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "end" })).data).toEqual({ ended: true });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "end" })).data).toMatchObject({ ended: true });
     expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters).toEqual([]);
   });
 });

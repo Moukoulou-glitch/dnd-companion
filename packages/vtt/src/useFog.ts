@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApiError } from "./api";
-import { cutTile } from "./cutTiles";
-import { COVERED, OPEN, SHAPES_MAX, cutState, fromText, tileIndex, toText, touched, type Shape } from "./shared/fog";
-import { BATCH_BYTES, BATCH_TILES, packTiles, tileCount, type TileOf } from "./shared/table";
+import { saveCover } from "./saveCover";
+import { SHAPES_MAX, fromText, type Shape } from "./shared/fog";
+import { tileCount } from "./shared/table";
 import { ApiError as Refused } from "./api";
 import { asError } from "./useLoaded";
 
@@ -43,37 +43,7 @@ export function useFog(campaign: string, scene: string, map: Map_, failed: (e: A
 
   const save = useCallback(
     async (on: boolean, shapes: Shape[], area?: Shape) => {
-      const was = kept.current!;
-      const states = shapes.length ? was.states.slice() : new Uint8Array(was.states.length);
-      const edition = was.edition + 1;
-      let drew = 0;
-      if (area && shapes.length) {
-        const cuts: TileOf[] = [];
-        for (const t of touched(map, shapes, area)) t.now === "cut" ? cuts.push(t) : (states[tileIndex(map, t)] = t.now);
-        let batch: (TileOf & { body: Uint8Array })[] = [];
-        let bytes = 0;
-        const send = async () => {
-          if (batch.length) await api.fogTiles(campaign, scene, edition, drew === 0, packTiles(batch));
-          drew += batch.length;
-          batch = [];
-          bytes = 0;
-        };
-        for (let i = 0; i < cuts.length; i += 8) {
-          const some = cuts.slice(i, i + 8);
-          const cut = await Promise.all(some.map((t) => cutTile(campaign, map, shapes, t)));
-          for (const [n, c] of cut.entries()) {
-            const t = some[n]!;
-            states[tileIndex(map, t)] = c instanceof Uint8Array ? cutState(edition) : c === OPEN ? OPEN : COVERED;
-            if (!(c instanceof Uint8Array)) continue;
-            if (batch.length === BATCH_TILES || bytes + c.length > BATCH_BYTES) await send();
-            batch.push({ z: t.z, x: t.x, y: t.y, body: c });
-            bytes += c.length;
-          }
-        }
-        await send();
-      }
-      await api.changeFog(campaign, scene, { on, edition: was.edition, shapes, states: toText(states), drew });
-      kept.current = { on, edition, shapes, states };
+      kept.current = await saveCover(campaign, scene, map, kept.current!, on, shapes, area);
     },
     [campaign, scene, map],
   );

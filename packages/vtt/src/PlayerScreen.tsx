@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { MapView } from "./MapView";
-import { fromText } from "./shared/fog";
-import type { SeenScene, SeenToken } from "./shared/live";
+import { bytesOf, fromText } from "./shared/fog";
+import { unpackBits } from "./shared/blocks";
+import { FightList } from "./FightList";
+import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import { useRoom } from "./useRoom";
 
@@ -11,7 +13,10 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[] }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[] }>();
+  const [seen, setSeen] = useState<{ scene: string; bits: string }>();
+  const [fight, setFight] = useState<SeenFight | null>(null);
+  const [locked, setLocked] = useState(0);
   /** Moved here, not yet heard back. */
   const [moved, setMoved] = useState<Record<string, { x: number; y: number }>>({});
   const [selected, setSelected] = useState<string>();
@@ -23,9 +28,20 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     if (m.type === "table") {
       setTable(m);
       setMoved({});
-    } else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
+    } else if (m.type === "seen") setSeen(m);
+    else if (m.type === "order") setFight(m.fight);
+    else if (m.type === "locked") setLocked((n) => n + 1);
+    else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
   });
-  const tokens = useMemo(() => (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => ({ ...t, ...moved[t.id], hidden: false, numbers: t.vitals })), [table, moved]);
+  const tokens = useMemo(
+    () =>
+      (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => {
+        const i = fight?.order.findIndex((f) => f.token === t.id) ?? -1;
+        const f = fight?.order[i];
+        return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true } : {}) } : {}) };
+      }),
+    [table, moved, fight],
+  );
   const latest = useRef({ tokens, room });
   latest.current = { tokens, room };
   const map = table?.scene?.map;
@@ -42,6 +58,7 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
         if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { x, y } }));
       },
       remove: () => undefined,
+      door: (d) => void latest.current.room.say({ type: "door", door: d.id, open: !d.open }),
     }));
     v.start().then(
       () => host.current?.focus({ preventScroll: true }),
@@ -62,6 +79,18 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     // One that can't be read opens nothing.
     if (map) view.current?.setOpen(cover == null ? undefined : (fromText(map, cover) ?? new Uint8Array()));
   }, [cover, map?.id]);
+  const eyes = table?.scene?.sight;
+  const areas = JSON.stringify(eyes ?? null);
+  const bits = seen && seen.scene === table?.scene?.id ? seen.bits : "";
+  useEffect(() => {
+    if (map) view.current?.setSight(eyes ? { look: eyes, memory: !!table?.scene?.memory, seen: unpackBits(map, bytesOf(bits)), ...(cover == null ? {} : { cover: fromText(map, cover) ?? new Uint8Array() }) } : undefined);
+  }, [areas, bits, cover, table?.scene?.memory, map?.id]);
+  useEffect(() => view.current?.setDoors(table?.doors ?? []), [table?.doors, map?.id]);
+  useEffect(() => {
+    if (!locked) return;
+    const t = setTimeout(() => setLocked(0), 2500);
+    return () => clearTimeout(t);
+  }, [locked]);
   useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected, map?.id]);
   useEffect(() => {
     document.title = "Table · Tabletop";
@@ -79,9 +108,9 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
     view.current?.look(next.x, next.y);
     host.current?.focus({ preventScroll: true });
   };
-  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : undefined;
+  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : eyes?.eyes.length === 0 ? "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it." : undefined;
   return (
-    <div className="table" ref={frame}>
+    <div className="table dark" ref={frame}>
       <div ref={host} className="map" tabIndex={0} role="application" aria-label="Map. Arrow keys move it, plus and minus zoom, 0 shows all of it. With your token selected, arrow keys move the token." />
       <div className="bar left">
         <a href={`#/c/${campaign}`} aria-label="Back to the campaign" title="Back to the campaign">
@@ -102,12 +131,30 @@ export default function PlayerScreen({ campaign }: { campaign: string }) {
         </button>
         {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch(() => undefined)}>{full ? "Exit full screen" : "Full screen"}</button>}
       </div>
+      {fight && (
+        <FightList
+          round={fight.round}
+          begun={fight.begun}
+          turn={fight.turn === null ? null : String(fight.turn)}
+          rows={fight.order.map((f, i) => ({ key: String(i), name: f.name, init: f.init, monster: f.monster, mine: f.mine, token: f.token, ...(f.out ? { out: true } : {}), ...(f.health ? { note: f.health, down: f.health === "down" } : {}) }))}
+          find={(id) => {
+            const t = tokens.find((x) => x.id === id);
+            if (t) view.current?.look(t.x, t.y);
+            host.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {wait && (
         <div className="waiting" role="status">
           <p>{wait}</p>
         </div>
       )}
       <RoomNote room={room} joined={!!table} />
+      {locked > 0 && room.live && !broken && !missing && (
+        <div className="bar note" role="status">
+          <span>It's locked.</span>
+        </div>
+      )}
       {!room.error && room.live && (broken || missing) && (
         <div className="bar note" role="alert">
           <span>{broken ?? "Some of the map didn't load."}</span>

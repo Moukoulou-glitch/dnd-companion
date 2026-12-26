@@ -204,13 +204,17 @@ ul {
 }
 .scenes-head {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px;
   margin-bottom: 16px;
 }
 .scenes-head h2 {
-  margin: 0;
+  margin: 0 auto 0 0;
+}
+.scene-do .plain {
+  padding: 0 8px;
+  white-space: nowrap;
 }
 .empty {
   padding: 32px;
@@ -248,7 +252,12 @@ ul {
 .scene:hover {
   border-color: var(--teal);
 }
+.scene.shown {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 3px var(--teal);
+}
 .scene a {
+  position: relative;
   flex: 1;
   color: var(--text);
   text-decoration: none;
@@ -267,6 +276,17 @@ ul {
   display: block;
   padding: 12px 16px 0;
   font-size: 20px;
+}
+.scene .seen-now {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  background: #1f6f63;
+  border-radius: 6px;
 }
 .scene-do {
   display: flex;
@@ -805,5 +825,194 @@ label.row,
 }
 .btn.plainer {
   background: var(--panel-raised);
+  color: var(--text);
+}
+.types.three {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+.map.on-door {
+  cursor: pointer;
+}
+/* A player's: what isn't theirs to see is black, and so is what's around the map. */
+.table.dark {
+  background: #000;
+}
+
+/* The players see this scene: said all around it, on the DM's screen. */
+.on-show {
+  position: absolute;
+  inset: 0;
+  border: 4px solid var(--teal);
+  pointer-events: none;
+}
+
+/* The companion's combat, beside the map. */
+.fight {
+  position: absolute;
+  top: 76px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  width: min(280px, calc(100vw - 32px));
+  max-height: calc(100dvh - 160px);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.fight.yours {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px var(--teal);
+}
+.fight-head {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 56px;
+  padding: 8px 16px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--panel-raised);
+  border: 0;
+  cursor: pointer;
+}
+.fight-head strong {
+  overflow-wrap: anywhere;
+}
+.fight ol {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.fighter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 16px 4px 12px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-left: 4px solid transparent;
+  cursor: pointer;
+}
+.fighter:disabled {
+  cursor: default;
+}
+.fighter:not(:disabled):hover {
+  background: var(--panel-raised);
+}
+.fighter .grow {
+  overflow-wrap: anywhere;
+}
+.fighter .small {
+  white-space: nowrap;
+}
+.fighter .init {
+  min-width: 26px;
+  font-weight: 700;
+  text-align: right;
+  color: var(--muted);
+}
+.fighter.gone .grow {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.fight li[aria-current="true"] .fighter {
+  font-weight: 700;
+  background: var(--teal-soft);
+  border-left-color: var(--teal);
+}
+.fight-do {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+.fight-do .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 16px;
+}
+.fight-said {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 16px;
+  color: var(--gold);
+  border-top: 1px solid var(--line);
+}
+.hurt {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 12px 0;
+}
+.hurt .field {
+  grid-column: 1 / -1;
+}
+.hurt .btn {
+  padding: 0 8px;
+}
+.numbers summary {
+  min-height: 44px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.chip {
+  min-height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  cursor: pointer;
+}
+.chip[aria-pressed="true"] {
+  color: #fff;
+  background: #1f6f63;
+  border-color: var(--teal);
+}
+
+.hurt-type {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hurt-type .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 16px;
+}
+.sent {
+  margin-bottom: 8px;
+  padding: 12px;
+  background: var(--bg);
+  border-left: 4px solid var(--teal);
+  border-radius: 6px;
+}
+.panel .sent p:first-child {
   color: var(--text);
 }

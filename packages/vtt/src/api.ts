@@ -1,7 +1,9 @@
-import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
+import { FightDone, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
-import { LIVE_VERSION } from "./shared/live";
+import { Lights, type LightsChange } from "./shared/lights";
+import { Walls, WallsKept, type WallsChange } from "./shared/walls";
+import { LIVE_VERSION, Sight } from "./shared/live";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -11,6 +13,7 @@ const Saved = z.object({
   more: z.boolean(),
   changed: z.array(z.object({ id: z.string(), name: z.string(), version: z.number(), data: z.object({ snapshot: z.unknown(), ops: z.array(z.unknown()), undone: z.unknown().optional() }) })),
 });
+const Changed = z.object({ version: z.number() });
 const Added = z.object({ added: z.number() });
 
 export class ApiError extends Error {
@@ -61,13 +64,26 @@ export const api = {
   addToken: (c: string, scene: string, token: NewToken) => call("POST", `${of(c)}/scenes/${scene}/tokens`, Token, undefined, token),
   changeToken: (c: string, id: string, change: TokenChange) => call("PATCH", `${of(c)}/tokens/${id}`, Token, undefined, change),
   deleteToken: (c: string, id: string) => call("DELETE", `${of(c)}/tokens/${id}`, Ok),
+  addMinis: (c: string, map: string, batch: Uint8Array) => call("POST", `${of(c)}/maps/${map}/minis`, Added, undefined, batch),
+  sight: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/sight`, Sight),
+  setSight: (c: string, scene: string, s: Sight) => call("PUT", `${of(c)}/scenes/${scene}/sight`, Ok, undefined, s),
+  forget: (c: string, scene: string) => call("DELETE", `${of(c)}/scenes/${scene}/seen`, Ok),
+  lights: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/lights`, Lights),
+  changeLights: (c: string, scene: string, l: LightsChange) => call("PATCH", `${of(c)}/scenes/${scene}/lights`, WallsKept, undefined, l),
+  walls: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/walls`, Walls),
+  changeWalls: (c: string, scene: string, w: WallsChange) => call("PATCH", `${of(c)}/scenes/${scene}/walls`, WallsKept, undefined, w),
   fog: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/cover`, Fog),
   changeFog: (c: string, scene: string, f: FogChange) => call("PUT", `${of(c)}/scenes/${scene}/cover`, Ok, undefined, f),
   fogTiles: (c: string, scene: string, edition: number, first: boolean, batch: Uint8Array) => call("POST", `${of(c)}/scenes/${scene}/cover/tiles?edition=${edition}${first ? "&first" : ""}`, Added, undefined, batch),
+  changeCharacter: (c: string, id: string, ops: CharacterOp[]) => call("POST", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, { ops }),
+  takeBack: (c: string, id: string, ops: string[]) => call("DELETE", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, ops),
+  fight: (c: string, fight: string, what: FightDo) => call("POST", `${of(c)}/fight/${encodeURIComponent(fight)}`, FightDone, undefined, what),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),
   addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),
 };
 export const liveUrl = (campaign: string) => `${location.origin.replace(/^http/, "ws")}${of(campaign)}/live?v=${LIVE_VERSION}`;
 export const imageUrl = (campaign: string, image: string) => `${of(campaign)}/images/${image}`;
+export const blocksUrl = (campaign: string, map: string, small: boolean, at: string) => `${of(campaign)}/maps/${map}/blocks?${small ? "small&" : ""}at=${at}`;
+export const packUrl = (campaign: string, map: string, pack: string, version: string) => `${of(campaign)}/maps/${map}/pack/${pack}${version ? `?f=${version}` : ""}`;
 export const tileUrl = (campaign: string, map: string, z: number, x: number, y: number) => `${of(campaign)}/maps/${map}/${z}/${x}/${y}`;

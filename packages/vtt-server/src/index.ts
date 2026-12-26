@@ -3,13 +3,16 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
 import type { Viewer } from "./live";
+import { LightsChange } from "../../vtt/src/shared/lights";
+import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
-import { LIVE_VERSION } from "../../vtt/src/shared/live";
+import { z } from "zod";
+import { LIVE_VERSION, Sight } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
   COMPANION: Bridge;
@@ -48,7 +51,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
   if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
   const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
   const answer = <T>(r: RoomAnswer<T>, status = 200) =>
-    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many tokens as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
+    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many of these as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
   const body = async () => (await req.json().catch(() => undefined)) as unknown;
   const at = `${req.method} ${rest}`;
   /** A file kept here never changes, but for a tile cut at the cover's edge: kept by this browser too (never by anything in between). */
@@ -79,6 +82,25 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return change.success ? answer(await room.changeScene(one, change.data)) : fail(400, "That name or grid can't be kept.", "bad-request");
     }
     if (one && req.method === "DELETE") return answer(await room.deleteScene(one));
+    const sight = /^\/([0-9a-f-]{36})\/(sight|seen)$/.exec(rest);
+    if (sight?.[2] === "sight" && req.method === "GET") return answer(await room.sightOf(sight[1]!));
+    if (sight?.[2] === "sight" && req.method === "PUT") {
+      const s = Sight.safeParse(await body());
+      return s.success ? answer(await room.setSight(sight[1]!, s.data)) : fail(400, "That can't be set.", "bad-request");
+    }
+    if (sight?.[2] === "seen" && req.method === "DELETE") return answer(await room.forget(sight[1]!));
+    const lights = /^\/([0-9a-f-]{36})\/lights$/.exec(rest)?.[1];
+    if (lights && req.method === "GET") return answer(await room.lights(lights));
+    if (lights && req.method === "PATCH") {
+      const change = LightsChange.safeParse(await body());
+      return change.success ? answer(await room.changeLights(lights, change.data)) : fail(400, "Those lights can't be kept.", "bad-request");
+    }
+    const walls = /^\/([0-9a-f-]{36})\/walls$/.exec(rest)?.[1];
+    if (walls && req.method === "GET") return answer(await room.walls(walls));
+    if (walls && req.method === "PATCH") {
+      const change = WallsChange.safeParse(await body());
+      return change.success ? answer(await room.changeWalls(walls, change.data)) : fail(400, "Those walls can't be kept.", "bad-request");
+    }
     const cover = /^\/([0-9a-f-]{36})\/cover(\/tiles)?$/.exec(rest);
     if (cover && !cover[2] && req.method === "GET") return answer(await room.cover(cover[1]!));
     if (cover && !cover[2] && req.method === "PUT") {
@@ -128,6 +150,22 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return batch ? answer(await room.addTiles(one[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
     }
     const t = /^\/([0-9a-f-]{36})\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    const b = /^\/([0-9a-f-]{36})\/(blocks|minis)$/.exec(rest);
+    if (b?.[2] === "minis" && req.method === "POST") {
+      const batch = await bytes(BATCH_BYTES + 100_000);
+      return batch ? answer(await room.addMinis(b[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
+    }
+    if (b?.[2] === "blocks" && req.method === "GET") {
+      const q = new URL(req.url).searchParams;
+      const at = (q.get("at") ?? "").split("_").flatMap((x) => { const m = /^(\d{1,3})\.(\d{1,3})$/.exec(x); return m ? [{ x: Number(m[1]), y: Number(m[2]) }] : []; });
+      const got = await room.blocks(b[1]!, q.has("small"), at, email);
+      return file(got && { type: "application/octet-stream", body: got, cut: true });
+    }
+    const p = /^\/([0-9a-f-]{36})\/pack\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
+    if (p && req.method === "GET") {
+      const pack = await room.pack(p[1]!, Number(p[2]), Number(p[3]), Number(p[4]), dm);
+      return file(pack && { type: "application/octet-stream", body: pack.body, cut: !pack.keep });
+    }
     if (t && req.method === "GET") return file(await room.tile(t[1]!, Number(t[2]), Number(t[3]), Number(t[4]), dm));
   }
   return fail(405, "Not allowed.", "bad-request");
@@ -176,6 +214,29 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       const { changed, ...rest } = r.value;
       const list = changed.map((c) => `${JSON.stringify({ id: c.id, name: c.name, version: c.version }).slice(0, -1)},"data":${c.data}}`);
       return new Response(`${JSON.stringify(rest).slice(0, -1)},"changed":[${list.join(",")}]}`, { headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    const fight = /^\/api\/campaigns\/([0-9a-f-]{36})\/fight\/([A-Za-z0-9_-]{1,100})$/.exec(path);
+    if (fight && req.method === "POST") {
+      if (!me.admin) return fail(404, "That campaign isn't one of yours.", "not-found");
+      const what = FightDo.safeParse(await req.json().catch(() => undefined));
+      if (!what.success) return fail(400, "Not something a combat does.", "bad-request");
+      const r = await env.COMPANION.fightDo(email, fight[1]!, fight[2]!, what.data);
+      if (!r.ok) return fail(409, "The Companion didn't do it: that combat is over, or has changed. Try again.", "refused");
+      await env.ROOMS.get(env.ROOMS.idFromName(fight[1]!) as never).fought(fight[1]!);
+      return json(r.value);
+    }
+    const change = /^\/api\/campaigns\/([0-9a-f-]{36})\/characters\/([A-Za-z0-9_-]{1,100})\/changes$/.exec(path);
+    if (change && (req.method === "POST" || req.method === "DELETE")) {
+      if (!me.admin) return fail(404, "That campaign isn't one of yours.", "not-found");
+      const sent: unknown = await req.json().catch(() => undefined);
+      const ops = req.method === "POST" ? CharacterOps.safeParse(sent) : undefined;
+      const ids = req.method === "DELETE" ? z.array(z.string().max(100)).min(1).max(10).safeParse(sent) : undefined;
+      if (!(ops?.success || ids?.success)) return fail(400, "That change can't be sent to a character.", "bad-request");
+      const r = ops?.success ? await env.COMPANION.append(email, change[1]!, change[2]!, ops.data.ops) : await env.COMPANION.takeBack(email, change[1]!, change[2]!, ids!.data!);
+      if (!r.ok) return r.error === "refused" ? fail(409, "The character kept changing. Nothing was sent; try again.", "refused") : fail(404, "That character isn't in this campaign.", "not-found");
+      // The other windows of the DM's: the companion rings only for its own saves.
+      await env.ROOMS.get(env.ROOMS.idFromName(change[1]!) as never).saved();
+      return json(r.value);
     }
     if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");
     if (req.method !== "GET") return fail(405, "Not allowed.", "bad-request");

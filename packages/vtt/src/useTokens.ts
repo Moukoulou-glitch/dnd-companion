@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BridgeCharacter } from "@dnd/vtt-contract";
+import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
 import { api, type ApiError } from "./api";
 import type { NewToken, Token, TokenChange } from "./shared/table";
 import type { Numbers } from "./shared/numbers";
@@ -17,7 +17,7 @@ export function nextName(name: string, taken: string[]): string {
  * A scene's tokens. A change shows at once and is sent: one at a time for each token, the newest of what gathered
  * meanwhile (a colour dragged through its shades isn't forty requests). One that's refused goes back as it was.
  */
-export function useTokens(campaign: string, scene: string, characters: BridgeCharacter[], numbers: ReadonlyMap<string, Numbers | "unread">, failed: (e: ApiError) => void) {
+export function useTokens(campaign: string, scene: string, characters: BridgeCharacter[], numbers: ReadonlyMap<string, Numbers | "unread">, fight: Fight | null, failed: (e: ApiError) => void) {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [ready, setReady] = useState(false);
   const waiting = useRef(new Map<string, TokenChange>());
@@ -120,6 +120,10 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
     const n = character ? numbers.get(character) : undefined;
     return n === "unread" ? { unread: true } : n ? { numbers: n } : {};
   };
-  const shown: Shown[] = useMemo(() => tokens.map((t) => ({ ...t, name: t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : "Creature"), ...numbersOf(t.character) })), [tokens, characters, numbers]);
+  const inFight = (t: Token): Pick<Shown, "fighter"> & { turn?: boolean; down?: boolean } => {
+    const f: Fighter | undefined = fight?.order.find((x) => (x.kind === "pc" ? !!t.character && x.characterId === t.character : !t.character && !!t.monster && x.key === t.monster));
+    return f ? { ...(f.kind === "monster" ? { fighter: f, ...(f.hp === 0 ? { down: true } : {}) } : {}), ...(f.key === fight!.turn ? { turn: true } : {}) } : {};
+  };
+  const shown: Shown[] = useMemo(() => tokens.map((t) => ({ ...t, name: t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : "Creature"), ...numbersOf(t.character), ...inFight(t) })), [tokens, characters, numbers, fight]);
   return { tokens: shown, ready, change, add, remove, heard };
 }

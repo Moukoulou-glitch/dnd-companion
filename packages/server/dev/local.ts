@@ -4,7 +4,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { handle, type Env } from "../src/index";
-import { ring, savedBy } from "../src/vtt";
+import { rung } from "../src/vtt";
 
 // For the local tabletop (packages/vtt-server), as on Cloudflare.
 export { VttBridge } from "../src/worker";
@@ -62,8 +62,8 @@ export default {
     const DB = counting;
     const ctx = { access: { aud: env.ACCESS_AUD, getIdentity: async () => ({ email: `${who}@table.test` }) } };
     const res = await costs.run(cost, () => handle(req, { ...env, DB }, undefined, Date.now(), ctx));
-    const id = savedBy(req, res);
-    if (id) run.waitUntil(ring(env, id));
+    const bell = rung(env, req, res);
+    if (bell) run.waitUntil(bell);
     const out = new Response(res.body, res);
     out.headers.set("x-rows-read", String(cost.read));
     out.headers.set("x-rows-written", String(cost.written));

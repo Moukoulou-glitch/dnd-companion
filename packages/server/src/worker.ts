@@ -1,14 +1,14 @@
 /** What Cloudflare runs: the companion itself, and the tabletop's private way in. */
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { Bridge } from "@dnd/vtt-contract";
+import type { Bridge, CharacterOp, FightDo } from "@dnd/vtt-contract";
 import app, { type Env } from "./index";
-import { bridge, ring, savedBy } from "./vtt";
+import { bridge, rung } from "./vtt";
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const res = await app.fetch(req, env, ctx);
-    const id = savedBy(req, res);
-    if (id) ctx.waitUntil(ring(env, id));
+    const bell = rung(env, req, res);
+    if (bell) ctx.waitUntil(bell);
     return res;
   },
 } satisfies ExportedHandler<Env>;
@@ -29,5 +29,17 @@ export class VttBridge extends WorkerEntrypoint<Env> implements Bridge {
   }
   saved(email: string, campaignId: string, known: Record<string, number>) {
     return bridge(this.env).saved(email, campaignId, known);
+  }
+  fight(campaignId: string) {
+    return bridge(this.env).fight(campaignId);
+  }
+  fightDo(email: string, campaignId: string, fight: string, what: FightDo) {
+    return bridge(this.env).fightDo(email, campaignId, fight, what);
+  }
+  append(email: string, campaignId: string, character: string, ops: CharacterOp[]) {
+    return bridge(this.env).append(email, campaignId, character, ops);
+  }
+  takeBack(email: string, campaignId: string, character: string, ops: string[]) {
+    return bridge(this.env).takeBack(email, campaignId, character, ops);
   }
 }

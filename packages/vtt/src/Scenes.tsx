@@ -3,6 +3,8 @@ import { NAME_MAX, levelsOf, type Scene } from "./shared/table";
 import { api, tileUrl, type ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
+import { backUp, hand, restore } from "./backup";
+import { safeName } from "./shared/backup";
 import { nameOf, uploadMap } from "./upload";
 
 const mb = (bytes: number) => (bytes < 1e6 ? "less than 1 MB" : `${Math.round(bytes / 1e6).toLocaleString("en")} MB`);
@@ -10,7 +12,9 @@ const mb = (bytes: number) => (bytes < 1e6 ? "less than 1 MB" : `${Math.round(by
 /** A campaign's scenes, for the DM: open, rename, delete, and a new one from a map. */
 export function Scenes({ campaign }: { campaign: string }) {
   const [state, again] = useLoaded((s) => api.scenes(campaign, s), campaign);
-  const [busy, setBusy] = useState<{ name: string; done: number }>();
+  const [busy, setBusy] = useState<{ doing: string; done: number }>();
+  const [note, setNote] = useState<string>();
+  const pickBackup = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<ApiError>();
   const [over, setOver] = useState(false);
   const [ask, setAsk] = useState<{ what: "rename" | "delete"; scene: Scene }>();
@@ -25,24 +29,46 @@ export function Scenes({ campaign }: { campaign: string }) {
     return () => window.removeEventListener("beforeunload", h);
   }, [!busy]);
 
-  const add = async (file: File | undefined) => {
-    if (!file || busy) return;
+  /** Something that takes its time, shown as it goes; it can be stopped. */
+  const long = async (doing: string, go: (progress: (done: number) => void, signal: AbortSignal) => Promise<void>) => {
+    if (busy) return;
     const run = (stop.current = new AbortController());
     setError(undefined);
-    setBusy({ name: nameOf(file.name), done: 0 });
+    setNote(undefined);
+    setBusy({ doing, done: 0 });
     try {
-      await uploadMap(campaign, file, (done) => setBusy({ name: nameOf(file.name), done }), run.signal);
-      again();
+      await go((done) => setBusy({ doing, done }), run.signal);
     } catch (e) {
       if (!run.signal.aborted) setError(asError(e));
     } finally {
       setBusy(undefined);
     }
   };
+  const add = (file: File | undefined) => {
+    if (!file) return;
+    if (/\.zip$/i.test(file.name)) return void bringBack(file);
+    void long(`Adding ${nameOf(file.name)}`, async (progress, signal) => {
+      await uploadMap(campaign, file, progress, signal);
+      again();
+    });
+  };
+  const keep = (scenes: Scene[]) => {
+    const name = scenes.length === 1 ? scenes[0]!.name : "All scenes";
+    void long(`Backing up ${name}`, async (progress, signal) => {
+      const blob = await backUp(campaign, scenes, progress, signal);
+      hand(blob, `${safeName(name)} ${new Date().toLocaleDateString("sv")}.zip`);
+      setNote(`${name}: backed up, ${mb(blob.size)}. It's with your downloads; keep it somewhere safe.`);
+    });
+  };
+  const bringBack = (file: File) =>
+    long(`Bringing back ${file.name}`, async (progress, signal) => {
+      const r = await restore(campaign, file, progress, signal).finally(again);
+      setNote(`Brought back: ${r.scenes.join(", ")}.${r.strangers ? ` ${r.strangers === 1 ? "One token's character isn't" : `${r.strangers} tokens' characters aren't`} in this campaign, so only the name was kept.` : ""}`);
+    });
 
   if (state.is === "loading") return <p className="muted">Opening the scenes…</p>;
   if (state.is === "failed") return <Trouble error={state.error} again={again} />;
-  const { scenes, bytes } = state.value;
+  const { scenes, bytes, shown } = state.value;
   return (
     <section
       className={over ? "scenes over" : "scenes"}
@@ -55,7 +81,7 @@ export function Scenes({ campaign }: { campaign: string }) {
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
-        void add(e.dataTransfer.files[0]);
+        add(e.dataTransfer.files[0]);
       }}
     >
       <div className="scenes-head">
@@ -69,15 +95,33 @@ export function Scenes({ campaign }: { campaign: string }) {
           hidden
           accept="image/png,image/jpeg,image/webp"
           onChange={(e) => {
-            void add(e.target.files?.[0]);
+            add(e.target.files?.[0]);
             e.target.value = "";
           }}
         />
+        <button className="plain" disabled={!!busy} onClick={() => pickBackup.current?.click()}>
+          Bring back a backup
+        </button>
+        <input
+          ref={pickBackup}
+          type="file"
+          hidden
+          accept=".zip,application/zip"
+          onChange={(e) => {
+            add(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        {scenes.length > 1 && (
+          <button className="plain" disabled={!!busy} onClick={() => keep(scenes)}>
+            Back up all
+          </button>
+        )}
       </div>
       {busy && (
         <div className="upload" role="status">
           <span>
-            {busy.done === 0 ? `Preparing ${busy.name}…` : `Adding ${busy.name}: ${Math.round(busy.done * 100)}%`}
+            {busy.done === 0 ? `${busy.doing}…` : `${busy.doing}: ${Math.round(busy.done * 100)}%`}
           </span>
           <progress max={1} value={busy.done || undefined} />
           <button className="plain" onClick={() => stop.current?.abort()}>
@@ -90,17 +134,26 @@ export function Scenes({ campaign }: { campaign: string }) {
           {error.message}
         </p>
       )}
+      {note && (
+        <p className="fits" role="status">
+          {note}
+        </p>
+      )}
       {scenes.length === 0 && !busy && <p className="empty">No maps yet. Add a PNG, JPG or WebP picture, or drop one here. Players see only the scene you show them.</p>}
       <ul className="scene-list">
         {scenes.map((s) => (
-          <li key={s.id} className="scene">
+          <li key={s.id} className={s.id === shown ? "scene shown" : "scene"}>
             <a href={`#/c/${campaign}/s/${s.id}`}>
               <img src={tileUrl(campaign, s.map.id, levelsOf(s.map.width, s.map.height) - 1, 0, 0)} alt="" loading="lazy" />
               <span className="name">{s.name}</span>
+              {s.id === shown && <span className="seen-now">Players see this</span>}
             </a>
             <div className="scene-do">
               <button className="plain" aria-label={`Rename ${s.name}`} onClick={() => setAsk({ what: "rename", scene: s })}>
                 Rename
+              </button>
+              <button className="plain" disabled={!!busy} aria-label={`Back up ${s.name}`} onClick={() => keep([s])}>
+                Back up
               </button>
               <button className="plain" aria-label={`Delete ${s.name}`} onClick={() => setAsk({ what: "delete", scene: s })}>
                 Delete
@@ -114,6 +167,10 @@ export function Scenes({ campaign }: { campaign: string }) {
         <Ask
           {...ask}
           campaign={campaign}
+          keep={() => {
+            setAsk(undefined);
+            keep([ask.scene]);
+          }}
           close={(changed) => {
             setAsk(undefined);
             if (changed) again();
@@ -124,7 +181,7 @@ export function Scenes({ campaign }: { campaign: string }) {
   );
 }
 
-function Ask({ what, scene, campaign, close }: { what: "rename" | "delete"; scene: Scene; campaign: string; close: (changed: boolean) => void }) {
+function Ask({ what, scene, campaign, keep, close }: { keep: () => void; what: "rename" | "delete"; scene: Scene; campaign: string; close: (changed: boolean) => void }) {
   const box = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(scene.name);
   const [error, setError] = useState<ApiError>();
@@ -150,7 +207,7 @@ function Ask({ what, scene, campaign, close }: { what: "rename" | "delete"; scen
         }}
       >
         <h2 id="ask-title">{what === "rename" ? "Rename the scene" : `Delete ${scene.name}?`}</h2>
-        {what === "rename" ? <input className="field" aria-label="Name" value={name} maxLength={NAME_MAX} autoFocus onChange={(e) => setName(e.target.value)} /> : <p>The scene and its map go for good. Keep your own copy of the picture if you may want it again.</p>}
+        {what === "rename" ? <input className="field" aria-label="Name" value={name} maxLength={NAME_MAX} autoFocus onChange={(e) => setName(e.target.value)} /> : <p>The scene goes for good, with its map, tokens, walls and lights. If you may want it again, back it up first.</p>}
         {error && (
           <p className="problem" role="alert">
             {error.message}
@@ -160,6 +217,11 @@ function Ask({ what, scene, campaign, close }: { what: "rename" | "delete"; scen
           <button type="button" className="plain" onClick={() => close(false)}>
             {what === "rename" ? "Cancel" : "Keep it"}
           </button>
+          {what === "delete" && (
+            <button type="button" className="btn plainer" onClick={keep}>
+              Back up first
+            </button>
+          )}
           <button className={what === "rename" ? "btn" : "btn danger"} disabled={busy || (what === "rename" && !name.trim())}>
             {what === "rename" ? "Save" : "Delete scene"}
           </button>

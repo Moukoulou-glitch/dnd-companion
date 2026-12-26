@@ -240,7 +240,7 @@ export const campaignOf = (tags: string | null | undefined): string | undefined 
  * key of the entry acting, none before the DM begins; `seq` grows with every change, for the apps polling it.
  */
 const encountersReady = new WeakSet<object>();
-async function encountersTable(env: Env): Promise<void> {
+export async function encountersTable(env: Env): Promise<void> {
   if (encountersReady.has(env.DB)) return;
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS encounters (id TEXT PRIMARY KEY, campaign TEXT NOT NULL UNIQUE, round INTEGER NOT NULL, turn TEXT, entries TEXT NOT NULL, started_at INTEGER NOT NULL, seq INTEGER NOT NULL)",
@@ -250,7 +250,7 @@ async function encountersTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS combat_summaries (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, characters TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, data TEXT NOT NULL)").run();
   encountersReady.add(env.DB);
 }
-interface CombatEntry {
+export interface CombatEntry {
   key: string;
   kind: "pc" | "monster";
   /** A character (kind pc) and its player. */
@@ -352,7 +352,7 @@ function startTurnOf(entriesJson: string, key: string | null): string {
   return JSON.stringify(entries);
 }
 /** A monster as players see it: how hurt, never its numbers. */
-function healthState(e: CombatEntry): string {
+export function healthState(e: CombatEntry): string {
   const hp = e.hp ?? 0;
   const max = Math.max(1, e.maxHp ?? 1);
   if (hp <= 0) return "down";
@@ -412,7 +412,7 @@ function customIn(c: Record<string, unknown>): NonNullable<CombatEntry["custom"]
   if (c.magicResistance === true) out.magicResistance = true;
   return out;
 }
-interface EncounterRow {
+export interface EncounterRow {
   id: string;
   campaign: string;
   round: number;
@@ -452,7 +452,7 @@ function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round:
   return { turn: order[j]!.key, round: row.round };
 }
 /** A combat for the DM: everything; for a player: names, initiatives and whose turn (owners only as "mine"). */
-function encounterOut(row: EncounterRow, viewer?: string) {
+export function encounterOut(row: EncounterRow, viewer?: string) {
   const order = combatOrder(JSON.parse(row.entries) as CombatEntry[]);
   return {
     id: row.id,
@@ -593,7 +593,13 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     return env.ASSETS ? env.ASSETS.fetch(req) : new Response("Not found", { status: 404 });
   }
   if (u instanceof Response) return u;
+  return answer(req, env, u, now);
+}
 
+/** What someone signed in and allowed asks of the API. The tabletop's bridge comes in here too (vtt.ts): the same checks, the same code. */
+export async function answer(req: Request, env: Env, u: Who, now = Date.now()): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
   // Who am I, and how many characters can I keep?
   if (path === "/api/me" && req.method === "GET") {
     return json({ email: u.email, admin: u.admin, limit: await limitOf(env, u), count: await countOf(env, u.email) });
@@ -1152,7 +1158,7 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         }
         await env.DB.prepare("DELETE FROM encounters WHERE id = ?").bind(row.id).run();
         await env.DB.prepare("DELETE FROM combat_log WHERE encounter_id = ?").bind(row.id).run();
-        return json({ ended: true });
+        return json({ ended: true, campaign: row.campaign });
       }
       // C5b: a line the DM's phone writes (a settle, a monster's attack): what players see, and the DM's own.
       if (action === "log") {

@@ -1,5 +1,8 @@
 import { createRequire } from "node:module";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
+import type { Sight } from "../../vtt/src/shared/live.js";
+import type { LightsChange } from "../../vtt/src/shared/lights.js";
+import type { WallsChange } from "../../vtt/src/shared/walls.js";
 import type { FogChange } from "../../vtt/src/shared/fog.js";
 import { RoomStore, type RoomApi, type Sql } from "../src/room.js";
 
@@ -29,6 +32,16 @@ export function rooms() {
           fetch: async (r: Request) => new Response(decodeURIComponent(r.headers.get("x-viewer")!)),
           show: async (id: string | null) => s.show(id),
           saved: async () => undefined,
+          fought: async () => undefined,
+          addMinis: async (m: string, b: ArrayBuffer) => s.addMinis(m, new Uint8Array(b)),
+          sightOf: async (id: string) => s.sightOf(id),
+          setSight: async (id: string, x: Sight) => s.setSight(id, x),
+          forget: async (id: string) => s.forget(id),
+          blocks: async (m: string, small: boolean, at: { x: number; y: number }[], email: string) => s.blocks(m, small, at, email),
+          lights: async (id: string) => s.lights(id),
+          changeLights: async (id: string, c: LightsChange) => s.changeLights(id, c),
+          walls: async (id: string) => s.walls(id),
+          changeWalls: async (id: string, c: WallsChange) => s.changeWalls(id, c),
           cover: async (id: string) => s.cover(id),
           coverTiles: async (id: string, e: number, f: boolean, b: ArrayBuffer) => s.coverTiles(id, e, f, new Uint8Array(b)),
           changeCover: async (id: string, c: FogChange) => s.changeCover(id, c),
@@ -39,6 +52,7 @@ export function rooms() {
           changeScene: async (id: string, c: SceneChange) => s.changeScene(id, c),
           deleteScene: async (id: string) => s.deleteScene(id),
           tile: async (m: string, z: number, x: number, y: number, dm: boolean) => s.tile(m, z, x, y, dm),
+          pack: async (m: string, z: number, x: number, y: number, dm: boolean) => s.pack(m, z, x, y, dm),
           tokens: async (id: string) => s.tokens(id),
           addToken: async (id: string, t: NewToken) => s.addToken(id, t),
           changeToken: async (id: string, c: TokenChange) => s.changeToken(id, c),

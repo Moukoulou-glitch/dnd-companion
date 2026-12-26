@@ -46,12 +46,41 @@ export class Live {
   private view(v: Viewer): FromRoom {
     if (!v.dm) return { type: "table", ...this.store.table(v.characters) };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0 };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0 };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {
     const players = new Map(this.seats().flatMap((s) => (s.viewer.dm ? [] : [[s.viewer.email, s.viewer] as const])));
     return [...players.values()].map((v) => this.store.namesOf(v.characters).join(", ") || "A player").sort((a, b) => a.localeCompare(b));
+  }
+  /** What a player has seen by now, when there's more of it (or they just sat down): before the view that shows it. */
+  private seen(s: Seat, always = false) {
+    if (s.viewer.dm) return;
+    const r = this.store.lookAround(s.viewer.email, s.viewer.characters);
+    if (!r) return;
+    // Another of the same memory's may have been the one to add to it: each is told what's new to them.
+    const key = this.keyOf(s);
+    if (!always && this.known.get(key) === r.bits) return;
+    this.known.set(key, r.bits);
+    this.tell(s, { type: "seen", scene: r.scene, bits: r.bits });
+  }
+  /** The combat, when it's news to them. Before the view, so that a token and its turn come together. */
+  private fight(s: Seat, view: FromRoom, always = false) {
+    const m: FromRoom = view.type !== "table" ? { type: "fight", fight: this.store.fight() } : { type: "order", fight: this.store.seenFight(s.viewer.characters, view.tokens) };
+    const text = JSON.stringify(m);
+    const key = this.keyOf(s);
+    if (!always && this.fights.get(key) === text) return;
+    this.fights.set(key, text);
+    this.tell(s, m);
+  }
+  private readonly fights = new WeakMap<object, string>();
+  /** The combat changed; nothing on the map did. */
+  fought() {
+    for (const s of this.seats()) this.fight(s, this.view(s.viewer));
+  }
+  private readonly known = new WeakMap<object, string>();
+  private keyOf(s: Seat): object {
+    return "socket" in s ? (s.socket as object) : s;
   }
   private tell(s: Seat, m: FromRoom) {
     if (this.now() - s.viewer.checked > STALE_MS) return s.close(CLOSED.checkAgain, "Check again");
@@ -64,7 +93,10 @@ export class Live {
 
   /** Someone sat down, or something changed: everyone's view, as it is for them now. */
   joined(s: Seat) {
-    this.tell(s, this.view(s.viewer));
+    this.seen(s, true);
+    const view = this.view(s.viewer);
+    this.fight(s, view, true);
+    this.tell(s, view);
     this.dms();
   }
   left() {
@@ -75,7 +107,13 @@ export class Live {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });
   }
   changed() {
-    for (const s of this.seats()) this.tell(s, this.view(s.viewer));
+    const fighting = !!this.store.fight();
+    for (const s of this.seats()) {
+      this.seen(s);
+      const view = this.view(s.viewer);
+      if (fighting) this.fight(s, view);
+      this.tell(s, view);
+    }
   }
   private dms() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, this.view(s.viewer));
@@ -107,6 +145,11 @@ export class Live {
         // Not theirs to move (any more): shown where it is.
         if (this.store.mayMove(v, m.token) && this.store.changeToken(m.token, { x: m.x, y: m.y }).ok) return this.changed();
         return this.tell(s, this.view(v));
+      case "door": {
+        const r = v.dm ? undefined : this.store.tryDoor(v.characters, m.door, m.open);
+        if (r === "done") return this.changed();
+        return this.tell(s, r === "locked" ? { type: "locked" } : this.view(v));
+      }
       case "look":
         if (!v.dm) return;
         s.keep({ ...v, look: m.scene });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { bookStore } from "./bookStore";
-import type { FromRules, Numbers, SavedCharacter, ToRules } from "./shared/numbers";
+import type { Change, FromRules, Numbers, SavedCharacter, ToRules, Worked } from "./shared/numbers";
 
 /** The companion rings when it saves a character, and it's asked then. In case a ring is lost, it's asked anyway: often while the campaign is in session, seldom otherwise; in the back only
  * while players are at the table (their bars come from here). */
@@ -17,7 +17,7 @@ export interface Books {
 }
 
 /** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
-export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void } {
+export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** How many squares across creatures of the content here are; those it has. */ sizes(creatures: string[]): Promise<Record<string, number>>; /** What a change would do to a character, by the companion's rules; nothing is sent. */ work(character: string, change: Change): Promise<Worked | undefined> } {
   const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
   const [late, setLate] = useState<string>();
   const [files, setFiles] = useState<string[]>([]);
@@ -27,6 +27,9 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   const saved = useRef(new Map<string, SavedCharacter>());
   const round = useRef<() => void>(() => undefined);
   const telling = useRef(false);
+  /** Waiting for sizes, answered in the order they asked. */
+  const worked = useRef<((w: Worked | undefined) => void)[]>([]);
+  const measured = useRef<((of: Record<string, number>) => void)[]>([]);
   const others = useRef(watched);
   others.current = watched;
   const send = (m: ToRules) => rules.current?.postMessage(m);
@@ -46,7 +49,9 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       if (m.is === "books") {
         if (telling.current || m.error) setNote(m.error ? { text: `That file can't be read: ${m.error}`, bad: true } : m.entries ? { text: `Loaded: ${m.entries.toLocaleString("en")} entries.` } : m.files ? { text: "No book content was found in that file. Use the one you load in the Companion.", bad: true } : undefined);
         telling.current = false;
-      } else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
+      } else if (m.is === "sizes") measured.current.shift()?.(m.of);
+      else if (m.is === "change") worked.current.shift()?.(m.worked);
+      else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
     };
     const ask = async () => {
       if (busy || gone) return;
@@ -129,5 +134,24 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   }, [again]);
   const books: Books = useMemo(() => ({ files, ...(note ? { note: note.text, ...(note.bad ? { bad: true } : {}) } : {}), load, clear }), [files, note, load, clear]);
   const now = useCallback(() => round.current(), []);
-  return { numbers, books, now, ...(late ? { late } : {}) };
+  const sizes = useCallback(
+    (creatures: string[]) =>
+      new Promise<Record<string, number>>((done) => {
+        if (!creatures.length || !rules.current) return done({});
+        measured.current.push(done);
+        send({ do: "sizes", creatures });
+      }),
+    [],
+  );
+  const work = useCallback(
+    (character: string, change: Change) =>
+      new Promise<Worked | undefined>((done) => {
+        const c = saved.current.get(character);
+        if (!c || !rules.current) return done(undefined);
+        worked.current.push(done);
+        send({ do: "change", character: c, change });
+      }),
+    [],
+  );
+  return { numbers, books, now, sizes, work, ...(late ? { late } : {}) };
 }
