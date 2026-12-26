@@ -86,7 +86,8 @@ export class MapView {
   /** The DM's: what the token selected can't see, tried out. */
   private readonly unseen = new Graphics();
   private eyes?: { walls: ReturnType<typeof splitWalls>; from?: string } | undefined;
-  private eyesDrawn = "";
+  /** Where the shade was last drawn from ("": there's none); nothing: to be drawn anew. */
+  private eyesDrawn?: string | undefined;
   private boxing?: (box: Box) => void;
   private pathing?: (points: { x: number; y: number }[]) => void;
   private path: { x: number; y: number }[] = [];
@@ -310,7 +311,7 @@ export class MapView {
     const { width: w, height: h } = this.map;
     const edge = [[0, 0, w, 0], [w, 0, w, h], [w, h, 0, h], [0, h, 0, 0]].map(([ax, ay, bx, by]) => ({ ax: ax!, ay: ay!, bx: bx!, by: by! }));
     this.eyes = walls && { walls: splitWalls([...blocks(walls), ...edge]) };
-    this.eyesDrawn = "";
+    this.eyesDrawn = undefined;
     this.ask();
   }
   private look1() {
