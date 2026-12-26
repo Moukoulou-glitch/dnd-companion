@@ -1,5 +1,6 @@
 import { VttCampaign, VttCampaigns, VttMe } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
+import { LIVE_VERSION } from "./shared/live";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -59,7 +60,10 @@ export const api = {
   addToken: (c: string, scene: string, token: NewToken) => call("POST", `${of(c)}/scenes/${scene}/tokens`, Token, undefined, token),
   changeToken: (c: string, id: string, change: TokenChange) => call("PATCH", `${of(c)}/tokens/${id}`, Token, undefined, change),
   deleteToken: (c: string, id: string) => call("DELETE", `${of(c)}/tokens/${id}`, Ok),
+  show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
+  whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),
   addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),
 };
+export const liveUrl = (campaign: string) => `${location.origin.replace(/^http/, "ws")}${of(campaign)}/live?v=${LIVE_VERSION}`;
 export const imageUrl = (campaign: string, image: string) => `${of(campaign)}/images/${image}`;
 export const tileUrl = (campaign: string, map: string, z: number, x: number, y: number) => `${of(campaign)}/maps/${map}/${z}/${x}/${y}`;

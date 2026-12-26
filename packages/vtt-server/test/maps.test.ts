@@ -50,10 +50,10 @@ describe("2a: a map in tiles", () => {
     const other = fill(s, "Cave", 5000, 5000);
     s.finishMap(other);
     for (const t of all) {
-      const got = s.tile(map, t.z, t.x, t.y)!;
+      const got = s.tile(map, t.z, t.x, t.y, true)!;
       expect([got.type, new Uint8Array(got.body)]).toEqual(["image/webp", t.body]);
     }
-    expect([s.tile(map, 0, 3, 0), s.tile(map, 2, 0, 1), s.tile(map, 9, 0, 0), s.tile("none", 0, 0, 0)]).toEqual([null, null, null, null]);
+    expect([s.tile(map, 0, 3, 0, true), s.tile(map, 2, 0, 1, true), s.tile(map, 9, 0, 0, true), s.tile("none", 0, 0, 0, true)]).toEqual([null, null, null, null]);
     // Finished: it can't be written over.
     expect(s.addTiles(map, packTiles(all.slice(0, 1))).ok).toBe(false);
   });

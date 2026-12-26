@@ -2,31 +2,82 @@
 import { DurableObject } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { Env } from "./index";
+import { Live, type Seat, type Viewer } from "./live";
 import { RoomStore, type RoomApi, type Sql } from "./room";
 
 export { default } from "./index";
 
 export class Room extends DurableObject<Env> implements RoomApi {
   private readonly store: RoomStore;
+  private readonly live: Live;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.store = new RoomStore(ctx.storage.sql as unknown as Sql);
+    this.live = new Live(
+      this.store,
+      () => ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN).map((w) => this.seat(w)),
+      async (v) => {
+        const r = await env.COMPANION.characters(v.email, v.campaign);
+        return r.ok ? { characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
+      },
+    );
+    // Answered without waking the room: an open table costs nothing while nobody does anything.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
-  /** All of a change or none of it. */
-  private whole<T>(change: () => T): T {
-    return this.ctx.storage.transactionSync(change);
+  /** Who a socket belongs to is kept with it, so the room may sleep between messages. */
+  private seat(socket: WebSocket): Seat & { socket: WebSocket } {
+    return {
+      socket,
+      viewer: socket.deserializeAttachment() as Viewer,
+      keep(v) {
+        this.viewer = v;
+        socket.serializeAttachment(v);
+      },
+      send: (text) => socket.send(text),
+      close: (code, why) => socket.close(code, why),
+    };
+  }
+  override async fetch(req: Request): Promise<Response> {
+    const { viewer, names } = JSON.parse(decodeURIComponent(req.headers.get("x-viewer")!)) as { viewer: Viewer; names: Record<string, string> };
+    const [theirs, ours] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(ours);
+    ours.serializeAttachment(viewer);
+    this.store.setNames(names);
+    this.live.joined(this.seat(ours));
+    return new Response(null, { status: 101, webSocket: theirs });
+  }
+  override async webSocketMessage(socket: WebSocket, text: string | ArrayBuffer) {
+    if (typeof text === "string") await this.live.said(this.seat(socket), socket, text);
+  }
+  override async webSocketClose(socket: WebSocket, code: number) {
+    // 1005 and 1006 are the browser's own words for "no word": they can't be said back.
+    socket.close(code === 1005 || code === 1006 ? 1000 : code);
+    this.live.left();
+  }
+  override async webSocketError() {
+    this.live.left();
+  }
+
+  /** All of a change or none of it; then everyone at the table sees it. */
+  private whole<T>(change: () => T, seen = true): T {
+    const r = this.ctx.storage.transactionSync(change);
+    if (seen) this.live.changed();
+    return r;
+  }
+  async show(scene: string | null) {
+    return this.whole(() => this.store.show(scene));
   }
   async scenes() {
     return this.store.scenes(this.ctx.storage.sql.databaseSize);
   }
   async startMap(map: NewMap) {
-    return this.whole(() => this.store.startMap(map));
+    return this.whole(() => this.store.startMap(map), false);
   }
   async addTiles(map: string, batch: ArrayBuffer) {
-    return this.whole(() => this.store.addTiles(map, new Uint8Array(batch)));
+    return this.whole(() => this.store.addTiles(map, new Uint8Array(batch)), false);
   }
   async finishMap(map: string) {
-    return this.whole(() => this.store.finishMap(map));
+    return this.whole(() => this.store.finishMap(map), false);
   }
   async changeScene(id: string, change: SceneChange) {
     return this.whole(() => this.store.changeScene(id, change));
@@ -34,8 +85,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async deleteScene(id: string) {
     return this.whole(() => this.store.deleteScene(id));
   }
-  async tile(map: string, z: number, x: number, y: number) {
-    return this.store.tile(map, z, x, y);
+  async tile(map: string, z: number, x: number, y: number, dm: boolean) {
+    return this.store.tile(map, z, x, y, dm);
   }
   async tokens(scene: string) {
     return this.store.tokens(scene);
@@ -50,9 +101,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
     return this.whole(() => this.store.deleteToken(id));
   }
   async addImage(body: ArrayBuffer) {
-    return this.whole(() => this.store.addImage(new Uint8Array(body)));
+    return this.whole(() => this.store.addImage(new Uint8Array(body)), false);
   }
-  async image(id: string) {
-    return this.store.image(id);
+  async image(id: string, dm: boolean) {
+    return this.store.image(id, dm);
   }
 }

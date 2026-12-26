@@ -1,0 +1,145 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError } from "./api";
+import { MapView } from "./MapView";
+import type { SeenScene, SeenToken } from "./shared/live";
+import type { Drawn } from "./TokenLayer";
+import { useRoom } from "./useRoom";
+
+/** A player's table: the scene the DM shows, and their own token to move. */
+export default function PlayerScreen({ campaign }: { campaign: string }) {
+  const host = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const view = useRef<MapView>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[] }>();
+  /** Moved here, not yet heard back. */
+  const [moved, setMoved] = useState<Record<string, { x: number; y: number }>>({});
+  const [selected, setSelected] = useState<string>();
+  const [zoom, setZoom] = useState(100);
+  const [missing, setMissing] = useState(false);
+  const [broken, setBroken] = useState<string>();
+  const [full, setFull] = useState(false);
+  const room = useRoom(campaign, (m) => {
+    if (m.type === "table") {
+      setTable(m);
+      setMoved({});
+    } else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
+  });
+  const tokens = useMemo(() => (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => ({ ...t, ...moved[t.id], hidden: false, numbers: t.vitals })), [table, moved]);
+  const latest = useRef({ tokens, room });
+  latest.current = { tokens, room };
+  const map = table?.scene?.map;
+  useEffect(() => {
+    if (!map) return;
+    setMissing(false);
+    setSelected(undefined);
+    const v = (view.current = new MapView(host.current!, campaign, map, setZoom, setMissing, {
+      select: setSelected,
+      // Only their own, and only while the table hears it.
+      mayMove: (id) => latest.current.room.live && !!latest.current.tokens.find((t) => t.id === id)?.mine,
+      drag: (id, x, y) => void latest.current.room.say({ type: "drag", token: id, x, y }),
+      move: (id, x, y) => {
+        if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { x, y } }));
+      },
+      remove: () => undefined,
+    }));
+    v.start().then(
+      () => host.current?.focus({ preventScroll: true }),
+      () => setBroken("This browser can't draw the map. Turn on hardware acceleration (WebGL), or try another browser."),
+    );
+    return () => {
+      view.current = undefined;
+      v.destroy();
+    };
+    // Another map: another view. The same one keeps where they were looking.
+  }, [campaign, map?.id]);
+  const grid = JSON.stringify(table?.scene?.grid);
+  useEffect(() => {
+    if (table?.scene) view.current?.setGrid(table.scene.grid);
+  }, [grid, map?.id]);
+  useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected, map?.id]);
+  useEffect(() => {
+    document.title = "Table · Tabletop";
+    const f = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", f);
+    return () => {
+      document.title = "Tabletop";
+      document.removeEventListener("fullscreenchange", f);
+    };
+  }, []);
+  const mine = tokens.filter((t) => t.mine);
+  const find = () => {
+    const next = mine[(mine.findIndex((t) => t.id === selected) + 1) % mine.length]!;
+    setSelected(next.id);
+    view.current?.look(next.x, next.y);
+    host.current?.focus({ preventScroll: true });
+  };
+  const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? "Your DM hasn't put a scene on the table yet. It shows here by itself." : undefined;
+  return (
+    <div className="table" ref={frame}>
+      <div ref={host} className="map" tabIndex={0} role="application" aria-label="Map. Arrow keys move it, plus and minus zoom, 0 shows all of it. With your token selected, arrow keys move the token." />
+      <div className="bar left">
+        <a href={`#/c/${campaign}`} aria-label="Back to the campaign" title="Back to the campaign">
+          ←
+        </a>
+        {mine.length > 0 && <button onClick={find}>{mine.length === 1 ? "Find my token" : "Find my tokens"}</button>}
+      </div>
+      <div className="bar right">
+        <button aria-label="Zoom out" title="Zoom out (−)" onClick={() => view.current?.zoomBy(0.8)}>
+          −
+        </button>
+        <span className="zoom">{zoom}%</span>
+        <button aria-label="Zoom in" title="Zoom in (+)" onClick={() => view.current?.zoomBy(1.25)}>
+          +
+        </button>
+        <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
+          Whole map
+        </button>
+        {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch(() => undefined)}>{full ? "Exit full screen" : "Full screen"}</button>}
+      </div>
+      {wait && (
+        <div className="waiting" role="status">
+          <p>{wait}</p>
+        </div>
+      )}
+      <RoomNote room={room} joined={!!table} />
+      {!room.error && room.live && (broken || missing) && (
+        <div className="bar note" role="alert">
+          <span>{broken ?? "Some of the map didn't load."}</span>
+          {!broken && (
+            <button
+              onClick={() => {
+                setMissing(false);
+                view.current?.retry();
+              }}
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Said when the table's line is down: at once when it's for good, after a moment when it's trying again. */
+export function RoomNote({ room, joined }: { room: { live: boolean; error?: ApiError }; joined: boolean }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (room.live) return setLate(false);
+    const t = setTimeout(() => setLate(true), 1500);
+    return () => clearTimeout(t);
+  }, [room.live]);
+  if (room.error)
+    return (
+      <div className="bar note" role="alert">
+        <span>{room.error.message}</span>
+        {room.error.code !== "not-found" && <button onClick={() => location.reload()}>{room.error.code === "signed-out" ? "Sign in again" : "Reload"}</button>}
+      </div>
+    );
+  if (room.live || !late) return null;
+  return (
+    <div className="bar note" role="status">
+      <span>{joined ? "The connection dropped. Joining again…" : "Can't reach the table yet. Trying again…"}</span>
+    </div>
+  );
+}

@@ -1,13 +1,19 @@
 import { Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import { imageUrl } from "./api";
+import type { Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
 import type { Token } from "./shared/table";
 
-/** A token with the name to show (its own label, or its character's). */
+/** What it takes to draw a token, the DM's or a player's. */
+export type Drawn = Omit<Token, "character" | "label"> & { name: string; numbers?: Vitals & { missing?: string[] } };
+/** The DM's, with the name to show (its own label, or its character's). */
 export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean };
 
 interface Made {
-  token: Shown;
+  token: Drawn;
+  /** Where it's drawn: on its way to where it is. */
+  x: number;
+  y: number;
   /** Drawn for a size of 100, scaled to the grid's. */
   body: Container;
   face: Container;
@@ -39,6 +45,10 @@ export class TokenLayer {
   private selected?: string;
   private pointed?: string;
   private dragged?: { id: string; x: number; y: number };
+  /** Dragged by someone else: where, and since when. */
+  private readonly others = new Map<string, { x: number; y: number; at: number }>();
+  private last = 0;
+  private readonly still = matchMedia("(prefers-reduced-motion: reduce)");
   private cell = 100;
   private resolution = 1;
   private started = false;
@@ -75,7 +85,7 @@ export class TokenLayer {
     this.cell = size;
   }
 
-  set(tokens: Shown[], selected: string | undefined) {
+  set(tokens: Drawn[], selected: string | undefined) {
     this.selected = selected;
     const here = new Set(tokens.map((t) => t.id));
     for (const id of [...this.made.keys()]) if (!here.has(id)) this.drop1(id);
@@ -85,10 +95,13 @@ export class TokenLayer {
       const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
+        const was = m && { x: m.x, y: m.y };
         if (m) this.drop1(t.id);
-        m = this.make(t, looks);
+        m = Object.assign(this.make(t, looks), was);
         this.made.set(t.id, m);
       }
+      // It stands somewhere new: whoever dragged it let go.
+      if (m.token.x !== t.x || m.token.y !== t.y) this.others.delete(t.id);
       m.token = t;
       m.body.alpha = t.hidden ? 0.5 : 1;
       m.label.alpha = t.hidden ? 0.7 : 1;
@@ -106,7 +119,7 @@ export class TokenLayer {
     m.ac.destroy();
   }
 
-  private make(t: Shown, looks: string): Made {
+  private make(t: Drawn, looks: string): Made {
     const body = new Container();
     const face = new Container();
     const outline = (g: Graphics, by: number) => (t.shape === "circle" ? g.circle(0, 0, UNIT / 2 - by) : g.roundRect(-UNIT / 2 + by, -UNIT / 2 + by, UNIT - 2 * by, UNIT - 2 * by, 8));
@@ -114,7 +127,7 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
     if (t.image)
@@ -155,7 +168,7 @@ export class TokenLayer {
   }
 
   /** The token at a point of the map: the smallest there, the last added first. */
-  at(x: number, y: number): Shown | undefined {
+  at(x: number, y: number): Drawn | undefined {
     return [...this.made.values()]
       .map((m) => m.token)
       .filter((t) => {
@@ -171,11 +184,18 @@ export class TokenLayer {
     this.pointed = id;
     return news;
   }
-  chosen(): Shown | undefined {
+  chosen(): Drawn | undefined {
     return this.selected ? this.made.get(this.selected)?.token : undefined;
+  }
+  where(id: string): { x: number; y: number } | undefined {
+    return this.made.get(id)?.token;
   }
   drag(id: string, x: number, y: number) {
     this.dragged = { id, x, y };
+  }
+  /** Someone else is dragging it. */
+  dragOther(id: string, x: number, y: number) {
+    this.others.set(id, { x, y, at: performance.now() });
   }
   /** Let go: where it was left, and its size. */
   drop(): { x: number; y: number; size: number } | undefined {
@@ -185,14 +205,29 @@ export class TokenLayer {
     return d && t ? { x: d.x, y: d.y, size: t.size } : undefined;
   }
 
-  draw(scale: number, left: number, top: number) {
+  /** Whether some are still on their way: another frame is needed. */
+  draw(scale: number, left: number, top: number): boolean {
+    const now = performance.now();
+    const step = this.still.matches ? 1 : 1 - Math.exp(-Math.min(50, now - this.last) / 55);
+    this.last = now;
+    let more = false;
     this.ring.clear();
     this.bars.clear();
     this.info.visible = false;
     const told = this.pointed && this.made.has(this.pointed) ? this.pointed : this.selected;
     for (const m of this.made.values()) {
       const t = m.token;
-      const { x, y } = this.dragged?.id === t.id ? this.dragged : t;
+      const held = this.dragged?.id === t.id ? this.dragged : undefined;
+      const other = this.others.get(t.id);
+      // No word for a while: they lost their line in the middle of it.
+      if (other && now - other.at > 10_000) this.others.delete(t.id);
+      const to = held ?? this.others.get(t.id) ?? t;
+      if (held || Math.hypot(to.x - m.x, to.y - m.y) * scale < 0.5) [m.x, m.y] = [to.x, to.y];
+      else {
+        [m.x, m.y] = [m.x + (to.x - m.x) * step, m.y + (to.y - m.y) * step];
+        more = true;
+      }
+      const { x, y } = m;
       const side = t.size * this.cell;
       m.body.position.set(x, y);
       m.body.scale.set(side / UNIT);
@@ -206,7 +241,7 @@ export class TokenLayer {
       if (t.id !== this.selected) continue;
       const r = side / 2 + 4 / scale;
       (t.shape === "circle" ? this.ring.circle(x, y, r) : this.ring.roundRect(x - r, y - r, 2 * r, 2 * r, side * 0.08)).stroke({ color: 0xf2d27a, width: 3 / scale });
-    }
+    }    return more;
   }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
   private numbers(m: Made, x: number, y: number, side: number, told: boolean) {
@@ -238,7 +273,7 @@ export class TokenLayer {
       m.ac.position.set(Math.round(cx), Math.round(cy));
     }
     if (told) {
-      this.info.text = `${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing.length ? " (?)" : ""}`;
+      this.info.text = `${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}`;
       this.info.position.set(Math.round(x), Math.round(y + side / 2 + 19));
       this.info.visible = true;
       this.labels.addChild(this.info);

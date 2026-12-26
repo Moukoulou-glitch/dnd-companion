@@ -25,19 +25,21 @@ export function rooms() {
       if (!made.has(name)) {
         const s = new RoomStore(sql());
         made.set(name, {
+          fetch: async (r: Request) => new Response(decodeURIComponent(r.headers.get("x-viewer")!)),
+          show: async (id: string | null) => s.show(id),
           scenes: async () => s.scenes(0),
           startMap: async (m: NewMap) => s.startMap(m),
           addTiles: async (m: string, b: ArrayBuffer) => s.addTiles(m, new Uint8Array(b)),
           finishMap: async (m: string) => s.finishMap(m),
           changeScene: async (id: string, c: SceneChange) => s.changeScene(id, c),
           deleteScene: async (id: string) => s.deleteScene(id),
-          tile: async (m: string, z: number, x: number, y: number) => s.tile(m, z, x, y),
+          tile: async (m: string, z: number, x: number, y: number, dm: boolean) => s.tile(m, z, x, y, dm),
           tokens: async (id: string) => s.tokens(id),
           addToken: async (id: string, t: NewToken) => s.addToken(id, t),
           changeToken: async (id: string, c: TokenChange) => s.changeToken(id, c),
           deleteToken: async (id: string) => s.deleteToken(id),
           addImage: async (b: ArrayBuffer) => s.addImage(new Uint8Array(b)),
-          image: async (id: string) => s.image(id),
+          image: async (id: string, dm: boolean) => s.image(id, dm),
         });
       }
       return made.get(name)!;

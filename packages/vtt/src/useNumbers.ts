@@ -3,7 +3,8 @@ import { api } from "./api";
 import { bookStore } from "./bookStore";
 import type { FromRules, Numbers, SavedCharacter, ToRules } from "./shared/numbers";
 
-/** How often the companion is asked: often while the campaign is in session, seldom otherwise, never in the back. */
+/** How often the companion is asked: often while the campaign is in session, seldom otherwise; in the back only
+ * while players are at the table (their bars come from here). */
 const IN_SESSION_MS = 4000;
 const OTHERWISE_MS = 20_000;
 
@@ -16,7 +17,7 @@ export interface Books {
 }
 
 /** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
-export function useNumbers(campaign: string): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string } {
+export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string } {
   const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
   const [late, setLate] = useState<string>();
   const [files, setFiles] = useState<string[]>([]);
@@ -25,6 +26,8 @@ export function useNumbers(campaign: string): { numbers: ReadonlyMap<string, Num
   /** The last copy of each, to work out again when the book content changes. */
   const saved = useRef(new Map<string, SavedCharacter>());
   const telling = useRef(false);
+  const others = useRef(watched);
+  others.current = watched;
   const send = (m: ToRules) => rules.current?.postMessage(m);
 
   useEffect(() => {
@@ -66,10 +69,10 @@ export function useNumbers(campaign: string): { numbers: ReadonlyMap<string, Num
         if (Date.now() - answered > 15_000) setLate(new Date(answered).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       } finally {
         busy = false;
-        if (!gone && document.visibilityState === "visible") timer = setTimeout(() => void ask(), wait);
+        if (!gone && (document.visibilityState === "visible" || (others.current && wait === IN_SESSION_MS))) timer = setTimeout(() => void ask(), wait);
       }
     };
-    const visible = () => (document.visibilityState === "visible" ? void ask() : clearTimeout(timer));
+    const visible = () => (document.visibilityState === "visible" ? void ask() : others.current || clearTimeout(timer));
     document.addEventListener("visibilitychange", visible);
     void (async () => {
       const books = await bookStore.all().catch(() => []);

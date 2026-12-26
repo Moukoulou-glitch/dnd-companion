@@ -3,6 +3,7 @@
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
 import { Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, levelsOf, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
+import { Vitals, type SeenScene, type SeenToken } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
 export interface Sql {
@@ -10,21 +11,24 @@ export interface Sql {
 }
 export type RoomAnswer<T> = { ok: true; value: T } | { ok: false; error: "not-found" | "bad-request" | "incomplete" | "too-many" };
 
-/** What the Worker asks of a room. */
+/** What the Worker asks of a room. `dm`: whether the DM asks; a player gets only what they may see. */
 export interface RoomApi {
+  /** Someone sits down: a WebSocket's start, with who it is in x-viewer (the Worker's word). */
+  fetch(req: Request): Promise<Response>;
+  show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   scenes(): Promise<Scenes>;
   startMap(map: NewMap): Promise<{ map: string }>;
   addTiles(map: string, batch: ArrayBuffer): Promise<RoomAnswer<{ added: number }>>;
   finishMap(map: string): Promise<RoomAnswer<Scene>>;
   changeScene(id: string, change: SceneChange): Promise<RoomAnswer<Scene>>;
   deleteScene(id: string): Promise<RoomAnswer<{ ok: true }>>;
-  tile(map: string, z: number, x: number, y: number): Promise<{ type: string; body: ArrayBuffer } | null>;
+  tile(map: string, z: number, x: number, y: number, dm: boolean): Promise<{ type: string; body: ArrayBuffer } | null>;
   tokens(scene: string): Promise<RoomAnswer<{ tokens: Token[] }>>;
   addToken(scene: string, token: NewToken): Promise<RoomAnswer<Token>>;
   changeToken(id: string, change: TokenChange): Promise<RoomAnswer<Token>>;
   deleteToken(id: string): Promise<RoomAnswer<{ ok: true }>>;
   addImage(body: ArrayBuffer): Promise<RoomAnswer<{ image: string }>>;
-  image(id: string): Promise<{ type: string; body: ArrayBuffer } | null>;
+  image(id: string, dm: boolean): Promise<{ type: string; body: ArrayBuffer } | null>;
 }
 
 const DAY = 86_400_000;
@@ -68,6 +72,9 @@ export class RoomStore {
     sql.exec("CREATE INDEX IF NOT EXISTS tokens_scene ON tokens (scene)");
     sql.exec("CREATE TABLE IF NOT EXISTS looks (character TEXT PRIMARY KEY, image TEXT, data TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
+    // 3a: which scene the players see; characters' names and numbers as last told (the companion's, never changed here).
+    sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
+    sql.exec("CREATE TABLE IF NOT EXISTS people (character TEXT PRIMARY KEY, name TEXT, vitals TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS tiles (key INTEGER PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL)");
   }
   private rows<T>(query: string, ...values: unknown[]): T[] {
@@ -141,6 +148,66 @@ export class RoomStore {
     if (!this.rows("SELECT id FROM scenes WHERE map = ? LIMIT 1", s.map).length) this.dropMap(s.map);
     return { ok: true, value: { ok: true } };
   }
+  // ---- What the players see ----
+
+  /** The scene the players see now (none: they wait). */
+  shown(): string | null {
+    const id = this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'shown'")[0]?.value ?? null;
+    return id && this.scene(id) ? id : null;
+  }
+  show(scene: string | null): RoomAnswer<{ ok: true }> {
+    if (scene !== null && !this.scene(scene)) return { ok: false, error: "not-found" };
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('shown', ?)", scene);
+    return { ok: true, value: { ok: true } };
+  }
+  setNames(names: Record<string, string>) {
+    const had = new Map(this.rows<{ character: string; name: string | null }>("SELECT character, name FROM people").map((r) => [r.character, r.name]));
+    for (const [id, name] of Object.entries(names)) if (had.get(id) !== name) this.sql.exec("INSERT INTO people (character, name) VALUES (?, ?) ON CONFLICT(character) DO UPDATE SET name = excluded.name", id, name);
+  }
+  namesOf(characters: string[]): string[] {
+    return characters.flatMap((c) => this.rows<{ name: string | null }>("SELECT name FROM people WHERE character = ?", c).flatMap((r) => r.name ?? []));
+  }
+  /** Numbers told by the DM's browser; whether any is news. */
+  setVitals(of: Record<string, Vitals>): boolean {
+    let news = false;
+    for (const [id, v] of Object.entries(of).slice(0, 200)) {
+      const text = JSON.stringify(v);
+      if (this.rows<{ vitals: string | null }>("SELECT vitals FROM people WHERE character = ?", id)[0]?.vitals === text) continue;
+      this.sql.exec("INSERT INTO people (character, vitals) VALUES (?, ?) ON CONFLICT(character) DO UPDATE SET vitals = excluded.vitals", id, text);
+      news = true;
+    }
+    return news;
+  }
+  /** The table as one player sees it: the scene shown, its tokens that aren't hidden, theirs marked. */
+  table(characters: string[]): { scene: SeenScene | null; tokens: SeenToken[] } {
+    const id = this.shown();
+    if (!id) return { scene: null, tokens: [] };
+    const { map, grid } = sceneOut(this.scene(id)!);
+    const people = new Map(this.rows<{ character: string; name: string | null; vitals: string | null }>("SELECT character, name, vitals FROM people").map((r) => [r.character, r]));
+    const all = this.tokens(id);
+    const tokens = (all.ok ? all.value.tokens : []).flatMap((t): SeenToken[] => {
+      if (t.hidden) return [];
+      const who = t.character ? people.get(t.character) : undefined;
+      const vitals = who?.vitals ? Vitals.safeParse(JSON.parse(who.vitals)) : undefined;
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: t.image, color: t.color, shape: t.shape, name: t.label || who?.name || "Creature", mine: !!t.character && characters.includes(t.character), ...(vitals?.success ? { vitals: vitals.data } : {}) }];
+    });
+    return { scene: { id, map, grid }, tokens };
+  }
+  private sceneOf(token: string): string | undefined {
+    return this.rows<{ scene: string }>("SELECT scene FROM tokens WHERE id = ?", token)[0]?.scene;
+  }
+  /** Whether a token is on this person's screen. */
+  sees(v: { dm: boolean; look: string | null }, id: string): boolean {
+    const scene = this.sceneOf(id);
+    if (!scene) return false;
+    return v.dm ? v.look === scene : scene === this.shown() && !this.token(id)?.hidden;
+  }
+  /** The DM moves any; a player, a character of theirs that they see. */
+  mayMove(v: { dm: boolean; characters: string[]; look: string | null }, id: string): boolean {
+    const t = this.token(id);
+    return !!t && (v.dm || (this.sees(v, id) && !!t.character && v.characters.includes(t.character)));
+  }
+
   /** Pictures no token and no character's look uses go, a day after they came (one may be on its way to a token). */
   private dropImages() {
     this.sql.exec("DELETE FROM images WHERE created_at < ? AND id NOT IN (SELECT image FROM tokens WHERE image IS NOT NULL) AND id NOT IN (SELECT image FROM looks WHERE image IS NOT NULL)", this.now() - DAY);
@@ -199,12 +266,19 @@ export class RoomStore {
     this.sql.exec("INSERT INTO images (id, type, body, created_at) VALUES (?, ?, ?, ?)", id, type, body.slice().buffer, this.now());
     return { ok: true, value: { image: id } };
   }
-  image(id: string): { type: string; body: ArrayBuffer } | null {
+  image(id: string, dm: boolean): { type: string; body: ArrayBuffer } | null {
+    // A player's: only one on a token they see.
+    if (!dm && !this.table([]).tokens.some((t) => t.image === id)) return null;
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM images WHERE id = ?", id)[0] ?? null;
   }
-  tile(id: string, z: number, x: number, y: number): { type: string; body: ArrayBuffer } | null {
+  tile(id: string, z: number, x: number, y: number, dm: boolean): { type: string; body: ArrayBuffer } | null {
     const m = this.map(id);
     if (!m || z >= levelsOf(m.width, m.height)) return null;
+    // A player's: only the map of the scene they see.
+    if (!dm) {
+      const shown = this.shown();
+      if (!shown || this.scene(shown)!.map !== id) return null;
+    }
     const at = tilesAt(m.width, m.height, z);
     if (x >= at.across || y >= at.down) return null;
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM tiles WHERE key = ?", tileKey(m.num, z, x, y))[0] ?? null;

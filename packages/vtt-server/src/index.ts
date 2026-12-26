@@ -7,6 +7,8 @@ import { CONTRACT_VERSION, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
+import type { Viewer } from "./live";
+import { LIVE_VERSION } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
   COMPANION: Bridge;
@@ -26,7 +28,7 @@ const page = (status: number, title: string, text: string) =>
     headers: { ...GUARD, "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 
-/** The DM's campaigns this Worker has checked lately: a map's tiles don't ask the companion again each time. */
+/** The campaigns this Worker has checked lately, for each person: a map's tiles don't ask the companion again each time. */
 const checked = new Map<string, number>();
 const CHECKED_MS = 5 * 60_000;
 async function isCampaign(env: Env, email: string, campaign: string): Promise<boolean> {
@@ -39,9 +41,10 @@ async function isCampaign(env: Env, email: string, campaign: string): Promise<bo
   return true;
 }
 
-/** Scenes and maps: the DM's alone until there's a view for each player (phase 3). */
+/** Scenes, maps and tokens: the DM's. A player may only fetch a tile or a picture, and the room says which. */
 async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string): Promise<Response> {
-  if (!dm || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
+  const fetches = req.method === "GET" && (what === "maps" || what === "images");
+  if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
   const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
   const answer = <T>(r: RoomAnswer<T>, status = 200) =>
     r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many tokens as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
@@ -61,6 +64,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const r = await env.COMPANION.characters(email, campaign);
     return r.ok && r.value.characters.some((c) => c.id === character);
   };
+  if (what === "shown") {
+    if (at !== "PUT ") return fail(405, "Not allowed.", "bad-request");
+    const { scene } = ((await body()) ?? {}) as { scene?: unknown };
+    if (scene !== null && !(typeof scene === "string" && scene.length < 100)) return fail(400, "Which scene?", "bad-request");
+    return answer(await room.show(scene));
+  }
   if (what === "scenes") {
     if (at === "GET ") return json(await room.scenes());
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
@@ -90,7 +99,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return picture ? answer(await room.addImage(picture), 201) : fail(413, "That picture is too big.", "bad-request");
     }
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
-    if (one && req.method === "GET") return file(await room.image(one));
+    if (one && req.method === "GET") return file(await room.image(one, dm));
   } else {
     if (at === "POST ") {
       const map = NewMap.safeParse(await body());
@@ -103,7 +112,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return batch ? answer(await room.addTiles(one[1]!, batch)) : fail(413, "Too much at once.", "bad-request");
     }
     const t = /^\/([0-9a-f-]{36})\/(\d{1,2})\/(\d{1,3})\/(\d{1,3})$/.exec(rest);
-    if (t && req.method === "GET") return file(await room.tile(t[1]!, Number(t[2]), Number(t[3]), Number(t[4])));
+    if (t && req.method === "GET") return file(await room.tile(t[1]!, Number(t[2]), Number(t[3]), Number(t[4]), dm));
   }
   return fail(405, "Not allowed.", "bad-request");
 }
@@ -127,7 +136,21 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
     if (req.method !== "GET" && req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
     // An older companion than this tabletop needs: said, never guessed around.
     if ((await env.COMPANION.contract()) < CONTRACT_VERSION) return fail(503, "The companion is being updated. Try again in a few minutes.", "version-mismatch");
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images)(\/.*)?$/.exec(path);
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown)(\/.*)?$/.exec(path);
+    const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
+    if (live) {
+      // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.
+      if (new URL(req.url).searchParams.get("v") !== String(LIVE_VERSION)) return fail(409, "Reload this page for the latest version.", "reload");
+      const r = await env.COMPANION.characters(email, live[1]!);
+      if (!r.ok) return fail(404, "That campaign isn't one of yours.", "not-found");
+      if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ ok: true });
+      // A browser lets any page open a socket here with this person's sign-in: only our own may.
+      if (req.headers.get("origin") !== new URL(req.url).origin) return fail(403, "Not from this page.", "bad-request");
+      const viewer: Viewer = { email, campaign: live[1]!, dm: me.admin, characters: r.value.characters.filter((c) => c.mine).map((c) => c.id), checked: Date.now(), look: null };
+      const names = Object.fromEntries(r.value.characters.map((c) => [c.id, c.name]));
+      // A request of our own: nothing the browser sent goes to the room as our word.
+      return await env.ROOMS.get(env.ROOMS.idFromName(live[1]!) as never).fetch(new Request("https://room/live", { headers: { upgrade: "websocket", "x-viewer": encodeURIComponent(JSON.stringify({ viewer, names })) } }));
+    }
     const saved = /^\/api\/campaigns\/([0-9a-f-]{36})\/saved$/.exec(path);
     if (saved && req.method === "GET") {
       const known = Object.fromEntries((new URL(req.url).searchParams.get("known") ?? "").split(",").flatMap((x) => { const m = /^([A-Za-z0-9_-]{1,100}):(\d{1,12})$/.exec(x); return m ? [[m[1]!, Number(m[2])]] : []; }));

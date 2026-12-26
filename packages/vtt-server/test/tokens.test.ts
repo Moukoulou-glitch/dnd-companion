@@ -85,7 +85,7 @@ describe("2c: tokens in a room", () => {
     expect(s.changeToken(t.id, { image: "00000000-0000-4000-8000-000000000000" })).toEqual({ ok: false, error: "bad-request" });
     now += 2 * 86_400_000;
     s.deleteToken(value(s.addToken(scene, { x: 1, y: 1 })).id);
-    expect([s.image(used)?.type, s.image(unused)]).toEqual(["image/webp", null]);
+    expect([s.image(used, true)?.type, s.image(unused, true)]).toEqual(["image/webp", null]);
   });
   it("a scene holds only so many", () => {
     const s = new RoomStore(sql());

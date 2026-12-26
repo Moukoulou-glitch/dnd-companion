@@ -1,6 +1,6 @@
 import { Application, Container, Graphics, Sprite, Texture } from "pixi.js";
 import { drawGrid } from "./drawGrid";
-import { TokenLayer, type Shown } from "./TokenLayer";
+import { TokenLayer, type Drawn } from "./TokenLayer";
 import { NO_GRID, TILE, levelsOf, snap, tilesAt, type Grid } from "./shared/table";
 import { tileUrl } from "./api";
 
@@ -23,6 +23,10 @@ export interface Box {
 /** What happens to tokens on the map. */
 export interface TokenEvents {
   select(id: string | undefined): void;
+  /** Whether it's this person's to move (none given: every one is). */
+  mayMove?(id: string): boolean;
+  /** On its way, now and then while it's dragged. */
+  drag?(id: string, x: number, y: number): void;
   move(id: string, x: number, y: number): void;
   remove(id: string): void;
 }
@@ -90,7 +94,9 @@ export class MapView {
       else this.move();
     });
     this.sizes.observe(this.host);
-    this.fit();
+    // Sent to a place already, while it was starting: it stays there.
+    if (this.fitted) this.fit();
+    else this.move();
   }
 
   destroy() {
@@ -140,7 +146,19 @@ export class MapView {
     this.tokens.setCell(grid.size);
     this.ask();
   }
-  setTokens(tokens: Shown[], selected: string | undefined) {
+  /** Dragged by someone else. */
+  dragged(id: string, x: number, y: number) {
+    this.tokens.dragOther(id, x, y);
+    this.ask();
+  }
+  /** A point of the map, to the middle of the screen; near enough to see who stands there. */
+  look(x: number, y: number) {
+    this.scale = Math.min(MAX_ZOOM, Math.max(this.scale, 70 / this.grid.size));
+    this.left = this.host.clientWidth / 2 - x * this.scale;
+    this.top = this.host.clientHeight / 2 - y * this.scale;
+    this.move();
+  }
+  setTokens(tokens: Drawn[], selected: string | undefined) {
     this.tokens.set(tokens, selected);
     this.ask();
   }
@@ -180,8 +198,9 @@ export class MapView {
     this.world.position.set(Math.round(this.left), Math.round(this.top));
     this.want();
     this.lines();
-    this.tokens.draw(this.scale, this.world.x, this.world.y);
+    const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
     this.app.render();
+    if (more) this.ask();
   }
 
   /** The grid's lines in sight; drawn again only when the view or the grid changed. */
@@ -290,6 +309,7 @@ export class MapView {
       return { x: Math.min(p.x, corner!.x), y: Math.min(p.y, corner!.y), width: Math.abs(p.x - corner!.x), height: Math.abs(p.y - corner!.y) };
     };
     /** A token held: where it was taken hold of, from its middle; it moves once the pointer has really moved. */
+    let told = 0;
     let held: { id: string; pointer: number; dx: number; dy: number; from: { x: number; y: number }; moved: boolean } | undefined;
     let beside: { x: number; y: number } | undefined;
     const down = new Map<number, { x: number; y: number }>();
@@ -309,8 +329,9 @@ export class MapView {
         const hit = this.tokens.at(m.x, m.y);
         // A click beside the tokens lets go of the one selected; moving the map doesn't.
         beside = hit ? undefined : p;
-        if (hit) {
-          this.on.select(hit.id);
+        if (hit) this.on.select(hit.id);
+        // Not theirs: it's only looked at, and the drag moves the map.
+        if (hit && (this.on.mayMove?.(hit.id) ?? true)) {
           held = { id: hit.id, pointer: e.pointerId, dx: hit.x - m.x, dy: hit.y - m.y, from: p, moved: false };
           return;
         }
@@ -331,6 +352,10 @@ export class MapView {
         host.classList.add("moving");
         const to = onMap(p);
         this.tokens.drag(held.id, to.x + held.dx, to.y + held.dy);
+        if (performance.now() - told > 80) {
+          told = performance.now();
+          this.on.drag?.(held.id, to.x + held.dx, to.y + held.dy);
+        }
         return this.ask();
       }
       const was = down.get(e.pointerId);
@@ -362,6 +387,10 @@ export class MapView {
         if (t && moved && e.type === "pointerup") {
           const to = this.snapping && !e.altKey ? snap(this.grid, t.size, t.x, t.y) : t;
           this.on.move(id, to.x, to.y);
+        } else if (moved) {
+          // Not let go, only lost (a call came in): the others see it back where it stands.
+          const at = this.tokens.where(id);
+          if (at) this.on.drag?.(id, at.x, at.y);
         }
         return this.ask();
       }
@@ -392,7 +421,7 @@ export class MapView {
           e.preventDefault();
           if (e.key === "Escape") this.on.select(undefined);
           else if (!way) this.on.remove(chosen.id);
-          else {
+          else if (this.on.mayMove?.(chosen.id) ?? true) {
             const p = { x: Math.max(0, Math.min(this.map.width, chosen.x + way[0] * by)), y: Math.max(0, Math.min(this.map.height, chosen.y + way[1] * by)) };
             const to = this.snapping ? snap(this.grid, chosen.size, p.x, p.y) : p;
             this.on.move(chosen.id, to.x, to.y);

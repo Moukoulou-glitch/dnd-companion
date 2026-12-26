@@ -90,7 +90,7 @@ export function Scenes({ campaign }: { campaign: string }) {
           {error.message}
         </p>
       )}
-      {scenes.length === 0 && !busy && <p className="empty">No maps yet. Add a PNG, JPG or WebP picture, or drop one here. Only you see your scenes for now.</p>}
+      {scenes.length === 0 && !busy && <p className="empty">No maps yet. Add a PNG, JPG or WebP picture, or drop one here. Players see only the scene you show them.</p>}
       <ul className="scene-list">
         {scenes.map((s) => (
           <li key={s.id} className="scene">

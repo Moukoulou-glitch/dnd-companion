@@ -8,6 +8,9 @@ import { MapView } from "./MapView";
 import { GridPanel } from "./GridPanel";
 import { TokenPanel, TokensPanel } from "./TokenPanels";
 import { useNumbers } from "./useNumbers";
+import { useRoom } from "./useRoom";
+import { RoomNote } from "./PlayerScreen";
+import { Vitals } from "./shared/live";
 import { nextName, useTokens } from "./useTokens";
 
 const SNAP = "tabletop-snap";
@@ -52,8 +55,36 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const [snapping, setSnapping] = useState(snapKept);
-  const { numbers, books, late } = useNumbers(campaign);
-  const { tokens, change, add, remove } = useTokens(campaign, scene.id, characters, numbers, setError);
+  const [shown, setShown] = useState<string | null>();
+  const [here, setHere] = useState<string[]>([]);
+  const { numbers, books, late } = useNumbers(campaign, here.length > 0);
+  const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, setError);
+  /** Each character's numbers as the room last got them from here: only what changed is told. */
+  const told = useRef(new Map<string, string>());
+  const tell = (say: ReturnType<typeof useRoom>["say"]) => {
+    const news = [...numbers].flatMap(([id, n]) => {
+      const v = n === "unread" ? undefined : Vitals.safeParse(n);
+      const text = v?.success ? JSON.stringify(v.data) : undefined;
+      return v?.success && text !== told.current.get(id) ? [[id, v.data, text!] as const] : [];
+    });
+    if (news.length && say({ type: "numbers", of: Object.fromEntries(news.map(([id, v]) => [id, v])) })) for (const [id, , text] of news) told.current.set(id, text);
+  };
+  const room = useRoom(
+    campaign,
+    (m) => {
+      if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
+      if (m.type !== "dm") return;
+      setShown(m.shown);
+      setHere(m.here);
+      if (m.scene === scene.id) heard(m.tokens);
+    },
+    (say) => {
+      say({ type: "look", scene: scene.id });
+      told.current.clear();
+      tell(say);
+    },
+  );
+  useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
@@ -65,13 +96,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const latest = useRef(tokens);
   latest.current = tokens;
   // The view tells what happens on the map; what to do about it is always the latest.
-  const on = useRef({ select: setSelected, move: (id: string, x: number, y: number) => change(id, { x, y }), remove: setAsking });
-  on.current = { select: setSelected, move: (id, x, y) => change(id, { x, y }), remove: setAsking };
+  const now = { select: setSelected, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking };
+  const on = useRef(now);
+  on.current = now;
   useEffect(() => {
     document.title = `${scene.name} · Tabletop`;
     const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing, {
       select: (id) => on.current.select(id),
       move: (id, x, y) => on.current.move(id, x, y),
+      drag: (id, x, y) => on.current.drag(id, x, y),
       remove: (id) => on.current.remove(id),
     }));
     v.setGrid(scene.grid);
@@ -105,6 +138,9 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           ←
         </a>
         <span className="scene-name">{scene.name}</span>
+        <span className="here" title={here.length ? `At the table: ${here.join(" · ")}` : "No players at the table"} aria-label={here.length ? `At the table: ${here.join("; ")}` : "No players at the table"}>
+          {here.length} {here.length === 1 ? "player" : "players"}
+        </span>
       </div>
       <div className="bar right">
         <button aria-label="Zoom out" title="Zoom out (−)" onClick={() => view.current?.zoomBy(0.8)}>
@@ -117,6 +153,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
         <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
           Whole map
         </button>
+        {shown !== undefined && (
+          <button className="show" aria-pressed={shown === scene.id} title={shown === scene.id ? "Players see this scene. Click to take it off their table." : "Put this scene on the players' table"} onClick={() => void api.show(campaign, shown === scene.id ? null : scene.id).catch((e) => setError(asError(e)))}>
+            {shown === scene.id ? "Players see this" : "Show to players"}
+          </button>
+        )}
         <button
           aria-expanded={panel === "tokens" && !chosen}
           onClick={() => {
@@ -200,7 +241,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           }}
         />
       )}
-      {late && !missing && !error && tokens.some((t) => t.character) && (
+      {!missing && !error && <RoomNote room={room} joined={shown !== undefined} />}
+      {late && room.live && !missing && !error && tokens.some((t) => t.character) && (
         <div className="bar note" role="status">
           <span>The Companion doesn't answer: hit points are as they were at {late}.</span>
         </div>

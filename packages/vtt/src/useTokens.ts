@@ -25,6 +25,20 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
   const say = useRef(failed);
   say.current = failed;
 
+  /** What the room said of tokens whose own change was still on its way: theirs once it's through. */
+  const held = useRef(new Map<string, Token>());
+  /** The scene as the room tells it (a player moved theirs; another of the DM's windows did). */
+  const heard = useCallback((all: Token[]) => {
+    setReady(true);
+    setTokens((was) =>
+      all.map((t) => {
+        if (!waiting.current.has(t.id) && !sending.current.has(t.id)) return t;
+        held.current.set(t.id, t);
+        return was.find((w) => w.id === t.id) ?? t;
+      }),
+    );
+  }, []);
+
   const read = useCallback(
     async (signal?: AbortSignal) => {
       const r = await api.tokens(campaign, scene, signal);
@@ -45,6 +59,7 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
       sending.current.add(id);
       try {
         for (let c = waiting.current.get(id); c; c = waiting.current.get(id)) {
+          held.current.delete(id);
           waiting.current.delete(id);
           await api.changeToken(campaign, id, c);
         }
@@ -54,6 +69,9 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
         await read().catch(() => undefined);
       } finally {
         sending.current.delete(id);
+        const last = held.current.get(id);
+        held.current.delete(id);
+        if (last && !waiting.current.has(id)) setTokens((all) => all.map((t) => (t.id === id ? last : t)));
       }
     },
     [campaign, read],
@@ -80,7 +98,7 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
     async (t: NewToken) => {
       try {
         const made = await api.addToken(campaign, scene, t);
-        setTokens((all) => [...all, made]);
+        setTokens((all) => (all.some((x) => x.id === made.id) ? all : [...all, made]));
         return made;
       } catch (e) {
         say.current(asError(e));
@@ -103,5 +121,5 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
     return n === "unread" ? { unread: true } : n ? { numbers: n } : {};
   };
   const shown: Shown[] = useMemo(() => tokens.map((t) => ({ ...t, name: t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : "Creature"), ...numbersOf(t.character) })), [tokens, characters, numbers]);
-  return { tokens: shown, ready, change, add, remove };
+  return { tokens: shown, ready, change, add, remove, heard };
 }

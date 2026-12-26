@@ -662,3 +662,32 @@ label.row,
 .temp {
   color: #7da4e8;
 }
+
+/* The live table. */
+.bar .here {
+  color: var(--muted, #9aa4b8);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  padding-right: 8px;
+}
+.bar button.show[aria-pressed="true"] {
+  background: #1f6f63;
+  color: #fff;
+}
+.waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+.waiting p {
+  max-width: 34ch;
+  font-size: 1.2rem;
+}
+.join {
+  display: inline-block;
+  text-decoration: none;
+}
