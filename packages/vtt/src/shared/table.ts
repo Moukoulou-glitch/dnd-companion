@@ -187,6 +187,8 @@ export const TokenData = z
     label: z.string().trim().max(LABEL_MAX).nullable(),
     /** Only the DM sees it. */
     hidden: z.boolean(),
+    /** Its size is the DM's choice. Otherwise a character's token is as big as the character is now (Giant's Might). */
+    fixed: z.boolean().optional(),
   })
   .strict();
 export type TokenData = z.infer<typeof TokenData>;
@@ -200,6 +202,14 @@ export const TokenChange = TokenData.partial().strict().refine((c) => Object.key
 export type TokenChange = z.infer<typeof TokenChange>;
 export const ImageKept = z.object({ image: z.string() });
 export const PLAIN_TOKEN: Omit<TokenData, "x" | "y"> = { image: null, color: "#d9a441", shape: "circle", size: 1, rotation: 0, character: null, label: null, hidden: false };
+
+/** Whether a token's size goes with its character's. (From before there was a choice: one of an unusual size was chosen.) */
+export const followsSize = (t: { character: string | null; size: number; fixed?: boolean | undefined }) => !!t.character && !(t.fixed ?? t.size !== 1);
+/** The same token grown or shrunk: on squares its top left one stays its own, so back again is where it was. */
+export function resized(grid: Grid, t: { x: number; y: number; size: number }, size: number): { x: number; y: number; size: number } {
+  const by = grid.type === "square" ? ((size - t.size) / 2) * grid.size : 0;
+  return { x: t.x + by, y: t.y + by, size };
+}
 
 /** The middle of the place a token `size` squares across belongs in, nearest to a point. No grid: the point. */
 export function snap(grid: Grid, size: number, x: number, y: number): { x: number; y: number } {

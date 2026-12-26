@@ -124,3 +124,53 @@ describe("2c: whose tokens they are", () => {
     for (const [m, p] of [["GET", `scenes/${scene}/tokens`], ["PATCH", `tokens/${made.data.id}`], ["DELETE", `tokens/${made.data.id}`], ["GET", `images/${image}`], ["POST", "images"]] as const) expect((await call("p@x.gr", m, p, m === "GET" ? undefined : { x: 1 })).status, `${m} ${p}`).toBe(404);
   });
 });
+
+describe("3c: a character's size", () => {
+  const NOW = { hp: 36, max: 36, temp: 0, ac: 18, conditions: [] };
+  const table = () => {
+    const s = new RoomStore(sql());
+    const scene = sceneIn(s);
+    value(s.changeScene(scene, { grid: { ...NO_GRID, type: "square", size: 100 } }));
+    const at = (id: string) => {
+      const t = value(s.tokens(scene)).tokens.find((x) => x.id === id)!;
+      return [t.x, t.y, t.size];
+    };
+    return { s, scene, at };
+  };
+  it("Giant's Might: its token grows, and back again stands where it stood, however often", () => {
+    const { s, scene, at } = table();
+    const id = value(s.addToken(scene, { x: 150, y: 250, character: "mauros" })).id;
+    const other = value(s.addToken(scene, { x: 50, y: 50, character: "never" })).id;
+    for (let i = 0; i < 3; i++) {
+      expect(s.setVitals({ mauros: { ...NOW, size: 2 } })).toBe(true);
+      expect(at(id)).toEqual([200, 300, 2]);
+      s.setVitals({ mauros: { ...NOW, size: 1 } });
+      expect(at(id)).toEqual([150, 250, 1]);
+    }
+    s.setVitals({ mauros: { ...NOW, size: 0.5 } });
+    expect(at(id)).toEqual([125, 225, 0.5]);
+    s.setVitals({ mauros: { ...NOW, size: 4 } });
+    expect(at(id)).toEqual([300, 400, 4]);
+    expect(at(other)).toEqual([50, 50, 1]);
+  });
+  it("one the DM sized by hand stays so, until it's told to go by the character again", () => {
+    const { s, scene, at } = table();
+    s.setVitals({ mauros: { ...NOW, size: 2 } });
+    const id = value(s.addToken(scene, { x: 150, y: 150, character: "mauros" })).id;
+    expect(at(id)).toEqual([200, 200, 2]);
+    value(s.changeToken(id, { size: 3, fixed: true }));
+    s.setVitals({ mauros: { ...NOW, size: 1 } });
+    expect(at(id)[2]).toBe(3);
+    value(s.changeToken(id, { fixed: false }));
+    expect(at(id)[2]).toBe(1);
+  });
+  it("a token from before there was a choice: an unusual size was the DM's; one that starts standing for a character takes its size", () => {
+    const { s, scene, at } = table();
+    const big = value(s.addToken(scene, { x: 200, y: 200, size: 2, character: "ogre" })).id;
+    s.setVitals({ ogre: { ...NOW, size: 1 }, mauros: { ...NOW, size: 2 } });
+    expect(at(big)[2]).toBe(2);
+    const plain = value(s.addToken(scene, { x: 50, y: 50 })).id;
+    value(s.changeToken(plain, { character: "mauros" }));
+    expect(at(plain)[2]).toBe(2);
+  });
+});
