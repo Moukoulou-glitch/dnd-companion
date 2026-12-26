@@ -1,4 +1,4 @@
-import { FightDone, VttCampaign, VttCampaigns, VttMe, type FightDo } from "@dnd/vtt-contract";
+import { FightDone, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
 import { Lights, type LightsChange } from "./shared/lights";
@@ -13,6 +13,7 @@ const Saved = z.object({
   more: z.boolean(),
   changed: z.array(z.object({ id: z.string(), name: z.string(), version: z.number(), data: z.object({ snapshot: z.unknown(), ops: z.array(z.unknown()), undone: z.unknown().optional() }) })),
 });
+const Changed = z.object({ version: z.number() });
 const Added = z.object({ added: z.number() });
 
 export class ApiError extends Error {
@@ -74,6 +75,8 @@ export const api = {
   fog: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/cover`, Fog),
   changeFog: (c: string, scene: string, f: FogChange) => call("PUT", `${of(c)}/scenes/${scene}/cover`, Ok, undefined, f),
   fogTiles: (c: string, scene: string, edition: number, first: boolean, batch: Uint8Array) => call("POST", `${of(c)}/scenes/${scene}/cover/tiles?edition=${edition}${first ? "&first" : ""}`, Added, undefined, batch),
+  changeCharacter: (c: string, id: string, ops: CharacterOp[]) => call("POST", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, { ops }),
+  takeBack: (c: string, id: string, ops: string[]) => call("DELETE", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, ops),
   fight: (c: string, fight: string, what: FightDo) => call("POST", `${of(c)}/fight/${encodeURIComponent(fight)}`, FightDone, undefined, what),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),

@@ -1,6 +1,6 @@
 /** What Cloudflare runs: the companion itself, and the tabletop's private way in. */
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { Bridge, FightDo } from "@dnd/vtt-contract";
+import type { Bridge, CharacterOp, FightDo } from "@dnd/vtt-contract";
 import app, { type Env } from "./index";
 import { bridge, rung } from "./vtt";
 
@@ -35,5 +35,11 @@ export class VttBridge extends WorkerEntrypoint<Env> implements Bridge {
   }
   fightDo(email: string, campaignId: string, fight: string, what: FightDo) {
     return bridge(this.env).fightDo(email, campaignId, fight, what);
+  }
+  append(email: string, campaignId: string, character: string, ops: CharacterOp[]) {
+    return bridge(this.env).append(email, campaignId, character, ops);
+  }
+  takeBack(email: string, campaignId: string, character: string, ops: string[]) {
+    return bridge(this.env).takeBack(email, campaignId, character, ops);
   }
 }

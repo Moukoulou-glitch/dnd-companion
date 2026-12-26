@@ -4,8 +4,7 @@
  */
 import packs from "virtual:content-packs";
 import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
-import { Character } from "@dnd/schema";
-import { CharacterLog, HybridClock, parseOps, type Undone } from "@dnd/store";
+import { open, work } from "./shared/change";
 import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
@@ -14,17 +13,19 @@ let registry = ContentRegistry.fromValidated(packs);
 const standIns = new Map<string, string>();
 let packsMade = 0;
 
-function numbers(c: SavedCharacter): Numbers {
-  const snapshot = Character.parse(c.data.snapshot);
-  const ops = parseOps(c.data.ops);
-  const refs = referencesOf(snapshot, ops);
+/** Stands in for what a character uses and isn't here. */
+function lend(refs: ReturnType<typeof referencesOf>) {
   const missing = missingRefs(registry, refs);
   if (missing.length) {
     const pack = standInPack(missing, ++packsMade);
     registry.add(pack);
     for (const d of pack.definitions) standIns.set(d.id, d.name);
   }
-  const ch = new CharacterLog(snapshot, registry, new HybridClock("tabletop"), "tabletop", ops, c.data.undone as Undone | undefined).character;
+}
+
+function numbers(c: SavedCharacter): Numbers {
+  const { ops, log } = open(c, registry, lend);
+  const ch = log.character;
   const sheet = derive(ch, registry);
   // What it uses now (not what it once did, or a form that isn't in the content here).
   const lacks = referencesOf(ch, []).flatMap((r) => standIns.get(r.id) ?? []);
@@ -56,6 +57,14 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
       say({ is: "books", files: m.files.length, entries: 0, error: err instanceof Error ? err.message : String(err) });
     }
     return;
+  }
+  if (m.do === "change") {
+    try {
+      return say({ is: "change", worked: work(m.character, m.change, registry, lend) });
+    } catch (err) {
+      console.error(err);
+      return say({ is: "change" });
+    }
   }
   if (m.do === "sizes") return say({ is: "sizes", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, across(c.size)]] : []; })) });
   for (const c of m.characters) {

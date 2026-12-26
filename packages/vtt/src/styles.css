@@ -992,3 +992,27 @@ label.row,
   background: #1f6f63;
   border-color: var(--teal);
 }
+
+.hurt-type {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hurt-type .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 16px;
+}
+.sent {
+  margin-bottom: 8px;
+  padding: 12px;
+  background: var(--bg);
+  border-left: 4px solid var(--teal);
+  border-radius: 6px;
+}
+.panel .sent p:first-child {
+  color: var(--text);
+}

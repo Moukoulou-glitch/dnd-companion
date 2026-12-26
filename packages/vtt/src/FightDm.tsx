@@ -3,9 +3,9 @@ import type { Fight, FightDo, Fighter } from "@dnd/vtt-contract";
 import { api, type ApiError } from "./api";
 import { asError } from "./useLoaded";
 import { FightList } from "./FightList";
+import { Conditions, HurtForm } from "./HurtForm";
 import type { Shown } from "./TokenLayer";
 
-const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
 const hpOf = (f: Fighter) => `${f.hp}${f.temp ? `+${f.temp}` : ""}/${f.maxHp}`;
 
 /** Does something to the companion's combat, one at a time; what comes of it is told by the room. */
@@ -101,19 +101,8 @@ export function FightDm({ fight, tokens, hand, find, place, reveal }: { fight: F
 
 /** A monster of the combat, on its token's panel: its numbers are the companion's, and change there. */
 export function FighterPart({ f, hand }: { f: Fighter; hand: FightHand }) {
-  const [amount, setAmount] = useState("");
   const [tests, setTests] = useState<string>();
-  const n = Math.min(5000, Math.max(0, Math.trunc(Number(amount)) || 0));
   const on = f.conditions ?? [];
-  const go = (what: "hurt" | "heal" | "temp") => {
-    if (!n) return;
-    setTests(undefined);
-    void hand.act({ do: what, key: f.key, amount: n }).then((ok) => {
-      if (!ok) return;
-      setAmount("");
-      if (what === "hurt" && f.concentration) setTests(`${f.name} was concentrating on ${f.concentration}. Its Constitution save is DC ${Math.max(10, Math.floor(n / 2))} (at 0 hit points it ends): settle it in the Companion.`);
-    });
-  };
   return (
     <div className="numbers">
       <p className="big">
@@ -123,24 +112,15 @@ export function FighterPart({ f, hand }: { f: Fighter; hand: FightHand }) {
         </strong>{" "}
         HP <strong>{f.ac}</strong> AC
       </p>
-      <form
-        className="hurt"
-        onSubmit={(e) => {
-          e.preventDefault();
-          go("hurt");
+      <HurtForm
+        busy={hand.busy}
+        act={async (h) => {
+          setTests(undefined);
+          const ok = await hand.act({ do: h.do === "damage" ? "hurt" : h.do, key: f.key, amount: h.amount });
+          if (ok && h.do === "damage" && f.concentration) setTests(`${f.name} was concentrating on ${f.concentration}. Its Constitution save is DC ${Math.max(10, Math.floor(h.amount / 2))} (at 0 hit points it ends): settle it in the Companion.`);
+          return ok;
         }}
-      >
-        <input className="field" type="number" inputMode="numeric" min={1} max={5000} placeholder="Amount" aria-label="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
-        <button className="btn danger" disabled={!n || hand.busy}>
-          Damage
-        </button>
-        <button type="button" className="btn plainer" disabled={!n || hand.busy} onClick={() => go("heal")}>
-          Heal
-        </button>
-        <button type="button" className="btn plainer" disabled={!n || hand.busy} title="Temporary hit points: the larger stays, they don't add up" onClick={() => go("temp")}>
-          Temp
-        </button>
-      </form>
+      />
       {tests && (
         <p className="problem" role="status">
           {tests}
@@ -148,16 +128,7 @@ export function FighterPart({ f, hand }: { f: Fighter; hand: FightHand }) {
       )}
       {!!f.effects?.length && <p>Effects: {f.effects.join(", ")}</p>}
       {f.concentration && <p>Concentrating on {f.concentration}</p>}
-      <details>
-        <summary>Conditions{on.length ? `: ${on.join(", ")}` : ""}</summary>
-        <div className="chips">
-          {[...new Set([...CONDITIONS, ...on])].map((c) => (
-            <button key={c} type="button" className="chip" aria-pressed={on.includes(c)} disabled={hand.busy} onClick={() => void hand.act({ do: "conditions", key: f.key, conditions: on.includes(c) ? on.filter((x) => x !== c) : [...on, c] })}>
-              {c}
-            </button>
-          ))}
-        </div>
-      </details>
+      <Conditions on={on} busy={hand.busy} set={(c, to) => void hand.act({ do: "conditions", key: f.key, conditions: to ? [...on, c] : on.filter((x) => x !== c) })} />
     </div>
   );
 }

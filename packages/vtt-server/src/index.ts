@@ -3,7 +3,7 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, FightDo, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
@@ -11,6 +11,7 @@ import type { Viewer } from "./live";
 import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
+import { z } from "zod";
 import { LIVE_VERSION, Sight } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
@@ -222,6 +223,19 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       const r = await env.COMPANION.fightDo(email, fight[1]!, fight[2]!, what.data);
       if (!r.ok) return fail(409, "The Companion didn't do it: that combat is over, or has changed. Try again.", "refused");
       await env.ROOMS.get(env.ROOMS.idFromName(fight[1]!) as never).fought(fight[1]!);
+      return json(r.value);
+    }
+    const change = /^\/api\/campaigns\/([0-9a-f-]{36})\/characters\/([A-Za-z0-9_-]{1,100})\/changes$/.exec(path);
+    if (change && (req.method === "POST" || req.method === "DELETE")) {
+      if (!me.admin) return fail(404, "That campaign isn't one of yours.", "not-found");
+      const sent: unknown = await req.json().catch(() => undefined);
+      const ops = req.method === "POST" ? CharacterOps.safeParse(sent) : undefined;
+      const ids = req.method === "DELETE" ? z.array(z.string().max(100)).min(1).max(10).safeParse(sent) : undefined;
+      if (!(ops?.success || ids?.success)) return fail(400, "That change can't be sent to a character.", "bad-request");
+      const r = ops?.success ? await env.COMPANION.append(email, change[1]!, change[2]!, ops.data.ops) : await env.COMPANION.takeBack(email, change[1]!, change[2]!, ids!.data!);
+      if (!r.ok) return r.error === "refused" ? fail(409, "The character kept changing. Nothing was sent; try again.", "refused") : fail(404, "That character isn't in this campaign.", "not-found");
+      // The other windows of the DM's: the companion rings only for its own saves.
+      await env.ROOMS.get(env.ROOMS.idFromName(change[1]!) as never).saved();
       return json(r.value);
     }
     if (room) return await inRoom(req, env, email, me.admin, room[1]!, room[2]!, room[3] ?? "");

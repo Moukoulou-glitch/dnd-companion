@@ -1,9 +1,9 @@
 /**
  * What the companion tells the tabletop (a separate Worker), and nothing else: it has no other way in. Each call
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
- * API, like the DM's phone (fightDo).
+ * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { CONTRACT_VERSION, FightDo, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, type BridgeResult, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -104,6 +104,27 @@ export function bridge(env: Env): Bridge {
       .sort((a, b) => a.name.localeCompare(b.name));
     return { chars, campaigns };
   };
+  /** The device in the clock of what the map sends: only those are taken back from it. */
+  const FROM_MAP = /-tabletop$/;
+  /** A character of a campaign, changed on its newest copy: another save in between, and it's read and changed again. `change` says none: nothing to do. */
+  const rewrite = async (email: string, campaignId: string, character: string, change: (data: { ops: { id: string; at?: string; author?: string }[]; undone?: Record<string, number> }) => object | undefined): Promise<BridgeResult<{ version: number }>> => {
+    const u = await whoIs(email);
+    if (!u.admin) return { ok: false, error: "denied" };
+    const name = [...(await campaignIds(env, []))].find(([, id]) => id === campaignId)?.[0];
+    await tagsTable(env);
+    const tags = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>();
+    if (!name || campaignOf(tags?.tags) !== name) return { ok: false, error: "not-found" };
+    for (let tries = 0; tries < 5; tries++) {
+      const row = await env.DB.prepare("SELECT data, version FROM characters WHERE id = ?").bind(character).first<{ data: string; version: number }>();
+      if (!row) return { ok: false, error: "not-found" };
+      const data = JSON.parse(row.data) as { ops?: { id: string }[] };
+      const next = change({ ...data, ops: data.ops ?? [] });
+      if (!next) return { ok: true, value: { version: row.version } };
+      const res = await env.DB.prepare("UPDATE characters SET data = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?").bind(JSON.stringify({ ...data, ...next }), Date.now(), character, row.version).run();
+      if (res.meta.changes) return { ok: true, value: { version: row.version + 1 } };
+    }
+    return { ok: false, error: "refused" };
+  };
   return {
     contract: async () => CONTRACT_VERSION,
     me: async (email) => {
@@ -149,6 +170,26 @@ export function bridge(env: Env): Bridge {
       }
       return { ok: true, value: { active: campaign.active, versions: Object.fromEntries(all.map((c) => [c.id, c.version])), changed, more } };
     },
+    append: async (email, campaignId, character, sent) => {
+      const ops = CharacterOps.safeParse({ ops: sent });
+      if (!ops.success || ops.data.ops.some((o) => !FROM_MAP.test(o.at))) return { ok: false, error: "refused" };
+      return rewrite(email, campaignId, character, ({ ops: had, undone }) => {
+        // Sent twice (an answer that got lost), or undone since: not again.
+        const known = new Set([...had.map((o) => o.id), ...Object.keys(undone ?? {})]);
+        const fresh = ops.data.ops.filter((o) => !known.has(o.id));
+        // Whose character and who sent it: said here, not by the browser.
+        return fresh.length ? { ops: [...had, ...fresh.map((o) => ({ ...o, characterId: character, author: "dm" }))] } : undefined;
+      });
+    },
+    takeBack: async (email, campaignId, character, ids) =>
+      rewrite(email, campaignId, character, ({ ops: had, undone }) => {
+        const gone = had.filter((o) => ids.includes(o.id) && o.author === "dm" && FROM_MAP.test(o.at ?? ""));
+        if (!gone.length) return undefined;
+        const out = { ...undone };
+        // Odd: undone (CharacterLog.undone), on every device that has it too.
+        for (const o of gone) out[o.id] = ((out[o.id] ?? 0) + 1) | 1;
+        return { ops: had.filter((o) => !gone.includes(o)), undone: out };
+      }),
     fight: async (campaignId) => {
       const found = await fightRow(campaignId);
       if (!found) return { ok: false, error: "not-found" };

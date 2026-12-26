@@ -80,6 +80,18 @@ export type FightDo = z.infer<typeof FightDo>;
 export const FightDone = z.object({ said: z.string().optional() });
 export type FightDone = z.infer<typeof FightDone>;
 
+/** 5b: a change the DM sends to a character from the map: the companion's own operations, and only these. Recorded with its engine in the DM's browser, added to the character's log by the companion. */
+const Stamp = { id: z.string().uuid(), at: z.string().regex(/^\d{13}-\d{4}-[A-Za-z0-9_-]{1,40}$/) };
+export const CharacterOp = z.discriminatedUnion("type", [
+  z.object({ ...Stamp, type: z.literal("damage"), payload: z.object({ amount: Amount, damageType: z.string().regex(/^[a-z]{1,20}$/).optional(), magical: z.literal(true).optional() }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("heal"), payload: z.object({ amount: Amount }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("setTempHp"), payload: z.object({ amount: Amount }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("addEffect"), payload: z.object({ instanceId: z.string().uuid(), effect: z.string().regex(/^condition:[a-z]{1,30}$/), from: z.string().max(60) }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("removeEffect"), payload: z.object({ instanceId: Key }).strict() }).strict(),
+]);
+export type CharacterOp = z.infer<typeof CharacterOp>;
+export const CharacterOps = z.object({ ops: z.array(CharacterOp).min(1).max(10) }).strict();
+
 /** What the tabletop's Worker calls. `email`: the address Cloudflare Access verified, never one a browser sent. */
 export interface Bridge {
   contract(): Promise<number>;
@@ -92,6 +104,10 @@ export interface Bridge {
   fight(campaignId: string): Promise<BridgeResult<Fight | null>>;
   /** 5a, the DM's: something done in it. "refused": the companion wouldn't (it's over, or that monster is gone). */
   fightDo(email: string, campaignId: string, fight: string, what: FightDo): Promise<BridgeResult<FightDone>>;
+  /** 5b, the DM's: added to the newest copy of a character of this campaign; those already there are passed over. "refused": it kept changing, or they aren't changes the map may make. */
+  append(email: string, campaignId: string, character: string, ops: CharacterOp[]): Promise<BridgeResult<{ version: number }>>;
+  /** 5b, the DM's: changes sent with `append` undone, as an undo in the companion. */
+  takeBack(email: string, campaignId: string, character: string, ops: string[]): Promise<BridgeResult<{ version: number }>>;
 }
 
 /** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */

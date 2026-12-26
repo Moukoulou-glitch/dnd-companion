@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
+import { useChanges } from "./useChanges";
 import { across } from "./shared/numbers";
 import { LABEL_MAX, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
@@ -70,10 +71,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [shown, setShown] = useState<string | null>();
   const [sight, setSight] = useState<Sight>({ on: false, shared: false, memory: false, ambient: "day" });
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late, now: askNow, sizes } = useNumbers(campaign, here.length > 0);
+  const { numbers, books, late, now: askNow, sizes, work } = useNumbers(campaign, here.length > 0);
   /** The companion's combat, while there's one. */
   const [fight, setFight] = useState<Fight | null>(null);
   const hand = useFightDo(campaign, fight, setError);
+  const changes = useChanges(campaign, work, askNow, setError);
   const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
   const wallTools = useThings<Wall>(async () => {
@@ -367,6 +369,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           characters={characters}
           fight={fight}
           hand={hand}
+          changes={changes}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {

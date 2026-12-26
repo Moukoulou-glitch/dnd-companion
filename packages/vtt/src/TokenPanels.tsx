@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BridgeCharacter, Fight } from "@dnd/vtt-contract";
+import { Conditions, HurtForm } from "./HurtForm";
+import type { Changes } from "./useChanges";
 import { FighterPart, type FightHand } from "./FightDm";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
@@ -160,11 +162,13 @@ function BookContent({ books, lacking }: { books: Books; lacking: boolean | unde
   );
 }
 
-function NumbersOf({ token }: { token: Shown }) {
+function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
   const n = token.numbers;
   if (!token.character) return null;
   if (token.unread) return <p className="problem">Its numbers can't be read here. Reload this page; if that doesn't help, open the character in the Companion.</p>;
   if (!n) return <p>Reading its numbers from the Companion…</p>;
+  const who = token.character;
+  const sent = changes.sent?.character === who ? changes.sent : undefined;
   return (
     <div className="numbers">
       <p className="big">
@@ -175,7 +179,23 @@ function NumbersOf({ token }: { token: Shown }) {
         HP <strong>{n.ac}</strong> AC
       </p>
       <p>{n.classes}</p>
-      {n.conditions.length > 0 && <p>Conditions: {n.conditions.join(", ")}</p>}
+      <HurtForm typed busy={changes.busy} act={(h) => changes.act(who, token.name, h)} />
+      {sent && (
+        <div className="sent" role="status">
+          <p>{sent.text}</p>
+          {sent.notes.map((x) => (
+            <p key={x} className="muted small">
+              {x}
+            </p>
+          ))}
+          {sent.ops.length > 0 && (
+            <button className="plain" disabled={changes.busy} onClick={() => void changes.undo()}>
+              Undo
+            </button>
+          )}
+        </div>
+      )}
+      <Conditions on={n.conditions} busy={changes.busy} set={(name, on) => void changes.act(who, token.name, { do: "condition", name, on })} />
       {(n.senses.darkvision ?? 0) > 0 && <p>Darkvision {n.senses.darkvision} ft</p>}
       {n.concentration && <p>Concentrating on {n.concentration}</p>}
       {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
@@ -184,7 +204,7 @@ function NumbersOf({ token }: { token: Shown }) {
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, hand }: { fight: Fight | null; hand: FightHand; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, hand, changes }: { changes: Changes; fight: Fight | null; hand: FightHand; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -224,7 +244,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           }}
         />
       </div>
-      <NumbersOf token={token} />
+      <NumbersOf token={token} changes={changes} />
       {token.fighter && <FighterPart key={token.fighter.key} f={token.fighter} hand={hand} />}
       <label className="stack">
         <span>Stands for</span>
