@@ -227,6 +227,26 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     const drawn = tokens.map((t) => ({ ...t, numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers }));
     view.current?.setTokens(drawn.map(({ numbers, ...t }) => ({ ...t, ...(numbers ? { numbers } : {}) })), selected, group);
   }, [tokens, selected, group]);
+  // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
+  // before tokens kept theirs only learns whose it is.
+  const others = tokens.filter((t) => t.fighter?.creature && t.creature !== t.fighter.creature).map((t) => `${t.id} ${t.fighter!.creature}`).join();
+  useEffect(() => {
+    if (!others) return;
+    let gone = false;
+    const go = async () => {
+      const of = await facts([...new Set(latest.current.flatMap((t) => t.fighter?.creature ?? []))]);
+      if (gone) return;
+      for (const t of latest.current) {
+        const f = t.fighter;
+        if (!f?.creature || t.creature === f.creature) continue;
+        const now = of[f.creature];
+        const size = f.size ? across(f.size) : now?.size;
+        change(t.id, { creature: f.creature, senses: now?.senses ?? {}, ...(t.creature && size ? resized(grid, t, size) : {}) });
+      }
+    };
+    void go().catch(() => undefined);
+    return () => void (gone = true);
+  }, [others]);
   /** The combat's monsters onto the map, side by side in the middle of the screen, each as big as its stat block says. */
   const placeAll = async (monsters: Fighter[], hidden: boolean) => {
     try {
@@ -234,7 +254,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       const near = view.current!.middle();
       for (const f of monsters) {
         const size = f.size ? across(f.size) : ((f.creature && of[f.creature]?.size) || 1);
-        const made = await place({ monster: f.key, size, ...(f.creature && of[f.creature] ? { senses: of[f.creature]!.senses } : {}), color: "#c23b48", hidden }, near, latest.current);
+        const made = await place({ monster: f.key, size, ...(f.creature && of[f.creature] ? { creature: f.creature, senses: of[f.creature]!.senses } : {}), color: "#c23b48", hidden }, near, latest.current);
         latest.current = [...latest.current, { ...made, name: "" }];
       }
     } catch {
@@ -419,8 +439,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, senses: own, label, name, x, y } = chosen;
-            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(own ? { senses: own } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, senses: own, creature, label, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}

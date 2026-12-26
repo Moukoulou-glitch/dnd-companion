@@ -7443,7 +7443,7 @@ export function App() {
               <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
                 <span className="hp-now">{sheet.shape ? sheet.shape.hp.current : hpNow}</span>
                 <span className="hp-max">/ {sheet.shape ? sheet.shape.hp.max : sheet.hpMax.total}</span>
-                {sheet.shape ? <span className="hp-temp">{sheet.shape.name}</span> : c.hp.temp > 0 && <span className="hp-temp">+{c.hp.temp} temp</span>}
+                {sheet.shape ? <span className="hp-temp">{sheet.shape.name}{c.hp.temp > 0 ? ` · +${c.hp.temp} temp` : ""}</span> : c.hp.temp > 0 && <span className="hp-temp">+{c.hp.temp} temp</span>}
               </div>
               <div className="hp-bar" aria-hidden="true">
                 <span style={{ width: `${sheet.shape ? Math.round((sheet.shape.hp.current / sheet.shape.hp.max) * 100) : hpPct}%` }} />

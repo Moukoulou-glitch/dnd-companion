@@ -2982,7 +2982,13 @@
         "book": "PHB",
         "page": 278
       },
-      "modifiers": [],
+      "modifiers": [
+        {
+          "selector": "defense.resist.bludgeoning, piercing, and slashing from nonmagical attacks",
+          "op": "resist",
+          "label": "Stoneskin"
+        }
+      ],
       "reminders": [
         "Resistance to nonmagical bludgeoning, piercing and slashing."
       ],
@@ -3057,7 +3063,14 @@
         "book": "PHB",
         "page": 284
       },
-      "modifiers": [],
+      "modifiers": [
+        {
+          "selector": "sense.truesight",
+          "op": "grantSense",
+          "value": 120,
+          "label": "True Seeing"
+        }
+      ],
       "reminders": [
         "Truesight 120 ft: invisible things, illusions, shapechangers' true form, the Ethereal Plane."
       ],

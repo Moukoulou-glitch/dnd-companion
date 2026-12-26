@@ -39,13 +39,16 @@ export type Change = { do: "damage"; amount: number; type?: string; magical?: bo
 /** A change as the companion's rules take it: what to send, and what comes of it, in words. */
 export interface Worked {
   ops: CharacterOp[];
-  before: Glance;
-  after: Glance;
+  /** `form`: the one its hit points are, when it's in one. */
+  before: Glance & { form?: string };
+  after: Glance & { form?: string };
   notes: string[];
 }
 export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "change"; character: SavedCharacter; change: Change };
 export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked };
 
+/** A monster in the combat that can't be seen: by the condition, or a spell on it that brings it. */
+export const unseen = (f: { conditions?: string[] | undefined; effects?: string[] | undefined } | undefined): boolean => !!f && (!!f.conditions?.some((c) => c.toLowerCase() === "invisible") || !!f.effects?.some((e) => /^(greater )?invisibility\b/i.test(e)));
 /** Squares across, by the size's name ("Medium or Small" in a stat block: its larger). */
 export const across = (size: string) => ([["gargantuan", 4], ["huge", 3], ["large", 2], ["medium", 1], ["small", 1], ["tiny", 0.5]] as const).find(([n]) => size.toLowerCase().includes(n))?.[1] ?? 1;
 

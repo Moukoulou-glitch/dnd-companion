@@ -121,6 +121,25 @@ describe("4g: the invisible, the hidden and the ethereal", () => {
     // One's own is always shown as the others have it.
     expect(t.get(borin, ["borin"])!.faint).toBe("invisible");
   });
+  it("See Invisibility: the invisible whole, the ethereal as a ghost, both only where there's light to see; no illusion, no true form", () => {
+    const t = table("dark");
+    const [thing, ghost, mask] = [t.add(480, 224, { invisible: true }), t.add(480, 96, { ethereal: true, label: "Ghost" }), t.add(480, 352, { label: "Old Martha", truly: { as: "form", name: "The Faceless", image: null } })];
+    const see = () => [thing, ghost, mask].map((id) => { const x = t.get(id); return x && [x.name, x.faint]; });
+    t.senses({ "see invisibility": 100_000 });
+    expect(see()).toEqual([undefined, undefined, undefined]);
+    t.senses({ "see invisibility": 100_000, darkvision: 60 });
+    expect(see()).toEqual([["Creature", undefined], ["Ghost", "ethereal"], ["Old Martha", undefined]]);
+    t.senses({ darkvision: 60 });
+    expect(see()).toEqual([["Creature", "invisible"], undefined, ["Old Martha", undefined]]);
+  });
+  it("a monster under a spell of invisibility, as with the condition", () => {
+    const t = table();
+    const ogre = t.add(160, 224, { monster: M(1) });
+    for (const [effects, faint] of [[["Invisibility"], "invisible"], [["Greater Invisibility"], "invisible"], [["See Invisibility"], undefined], [["Bless"], undefined]] as const) {
+      t.s.setFight(fight(null, [monster(1, { effects: [...effects] })], Math.random()));
+      expect(t.get(ogre)!.faint, effects[0]).toBe(faint);
+    }
+  });
   it("hidden: gone from everyone else's, truesight or not; its own player still has it, and sees through it", () => {
     const t = table();
     const goblin = t.add(160, 224, { invisible: true, hidden: true });

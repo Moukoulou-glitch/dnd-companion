@@ -10,6 +10,7 @@ import { Eyes } from "../../vtt/src/shared/eyes";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
+import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
@@ -606,11 +607,11 @@ export class RoomStore {
       // The shared screen, seeing through all of the party, has each of them, as each has their own.
       const own = mine || t.id === through || (through === null && !!t.character && !t.hidden);
       const real = !!look && tokenInSight(look.real, grid.size, t);
-      if (!own && (t.hidden || (t.ethereal && !real) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t)))) return [];
+      if (!own && (t.hidden || (t.ethereal && !(look && tokenInSight(look.beyond, grid.size, t))) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t)))) return [];
       const who = t.character ? people.get(t.character) : undefined;
       const vitals = who?.vitals ? Vitals.omit({ senses: true }).safeParse(JSON.parse(who.vitals)) : undefined;
       const monster = t.monster ? this.fight()?.order.find((e) => e.key === t.monster) : undefined;
-      const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && !!monster?.conditions?.some((c) => c.toLowerCase() === "invisible"));
+      const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && unseen(monster));
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
       const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, t)) ? "invisible" : undefined;
@@ -688,7 +689,7 @@ export class RoomStore {
     const over = this.coveredBy(scene);
     const look = this.inSight(row, whose);
     const there = { ...t, ...to };
-    return (!over || tokenOpen(over, cell, there)) && (!look || tokenInSight(t.ethereal ? look.real : look.sees, cell, there));
+    return (!over || tokenOpen(over, cell, there)) && (!look || tokenInSight(t.ethereal ? look.beyond : look.sees, cell, there));
   }
   /** The DM moves any; a player, a character of theirs that they see. */
   mayMove(v: { dm: boolean; characters: string[]; look: string | null }, id: string): boolean {

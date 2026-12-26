@@ -1,5 +1,5 @@
 import { Character, CombatState, type ChoiceDef, type Operation, type ValueExpr } from "@dnd/schema";
-import { NO_TURN_USED, alreadyOwned, componentCount, withCustom, customCompanionId, customItemId, customSpellId, FLEX_COST, castingEconomy, derive, distantRange, extendedTimer, metamagicCost, metamagicName, metamagicTooMany, METAMAGIC_POOLS, timerText, evalFlat, levelGains, damageAfterDefenses, materialNeed, multiclassIssues, shapeIssues, summonBlock, summonHpBonus, type ContentRegistry } from "@dnd/engine";
+import { NO_TURN_USED, alreadyOwned, componentCount, withCustom, customCompanionId, customItemId, customSpellId, FLEX_COST, castingEconomy, derive, distantRange, extendedTimer, metamagicCost, metamagicName, metamagicTooMany, METAMAGIC_POOLS, timerText, evalFlat, levelGains, defenseCovers, damageAfterDefenses, materialNeed, multiclassIssues, shapeIssues, summonBlock, summonHpBonus, type ContentRegistry } from "@dnd/engine";
 
 /** Effects a summoned creature holds with its own concentration (Barkskin on itself) end with it. */
 function dropSummonConcentration(x: Character["summons"][number], spell: string) {
@@ -460,6 +460,54 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         hurtCompanion(op.payload.companion, amount, damageType, !!op.payload.magical);
         break;
       }
+      // Until 2026-12-27 a form ignored your temporary hit points, spells on you, and what its stat block resists from
+      // nonmagical attacks. A log from before stays as it was played.
+      const formsWhole = Number(op.at.slice(0, 13)) >= FORMS_WHOLE;
+      /** Already reduced by a form's defenses: what carries over isn't reduced again. */
+      let settled = false;
+      if (c.shape && sheet.shape && formsWhole) {
+        const form = sheet.shape;
+        let sd = op.payload.unreduced ? amount : throughForm(amount, damageType, form.defenses, op.payload, (n) => notes.push(`${form.name}: ${n}`));
+        if (sd === 0) {
+          notes.push(`${form.name}: ${c.shape.hp} of ${form.hp.max} HP.`);
+          break;
+        }
+        if (c.concentration) {
+          if (focusedConjuration()) notes.push(`Focused Conjuration: the damage can't break your concentration on ${c.concentration.name}.`);
+          else prompts.push({ kind: "concentration", dc: Math.max(10, Math.floor(sd / 2)), spell: c.concentration.name });
+          concAsked = true;
+        }
+        // Temporary hit points first, in a form too (PHB p. 198).
+        const had = c.hp.temp;
+        const absorbed = Math.min(had, sd);
+        if (absorbed) {
+          c.hp.temp -= absorbed;
+          sd -= absorbed;
+          notes.push(`Temporary HP absorbed ${absorbed}.`);
+          tempHpGone();
+          damageReminders(had);
+        }
+        // An effect that ended with them may have been the form's own.
+        if (!c.shape) break;
+        c.shape.hp -= sd;
+        if (c.shape.hp > 0) {
+          notes.push(`${form.name}: ${c.shape.hp} of ${form.hp.max} HP.`);
+          break;
+        }
+        const overflow = -c.shape.hp;
+        const own = c.shape.ownSpell;
+        delete c.shape;
+        // Polymorph and True Polymorph end when the form drops to 0; Shapechange goes on (another form is an action away).
+        if (own && (c.concentration?.spell === "spell:polymorph" || c.concentration?.spell === "spell:true-polymorph")) {
+          delete c.concentration;
+          c.effects = c.effects.filter((e) => !e.concentration);
+        }
+        notes.push(`${form.name} drops to 0 HP: you're back in your normal form${overflow > 0 ? `, and ${overflow} damage carries over` : ""}.`);
+        if (overflow === 0) break;
+        amount = overflow;
+        damageType = undefined;
+        settled = true;
+      }
       // Wild Shape or Polymorph: the creature's hit points go first; at 0 you change back and the rest carries over.
       if (c.shape) {
         const d = reg.find(c.shape.creature, "creature");
@@ -497,6 +545,7 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         damageType = undefined;
       }
       let dmg = amount;
+      const dfs = settled ? { resist: [], immune: [], vulnerable: [] } : sheet.defenses;
       // Heavy Armor Master: nonmagical bludgeoning, piercing and slashing reduced by 3 in heavy armor.
       if (sheet.rules.heavyArmorMaster && damageType && ["bludgeoning", "piercing", "slashing"].includes(damageType) && !op.payload.magical) {
         const cut = Math.min(3, dmg);
@@ -505,51 +554,57 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
         notes.push(`Heavy Armor Master: ${cut} less (nonmagical ${damageType}).`);
       }
       if (damageType) {
-        if (sheet.defenses.immune.includes(damageType)) {
+        if (dfs.immune.includes(damageType)) {
           dmg = 0;
           notes.push(`Immune to ${damageType}: no damage.`);
         } else {
-          if (sheet.defenses.resist.includes(damageType)) {
+          if (dfs.resist.includes(damageType)) {
             dmg = Math.floor(dmg / 2);
             notes.push(`Resistant to ${damageType}: ${amount} halved to ${dmg}.`);
           }
-          if (sheet.defenses.vulnerable.includes(damageType)) {
+          // From a kind of source only (Stoneskin: bludgeoning, piercing and slashing from nonmagical attacks).
+          const some = !dfs.resist.includes(damageType) && formsWhole && dfs.resist.find((x) => / from /.test(x) && defenseCovers(x, damageType!, { ...(op.payload.magical || op.payload.fromSpell ? { magical: true } : {}) }));
+          if (some) {
+            dmg = Math.floor(dmg / 2);
+            notes.push(`Resistant to ${some}: ${amount} halved to ${dmg}.`);
+          }
+          if (dfs.vulnerable.includes(damageType)) {
             dmg *= 2;
             notes.push(`Vulnerable to ${damageType}: doubled to ${dmg}.`);
           }
         }
       }
       // Vulnerable to all damage (Contagion's Flesh Rot): doubled, unless already doubled for its type.
-      if (sheet.defenses.vulnerable.includes("all") && dmg > 0 && !(damageType && sheet.defenses.vulnerable.includes(damageType))) {
+      if (dfs.vulnerable.includes("all") && dmg > 0 && !(damageType && dfs.vulnerable.includes(damageType))) {
         const was = dmg;
         dmg *= 2;
         notes.push(`Vulnerable to all damage: ${was} doubled to ${dmg}.`);
       }
       // Resistance to all damage, of any type or none entered (Protective Bond's, from Expansive Bond).
-      if (sheet.defenses.resist.includes("all") && dmg > 0 && !(damageType && sheet.defenses.resist.includes(damageType))) {
+      if (dfs.resist.includes("all") && dmg > 0 && !(damageType && dfs.resist.includes(damageType))) {
         const was = dmg;
         dmg = Math.floor(dmg / 2);
         notes.push(`Resistant to all damage: ${was} halved to ${dmg}.`);
       }
       // Nonmagical damage (Armor of Invulnerability): immune while its action lasts, otherwise resistant. Not from a spell, not marked magical.
       if (!op.payload.magical && !op.payload.fromSpell && dmg > 0) {
-        if (sheet.defenses.immune.includes("nonmagical")) {
+        if (dfs.immune.includes("nonmagical")) {
           notes.push(`Immune to nonmagical damage: ${dmg} prevented.`);
           dmg = 0;
-        } else if (sheet.defenses.resist.includes("nonmagical") && !sheet.defenses.resist.includes("all") && !(damageType && sheet.defenses.resist.includes(damageType))) {
+        } else if (dfs.resist.includes("nonmagical") && !dfs.resist.includes("all") && !(damageType && dfs.resist.includes(damageType))) {
           const was = dmg;
           dmg = Math.floor(dmg / 2);
           notes.push(`Resistant to nonmagical damage: ${was} halved to ${dmg} (mark it magical if it was).`);
         }
       }
       // Resistance to the damage of ranged weapon attacks (Tattoo of Guardian Winds): not on top of another resistance.
-      if (op.payload.ranged && sheet.defenses.resist.includes("ranged") && !sheet.defenses.resist.includes("all") && dmg > 0 && !(damageType && sheet.defenses.resist.includes(damageType))) {
+      if (op.payload.ranged && dfs.resist.includes("ranged") && !dfs.resist.includes("all") && dmg > 0 && !(damageType && dfs.resist.includes(damageType))) {
         const was = dmg;
         dmg = Math.floor(dmg / 2);
         notes.push(`Resistant to ranged weapon attacks: ${was} halved to ${dmg}.`);
       }
       // Resistance to damage from spells (Aura of Warding): resistances don't stack, so not on top of a typed one.
-      if (op.payload.fromSpell && sheet.defenses.resist.includes("spells") && !sheet.defenses.resist.includes("all") && dmg > 0 && !(damageType && sheet.defenses.resist.includes(damageType))) {
+      if (op.payload.fromSpell && dfs.resist.includes("spells") && !dfs.resist.includes("all") && dmg > 0 && !(damageType && dfs.resist.includes(damageType))) {
         const was = dmg;
         dmg = Math.floor(dmg / 2);
         notes.push(`Resistant to damage from spells: ${was} halved to ${dmg}.`);
@@ -3815,4 +3870,31 @@ export function applyOperation(input: Character, op: Operation, baseReg: Content
   if (c.combat?.hasteAttack && !c.effects.some((e) => reg.find(reg.effectId(e.effect), "effect")?.actions?.some((a) => a.limited))) c.combat.hasteAttack = false;
 
   return { character: c, notes, prompts };
+}
+
+/** When forms began to count temporary hit points, spells on you, and "from nonmagical attacks" (2026-12-27). */
+const FORMS_WHOLE = 1_798_325_000_000;
+
+/** Damage to a form, after everything it resists: its own and what's on it. Resistances don't add up. */
+function throughForm(amount: number, type: string | undefined, d: { resist: string[]; immune: string[]; vulnerable: string[] }, from: { magical?: boolean | undefined; fromSpell?: boolean | undefined; ranged?: boolean | undefined }, say: (note: string) => void): number {
+  const magical = !!(from.magical || from.fromSpell);
+  if (!magical && d.immune.includes("nonmagical")) {
+    say("immune to nonmagical damage.");
+    return 0;
+  }
+  const typed = damageAfterDefenses(amount, type, { ...d, vulnerable: [] }, magical ? { magical } : {});
+  typed.notes.forEach(say);
+  let n = typed.amount;
+  if (n === amount && n > 0) {
+    const why = d.resist.includes("all") ? "all damage" : !magical && d.resist.includes("nonmagical") ? "nonmagical damage" : from.ranged && d.resist.includes("ranged") ? "ranged weapon attacks" : from.fromSpell && d.resist.includes("spells") ? "damage from spells" : undefined;
+    if (why) {
+      n = Math.floor(n / 2);
+      say(`resistant to ${why}: ${n} damage.`);
+    }
+  }
+  if (n > 0 && (d.vulnerable.includes("all") || (type && d.vulnerable.some((v) => defenseCovers(v, type, magical ? { magical } : {}))))) {
+    n *= 2;
+    say(`vulnerable: ${n} damage.`);
+  }
+  return n;
 }

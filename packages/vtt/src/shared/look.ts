@@ -28,14 +28,18 @@ export interface Senses {
   blind: number;
   /** Truesight and Devil's Sight: darkness, magical too, is nothing to them. */
   truth: number;
+  /** See Invisibility: the invisible as if it weren't, and into the Ethereal Plane, where there's light enough to see. */
+  veil: number;
   /** Truesight alone: things as they are. The invisible, the Ethereal Plane, illusions, a shapechanger's own form. */
   real: number;
 }
 export interface Viewer extends Point, Senses {}
+/** The spell See Invisibility, written as a sense: as far as one sees. */
+export const VEIL = "see invisibility";
 /** From the sheet's feet. */
 export function sensesOf(senses: Record<string, number> | undefined, cell: number, size: number): Senses {
   const best = (...of: string[]) => reach(Math.max(0, ...of.map((s) => senses?.[s] ?? 0)), cell, size);
-  return { dark: best("darkvision"), blind: best("blindsight"), truth: best("truesight", "devil's sight"), real: best("truesight") };
+  return { dark: best("darkvision"), blind: best("blindsight"), truth: best("truesight", "devil's sight"), real: best("truesight"), veil: best(VEIL) };
 }
 /** A place of magical darkness: no light shines in it, and no eyes see into it, but those that see through any. */
 export type Hole = Point & { radius: number };
@@ -107,8 +111,10 @@ export class Look {
   }
   /** Whether truesight falls on a point: what's there is seen as it is. */
   real = (p: Point): boolean => this.within(p, (v) => v.real);
+  /** Whether what's on the Ethereal Plane there is seen. */
+  beyond = (p: Point): boolean => this.real(p) || (this.within(p, (v) => v.veil) && this.sees(p));
   /** Whether something there that can't be seen is noticed all the same. */
-  feels = (p: Point): boolean => this.within(p, (v) => Math.max(v.real, v.blind));
+  feels = (p: Point): boolean => this.within(p, (v) => Math.max(v.real, v.blind)) || (this.within(p, (v) => v.veil) && this.sees(p));
   /** Marks what's seen. How much of it is new. */
   mark(seen: Seen): number {
     const now = this.eyes.once(`mark ${this.key}`, () => {
