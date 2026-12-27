@@ -3,6 +3,8 @@ import { scaleFrom, type Diagonals } from "./shared/measure";
 import type { Grid } from "./shared/table";
 import type { RulerHand } from "./useRuler";
 
+/** With how high they are, which tells them apart. */
+export const named = (t: { name: string; height?: number | undefined }) => `${t.name}${t.height ? `, ${Math.abs(t.height)} ft ${t.height > 0 ? "up" : "down"}` : ""}`;
 const RANGES = [5, 10, 30, 60, 120];
 
 /** The ruler's own few choices. `count`, `scale`: the DM's, for the whole campaign and for this map. */
@@ -29,6 +31,28 @@ export function RulerPanel({ hand, grid, count, scale, close }: { hand: RulerHan
           {!measured.up && measured.squares !== undefined && measured.straight !== measured.total && ` (${measured.straight} ft in a straight line)`}
         </p>
       )}
+      {(["first", "last"] as const).map((which) => {
+        const e = hand.ends[which] ?? (which === "last" && ruler?.spots.length === 1 && hand.ends.first ? { all: hand.ends.first.all.filter((t) => t.id !== hand.ends.first!.of), of: undefined } : undefined);
+        return (
+          e && (
+            <label key={which} className="stack">
+              <span>{which === "first" ? "Several stand there. From" : "To"}</span>
+              <select className="field" value={e.of ?? ""} onChange={(x) => hand.swap(which, e.all.find((t) => t.id === x.target.value)!)}>
+                {e.of === undefined && (
+                  <option value="" disabled>
+                    Whom?
+                  </option>
+                )}
+                {e.all.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {named(t)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )
+        );
+      })}
       <fieldset>
         <legend>A circle round where it starts</legend>
         <div className="chips">

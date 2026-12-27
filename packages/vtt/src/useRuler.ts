@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { MapView } from "./MapView";
 import { RulerTool } from "./RulerTool";
 import type { FromRoom, ToRoom } from "./shared/live";
-import { measure, type Diagonals, type Ruler } from "./shared/measure";
+import { measure, type Diagonals, type Ruler, type Spot } from "./shared/measure";
 import type { Grid } from "./shared/table";
 
 /** The ruler in someone's hand, and what the others measure. `scene`: another one, and it's all put away. */
@@ -46,7 +46,20 @@ export function useRuler(view: RefObject<MapView | undefined>, scene: string | u
     const t = setTimeout(go, Math.max(0, 100 - (performance.now() - told.current.at)));
     return () => clearTimeout(t);
   }, [on, shared, ruler]);
+  /** Where it starts and ends, when several stand there: who they are, and which one it's from or to. */
+  const [picked, setPicked] = useState<{ first?: string; last?: string }>({});
+  const end = (s: Spot | undefined, which: "first" | "last") => {
+    const all = s?.size === undefined ? [] : (view.current?.allAt(s.x, s.y) ?? []);
+    return all.length > 1 ? { all, of: [...all].sort((a, b) => Number(b.id === picked[which]) - Number(a.id === picked[which])).find((t) => t.x === s!.x && t.y === s!.y && t.size === s!.size && (t.height ?? 0) === (s!.height ?? 0))?.id } : undefined;
+  };
+  const still = on && !!ruler && tool.still;
+  const ends = still ? { first: end(ruler.spots[0], "first"), last: ruler.spots.length > 1 ? end(ruler.spots.at(-1), "last") : undefined } : {};
   return {
+    ends,
+    swap: (which: "first" | "last", { id, x, y, size, height }: Spot & { id: string }) => {
+      setPicked((was) => ({ ...was, [which]: id }));
+      tool.swap(which, { x, y, ...(size === undefined ? {} : { size }), ...(height ? { height } : {}) });
+    },
     on,
     setOn,
     tool,

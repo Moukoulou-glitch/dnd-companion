@@ -23,9 +23,10 @@ import { HandoutsPanel } from "./HandoutsPanel";
 import type { Handout, Showing } from "./shared/handouts";
 import { AreaTool } from "./AreaTool";
 import { AreasPanel } from "./AreasPanel";
-import { touched, type Area, type SpellArea } from "./shared/areas";
+import { aimed, tidy, touched, type Area, type SpellArea } from "./shared/areas";
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
+import { under } from "./shared/stack";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -110,9 +111,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const areas = areaTools.all;
   const [area, setArea] = useState<string>();
   const [spells, setSpells] = useState<SpellArea[]>([]);
+  /** Where the area picked was last pointed, and at whom. */
+  const [pointed, setPointed] = useState<{ area: string; x: number; y: number; of: string | undefined }>();
   const changeArea = useRef(areaTools.change);
   changeArea.current = areaTools.change;
-  const [spread] = useState(() => new AreaTool({ token: (x, y) => view.current?.tokenAt(x, y), bearer: (id) => view.current?.bearer(id), change: (c) => changeArea.current(c), pick: setArea, redraw: () => view.current?.redraw() }));
+  const [spread] = useState(() => new AreaTool({ token: (x, y) => view.current?.tokenAt(x, y), bearer: (id) => view.current?.bearer(id), change: (c) => changeArea.current(c), pick: setArea, aimed: (area, x, y) => setPointed({ area, x, y, of: view.current?.tokenAt(x, y)?.id }), redraw: () => view.current?.redraw() }));
   const [light, setLight] = useState<string>();
   const changeLight = useRef(lightTools.change);
   changeLight.current = lightTools.change;
@@ -486,6 +489,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           key={chosen.id}
           campaign={campaign}
           token={chosen}
+          here={under(tokens, grid.size, chosen.x, chosen.y).filter((t) => t.id !== chosen.id)}
+          pick={now.select}
           characters={characters}
           fight={fight}
           changes={changes}
@@ -571,6 +576,18 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           things={areaTools}
           tokens={tokens}
           touched={touching}
+          aims={(() => {
+            const a = areas.find((x) => x.id === area);
+            const all = a && pointed?.area === a.id ? (view.current?.allAt(pointed.x, pointed.y) ?? []).filter((t) => t.id !== a.on) : [];
+            return all.length > 1 ? { all, of: all.find((t) => t.id === pointed!.of)?.id ?? all[0]!.id } : undefined;
+          })()}
+          aimAt={(id) => {
+            const a = areas.find((x) => x.id === area);
+            const t = view.current?.bearer(id);
+            if (!a || !t) return;
+            areaTools.change({ remove: [], put: [tidy({ ...a, ...aimed(a, grid.size, a.on ? view.current?.bearer(a.on) : undefined, t) })] });
+            setPointed({ ...pointed!, of: id });
+          }}
           walls={walls.length > 0}
           spells={spells}
           picked={area}

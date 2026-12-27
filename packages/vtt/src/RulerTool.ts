@@ -39,6 +39,19 @@ export class RulerTool implements Tool {
     const [x, y] = p;
     return (how.free ? undefined : this.on.token(x, y)) ?? (how.free ? { x, y } : spotAt(this.grid, this.diagonals, x, y));
   }
+  /** Another of those standing where it starts, or where it ends. */
+  swap(end: "first" | "last", s: Spot) {
+    if (this.going || !this.spots.length) return;
+    if (end === "first") this.spots[0] = s;
+    // From one to another in the same place.
+    else if (this.spots.length === 1) this.spots.push(s);
+    else this.spots[this.spots.length - 1] = s;
+    this.tell();
+  }
+  /** Whether it's done, and not on its way to the pointer. */
+  get still(): boolean {
+    return !this.going && !this.pointer && !this.press;
+  }
   private near(a: { x: number; y: number }, b: { x: number; y: number }, by = 5) {
     return Math.hypot(a.x - b.x, a.y - b.y) * this.scale < by;
   }

@@ -12,7 +12,7 @@ export class AreaLayer {
   doing?: (() => SeenArea | undefined) | undefined;
   touched: { id: string; how: "in" | "edge" }[] = [];
   private readonly texts: Text[] = [];
-  constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined) {}
+  constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined, /** Where a token is seen, for its ring. */ private readonly seen: (id: string) => Bearer | undefined) {}
 
   draw(cell: number, scale: number, left: number, top: number) {
     const g = this.shapes.clear();
@@ -46,7 +46,7 @@ export class AreaLayer {
     }
     for (const t of this.texts.slice(used)) t.visible = false;
     for (const { id, how } of this.touched) {
-      const t = this.bearer(id);
+      const t = this.seen(id);
       if (t) rings.circle(t.x, t.y, (t.size * cell) / 2 + 3 * px).stroke({ color: how === "in" ? 0xff7a59 : 0xf2d27a, width: (how === "in" ? 4 : 2.5) * px });
     }
   }

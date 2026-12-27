@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AreaTool } from "./AreaTool";
+import { named } from "./RulerPanel";
 import { HeightField } from "./HeightField";
 import { AREA_FEET, Shape, aims, tidy, tilts, wordsOf, type Area, type AreaKind, type SpellArea, type Touched } from "./shared/areas";
 import type { Shown } from "./TokenLayer";
@@ -60,7 +61,7 @@ function Feet({ text, value, set }: { text: string; value: number | undefined; s
 }
 
 /** Areas of effect: the next one's shape, or the one picked and whom it touches. */
-export function AreasPanel({ tool, things, tokens, touched, walls, spells, picked, pick, select, close }: { tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
+export function AreasPanel({ tool, things, tokens, touched, aims: at, aimAt, walls, spells, picked, pick, select, close }: { tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
   const [next, setNext] = useState<AreaKind & { self?: boolean }>({ shape: "sphere", size: 20, color: "#ff7a45" });
   const [spell, setSpell] = useState("");
   const { all, change, undo } = things;
@@ -123,6 +124,18 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
             <label className="row">
               <span className="grow">Direction {one.direction ?? 0}°</span>
               <input type="range" aria-label="Direction in degrees" min={0} max={355} step={5} value={one.direction ?? 0} onChange={(e) => put({ direction: Number(e.target.value) })} />
+            </label>
+          )}
+          {tilts(one.shape) && at && (
+            <label className="stack">
+              <span>Several stand there. Pointed at</span>
+              <select className="field" value={at.of ?? ""} onChange={(e) => aimAt(e.target.value)}>
+                {at.all.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {named(t)}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
           {tilts(one.shape) && (

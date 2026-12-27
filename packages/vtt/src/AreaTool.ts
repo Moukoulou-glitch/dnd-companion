@@ -13,7 +13,7 @@ export class AreaTool implements Tool {
   next?: (AreaKind & { self?: boolean | undefined }) | undefined;
   private scale = 1;
   private held?: { area: Area; from: Corner; moved: boolean; aim: boolean; fresh?: boolean } | undefined;
-  constructor(private readonly on: { token(x: number, y: number): (Bearer & { id: string }) | undefined; bearer(id: string): Bearer | undefined; change(c: Change<Area>): void; pick(id: string | undefined): void; redraw(): void }) {}
+  constructor(private readonly on: { token(x: number, y: number): (Bearer & { id: string }) | undefined; bearer(id: string): Bearer | undefined; change(c: Change<Area>): void; pick(id: string | undefined): void; /** Pointed at a place: who else may be meant there. */ aimed?(area: string, x: number, y: number): void; redraw(): void }) {}
 
   /** The one in hand, as it is meanwhile: drawn in place of its own, or before it's there. */
   get doing(): Area | undefined {
@@ -90,6 +90,7 @@ export class AreaTool implements Tool {
     if (!h) return this.click(p, how);
     if (h.fresh || h.moved) this.on.change({ remove: [], put: [h.area] });
     if (h.fresh) this.on.pick(h.area.id);
+    if (h.aim && h.moved) this.on.aimed?.(h.area.id, p[0], p[1]);
     this.on.redraw();
   }
   /** A finger's tap, or a click with one picked: beside it, it's let go. */

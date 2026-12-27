@@ -98,7 +98,7 @@ export class MapView {
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
   private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
-  private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id));
+  private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id), (id) => this.tokens.seenAt(id));
   private doors: SeenDoor[] = [];
   private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
@@ -361,6 +361,10 @@ export class MapView {
   standing(x: number, y: number): Spot | undefined {
     const t = this.tokenAt(x, y);
     return t && { x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
+  }
+  /** All who stand at a point, to pick one of. */
+  allAt(x: number, y: number): (Bearer & { id: string; name: string })[] {
+    return this.tokens.all(x, y).map((t) => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) }));
   }
   tokenAt(x: number, y: number): (Bearer & { id: string }) | undefined {
     const t = this.tokens.at(x, y);
@@ -644,6 +648,8 @@ export class MapView {
     /** A token held: where it was taken hold of, from its middle; it moves once the pointer has really moved. */
     let told = 0;
     let held: { id: string; pointer: number; dx: number; dy: number; from: { x: number; y: number }; moved: boolean } | undefined;
+    /** A press on the one that was selected already, with others in the same place: let go there, it's the next one's turn. */
+    let next: { id: string; x: number; y: number } | undefined;
     let beside: { x: number; y: number } | undefined;
     const down = new Map<number, { x: number; y: number }>();
     /** The pointer the tool has taken, and a click that may be one for it. */
@@ -682,7 +688,14 @@ export class MapView {
       else if (e.button === 0 && !down.size && !held && !this.boxing) {
         const p = at(e);
         const m = { x: (p.x - this.left) / this.scale, y: (p.y - this.top) / this.scale };
-        const hit = this.tokens.at(m.x, m.y);
+        const seen = this.tokens.at(m.x, m.y);
+        const all = seen ? this.tokens.all(m.x, m.y) : [];
+        const chosen = this.tokens.chosen();
+        // (A player's own comes before another's they were looking at.)
+        const again = e.shiftKey || (seen && chosen && (this.on.mayMove?.(seen.id) ?? true) && !(this.on.mayMove?.(chosen.id) ?? true)) ? -1 : all.findIndex((t) => t.id === chosen?.id);
+        // The one selected stays in hand, though another is over it; a click goes on to the one below.
+        const hit = again < 0 ? seen : all[again];
+        next = again >= 0 && all.length > 1 && !this.tokens.together(chosen!.id).length ? { id: all[(again + 1) % all.length]!.id, ...p } : undefined;
         const door = hit ? undefined : this.doorAt(m);
         if (door) knock = { door, ...p };
         // A click beside the tokens lets go of the one selected; moving the map doesn't.
@@ -757,6 +770,13 @@ export class MapView {
       down.set(e.pointerId, now);
     }, on);
     const up = (e: PointerEvent) => {
+      const after = next;
+      next = undefined;
+      if (after && e.type === "pointerup" && Math.hypot(at(e).x - after.x, at(e).y - after.y) < 4) {
+        this.on.select(after.id);
+        // It comes to the front, under the pointer.
+        if (e.pointerType !== "touch") this.tokens.point(after.id);
+      }
       if (taken === e.pointerId) {
         taken = undefined;
         return this.tool?.up(exact(e), { free: e.altKey, straight: e.shiftKey });
