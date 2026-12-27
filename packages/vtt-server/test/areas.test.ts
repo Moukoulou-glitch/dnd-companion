@@ -72,6 +72,25 @@ describe("D3: shapes and squares", () => {
     expect(at("cone", 15, 460, 530)).toEqual({ x: 450, y: 550 });
     expect(placeFor(NO_GRID, { shape: "sphere", size: 20, color: "#ffffff" }, 12, 34)).toEqual({ x: 12, y: 34 });
   });
+  it("a spell's, where only its range or its words say it", () => {
+    const of = (range: string, text = "", area?: string) => {
+      const a = spellArea({ name: "x", range, text: [text], area });
+      return a && [a.shape, a.size, a.self];
+    };
+    // Spirit Guardians, as the content has it: no area of its own.
+    expect(of("Self", "They flit around you to a distance of 15 feet for the duration.")).toEqual(["sphere", 15, true]);
+    expect(of("Self", "each creature you choose within 30 feet of you (including you) has a +10 bonus")).toEqual(["sphere", 30, true]);
+    expect(of("Self (30-foot radius)")).toEqual(["sphere", 30, true]);
+    expect(of("Self", "Energy radiates from you in an aura with a 30-foot radius.", "30-foot radius")).toEqual(["sphere", 30, true]);
+    expect(of("120 feet", "a twisting pattern inside a 30-foot cube within range")).toEqual(["cube", 30, false]);
+    expect(of("60 feet", "slick grease covers", "10-foot square")).toEqual(["cube", 10, false]);
+    // Flame Strike: the content's 40 is its height.
+    expect(of("60 feet", "Each creature in a 10-foot-radius, 40-foot-high cylinder centered on a point", "40-foot cylinder")).toEqual(["cylinder", 10, false]);
+    // Light, and pictures "no larger than", aren't.
+    expect(of("Self", "The blade sheds bright light in a 10-foot radius", "10-foot radius")).toBeUndefined();
+    expect(of("30 feet", "it must be no larger than a 5-foot cube.")).toBeUndefined();
+    expect(of("60 feet", "each creature within 30 feet of you")).toBeUndefined();
+  });
   it("a spell's, from the content; nothing where it isn't clear", () => {
     expect(spellArea({ name: "Fireball", area: "20-foot sphere", range: "150 feet" })).toEqual({ name: "Fireball", shape: "sphere", size: 20, self: false });
     expect(spellArea({ name: "Lightning Bolt", area: "100-foot line", range: "Self", text: ["A stroke of lightning forming a line 100 feet long and 5 feet wide blasts out"] })).toEqual({ name: "Lightning Bolt", shape: "line", size: 100, width: 5, self: true });

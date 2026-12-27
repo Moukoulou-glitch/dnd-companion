@@ -91,7 +91,7 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
   const own = (k: Partial<AreaKind>) => {
     if ("color" in k) return setNext((n) => ({ ...n, ...k }));
     setSpell("");
-    setNext(({ shape, size, width, color }) => ({ shape, size, ...(width ? { width } : {}), color, ...k }));
+    setNext(({ shape, size, width, color, self }) => ({ shape, size, ...(width ? { width } : {}), color, ...(self ? { self } : {}), ...k }));
   };
   const others = touched.filter((t) => !t.own);
   /** Ticked or not by hand; otherwise, those it covers. */
@@ -99,6 +99,11 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
   useEffect(() => setTicks({}), [picked]);
   const ticked = (t: Touched) => ticks[t.id] ?? t.how === "in";
   const chosen = others.filter(ticked).map((t) => t.id);
+  const undoing = (
+    <button className="plain" disabled={!undo} onClick={undo}>
+      Undo
+    </button>
+  );
   return (
     <section className="panel" aria-label="Areas">
       <div className="panel-head">
@@ -160,6 +165,7 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
             )}
           </fieldset>
           <div className="ask-do">
+            {undoing}
             <button
               className="plain"
               onClick={() => {
@@ -188,6 +194,12 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
             </datalist>
           </label>
           <KindFields kind={next} change={own} />
+          {!aims(next.shape) && (
+            <label className="row check">
+              <input type="checkbox" checked={!!next.self} onChange={(e) => setNext((n) => ({ ...n, self: e.target.checked }))} />
+              <span>An aura: goes with the creature I click</span>
+            </label>
+          )}
           <p>{aims(next.shape) ? "Press on the map where it starts, and drag where it points. On a creature, it starts at its side and goes with it." : next.self ? "Click the creature it goes with, or a place." : "Click where its middle is."}</p>
           <p className="muted small">It keeps to the squares; Alt, exactly there.{all.length ? " Take one by the dot where it starts to move it." : ""}</p>
           {all.length > 0 && (
@@ -210,11 +222,9 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
               Clear them all
             </button>
           )}
+          {undoing}
         </>
       )}
-      <button className="btn plainer" disabled={!undo} onClick={undo}>
-        Undo
-      </button>
     </section>
   );
 }

@@ -122,14 +122,30 @@ export interface SpellArea {
   /** It starts at the caster. */
   self: boolean;
 }
-/** Read from "20-foot sphere" and what the spell says; nothing where that isn't clear. */
+const FORM = "sphere|cylinder|cone|cube|line|radius|square|emanation";
+/** What the books call it, by what it covers on a map. */
+const COVERS: Record<string, Shape> = { radius: "sphere", emanation: "sphere", square: "cube" };
+/** Those whose size stands only in their words. Light and "no larger than" aren't areas of effect. */
+const AROUND_YOU = [/around you to a distance of (\d+) feet/i, /each (?:other )?creature[^.]*? within (\d+) feet of you/i];
+const IN_WORDS = [/(\d+)-foot[- ](radius)[- ](?:sphere )?centered on/i, /in(?:side)? a (\d+)-foot (cube) within range/i];
+/** Read from "20-foot sphere", "Self (15-foot radius)" or what the spell says; nothing where that isn't clear. */
 export function spellArea(s: { name: string; area?: string | undefined; range?: string | undefined; text?: readonly string[] | undefined }): SpellArea | undefined {
-  const m = /^(\d+)-foot (sphere|cylinder|cone|cube|line)$/i.exec(s.area?.trim() ?? "");
-  const size = Number(m?.[1]);
-  if (!m || size < 5 || size > AREA_FEET) return undefined;
-  const shape = m[2]!.toLowerCase() as Shape;
-  const width = shape === "line" ? Number(/(\d+) feet wide/.exec((s.text ?? []).join(" "))?.[1] ?? 5) : undefined;
-  return { name: s.name, shape, size, ...(width !== undefined ? { width: Math.max(5, width) } : {}), self: /^self/i.test(s.range ?? "") };
+  const text = (s.text ?? []).join(" ");
+  const self = /^self/i.test(s.range ?? "");
+  let m = new RegExp(`^self \\((\\d+)-foot[- ](?:radius[- ])?(${FORM})\\)`, "i").exec(s.range ?? "") ?? new RegExp(`^(\\d+)-foot (${FORM})$`, "i").exec(s.area?.trim() ?? "");
+  if (m && /radius/i.test(m[2]!) && new RegExp(`light in a ${m[1]}-foot[- ]radius`, "i").test(text)) m = null;
+  let [size, form] = [Number(m?.[1]), m?.[2]?.toLowerCase()];
+  if (!m) {
+    const around = self ? AROUND_YOU.map((r) => r.exec(text)).find(Boolean) : undefined;
+    const words = around ?? IN_WORDS.map((r) => r.exec(text)).find(Boolean);
+    [size, form] = [Number(words?.[1]), around ? "sphere" : words?.[2]?.toLowerCase()];
+  }
+  // "10-foot-radius, 40-foot-high cylinder": the content may have kept its height.
+  if (form === "cylinder") size = Number(/(\d+)-foot[- ]radius, \d+-foot[- ](?:high|tall)/i.exec(text)?.[1] ?? size);
+  if (!form || !(size >= 5 && size <= AREA_FEET)) return undefined;
+  const shape = COVERS[form] ?? (form as Shape);
+  const width = shape === "line" ? Number(/(\d+) feet wide/.exec(text)?.[1] ?? 5) : undefined;
+  return { name: s.name, shape, size, ...(width !== undefined ? { width: Math.max(5, width) } : {}), self };
 }
 /** "20-foot sphere", "100 × 5-foot line". */
 export const wordsOf = (a: Pick<AreaKind, "shape" | "size" | "width">) => `${a.size}${a.shape === "line" ? ` × ${a.width ?? 5}` : ""} ft ${a.shape}`;
