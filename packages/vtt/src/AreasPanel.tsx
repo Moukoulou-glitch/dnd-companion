@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AreaTool } from "./AreaTool";
 import { named } from "./RulerPanel";
 import { HeightField } from "./HeightField";
+import type { onGround } from "./shared/areas";
 import { AREA_FEET, Shape, aims, tidy, tilts, wordsOf, type Area, type AreaKind, type SpellArea, type Touched } from "./shared/areas";
 import type { Shown } from "./TokenLayer";
 import type { Things } from "./useThings";
@@ -61,7 +62,7 @@ function Feet({ text, value, set }: { text: string; value: number | undefined; s
 }
 
 /** Areas of effect: the next one's shape, or the one picked and whom it touches. */
-export function AreasPanel({ tool, things, tokens, touched, aims: at, aimAt, walls, spells, picked, pick, select, close }: { tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
+export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close }: { tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
   const [next, setNext] = useState<AreaKind & { self?: boolean }>({ shape: "sphere", size: 20, color: "#ff7a45" });
   const [spell, setSpell] = useState("");
   const { all, change, undo } = things;
@@ -168,6 +169,8 @@ export function AreasPanel({ tool, things, tokens, touched, aims: at, aimAt, wal
             <input type="checkbox" checked={!!one.shown} onChange={(e) => put({ shown: e.target.checked })} />
             <span>Players see it{one.shown ? ", also where it's dark" : ""}</span>
           </label>
+          {grounded === "none" && <p className="muted small">Dashed: it doesn't touch the ground anywhere. Nobody standing there is in it.</p>}
+          {typeof grounded === "object" && <p className="muted small">Filled: where it reaches someone standing on the ground. Dashed: the rest, up in the air or below.</p>}
           <fieldset>
             <legend>{others.length ? "Whom it touches" : "It touches nobody"}</legend>
             {others.length > 0 && (
@@ -180,7 +183,7 @@ export function AreasPanel({ tool, things, tokens, touched, aims: at, aimAt, wal
                 <input type="checkbox" checked={ticked(t)} onChange={(e) => setTicks({ ...ticks, [t.id]: e.target.checked })} />
                 <span className="grow">
                   {tokens.find((x) => x.id === t.id)?.name}
-                  {(t.how !== "in" || t.covered) && <span className="muted small block">{[t.how === "edge" ? "only at its edge" : t.how === "past" ? "goes over or under them" : "", t.covered ? "maybe behind cover" : ""].filter(Boolean).join(", ")}</span>}
+                  {(t.how !== "in" || t.covered) && <span className="muted small block">{[t.how === "edge" ? "only at its edge" : t.how === "past" ? `doesn't reach them${t.goes ? `: passes ${t.goes}` : ""}` : "", t.covered ? "maybe behind cover" : ""].filter(Boolean).join(", ")}</span>}
                 </span>
               </label>
             ))}

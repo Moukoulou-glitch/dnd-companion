@@ -1,5 +1,28 @@
 import { Container, Graphics, Text } from "pixi.js";
-import { lying, type Bearer, type SeenArea } from "./shared/areas";
+import { lying, onGround, type Bearer, type SeenArea } from "./shared/areas";
+
+const ring = (at: { x: number; y: number }, r: number) => Array.from({ length: 96 }, (_, i) => ({ x: at.x + r * Math.cos((i * Math.PI) / 48), y: at.y + r * Math.sin((i * Math.PI) / 48) }));
+/** So long a stroke, so long a gap, round a shape. */
+function dashes(g: Graphics, points: { x: number; y: number }[], on: number, off: number) {
+  let left = on;
+  let pen = true;
+  points.forEach((a, i) => {
+    const b = points[(i + 1) % points.length]!;
+    const long = Math.hypot(b.x - a.x, b.y - a.y);
+    if (pen) g.moveTo(a.x, a.y);
+    for (let d = 0; d < long; ) {
+      const step = Math.min(left, long - d);
+      d += step;
+      left -= step;
+      const [x, y] = [a.x + ((b.x - a.x) * d) / long, a.y + ((b.y - a.y) * d) / long];
+      if (pen) g.lineTo(x, y);
+      if (left > 1e-9) continue;
+      pen = !pen;
+      left = pen ? on : off;
+      if (pen) g.moveTo(x, y);
+    }
+  });
+}
 
 /** Areas of effect as they lie on the map, under the tokens; their names over it. */
 export class AreaLayer {
@@ -14,6 +37,17 @@ export class AreaLayer {
   private readonly texts: Text[] = [];
   constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined, /** Where a token is seen, for its ring. */ private readonly seen: (id: string) => Bearer | undefined) {}
 
+  /** Worked out once for each as it is. */
+  private readonly grounds = new Map<string, { key: string; is: ReturnType<typeof onGround> }>();
+  private ground(a: SeenArea, cell: number, who: Bearer | undefined) {
+    const key = JSON.stringify([a.shape, a.size, a.width, a.tall, a.height, a.tilt, a.direction, a.x, a.y, cell, who?.x, who?.y, who?.size, who?.height]);
+    const had = this.grounds.get(a.id);
+    if (had?.key === key) return had.is;
+    const is = onGround(a, cell, who);
+    if (this.grounds.size > 200) this.grounds.clear();
+    this.grounds.set(a.id, { key, is });
+    return is;
+  }
   draw(cell: number, scale: number, left: number, top: number) {
     const g = this.shapes.clear();
     const rings = this.rings.clear();
@@ -25,9 +59,20 @@ export class AreaLayer {
       if (a.on && !who) continue;
       const l = lying(a, cell, who);
       const color = parseInt(a.color.slice(1), 16);
-      const shape = () => (l.circle !== undefined ? g.circle(l.from.x, l.from.y, l.circle) : g.poly(l.corners!));
-      shape().fill({ color, alpha: 0.24 }).stroke({ color: 0x0c1018, width: 5 * px, alpha: 0.55, join: "round" });
-      shape().stroke({ color, width: 2.5 * px, join: "round" });
+      const down = this.ground(a, cell, who);
+      if (down !== "all") {
+        // From above; what isn't at the ground there is only an outline.
+        for (const [width, c, alpha] of [[5, 0x0c1018, 0.55], [2.5, color, 1]] as const) {
+          dashes(g, l.corners ?? ring(l.from, l.circle!), 11 * px, 8 * px);
+          g.stroke({ color: c, width: width * px, alpha });
+        }
+      }
+      if (down !== "none") {
+        const on = down === "all" ? l : down;
+        const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle) : g.poly(on.corners!));
+        shape().fill({ color, alpha: 0.24 }).stroke({ color: 0x0c1018, width: 5 * px, alpha: 0.55, join: "round" });
+        shape().stroke({ color, width: 2.5 * px, join: "round" });
+      }
       const words = [a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
       if (!words) continue;
       let t = this.texts[used];

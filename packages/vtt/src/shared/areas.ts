@@ -130,6 +130,54 @@ function solid(a: Placed, l: Lying, cell: number, bearer?: Bearer): (p: Point, l
     return false;
   };
 }
+/** How tall someone standing on the ground is taken to be, in feet: what's drawn as reached down there. */
+const STANDING = 5;
+/**
+ * Where it reaches someone who stands on the ground: all of what's seen from above, part of it, or nowhere (all of it
+ * stays up in the air, or down a pit).
+ */
+export function onGround(a: Placed, cell: number, bearer?: Bearer): "all" | "none" | Pick<Lying, "circle" | "corners"> {
+  const l = lying(a, cell, bearer);
+  if (!l.up && !(tilts(a.shape) && a.tilt)) return "all";
+  const reaches = solid(a, l, cell, bearer);
+  const at = (p: Point) => covers(l, p) && reaches(p, 0, STANDING);
+  if (a.shape === "sphere") {
+    const [low, high] = [l.up, l.up + (bearer ? tallOf(bearer) : 0)];
+    const off = Math.max(0, -high, low - STANDING);
+    if (off >= a.size) return "none";
+    return off ? { circle: (Math.sqrt(a.size ** 2 - off ** 2) / FEET_A_SQUARE) * cell + (bearer ? (bearer.size / 2) * cell : 0) } : "all";
+  }
+  if (!tilts(a.shape)) return at(a.shape === "cube" && bearer ? middle(l.corners!) : l.circle !== undefined ? l.from : middle(l.corners!)) ? "all" : "none";
+  // What a slab cuts from a solid with no hollows has none either: from any point in it, out to its edge each way.
+  const [xs, ys] = [l.corners!.map((p) => p.x), l.corners!.map((p) => p.y)];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const N = 40;
+  const hits: Point[] = [];
+  for (let i = 0; i < N; i++)
+    for (let j = 0; j < N; j++) {
+      const p = { x: x0 + ((i + 0.5) / N) * (x1 - x0), y: y0 + ((j + 0.5) / N) * (y1 - y0) };
+      if (at(p)) hits.push(p);
+    }
+  if (!hits.length) return "none";
+  const m = middle(hits);
+  const far = Math.hypot(x1 - x0, y1 - y0);
+  return {
+    corners: around(
+      Array.from({ length: 64 }, (_, i) => {
+        const [c, s] = [Math.cos((i * Math.PI) / 32), Math.sin((i * Math.PI) / 32)];
+        let [near, out] = [0, far];
+        for (let n = 0; n < 12; n++) {
+          const half = (near + out) / 2;
+          if (at({ x: m.x + c * half, y: m.y + s * half })) near = half;
+          else out = half;
+        }
+        return { x: m.x + c * near, y: m.y + s * near };
+      }),
+    ),
+  };
+}
+const middle = (p: readonly Point[]): Point => ({ x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length });
+
 /** Pointed at a place, or at whoever stands there: which way, and how far up or down. By fives, but for `exact`. */
 export function aimed(a: Placed, cell: number, bearer: Bearer | undefined, to: Point & { height?: number | undefined }, exact = false): { direction: number; tilt: number } {
   const by = (v: number) => (exact ? Math.round(v) : Math.round(v / 5) * 5);
@@ -161,6 +209,8 @@ export function covers(l: Lying, p: Point): boolean {
 export interface Touched {
   id: string;
   how: "in" | "edge" | "past";
+  /** `past`: over them, or under. */
+  goes?: "above" | "below" | undefined;
   /** No straight line to them from where it starts: maybe behind cover. */
   covered: boolean;
   /** It goes with them. */
@@ -172,6 +222,8 @@ export function touched(a: Omit<Area, "id" | "color">, tokens: readonly (Bearer 
   if (a.on && !bearer) return [];
   const l = lying(a, cell, bearer);
   const reaches = solid(a, l, cell, bearer);
+  const far = a.size + (a.tall ?? 0) + (bearer ? tallOf(bearer) : 0);
+  const goesBy = (p: Point, low: number, high: number): Pick<Touched, "goes"> => (reaches(p, high, Math.max(high, l.up + far)) ? { goes: "above" } : reaches(p, Math.min(low, l.up - far), low) ? { goes: "below" } : {});
   const sees = inSight?.(l.from);
   return tokens.flatMap((t): Touched[] => {
     const n = Math.max(1, Math.round(t.size));
@@ -180,6 +232,8 @@ export function touched(a: Omit<Area, "id" | "color">, tokens: readonly (Bearer 
     const high = low + tallOf(t);
     let most = 0;
     let flat = 0;
+    /** One of the points it would reach them at, were they on its level. */
+    let missed: Point | undefined;
     let open = false;
     for (let i = 0; i < n; i++)
       for (let j = 0; j < n; j++) {
@@ -189,15 +243,19 @@ export function touched(a: Omit<Area, "id" | "color">, tokens: readonly (Bearer 
         for (let u = 0; u < FINE; u++)
           for (let v = 0; v < FINE; v++) {
             const p = { x: x + ((u + 0.5) / FINE - 0.5) * side, y: y + ((v + 0.5) / FINE - 0.5) * side };
-            if (covers(l, p)) level++;
-            if (!reaches(p, low, high)) continue;
+            const on = covers(l, p);
+            if (on) level++;
+            if (!reaches(p, low, high)) {
+              if (on) missed ??= p;
+              continue;
+            }
             some++;
             open ||= !sees || sees(p);
           }
         most = Math.max(most, some / FINE ** 2);
         flat = Math.max(flat, level / FINE ** 2);
       }
-    return most > 0 ? [{ id: t.id, how: most >= 0.5 ? "in" : "edge", covered: !open, own: t.id === a.on }] : flat >= 0.5 ? [{ id: t.id, how: "past", covered: false, own: t.id === a.on }] : [];
+    return most > 0 ? [{ id: t.id, how: most >= 0.5 ? "in" : "edge", covered: !open, own: t.id === a.on }] : flat >= 0.5 ? [{ id: t.id, how: "past", ...goesBy(missed!, low, high), covered: false, own: t.id === a.on }] : [];
   });
 }
 

@@ -23,7 +23,7 @@ import { HandoutsPanel } from "./HandoutsPanel";
 import type { Handout, Showing } from "./shared/handouts";
 import { AreaTool } from "./AreaTool";
 import { AreasPanel } from "./AreasPanel";
-import { aimed, tidy, touched, type Area, type SpellArea } from "./shared/areas";
+import { aimed, onGround, tidy, touched, type Area, type SpellArea } from "./shared/areas";
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
@@ -198,6 +198,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     } : undefined;
     return touched(a, tokens, grid.size, seen);
   }, [areas, area, spreading, tokens, walls, grid.size, scene, sides]);
+  const grounded = useMemo(() => {
+    const a = spreading ? areas.find((x) => x.id === area) : undefined;
+    const bearer = a?.on ? tokens.find((t) => t.id === a.on) : undefined;
+    return a && (!a.on || bearer) ? onGround(a, grid.size, bearer) : undefined;
+  }, [areas, area, spreading, tokens, grid.size]);
   useEffect(() => {
     Object.assign(spread, { areas, grid, picked: area });
     view.current?.setAreas(areas, () => spread.doing, touching.flatMap((t) => (t.own || t.how === "past" ? [] : [{ id: t.id, how: t.how }])));
@@ -576,6 +581,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           things={areaTools}
           tokens={tokens}
           touched={touching}
+          grounded={grounded}
           aims={(() => {
             const a = areas.find((x) => x.id === area);
             const all = a && pointed?.area === a.id ? (view.current?.allAt(pointed.x, pointed.y) ?? []).filter((t) => t.id !== a.on) : [];

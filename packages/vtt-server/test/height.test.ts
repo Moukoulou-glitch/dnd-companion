@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aimed, lying, spellArea, tidy, touched, wordsOf, type Area } from "../../vtt/src/shared/areas.js";
+import { aimed, covers, lying, onGround, spellArea, tidy, touched, wordsOf, type Area } from "../../vtt/src/shared/areas.js";
 import { inWords, measure } from "../../vtt/src/shared/measure.js";
 import { SeenToken, ToRoom } from "../../vtt/src/shared/live.js";
 import { MINI_Z } from "../../vtt/src/shared/blocks.js";
@@ -90,6 +90,41 @@ describe("D2: whom an area touches, by height", () => {
     // 40 feet at 60 degrees: 20 across, and half of its end's 40 aslant.
     expect(Math.max(...x)).toBeCloseTo(400 + 400 * Math.sin(Math.PI / 3), 0);
     expect([Math.min(...x), l.up]).toEqual([0, 40]);
+  });
+  it("a 20-foot cone from 30 feet up, 45 degrees down: over the one it seems to lie on", () => {
+    // As Giorgos had it: 20 feet across, 36 in a straight line.
+    const [g1, g2] = [who("g1", 0, 0, 30), who("g2", 4, 0)];
+    const cone = area("cone", 20, 0, 0, { on: "g1", direction: 90, tilt: -45 });
+    expect(covers(lying(cone, 100, g1), { x: 450, y: 50 })).toBe(true);
+    expect(touched(cone, [g1, g2], 100).find((t) => t.id === "g2")).toMatchObject({ how: "past", goes: "above" });
+    expect(onGround(cone, 100, g1)).toBe("none");
+    // The same from the ground at someone up there: under them.
+    expect(touched(area("sphere", 20, 500, 500), [who("up", 5, 5, 60)], 100)).toMatchObject([{ how: "past", goes: "below" }]);
+  });
+  it("what's filled on the map is just where someone on the ground would be in it", () => {
+    const dragon = who("d", 0, 4, 30, 3);
+    for (const a of [area("cone", 60, 0, 0, { on: "d", direction: 90, tilt: -40 }), area("line", 60, 0, 0, { on: "d", direction: 120, tilt: -45, width: 10 }), area("cone", 60, 0, 0, { on: "d", tilt: -90 })]) {
+      const on = onGround(a, 100, dragon);
+      if (typeof on === "string") throw new Error(on);
+      const l = { from: { x: 0, y: 0 }, up: 0, ...on };
+      let [same, all, inside] = [0, 0, 0];
+      for (let x = -300; x < 1500; x += 50)
+        for (let y = -300; y < 1500; y += 50) {
+          // A point: a creature too small to matter, but as tall as one that stands.
+          const hit = touched(a, [dragon, { id: "p", x, y, size: 0.01, height: 0 }, { id: "q", x, y, size: 0.01, height: 2.5 }], 100).some((t) => t.id !== "d" && t.how !== "past");
+          all++;
+          if (hit) inside++;
+          if (hit === covers(l, { x, y })) same++;
+        }
+      expect(inside).toBeGreaterThan(5);
+      expect(same / all).toBeGreaterThan(0.985);
+    }
+  });
+  it("a sphere up there: a smaller circle, or none; on the ground, all of it", () => {
+    expect(onGround(area("sphere", 20, 500, 500), 100)).toBe("all");
+    expect(onGround(area("sphere", 20, 500, 500, { height: 17 }), 100)).toEqual({ circle: 320 });
+    expect(onGround(area("sphere", 20, 500, 500, { height: 30 }), 100)).toBe("none");
+    expect([onGround(area("cylinder", 10, 0, 0, { tall: 40, height: 10 }), 100), onGround(area("cylinder", 10, 0, 0, { tall: 40, height: -10 }), 100), onGround(area("cube", 15, 0, 0, { height: 20 }), 100), onGround(area("cone", 15, 0, 0, { direction: 90 }), 100)]).toEqual(["none", "all", "none", "all"]);
   });
   it("tidied: nothing its shape has no use for", () => {
     expect(tidy({ shape: "sphere", tall: 5, width: 5, tilt: 10, height: 0 })).toEqual({ shape: "sphere" });
