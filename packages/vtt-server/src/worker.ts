@@ -3,6 +3,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { LightsChange } from "../../vtt/src/shared/lights";
 import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts";
+import type { Diagonals } from "../../vtt/src/shared/measure";
 import type { Screen, Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
 import type { FogChange } from "../../vtt/src/shared/fog";
@@ -75,10 +76,10 @@ export class Room extends DurableObject<Env> implements RoomApi {
   override async webSocketClose(socket: WebSocket, code: number) {
     // 1005 and 1006 are the browser's own words for "no word": they can't be said back.
     socket.close(code === 1005 || code === 1006 ? 1000 : code);
-    this.live.left();
+    this.live.left(this.seat(socket));
   }
-  override async webSocketError() {
-    this.live.left();
+  override async webSocketError(socket: WebSocket) {
+    this.live.left(this.seat(socket));
   }
 
   /** All of a change or none of it; then everyone at the table sees it. */
@@ -223,6 +224,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async putBefore(id: string | null) {
     return this.handed(() => this.store.putBefore(id));
+  }
+  async setDiagonals(how: Diagonals) {
+    return this.whole(() => this.store.setDiagonals(how));
   }
   async setScreen(screen: Screen) {
     return this.whole(() => this.store.setScreen(screen));

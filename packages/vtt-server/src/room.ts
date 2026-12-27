@@ -10,6 +10,7 @@ import { Eyes } from "../../vtt/src/shared/eyes";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
+import { Diagonals } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
@@ -66,6 +67,7 @@ export interface RoomApi {
   changeHandout(id: string, change: HandoutChange): Promise<RoomAnswer<Handout>>;
   deleteHandout(id: string): Promise<RoomAnswer<{ ok: true }>>;
   putBefore(id: string | null): Promise<RoomAnswer<{ ok: true }>>;
+  setDiagonals(how: Diagonals): Promise<RoomAnswer<{ ok: true }>>;
   setScreen(screen: Screen): Promise<RoomAnswer<{ ok: true }>>;
   image(id: string, dm: boolean, whose: Whose): Promise<{ type: string; body: ArrayBuffer } | null>;
 }
@@ -636,6 +638,15 @@ export class RoomStore {
     this.pick(null);
     return { ok: true, value: { ok: true } };
   }
+  /** How the campaign counts squares. */
+  diagonals(): Diagonals {
+    const d = Diagonals.safeParse(this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'diagonals'")[0]?.value);
+    return d.success ? d.data : "five";
+  }
+  setDiagonals(how: Diagonals): RoomAnswer<{ ok: true }> {
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('diagonals', ?)", how);
+    return { ok: true, value: { ok: true } };
+  }
   /** Whether the shared screen may see through a token: a character's, or a creature's that players may know of. */
   private lends(t: Token): boolean {
     return !!t.character || (!t.hidden && !t.ethereal);
@@ -731,7 +742,9 @@ export class RoomStore {
     if (!this.scene(scene)) return { ok: false, error: "not-found" };
     if (this.rows<{ n: number }>("SELECT COUNT(*) AS n FROM tokens WHERE scene = ?", scene)[0]!.n >= TOKENS_MAX) return { ok: false, error: "too-many" };
     const look = token.character ? this.rows<{ data: string }>("SELECT data FROM looks WHERE character = ?", token.character)[0] : undefined;
-    const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...(look ? (JSON.parse(look.data) as object) : {}), ...token });
+    // One that goes by its character's size starts from one square, the place it was given; it grows from there.
+    const kept = look ? (JSON.parse(look.data) as { fixed?: boolean }) : {};
+    const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...kept, ...(kept.fixed === false ? { size: 1 } : {}), ...token });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     const id = crypto.randomUUID();
     const made = this.named(this.asBig(t.data, scene));

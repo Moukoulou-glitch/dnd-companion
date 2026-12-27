@@ -4,10 +4,11 @@ import { z } from "zod";
 import { Ambient } from "./lights";
 import { SeenHandout, Handout, Showing } from "./handouts";
 import { Looked } from "./look";
+import { Diagonals, Ruler } from "./measure";
 import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 9;
+export const LIVE_VERSION = 10;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -41,6 +42,8 @@ export const ToRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("door"), door: Id, open: z.boolean() }).strict(),
   /** The shared screen's: whose eyes to see through now, by token; "all": the whole party's; none: as the DM set it, by turns. */
   z.object({ type: z.literal("eyes"), of: Id.nullable() }).strict(),
+  /** What they're measuring, for the others to see (none: no longer): shown, kept nowhere. */
+  z.object({ type: z.literal("ruler"), ruler: Ruler.nullable() }).strict(),
   /** Still here: the room checks again that this person may be. */
   z.object({ type: z.literal("here") }).strict(),
 ]);
@@ -81,7 +84,9 @@ export type SeenFight = z.infer<typeof SeenFight>;
 
 export const FromRoom = z.discriminatedUnion("type", [
   /** A player's whole view. */
-  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional(), /** Whether that was picked on it. */ picked: z.boolean().optional(), /** The party's tokens on the map. */ party: z.array(z.object({ token: z.string(), name: z.string() })).optional() }),
+  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional(), /** Whether that was picked on it. */ picked: z.boolean().optional(), /** The party's tokens on the map. */ party: z.array(z.object({ token: z.string(), name: z.string() })).optional(), /** How this campaign counts squares. */ diagonals: Diagonals.default("five") }),
+  /** What someone else at the table measures, by their name. */
+  z.object({ type: z.literal("ruler"), by: z.string(), ruler: Ruler.nullable() }),
   /** What they have to look at, and what's before them now. The DM's: all there is, and who has it. */
   z.object({ type: z.literal("handouts"), all: z.array(z.union([Handout, SeenHandout])), showing: Showing.nullable() }),
   /** A player's: what of a scene they've seen so far (blocks.ts), told when there's more of it. */
@@ -89,7 +94,7 @@ export const FromRoom = z.discriminatedUnion("type", [
   /** The door they tried is locked. */
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
-  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }) }),
+  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }), diagonals: Diagonals.default("five") }),
   /** A player's: the combat (none: no combat), told when it changes. */
   z.object({ type: z.literal("order"), fight: SeenFight.nullable() }),
   /** The DM's: the same, all of it. */

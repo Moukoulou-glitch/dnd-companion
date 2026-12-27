@@ -6,7 +6,9 @@ import { loadTile, packOf } from "./tiles";
 import { paintOpen } from "./cutTiles";
 import { BlockSource } from "./BlockSource";
 import { Veil } from "./Veil";
-import { blockStates } from "./shared/blocks";
+import { RulerLayer } from "./RulerLayer";
+import { blockStates, tokenInSight } from "./shared/blocks";
+import type { Diagonals, Ruler, Spot } from "./shared/measure";
 import type { SeenDoor } from "./shared/live";
 import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
@@ -91,6 +93,7 @@ export class MapView {
   private blocks?: BlockSource | undefined;
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
+  private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
   private doors: SeenDoor[] = [];
   private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
@@ -141,8 +144,8 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.doorSigns, this.tokens.world, this.drawing, this.box);
-    this.app.stage.addChild(this.ground, this.above, this.tokens.labels);
+    this.above.addChild(this.doorSigns, this.tokens.world, this.drawing, this.rulers.lines, this.box);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.rulers.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -330,6 +333,21 @@ export class MapView {
     this.host.classList.toggle("boxing", !!tool);
     this.redraw();
   }
+  /** What someone measures, by their name; one's own: "" (nobody named: all the others' go). */
+  setRuler(by: string | undefined, ruler?: Ruler) {
+    if (by === undefined) this.rulers.clearOthers();
+    else this.rulers.set(by, ruler);
+    this.ask();
+  }
+  setDiagonals(how: Diagonals) {
+    this.rulers.diagonals = how;
+    this.ask();
+  }
+  /** Who stands at a point, as a place to measure from. */
+  standing(x: number, y: number): Spot | undefined {
+    const t = this.tokens.at(x, y);
+    return t && { x: t.x, y: t.y, size: t.size };
+  }
   private flame?: ReturnType<typeof setTimeout> | undefined;
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
   redraw() {
@@ -351,6 +369,7 @@ export class MapView {
     const key = at ? `${chosen.id} ${at.x} ${at.y}` : "";
     if (key === this.eyesDrawn) return;
     this.eyesDrawn = key;
+    this.tokens.eyes = undefined;
     if (!t || !at) return this.unveil();
     const cell = this.grid.size;
     const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1 })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size }] : []))];
@@ -363,6 +382,8 @@ export class MapView {
       lit.filter((l) => l.dark).map((l) => ({ x: l.at.x, y: l.at.y, radius: l.at.bright })),
     );
     this.veiled().set(look.told(), undefined);
+    // Those it sees through its senses: the invisible whole, an illusion for what it is.
+    this.tokens.eyes = (o) => (o.id === chosen.id || !o.faint || o.faint === "ethereal" || o.hidden ? (o.truly?.as === "illusion" && !o.faint && tokenInSight(look.real, cell, o) ? "illusion" : o.faint) : tokenInSight(look.feels, cell, o) ? undefined : o.faint);
   }
   /** Dragged by someone else. */
   dragged(id: string, x: number, y: number) {
@@ -474,6 +495,7 @@ export class MapView {
     this.drawing.clear();
     this.tool?.draw(this.drawing, this.scale);
     const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
+    this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
     this.app.render();
     if (more) this.ask();
   }

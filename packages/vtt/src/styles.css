@@ -1247,3 +1247,7 @@ textarea.field {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.field.short {
+  width: 110px;
+}

@@ -5,6 +5,7 @@ import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
 import { Handout, PictureKept, type HandoutChange, type HandoutData } from "./shared/handouts";
+import type { Diagonals } from "./shared/measure";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -87,6 +88,7 @@ export const api = {
   changeHandout: (c: string, id: string, h: HandoutChange) => call("PATCH", `${of(c)}/handouts/${id}`, Handout, undefined, h),
   deleteHandout: (c: string, id: string) => call("DELETE", `${of(c)}/handouts/${id}`, Ok),
   putBefore: (c: string, handout: string | null) => call("PUT", `${of(c)}/handouts/before`, Ok, undefined, { handout }),
+  setDiagonals: (c: string, diagonals: Diagonals) => call("PUT", `${of(c)}/measure`, Ok, undefined, { diagonals }),
   setScreen: (c: string, s: Screen) => call("PUT", `${of(c)}/screen`, Ok, undefined, s),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),

@@ -3,6 +3,7 @@
  * to: that was settled when it opened, by the companion.
  */
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
+import type { Ruler } from "../../vtt/src/shared/measure";
 import type { RoomStore, Whose } from "./room";
 
 /** A person at the table, as the Worker checked them. Kept with their socket, never sent to anyone. */
@@ -47,9 +48,9 @@ export class Live {
   ) {}
 
   private view(v: Viewer): FromRoom {
-    if (!v.dm) return { type: "table", ...this.store.table(whose(v)) };
+    if (!v.dm) return { type: "table", ...this.store.table(whose(v)), diagonals: this.store.diagonals() };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen() };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen(), diagonals: this.store.diagonals() };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {
@@ -119,7 +120,9 @@ export class Live {
     this.tell(s, view);
     this.dms();
   }
-  left() {
+  /** `gone`: who left; what they were measuring goes with them. */
+  left(gone?: Seat) {
+    if (gone) this.ruler(gone, null);
     this.dms();
   }
   /** The companion saved a character: the DM's browser asks for it now, not at its next round. */
@@ -134,6 +137,13 @@ export class Live {
       if (fighting) this.fight(s, view);
       this.tell(s, view);
     }
+  }
+  /** What someone measures, to the others with the same scene before them. */
+  private ruler(s: Seat, ruler: Ruler | null) {
+    const v = s.viewer;
+    const by = v.dm ? "DM" : this.store.namesOf(v.characters).join(", ") || "A player";
+    const scene = (x: Viewer) => (x.dm ? x.look : this.store.shown());
+    for (const o of this.seats()) if (o !== s && !this.same(o, s) && (!ruler || (scene(o.viewer) && scene(o.viewer) === scene(v)))) this.tell(o, { type: "ruler", by, ruler });
   }
   private dms() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, this.view(s.viewer));
@@ -171,6 +181,8 @@ export class Live {
         if (r === "done") return this.changed();
         return this.tell(s, r === "locked" ? { type: "locked" } : this.view(v));
       }
+      case "ruler":
+        return v.screen ? undefined : this.ruler(s, m.ruler);
       case "eyes":
         if (!v.screen) return;
         this.store.pick(m.of);

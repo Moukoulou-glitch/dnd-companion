@@ -21,6 +21,8 @@ import type { Light } from "./shared/lights";
 import type { Wall } from "./shared/walls";
 import { HandoutsPanel } from "./HandoutsPanel";
 import type { Handout, Showing } from "./shared/handouts";
+import { RulerPanel } from "./RulerPanel";
+import { useRuler, useRulerKey } from "./useRuler";
 import { ScreenPanel } from "./ScreenPanel";
 import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
@@ -68,7 +70,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts" | "ruler">();
   const [handouts, setHandouts] = useState<{ all: Handout[]; showing: Showing | null }>({ all: [], showing: null });
   const [screen, setScreen] = useState<Screen>();
   const [selected, setSelected] = useState<string>();
@@ -131,6 +133,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "saved") return askNow();
       if (m.type === "fight") return setFight(m.fight);
+      ruler.heard(m);
       if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), showing: m.showing });
       if (m.type !== "dm") return;
       setShown(m.shown);
@@ -149,16 +152,25 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       tell(say);
     },
   );
+  const ruler = useRuler(view, scene.id, grid, room.say);
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
   const lighting = panel === "lights" && !chosen;
+  const measuring = panel === "ruler" && !chosen;
+  useEffect(() => ruler.setOn(measuring), [measuring]);
+  const takeRuler = () => {
+    setSelected(undefined);
+    setGroup(new Set());
+    setPanel(measuring ? undefined : "ruler");
+  };
+  useRulerKey(host, takeRuler);
   useEffect(() => {
-    view.current?.setTool(walling ? tool : lighting ? lamp : undefined);
+    view.current?.setTool(walling ? tool : lighting ? lamp : measuring ? ruler.tool : undefined);
     if (!lighting) setLight(undefined);
     if (!walling) pickWalls([]);
-  }, [walling, lighting, tool, lamp, scene]);
+  }, [walling, lighting, measuring, tool, lamp, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
   const senses = JSON.stringify(chosen?.numbers?.senses ?? chosen?.senses ?? {});
@@ -325,6 +337,9 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             {shown === scene.id ? "Players see this" : "Show to players"}
           </button>
         )}
+        <button aria-expanded={measuring} title="Measure (M)" onClick={takeRuler}>
+          Ruler
+        </button>
         <button
           aria-expanded={panel === "tokens" && !chosen}
           onClick={() => {
@@ -506,6 +521,29 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           }}
           picked={light}
           pick={setLight}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {measuring && (
+        <RulerPanel
+          hand={ruler}
+          grid={grid}
+          count={(how) => {
+            ruler.setDiagonals(how);
+            api.setDiagonals(campaign, how).catch((e) => setError(asError(e)));
+          }}
+          scale={(size) =>
+            void api.changeScene(campaign, scene.id, { grid: { ...grid, size } }).then(
+              (s) => {
+                setGrid(s.grid);
+                view.current?.setGrid(s.grid);
+              },
+              (e) => setError(asError(e)),
+            )
+          }
           close={() => {
             setPanel(undefined);
             back();

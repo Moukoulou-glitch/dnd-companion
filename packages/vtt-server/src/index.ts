@@ -13,6 +13,7 @@ import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
 import { HandoutChange, HandoutData, PICTURE_BYTES, type For } from "../../vtt/src/shared/handouts";
 import { z } from "zod";
+import { Diagonals } from "../../vtt/src/shared/measure";
 import { LIVE_VERSION, Screen, Sight } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
@@ -78,6 +79,10 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
   if (what === "screen") {
     const s = at === "PUT " ? Screen.safeParse(await body()) : undefined;
     return s?.success ? answer(await room.setScreen(s.data)) : fail(400, "That can't be set.", "bad-request");
+  }
+  if (what === "measure") {
+    const d = at === "PUT " ? Diagonals.safeParse(((await body()) as { diagonals?: unknown } | undefined)?.diagonals) : undefined;
+    return d?.success ? answer(await room.setDiagonals(d.data)) : fail(400, "That can't be set.", "bad-request");
   }
   if (what === "handouts") {
     if (at === "GET ") return json({ handouts: await room.handouts() });
@@ -229,7 +234,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       path = shared[1]! + shared[2]!;
     }
     const screen = !!shared;
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen|handouts)(\/.*)?$/.exec(path);
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen|handouts|measure)(\/.*)?$/.exec(path);
     const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
     if (live) {
       // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.

@@ -173,6 +173,19 @@ describe("4g: the invisible, the hidden and the ethereal", () => {
   });
 });
 
+describe("a character's token set down again", () => {
+  it("stands where it's put, whatever size it was the last time", () => {
+    const t = table();
+    t.senses({}, "borin", { size: 2 });
+    const big = t.s.token(t.add(160, 96, { character: "borin" }))!;
+    expect([big.x, big.y, big.size]).toEqual([192, 128, 2]);
+    t.s.deleteToken(big.id);
+    t.senses({}, "borin", { size: 1 });
+    const again = t.s.token(t.add(160, 96, { character: "borin" }))!;
+    expect([again.x, again.y, again.size]).toEqual([160, 96, 1]);
+  });
+});
+
 describe("4g: what truesight makes of things", () => {
   it("a shapechanger's own form, name and picture: to those who see it so, and nobody else hears there's one", () => {
     const t = table();

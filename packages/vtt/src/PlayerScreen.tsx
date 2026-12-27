@@ -10,6 +10,8 @@ import { Thumb } from "./HandoutsPanel";
 import type { SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
+import { RulerPanel } from "./RulerPanel";
+import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
 
 /** A player's table: the scene the DM shows, and their own token to move. */
@@ -35,6 +37,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
   const room = useRoom(campaign, (m) => {
+    ruler.heard(m);
     if (m.type === "table") {
       setTable(m);
       setMoved({});
@@ -91,6 +94,10 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   useEffect(() => {
     if (table?.scene) view.current?.setGrid(table.scene.grid);
   }, [grid, map?.id]);
+  const ruler = useRuler(view, table?.scene?.id, table?.scene?.grid, room.say);
+  // One hand: the ruler takes the map while it's up, and tokens stay where they are.
+  useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
+  useRulerKey(host, () => !shared && ruler.setOn(!ruler.on));
   const cover = table?.scene?.cover;
   useEffect(() => {
     // One that can't be read opens nothing.
@@ -163,7 +170,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         {shared && fight && <span className="scene-name">{seeing}</span>}
         {mine.length > 0 && <button onClick={find}>{mine.length === 1 ? "Find my token" : "Find my tokens"}</button>}
         {handouts.all.length > 0 && (
-          <button aria-expanded={listed} onClick={() => setListed(!listed)}>
+          <button aria-expanded={listed} onClick={() => (ruler.setOn(false), setListed(!listed))}>
             Handouts ({handouts.all.length})
           </button>
         )}
@@ -179,6 +186,19 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
           Whole map
         </button>
+        {!shared && map && (
+          <button
+            aria-expanded={ruler.on}
+            title="Measure (M)"
+            onClick={() => {
+              setListed(false);
+              setSelected(undefined);
+              ruler.setOn(!ruler.on);
+            }}
+          >
+            Ruler
+          </button>
+        )}
         {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch(() => undefined)}>{full ? "Exit full screen" : "Full screen"}</button>}
       </div>
       {fight && (
@@ -224,6 +244,16 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         </div>
       )}
       <RoomNote room={room} joined={!!table} />
+      {ruler.on && table?.scene && (
+        <RulerPanel
+          hand={ruler}
+          grid={table.scene.grid}
+          close={() => {
+            ruler.setOn(false);
+            host.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {listed && handouts.all.length > 0 && (
         <section className="panel" aria-label="Handouts">
           <div className="panel-head">

@@ -163,15 +163,21 @@ export class TokenLayer {
     this.labels.addChild(m.ac, m.label);
     return m;
   }
+  /** The DM's, trying a token's eyes: how that one has another (none: as told). */
+  eyes?: ((t: Drawn) => Faint | undefined) | undefined;
+  private faintOf(t: Drawn): Faint | undefined {
+    return this.eyes ? this.eyes(t) : t.faint;
+  }
   private alphaOf(t: Drawn, now: number): number {
-    const f = t.faint && FAINT[t.faint];
+    const as = this.faintOf(t);
+    const f = as && FAINT[as];
     const base = t.hidden ? 0.5 : t.down ? 0.55 : 1;
     // Each in its own time, slowly in and out of sight.
     return f ? Math.min(base, f.alpha + (this.still.matches ? 0 : f.by * Math.sin(now / 620 + ((t.x + t.y) % 7)))) : base;
   }
   /** Whether one of them comes and goes: another frame is needed, but not at once. */
   get shimmers(): boolean {
-    return !this.still.matches && [...this.made.values()].some((m) => m.token.faint && FAINT[m.token.faint].by);
+    return !this.still.matches && [...this.made.values()].some((m) => FAINT[this.faintOf(m.token) ?? "hidden"].by);
   }
   private picture(id: string): Promise<Texture | undefined> {
     let p = this.pictures.get(id);
@@ -274,10 +280,10 @@ export class TokenLayer {
       if (Math.abs(alpha - m.alpha) < 0.02) m.alpha = alpha;
       else {
         m.alpha += (alpha - m.alpha) * (this.still.matches ? 1 : 1 - Math.exp(-Math.min(100, now - before) / 180));
-        more ||= !t.faint;
+        more ||= !this.faintOf(t);
       }
       m.body.alpha = m.alpha;
-      m.label.alpha = t.hidden || t.faint ? 0.7 : 1;
+      m.label.alpha = t.hidden || this.faintOf(t) ? 0.7 : 1;
       const { x, y } = m;
       const side = t.size * this.cell;
       m.body.position.set(x, y);
@@ -299,14 +305,16 @@ export class TokenLayer {
       if (t.id !== this.selected && !this.group.has(t.id)) continue;
       const r = side / 2 + 4 / scale;
       (t.shape === "circle" ? this.ring.circle(x, y, r) : this.ring.roundRect(x - r, y - r, 2 * r, 2 * r, side * 0.08)).stroke({ color: 0xf2d27a, width: 3 / scale });
-    }    return more;
+    }
+    return more;
   }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
   private numbers(m: Made, x: number, y: number, side: number, told: boolean) {
     const n = m.token.numbers;
     m.ac.visible = !!n && side >= 54;
-    const alpha = m.token.hidden || m.token.faint ? 0.6 : 1;
-    const faint = m.token.faint ? FAINT[m.token.faint].text : "";
+    const as = this.faintOf(m.token);
+    const alpha = m.token.hidden || as ? 0.6 : 1;
+    const faint = as ? FAINT[as].text : "";
     if (m.token.down) {
       const a = side * 0.26;
       this.bars.moveTo(x - a, y - a).lineTo(x + a, y + a).moveTo(x + a, y - a).lineTo(x - a, y + a).stroke({ color: 0xc23b48, width: Math.max(3, side * 0.09), cap: "round", alpha });
