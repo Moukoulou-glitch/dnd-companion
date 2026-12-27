@@ -69,7 +69,10 @@ export class Opened {
     if (at) clock.observe(at);
     const log = new CharacterLog(character, this.registry, clock, "dm");
     const sheet = () => derive(log.character, this.registry);
-    const look = () => glance(log.character, sheet(), this.registry);
+    const look = () => {
+      const s = sheet();
+      return { ...glance(log.character, s, this.registry), ...(s.shape ? { form: s.shape.name } : {}) };
+    };
     const before = look();
     const notes: string[] = [];
     const say = (n: string[]) => notes.push(...n);

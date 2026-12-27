@@ -3218,6 +3218,68 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   );
   if (shape) {
     sheet.shape = shape;
+    // What's on you holds in a form too: spells, potions, conditions. Your own features only when the form keeps them
+    // (Wild Shape, Shapechange, Animal Shapes: Rage's resistances); what you wear and carry, never.
+    const holds = (a: ActiveMod) => a.source.effectInstanceId !== undefined || (shape.kind !== "polymorph" && shape.kind !== "truepolymorph" && !a.source.itemInstanceId);
+    // In a form you wear no armor, and formulas go by its body (Mage Armor: 13 + its Dexterity).
+    const applies = (a: ActiveMod) => a.mod.mode !== "suggested" && conditionState(a.mod.when?.noArmor ? { ...a.mod.when, noArmor: undefined } : a.mod.when) === "pass";
+    const inForm = (a: ActiveMod) => {
+      const own = ctxFor(a.source);
+      return evalFlat(a.mod.value ?? 0, { ...own, mods: Object.fromEntries(ABILITIES.map((ab) => [ab, shape.abilities[ab].modifier])) as typeof own.mods });
+    };
+    const acMods = modsFor(["stat.ac"]).filter((a) => a.source.effectInstanceId !== undefined && applies(a));
+    const why: string[] = [];
+    let formAc = shape.ac;
+    let acLeast: ActiveMod | undefined;
+    for (const a of acMods) {
+      if (a.mod.op !== "acBase" || a.mod.value === undefined) continue;
+      // A number alone is the least it can be, with everything else counted (Barkskin); a formula is another base.
+      if (typeof a.mod.value === "number") acLeast = !acLeast || inForm(a) > inForm(acLeast) ? a : acLeast;
+      else if (inForm(a) > formAc) {
+        formAc = inForm(a);
+        why.splice(0, why.length, labelOf(a));
+      }
+    }
+    for (const a of acMods) {
+      if (a.mod.op !== "add" || a.mod.value === undefined) continue;
+      const n = inForm(a);
+      formAc += n;
+      if (n) why.push(`${labelOf(a)} ${signed(n)}`);
+    }
+    if (acLeast && inForm(acLeast) > formAc) {
+      formAc = inForm(acLeast);
+      why.splice(0, why.length, `${labelOf(acLeast)}: at least ${formAc}`);
+    }
+    if (why.length) shape.acNote = [shape.acNote, `${shape.ac} by itself`, ...why].filter(Boolean).join("; ");
+    shape.ac = formAc;
+    shape.defenses = { ...shape.defenses, resist: [...shape.defenses.resist], immune: [...shape.defenses.immune], vulnerable: [...shape.defenses.vulnerable] };
+    const range = { ...shape.senseRanges };
+    let step = SIZES.findIndex((x) => shape.size.toLowerCase().startsWith(x.toLowerCase()));
+    const sizeNotes: string[] = [];
+    for (const a of active) {
+      if (!holds(a) || !applies(a)) continue;
+      const d = /^defense\.(resist|immune|vulnerable)\.(.+)$/.exec(a.mod.selector);
+      if (d && !shape.defenses[d[1] as "resist"].includes(d[2]!)) shape.defenses[d[1] as "resist"].push(d[2]!);
+      // Special senses of your own only if the form has them; a spell's, always.
+      const sense = /^sense\.(.+)$/.exec(a.mod.selector);
+      if (sense && a.mod.op === "grantSense" && !a.mod.ifAlready && a.source.effectInstanceId !== undefined) range[sense[1]!] = Math.max(range[sense[1]!] ?? 0, inForm(a));
+      if (a.mod.selector === "stat.size" && a.mod.op === "set" && step >= 0 && inForm(a) > step) {
+        step = Math.min(SIZES.length - 1, inForm(a));
+        sizeNotes.push(`${labelOf(a)}: ${SIZES[step]}`);
+      }
+    }
+    if (enlarge && step >= 0) {
+      step = Math.max(0, Math.min(SIZES.length - 1, step + (enlarge.choice === "Enlarge" ? 1 : -1)));
+      sizeNotes.push(enlarge.choice === "Enlarge" ? "Enlarged: one size larger" : "Reduced: one size smaller");
+    }
+    if (sizeNotes.length) {
+      shape.size = SIZES[step]!.replace(/^./, (x) => x.toUpperCase());
+      shape.sizeWhy = sizeNotes;
+    }
+    if (Object.keys(range).length) {
+      shape.senseRanges = range;
+      shape.senses = Object.entries(range).map(([k, v]) => `${k} ${v} ft`).join(", ");
+    }
     if (shape.kind === "wildshape" && sources.some((s) => s.id === "feature:circle-of-the-moon-primal-strike"))
       shape.notes.push("Primal Strike: this form's attacks count as magical for overcoming resistance and immunity to nonmagical attacks and damage.");
     // In a form, initiative uses its Dexterity (Wild Shape keeps your other bonuses, like Alert); its Multiattack sets the attacks.

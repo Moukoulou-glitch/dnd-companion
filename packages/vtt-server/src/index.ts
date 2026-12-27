@@ -11,6 +11,7 @@ import type { Viewer } from "./live";
 import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
+import { HandoutChange, HandoutData, PICTURE_BYTES, type For } from "../../vtt/src/shared/handouts";
 import { z } from "zod";
 import { LIVE_VERSION, Screen, Sight } from "../../vtt/src/shared/live";
 
@@ -77,6 +78,33 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
   if (what === "screen") {
     const s = at === "PUT " ? Screen.safeParse(await body()) : undefined;
     return s?.success ? answer(await room.setScreen(s.data)) : fail(400, "That can't be set.", "bad-request");
+  }
+  if (what === "handouts") {
+    if (at === "GET ") return json({ handouts: await room.handouts() });
+    if (at === "POST /pictures") {
+      const picture = await bytes(PICTURE_BYTES);
+      return picture ? answer(await room.addPicture(picture), 201) : fail(413, "That picture is too big.", "bad-request");
+    }
+    if (at === "PUT /before") {
+      const { handout } = ((await body()) ?? {}) as { handout?: unknown };
+      return handout === null || (typeof handout === "string" && handout.length < 100) ? answer(await room.putBefore(handout)) : fail(400, "Which handout?", "bad-request");
+    }
+    const theirs = async (to: For | undefined) => {
+      if (!Array.isArray(to)) return true;
+      const r = await env.COMPANION.characters(email, campaign);
+      return r.ok && to.every((id) => r.value.characters.some((c) => c.id === id));
+    };
+    const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
+    if (at === "POST ") {
+      const h = HandoutData.safeParse(await body());
+      return h.success && (await theirs(h.data.to)) ? answer(await room.addHandout(h.data), 201) : fail(400, "That handout can't be kept.", "bad-request");
+    }
+    if (one && req.method === "PATCH") {
+      const c = HandoutChange.safeParse(await body());
+      return c.success && (await theirs(c.data.to)) ? answer(await room.changeHandout(one, c.data)) : fail(400, "That handout can't be kept.", "bad-request");
+    }
+    if (one && req.method === "DELETE") return answer(await room.deleteHandout(one));
+    return fail(405, "Not allowed.", "bad-request");
   }
   if (what === "scenes") {
     if (at === "GET ") return json(await room.scenes());
@@ -201,7 +229,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       path = shared[1]! + shared[2]!;
     }
     const screen = !!shared;
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen)(\/.*)?$/.exec(path);
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen|handouts)(\/.*)?$/.exec(path);
     const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
     if (live) {
       // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.

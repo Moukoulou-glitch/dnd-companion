@@ -3,7 +3,11 @@ import { ApiError } from "./api";
 import { MapView } from "./MapView";
 import { bytesOf, fromText } from "./shared/fog";
 import { unpackBits } from "./shared/blocks";
+import { Eye } from "./Eye";
 import { FightList } from "./FightList";
+import { HandoutView } from "./HandoutView";
+import { Thumb } from "./HandoutsPanel";
+import type { SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import { useRoom } from "./useRoom";
@@ -13,7 +17,13 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined }>();
+  const [handouts, setHandouts] = useState<{ all: SeenHandout[]; showing: Showing | null }>({ all: [], showing: null });
+  /** The handout open here, and the list of them. */
+  const [reading, setReading] = useState<string>();
+  const [listed, setListed] = useState(false);
+  const [choosing, setChoosing] = useState(true);
+  const before = useRef<Showing | null>(null);
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
@@ -30,7 +40,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       setMoved({});
     } else if (m.type === "seen") setSeen(m);
     else if (m.type === "order") setFight(m.fight);
-    else if (m.type === "locked") setLocked((n) => n + 1);
+    else if (m.type === "handouts") {
+      setHandouts(m);
+      const was = before.current;
+      before.current = m.showing;
+      // Put before them: it opens; put away: it closes, unless they've gone on to another.
+      if (m.showing && m.showing.at !== was?.at) setReading(m.showing.id);
+      else if (!m.showing && was) setReading((r) => (r === was.id ? undefined : r));
+    } else if (m.type === "locked") setLocked((n) => n + 1);
     else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
   });
   const tokens = useMemo(
@@ -103,7 +120,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   }, []);
   // The shared screen goes to whom it sees through, when that's someone else (and when a scene opens).
   const followed = useRef("");
-  const through = tokens.find((t) => t.id === table?.through) ?? (shared ? tokens.find((t) => t.numbers) : undefined);
+  const through = tokens.find((t) => t.id === table?.through) ?? (shared && map && !followed.current.startsWith(map.id) ? tokens.find((t) => t.numbers) : undefined);
   // Where they are once a move is done, not all along it.
   const at = table?.tokens.find((t) => t.id === through?.id);
   useEffect(() => {
@@ -120,6 +137,22 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     host.current?.focus({ preventScroll: true });
   };
   const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? (shared ? "Show a scene to the players, and it shows here by itself." : "Your DM hasn't put a scene on the table yet. It shows here by itself.") : eyes?.eyes.length === 0 ? (shared ? "None of the characters has a token on this map yet." : "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it.") : undefined;
+  const party = table?.party ?? [];
+  const see = (of: string | null) => void room.say({ type: "eyes", of });
+  // The token itself may be out of what's told (under another's name): the party's list knows it.
+  const seeing = table?.through ? `Through ${party.find((p) => p.token === table.through)?.name ?? through?.name ?? "someone"}'s eyes` : "The whole party's eyes";
+  const all = party.length > 0 && (
+    <div className="fight-do">
+      <Eye open={table?.through === null} name="the whole party" pick={() => see("all")} />
+      <span className="grow">The whole party</span>
+      {table?.picked && (
+        <button className="plain" title="As the DM set it: by turns, or whose eyes they chose" onClick={() => see(null)}>
+          {fight ? "Follow turns" : "Reset"}
+        </button>
+      )}
+    </div>
+  );
+  const open = handouts.all.find((h) => h.id === reading);
   return (
     <div className="table dark" ref={frame}>
       <div ref={host} className="map" tabIndex={0} role="application" aria-label="Map. Arrow keys move it, plus and minus zoom, 0 shows all of it. With your token selected, arrow keys move the token." />
@@ -127,8 +160,13 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         <a href={`#/c/${campaign.split("/")[0]}`} aria-label="Back to the campaign" title="Back to the campaign">
           ←
         </a>
-        {shared && <span className="scene-name">{table?.through && through ? `Through ${through.name}'s eyes` : "The party's eyes"}</span>}
+        {shared && fight && <span className="scene-name">{seeing}</span>}
         {mine.length > 0 && <button onClick={find}>{mine.length === 1 ? "Find my token" : "Find my tokens"}</button>}
+        {handouts.all.length > 0 && (
+          <button aria-expanded={listed} onClick={() => setListed(!listed)}>
+            Handouts ({handouts.all.length})
+          </button>
+        )}
       </div>
       <div className="bar right">
         <button aria-label="Zoom out" title="Zoom out (−)" onClick={() => view.current?.zoomBy(0.8)}>
@@ -148,13 +186,37 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           round={fight.round}
           begun={fight.begun}
           turn={fight.turn === null ? null : String(fight.turn)}
-          rows={fight.order.map((f, i) => ({ key: String(i), name: f.name, init: f.init, monster: f.monster, mine: f.mine, token: f.token, ...(f.out ? { out: true } : {}), ...(f.health ? { note: f.health, down: f.health === "down" } : {}) }))}
+          rows={fight.order.map((f, i) => ({ key: String(i), name: f.name, init: f.init, monster: f.monster, mine: f.mine, token: f.token, eyes: f.eyes, ...(f.out ? { out: true } : {}), ...(f.health ? { note: f.health, down: f.health === "down" } : {}) }))}
           find={(id) => {
             const t = tokens.find((x) => x.id === id);
             if (t) view.current?.look(t.x, t.y);
             host.current?.focus({ preventScroll: true });
           }}
-        />
+          {...(shared ? { through: table?.through, see: (id: string) => see(id) } : {})}
+        >
+          {shared && all}
+        </FightList>
+      )}
+      {shared && !fight && table?.scene && party.length > 0 && (
+        <section className="fight" aria-label="Whose eyes">
+          <button className="fight-head" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+            <span className="muted small">Seeing</span>
+            <strong role="status">{seeing}</strong>
+          </button>
+          {choosing && (
+            <ol>
+              {party.map((p) => (
+                <li key={p.token}>
+                  <Eye open={p.token === table.through} name={p.name} pick={() => see(p.token)} />
+                  <button className="fighter" onClick={() => see(p.token)}>
+                    <span className="grow">{p.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          {choosing && all}
+        </section>
       )}
       {wait && (
         <div className="waiting" role="status">
@@ -162,6 +224,27 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         </div>
       )}
       <RoomNote room={room} joined={!!table} />
+      {listed && handouts.all.length > 0 && (
+        <section className="panel" aria-label="Handouts">
+          <div className="panel-head">
+            <h2>Handouts</h2>
+            <button className="plain" onClick={() => setListed(false)}>
+              Close
+            </button>
+          </div>
+          <ul className="who-list handout-list">
+            {handouts.all.map((h) => (
+              <li key={h.id}>
+                <button className="who-pick" onClick={() => setReading(h.id)}>
+                  <Thumb campaign={campaign} handout={h} />
+                  <span className="grow">{h.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {open && <HandoutView key={open.id} campaign={campaign} handout={open} close={() => setReading(undefined)} />}
       {locked > 0 && room.live && !broken && !missing && (
         <div className="bar note" role="status">
           <span>It's locked.</span>

@@ -201,6 +201,8 @@ export const TokenData = z
     ethereal: z.boolean().optional(),
     /** What truesight makes of it: another form (its name, its picture; none: as it looks), or that it isn't there at all. */
     truly: z.object({ as: z.enum(["form", "illusion"]), name: z.string().trim().max(LABEL_MAX).nullable(), image: z.string().max(100).nullable() }).strict().nullable().optional(),
+    /** The stat block a monster's size and senses are from: when the combat gives it another, they follow. */
+    creature: z.string().max(120).optional(),
     /** A creature's own senses, in feet, when it has no sheet: from its stat block. */
     senses: z.record(z.string().max(40), z.number().min(0).max(100_000)).optional(),
     /** The light it carries. */

@@ -92,7 +92,9 @@ export function useChanges(campaign: string, people: CharacterHand, hand: FightH
       }
       const w = works[i];
       if (!w) return;
-      told.push(lineOf(t.name, t.change, hp(w.before), hp(w.after), w.notes));
+      // Into a form or out of one, they're two creatures' hit points: each says whose.
+      const whose = (g: typeof w.before) => (w.before.form === w.after.form ? hp(g) : `${hp(g)} (${g.form ?? "own form"})`);
+      told.push(lineOf(t.name, t.change, whose(w.before), whose(w.after), w.notes));
       if (!w.ops.length) return;
       const ids = w.ops.map((o: CharacterOp) => o.id);
       people.lay(t.character, w.ops);

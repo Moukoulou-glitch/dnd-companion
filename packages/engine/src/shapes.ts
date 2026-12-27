@@ -90,7 +90,9 @@ export interface ShapeResult {
   kind: ShapeKind;
   id: string;
   name: string;
+  /** As it is now (Enlarge/Reduce), and what made it other than its stat block's. */
   size: string;
+  sizeWhy?: string[];
   type: string;
   cr: number;
   ac: number;
@@ -101,6 +103,8 @@ export interface ShapeResult {
   saves: Record<Ability, RollBreakdown>;
   skills: Record<Skill, RollBreakdown>;
   senses?: string;
+  /** The same, in feet. */
+  senseRanges?: Record<string, number>;
   languages?: string;
   defenses: { resist: string[]; immune: string[]; vulnerable: string[]; conditions: string[] };
   traits: { name: string; text: string }[];
@@ -451,6 +455,7 @@ export function deriveShape(
   };
   if (d.acNote) r.acNote = d.acNote;
   if (d.senses && Object.keys(d.senses).length) r.senses = Object.entries(d.senses).map(([k, v]) => `${k} ${v} ft`).join(", ");
+  if (d.senses) r.senseRanges = { ...d.senses } as Record<string, number>;
   if (d.languages) r.languages = d.languages;
   if (s.kind === "wildshape" && limits) r.hours = limits.hours;
   return r;

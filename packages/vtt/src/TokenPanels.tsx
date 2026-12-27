@@ -1,3 +1,4 @@
+import { VEIL } from "./shared/look";
 import { useEffect, useRef, useState } from "react";
 import { dmName, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import { Conditions, HurtForm } from "./HurtForm";
@@ -186,6 +187,7 @@ function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
       <SentNote changes={changes} on={who} />
       <Conditions on={n.conditions} set={(name, on) => void changes.act(who, [{ name: token.name, character: who, change: { do: "condition", name, on } }])} />
       {SENSES.some((s) => n.senses[s]) && <p>{SENSES.filter((s) => n.senses[s]).map((s) => `${s.replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())} ${n.senses[s]} ft`).join(", ")}</p>}
+      {n.senses[VEIL] && <p>See Invisibility</p>}
       {n.concentration && <p>Concentrating on {n.concentration}</p>}
       {n.missing.length > 0 && <p className="problem">These numbers may be off. Not loaded here: {n.missing.join(", ")}.</p>}
     </div>

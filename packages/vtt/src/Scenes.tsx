@@ -55,10 +55,11 @@ export function Scenes({ campaign }: { campaign: string }) {
       again();
     });
   };
-  const keep = (scenes: Scene[]) => {
-    const name = scenes.length === 1 ? scenes[0]!.name : "All scenes";
+  /** `all`: with the campaign's handouts. */
+  const keep = (scenes: Scene[], all = false) => {
+    const name = all ? "All scenes" : scenes[0]!.name;
     void long(`Backing up ${name}`, async (progress, signal) => {
-      const blob = await backUp(campaign, scenes, progress, signal);
+      const blob = await backUp(campaign, scenes, progress, signal, all);
       hand(blob, `${safeName(name)} ${new Date().toLocaleDateString("sv")}.zip`);
       setNote(`${name}: backed up, ${mb(blob.size)}. It's with your downloads; keep it somewhere safe.`);
     });
@@ -66,7 +67,7 @@ export function Scenes({ campaign }: { campaign: string }) {
   const bringBack = (file: File) =>
     long(`Bringing back ${file.name}`, async (progress, signal) => {
       const r = await restore(campaign, file, progress, signal).finally(again);
-      setNote(`Brought back: ${r.scenes.join(", ")}.${r.strangers ? ` ${r.strangers === 1 ? "One token's character isn't" : `${r.strangers} tokens' characters aren't`} in this campaign, so only the name was kept.` : ""}`);
+      setNote(`Brought back: ${r.scenes.join(", ")}${r.handouts ? `, and ${r.handouts === 1 ? "a handout" : `${r.handouts} handouts`}` : ""}.${r.strangers ? ` ${r.strangers === 1 ? "One token's character isn't" : `${r.strangers} tokens' characters aren't`} in this campaign, so only the name was kept.` : ""}`);
     });
 
   if (state.is === "loading") return <p className="muted">Opening the scenes…</p>;
@@ -115,8 +116,8 @@ export function Scenes({ campaign }: { campaign: string }) {
             e.target.value = "";
           }}
         />
-        {scenes.length > 1 && (
-          <button className="plain" disabled={!!busy} onClick={() => keep(scenes)}>
+        {scenes.length > 0 && (
+          <button className="plain" disabled={!!busy} title="Every scene, and the handouts" onClick={() => keep(scenes, true)}>
             Back up all
           </button>
         )}

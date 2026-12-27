@@ -5,6 +5,7 @@
 import packs from "virtual:content-packs";
 import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
+import { VEIL } from "./shared/look";
 import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
@@ -36,9 +37,9 @@ function numbers(c: SavedCharacter): Numbers {
   return {
     ...glance(ch, sheet, registry),
     size: across(sheet.shape?.size ?? sheet.size.now),
-    sizeWhy: sheet.shape ? [sheet.shape.name] : sheet.size.why.map((w) => w.split(":")[0]!),
+    sizeWhy: sheet.shape ? [sheet.shape.name, ...(sheet.shape.sizeWhy ?? []).map((w) => w.split(":")[0]!)] : sheet.size.why.map((w) => w.split(":")[0]!),
     // In another form, that form's own.
-    senses: sheet.shape ? Object.fromEntries([...(sheet.shape.senses ?? "").matchAll(/([a-z]+) (\d+) ft/gi)].map((m) => [m[1]!.toLowerCase(), Number(m[2])])) : sheet.senses,
+    senses: { ...(sheet.shape ? sheet.shape.senseRanges : sheet.senses), ...(sheet.effects.some((e) => e.id === "effect:see-invisibility") ? { [VEIL]: 100_000 } : {}) },
     invisible: sheet.effects.some((e) => e.id === "condition:invisible" || e.includes.some((i) => i.id === "condition:invisible")),
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
