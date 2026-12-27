@@ -1,3 +1,4 @@
+import type { SpellArea } from "./areas";
 import type { Glance } from "@dnd/engine";
 import type { CharacterOp } from "@dnd/vtt-contract";
 import { hpTier, type HpTier } from "../../../app/src/hp";
@@ -44,8 +45,8 @@ export interface Worked {
   after: Glance & { form?: string };
   notes: string[];
 }
-export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "change"; character: SavedCharacter; change: Change };
-export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked };
+export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "areas" } | { do: "change"; character: SavedCharacter; change: Change };
+export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked } | { is: "areas"; spells: SpellArea[] };
 
 /** A monster in the combat that can't be seen: by the condition, or a spell on it that brings it. */
 export const unseen = (f: { conditions?: string[] | undefined; effects?: string[] | undefined } | undefined): boolean => !!f && (!!f.conditions?.some((c) => c.toLowerCase() === "invisible") || !!f.effects?.some((e) => /^(greater )?invisibility\b/i.test(e)));

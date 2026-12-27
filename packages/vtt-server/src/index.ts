@@ -8,6 +8,7 @@ import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } 
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
 import type { Viewer } from "./live";
+import { AreasChange } from "../../vtt/src/shared/areas";
 import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
@@ -126,6 +127,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return s.success ? answer(await room.setSight(sight[1]!, s.data)) : fail(400, "That can't be set.", "bad-request");
     }
     if (sight?.[2] === "seen" && req.method === "DELETE") return answer(await room.forget(sight[1]!));
+    const areas = /^\/([0-9a-f-]{36})\/areas$/.exec(rest)?.[1];
+    if (areas && req.method === "GET") return answer(await room.areas(areas));
+    if (areas && req.method === "PATCH") {
+      const change = AreasChange.safeParse(await body());
+      return change.success ? answer(await room.changeAreas(areas, change.data)) : fail(400, "Those areas can't be kept.", "bad-request");
+    }
     const lights = /^\/([0-9a-f-]{36})\/lights$/.exec(rest)?.[1];
     if (lights && req.method === "GET") return answer(await room.lights(lights));
     if (lights && req.method === "PATCH") {

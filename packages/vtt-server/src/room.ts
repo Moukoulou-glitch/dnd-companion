@@ -10,6 +10,7 @@ import { Eyes } from "../../vtt/src/shared/eyes";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
+import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { Diagonals } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight } from "@dnd/vtt-contract";
@@ -42,6 +43,8 @@ export interface RoomApi {
   blocks(map: string, small: boolean, at: { x: number; y: number }[], email: string): Promise<ArrayBuffer | null>;
   lights(scene: string): Promise<RoomAnswer<Lights>>;
   changeLights(scene: string, change: LightsChange): Promise<RoomAnswer<{ edition: number }>>;
+  areas(scene: string): Promise<RoomAnswer<Areas>>;
+  changeAreas(scene: string, change: AreasChange): Promise<RoomAnswer<{ edition: number }>>;
   walls(scene: string): Promise<RoomAnswer<Walls>>;
   changeWalls(scene: string, change: WallsChange): Promise<RoomAnswer<{ edition: number }>>;
   cover(scene: string): Promise<RoomAnswer<Fog>>;
@@ -139,6 +142,9 @@ export class RoomStore {
     sql.exec("CREATE TABLE IF NOT EXISTS minis (key INTEGER PRIMARY KEY, body BLOB NOT NULL)");
     // 4d2: whether what was seen stays in sight, dim.
     if (!this.rows<{ name: string }>("PRAGMA table_info(sights)").some((c) => c.name === "memory")) this.sql.exec("ALTER TABLE sights ADD COLUMN memory INTEGER NOT NULL DEFAULT 0");
+    // D3: areas of effect.
+    sql.exec("CREATE TABLE IF NOT EXISTS areas (scene TEXT NOT NULL, id TEXT NOT NULL, bearer TEXT, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
+    sql.exec("CREATE TABLE IF NOT EXISTS area_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
     // 4e: lights set down on a scene, and how light it is without them.
     if (!this.rows<{ name: string }>("PRAGMA table_info(sights)").some((c) => c.name === "ambient")) this.sql.exec("ALTER TABLE sights ADD COLUMN ambient TEXT NOT NULL DEFAULT 'day'");
     sql.exec("CREATE TABLE IF NOT EXISTS lights (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
@@ -233,7 +239,7 @@ export class RoomStore {
     if (!s) return { ok: false, error: "not-found" };
     this.sql.exec("DELETE FROM scenes WHERE id = ?", id);
     this.sql.exec("DELETE FROM tokens WHERE scene = ?", id);
-    for (const t of ["covers", "walls", "wall_editions", "sights", "seen", "lights", "light_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
+    for (const t of ["covers", "walls", "wall_editions", "sights", "seen", "lights", "light_editions", "areas", "area_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
     this.sql.exec("DELETE FROM cut_tiles WHERE scene = ?", id);
     this.dropImages();
     if (!this.rows("SELECT id FROM scenes WHERE map = ? LIMIT 1", s.map).length) this.dropMap(s.map);
@@ -289,6 +295,42 @@ export class RoomStore {
     const edition = this.lightsEdition(scene) + 1;
     this.sql.exec("INSERT OR REPLACE INTO light_editions (scene, edition) VALUES (?, ?)", scene, edition);
     return { ok: true, value: { edition } };
+  }
+
+  // ---- Areas of effect ----
+
+  areasEdition(scene: string): number {
+    return this.rows<{ edition: number }>("SELECT edition FROM area_editions WHERE scene = ?", scene)[0]?.edition ?? 0;
+  }
+  private areasChanged(scene: string): number {
+    const edition = this.areasEdition(scene) + 1;
+    this.sql.exec("INSERT OR REPLACE INTO area_editions (scene, edition) VALUES (?, ?)", scene, edition);
+    return edition;
+  }
+  areas(scene: string): RoomAnswer<Areas> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    const areas = this.rows<{ data: string }>("SELECT data FROM areas WHERE scene = ? ORDER BY rowid", scene).flatMap((r) => {
+      const a = Area.safeParse(JSON.parse(r.data));
+      return a.success ? [a.data] : [];
+    });
+    return { ok: true, value: { edition: this.areasEdition(scene), areas } };
+  }
+  changeAreas(scene: string, { remove, put }: AreasChange): RoomAnswer<{ edition: number }> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    // One that goes with a token goes with one of this scene's.
+    if (put.some((a) => a.on && this.sceneOf(a.on) !== scene)) return { ok: false, error: "not-found" };
+    const after = new Set(this.rows<{ id: string }>("SELECT id FROM areas WHERE scene = ?", scene).map((r) => r.id));
+    for (const id of remove) after.delete(id);
+    for (const a of put) after.add(a.id);
+    if (after.size > AREAS_MAX) return { ok: false, error: "too-many" };
+    for (const id of remove) this.sql.exec("DELETE FROM areas WHERE scene = ? AND id = ?", scene, id);
+    for (const a of put) this.sql.exec("INSERT INTO areas (scene, id, bearer, data) VALUES (?, ?, ?, ?) ON CONFLICT (scene, id) DO UPDATE SET bearer = excluded.bearer, data = excluded.data", scene, a.id, a.on ?? null, JSON.stringify(a));
+    return { ok: true, value: { edition: this.areasChanged(scene) } };
+  }
+  /** Those the DM lets players see; one that goes with a token they aren't told of would give it away. */
+  private seenAreas(scene: string, tokens: SeenToken[]): SeenArea[] {
+    const all = this.areas(scene);
+    return (all.ok ? all.value.areas : []).flatMap(({ shown, ...a }) => (shown && (!a.on || tokens.some((t) => t.id === a.on)) ? [a] : []));
   }
 
   // ---- Sight ----
@@ -593,9 +635,9 @@ export class RoomStore {
     return news;
   }
   /** The table as one player sees it: the scene shown, its tokens that aren't hidden, theirs marked. */
-  table(whose: Whose): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null; picked?: boolean; party?: { token: string; name: string }[] } {
+  table(whose: Whose): { scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null; picked?: boolean; party?: { token: string; name: string }[]; areas: SeenArea[] } {
     const id = this.shown();
-    if (!id) return { scene: null, tokens: [], doors: [] };
+    if (!id) return { scene: null, tokens: [], doors: [], areas: [] };
     const row = this.scene(id)!;
     const { map, grid } = sceneOut(row);
     const look = this.inSight(row, whose);
@@ -624,6 +666,7 @@ export class RoomStore {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },
       tokens,
       doors: doors.map((d) => ({ id: d.id, ax: d.points[0]![0], ay: d.points[0]![1], bx: d.points.at(-1)![0], by: d.points.at(-1)![1], open: !!d.open })),
+      areas: this.seenAreas(id, tokens),
       ...(through === undefined ? {} : { through, picked: this.picked() !== undefined, party: (all.ok ? all.value.tokens : []).flatMap((t) => (t.character ? [{ token: t.id, name: t.label || people.get(t.character)?.name || "Creature" }] : [])) }),
     };
   }
@@ -771,6 +814,12 @@ export class RoomStore {
   }
   deleteToken(id: string): RoomAnswer<{ ok: true }> {
     if (!this.rows("SELECT id FROM tokens WHERE id = ?", id).length) return { ok: false, error: "not-found" };
+    // What went with it goes with it.
+    const scene = this.sceneOf(id)!;
+    if (this.rows("SELECT id FROM areas WHERE bearer = ?", id).length) {
+      this.sql.exec("DELETE FROM areas WHERE bearer = ?", id);
+      this.areasChanged(scene);
+    }
     this.sql.exec("DELETE FROM tokens WHERE id = ?", id);
     this.dropImages();
     return { ok: true, value: { ok: true } };

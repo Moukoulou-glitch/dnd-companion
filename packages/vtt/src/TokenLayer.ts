@@ -224,6 +224,10 @@ export class TokenLayer {
   shownAt(id: string): { x: number; y: number } | undefined {
     return this.made.get(id);
   }
+  standing(id: string): { x: number; y: number; size: number } | undefined {
+    const m = this.made.get(id);
+    return m && { x: m.x, y: m.y, size: m.token.size };
+  }
   /** Those that go along when this one's dragged. */
   together(id: string): Drawn[] {
     return this.group.has(id) ? [...this.group].flatMap((g) => (g === id ? [] : (this.made.get(g)?.token ?? []))) : [];

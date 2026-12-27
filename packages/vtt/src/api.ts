@@ -1,6 +1,7 @@
 import { FightDone, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
+import { Areas, type AreasChange } from "./shared/areas";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
@@ -72,6 +73,8 @@ export const api = {
   sight: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/sight`, Sight),
   setSight: (c: string, scene: string, s: Sight) => call("PUT", `${of(c)}/scenes/${scene}/sight`, Ok, undefined, s),
   forget: (c: string, scene: string) => call("DELETE", `${of(c)}/scenes/${scene}/seen`, Ok),
+  areas: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/areas`, Areas),
+  changeAreas: (c: string, scene: string, a: AreasChange) => call("PATCH", `${of(c)}/scenes/${scene}/areas`, WallsKept, undefined, a),
   lights: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/lights`, Lights),
   changeLights: (c: string, scene: string, l: LightsChange) => call("PATCH", `${of(c)}/scenes/${scene}/lights`, WallsKept, undefined, l),
   walls: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/walls`, Walls),

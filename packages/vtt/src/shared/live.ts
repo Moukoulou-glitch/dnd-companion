@@ -4,11 +4,12 @@ import { z } from "zod";
 import { Ambient } from "./lights";
 import { SeenHandout, Handout, Showing } from "./handouts";
 import { Looked } from "./look";
+import { SeenArea } from "./areas";
 import { Diagonals, Ruler } from "./measure";
 import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 10;
+export const LIVE_VERSION = 11;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -84,7 +85,7 @@ export type SeenFight = z.infer<typeof SeenFight>;
 
 export const FromRoom = z.discriminatedUnion("type", [
   /** A player's whole view. */
-  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional(), /** Whether that was picked on it. */ picked: z.boolean().optional(), /** The party's tokens on the map. */ party: z.array(z.object({ token: z.string(), name: z.string() })).optional(), /** How this campaign counts squares. */ diagonals: Diagonals.default("five") }),
+  z.object({ type: z.literal("table"), scene: SeenScene.nullable(), tokens: z.array(SeenToken), doors: z.array(SeenDoor), /** The shared screen's: whose eyes it sees through (none: everyone's). */ through: z.string().nullable().optional(), /** Whether that was picked on it. */ picked: z.boolean().optional(), /** The party's tokens on the map. */ party: z.array(z.object({ token: z.string(), name: z.string() })).optional(), /** How this campaign counts squares. */ diagonals: Diagonals.default("five"), /** Areas of effect the DM lets them see. */ areas: z.array(SeenArea).default([]) }),
   /** What someone else at the table measures, by their name. */
   z.object({ type: z.literal("ruler"), by: z.string(), ruler: Ruler.nullable() }),
   /** What they have to look at, and what's before them now. The DM's: all there is, and who has it. */
@@ -94,7 +95,7 @@ export const FromRoom = z.discriminatedUnion("type", [
   /** The door they tried is locked. */
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
-  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }), diagonals: Diagonals.default("five") }),
+  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }), diagonals: Diagonals.default("five"), /** Its areas of effect, by their edition. */ areas: z.number().default(0) }),
   /** A player's: the combat (none: no combat), told when it changes. */
   z.object({ type: z.literal("order"), fight: SeenFight.nullable() }),
   /** The DM's: the same, all of it. */

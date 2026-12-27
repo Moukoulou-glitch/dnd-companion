@@ -10,6 +10,8 @@ import { Thumb } from "./HandoutsPanel";
 import type { SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
+import type { SeenArea } from "./shared/areas";
+import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
@@ -19,7 +21,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined; areas: SeenArea[] }>();
   const [handouts, setHandouts] = useState<{ all: SeenHandout[]; showing: Showing | null }>({ all: [], showing: null });
   /** The handout open here, and the list of them. */
   const [reading, setReading] = useState<string>();
@@ -95,6 +97,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     if (table?.scene) view.current?.setGrid(table.scene.grid);
   }, [grid, map?.id]);
   const ruler = useRuler(view, table?.scene?.id, table?.scene?.grid, room.say);
+  useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
   useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
   useRulerKey(host, () => !shared && ruler.setOn(!ruler.on));
@@ -143,6 +146,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     view.current?.look(next.x, next.y);
     host.current?.focus({ preventScroll: true });
   };
+  useEsc(full, () => {
+    if (ruler.on) ruler.setOn(false);
+    else if (listed) setListed(false);
+    else if (selected) setSelected(undefined);
+    else return false;
+    host.current?.focus({ preventScroll: true });
+    return true;
+  });
   const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? (shared ? "Show a scene to the players, and it shows here by itself." : "Your DM hasn't put a scene on the table yet. It shows here by itself.") : eyes?.eyes.length === 0 ? (shared ? "None of the characters has a token on this map yet." : "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it.") : undefined;
   const party = table?.party ?? [];
   const see = (of: string | null) => void room.say({ type: "eyes", of });

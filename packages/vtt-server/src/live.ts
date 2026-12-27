@@ -50,7 +50,7 @@ export class Live {
   private view(v: Viewer): FromRoom {
     if (!v.dm) return { type: "table", ...this.store.table(whose(v)), diagonals: this.store.diagonals() };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen(), diagonals: this.store.diagonals() };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen(), diagonals: this.store.diagonals(), areas: v.look ? this.store.areasEdition(v.look) : 0 };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {

@@ -1251,3 +1251,14 @@ textarea.field {
 .field.short {
   width: 110px;
 }
+
+.swatch {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.small.block {
+  display: block;
+}

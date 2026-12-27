@@ -3,6 +3,7 @@ import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/s
 import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts.js";
 import type { Diagonals } from "../../vtt/src/shared/measure.js";
 import type { Screen, Sight } from "../../vtt/src/shared/live.js";
+import type { AreasChange } from "../../vtt/src/shared/areas.js";
 import type { LightsChange } from "../../vtt/src/shared/lights.js";
 import type { WallsChange } from "../../vtt/src/shared/walls.js";
 import type { FogChange } from "../../vtt/src/shared/fog.js";
@@ -40,6 +41,8 @@ export function rooms() {
           setSight: async (id: string, x: Sight) => s.setSight(id, x),
           forget: async (id: string) => s.forget(id),
           blocks: async (m: string, small: boolean, at: { x: number; y: number }[], email: string) => s.blocks(m, small, at, email),
+          areas: async (id: string) => s.areas(id),
+          changeAreas: async (id: string, c: AreasChange) => s.changeAreas(id, c),
           lights: async (id: string) => s.lights(id),
           changeLights: async (id: string, c: LightsChange) => s.changeLights(id, c),
           walls: async (id: string) => s.walls(id),

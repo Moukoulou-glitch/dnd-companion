@@ -6,6 +6,8 @@ import { loadTile, packOf } from "./tiles";
 import { paintOpen } from "./cutTiles";
 import { BlockSource } from "./BlockSource";
 import { Veil } from "./Veil";
+import { AreaLayer } from "./AreaLayer";
+import type { Bearer, SeenArea } from "./shared/areas";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
 import type { Diagonals, Ruler, Spot } from "./shared/measure";
@@ -94,6 +96,7 @@ export class MapView {
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
   private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
+  private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id));
   private doors: SeenDoor[] = [];
   private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
@@ -144,8 +147,8 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.doorSigns, this.tokens.world, this.drawing, this.rulers.lines, this.box);
-    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.rulers.words);
+    this.above.addChild(this.spread.shapes, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -333,6 +336,15 @@ export class MapView {
     this.host.classList.toggle("boxing", !!tool);
     this.redraw();
   }
+  /** Areas of effect; `doing`: the one in hand; `touched`: ringed. */
+  setAreas(areas: SeenArea[], doing?: () => SeenArea | undefined, touched: { id: string; how: "in" | "edge" }[] = []) {
+    Object.assign(this.spread, { areas, doing, touched });
+    this.ask();
+  }
+  /** A token where it's drawn now, and how big it is. */
+  bearer(id: string): Bearer | undefined {
+    return this.tokens.standing(id);
+  }
   /** What someone measures, by their name; one's own: "" (nobody named: all the others' go). */
   setRuler(by: string | undefined, ruler?: Ruler) {
     if (by === undefined) this.rulers.clearOthers();
@@ -345,8 +357,12 @@ export class MapView {
   }
   /** Who stands at a point, as a place to measure from. */
   standing(x: number, y: number): Spot | undefined {
-    const t = this.tokens.at(x, y);
+    const t = this.tokenAt(x, y);
     return t && { x: t.x, y: t.y, size: t.size };
+  }
+  tokenAt(x: number, y: number): (Bearer & { id: string }) | undefined {
+    const t = this.tokens.at(x, y);
+    return t && { id: t.id, x: t.x, y: t.y, size: t.size };
   }
   private flame?: ReturnType<typeof setTimeout> | undefined;
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -495,6 +511,7 @@ export class MapView {
     this.drawing.clear();
     this.tool?.draw(this.drawing, this.scale);
     const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
+    this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y);
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
     this.app.render();
     if (more) this.ask();
