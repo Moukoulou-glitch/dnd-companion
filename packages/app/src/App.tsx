@@ -836,7 +836,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.asks]);
   /** Damage from a failed save, waiting a moment for this character's reactions (Stone's Endurance, Hellish Rebuke). */
-  const [localDamage, setLocalDamage] = useState<{ targetId: string; fromId: string; fromName: string; what: string; parts: { amount: number; type?: string }[]; magical: boolean; fromSpell: boolean; rules?: ReturnType<typeof saveDamageRules>; deadline: number } | null>(null);
+  const [localDamage, setLocalDamage] = useState<{ targetId: string; fromId: string; fromName: string; what: string; parts: { amount: number; type?: string }[]; magical: boolean; fromSpell: boolean; saved: boolean; rules?: ReturnType<typeof saveDamageRules>; deadline: number } | null>(null);
   /** A sheet in an exchange: the open character's own, or a party member's as the party sees it. */
   function sheetOf(id: string): DerivedSheet | undefined {
     if (id === live.current.selectedId && live.current.sheet) return live.current.sheet;
@@ -947,7 +947,7 @@ export function App() {
         const raw = dmg.map((o) => ({ amount: o.payload.amount, ...(o.payload.damageType ? { type: o.payload.damageType } : {}) }));
         if (mine && raw.length && damageOptions(mine, { parts: raw }).length) {
           if (!ans.success) for (const o of effectOps(b)) live.current.actOn(a.targetId, o.type, o.payload);
-          setLocalDamage({ targetId: a.targetId, fromId: a.fromId, fromName: a.fromName, what: b.what, parts: raw, magical: !!b.magical, fromSpell: !!b.spell, rules: saveDamageRules(b, !!ans.success), deadline: Date.now() + asksLive.current.skew + 20_000 });
+          setLocalDamage({ targetId: a.targetId, fromId: a.fromId, fromName: a.fromName, what: b.what, parts: raw, magical: !!b.magical, fromSpell: !!b.spell, saved: !!ans.success, rules: saveDamageRules(b, !!ans.success), deadline: Date.now() + asksLive.current.skew + 20_000 });
         } else for (const o of ops) live.current.actOn(a.targetId, o.type, o.payload);
       } else {
         if (ops.length) void live.current.partySend(a.fromId, a.targetId, ops);
@@ -6937,9 +6937,34 @@ export function App() {
     live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${what}: ${to} wasn't asked (${r}).` : `${what}: ${amount} ${type} damage, ${to} makes a DC ${dc} Dexterity save (half on a success)${toId.startsWith("m:") ? ": your DM rolls it" : ""}.`, canUndo: false });
   }
   /** Asks a party member to save (Sacred Flame) and shows the answers as they come. */
-  async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string, meta?: { careful: string[]; heightened?: string }) {
+  async function askSaves(targets: string[], body: Omit<AskSave, "kind">, title: string, meta?: { careful: string[]; heightened?: string }, formLater = false) {
     const ch = live.current.character;
     if (!ch) return;
+    // R1: a spell that changes their form (Polymorph): the caster picks which creature, before they roll.
+    const into = body.effect && !body.effect.form && !formLater ? effReg().find(body.effect.effect, "effect")?.transform : undefined;
+    if (into && live.current.sheet) {
+      const names = saveTargetList();
+      const who = targets.map((id) => names.find((x) => x.id === id)?.name ?? "them").join(", ");
+      const kind = shapeKindOf(into);
+      return void open(body.what, () => (
+        <>
+          <TransformPanel
+            kind={kind}
+            of={who}
+            sheet={live.current.sheet!}
+            reg={registry}
+            character={{} as Character}
+            onPick={(_k, d) => void askSaves(targets, { ...body, effect: { ...body.effect!, form: { creature: d.id, name: d.name, kind } } }, title, meta)}
+          />
+          <button
+            className="link"
+            onClick={() => void askSaves(targets, body, title, meta, true)}
+          >
+            Your DM picks the form later
+          </button>
+        </>
+      ));
+    }
     // Careful or Heightened Spell on this casting: who, among those asked, first.
     const cm = castMeta.current;
     if (!meta && cm && body.spell?.id === cm.spell && !cm.asked && (cm.careful !== undefined || cm.heightened)) {
@@ -6951,7 +6976,7 @@ export function App() {
           targets={targets.map((id) => ({ id, name: names.find((x) => x.id === id)?.name ?? live.current.party.find((p) => p.id === id || `party:${p.id}` === id)?.character.name ?? "them" }))}
           {...(cm.careful !== undefined ? { careful: cm.careful } : {})}
           {...(cm.heightened ? { heightened: true } : {})}
-          onDone={(r) => void askSaves(targets, body, title, r)}
+          onDone={(r) => void askSaves(targets, body, title, r, formLater)}
         />
       ));
     }
@@ -7303,7 +7328,7 @@ export function App() {
             ))}
             {localDamage && localDamage.targetId === s.selectedId && (
               <DamagePrompt
-                title={`${localDamage.fromName}'s ${localDamage.what}: you failed the save.`}
+                title={`${localDamage.fromName}'s ${localDamage.what}: you ${localDamage.saved ? "made the save, half damage" : "failed the save"}.`}
                 forName={c.name}
                 hp={`HP ${hpNow}/${sheet.hpMax.total}`}
                 parts={localDamage.parts}

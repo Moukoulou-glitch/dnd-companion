@@ -1,3 +1,4 @@
+import type { ShapeKind } from "@dnd/engine";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ability } from "@dnd/schema";
 import { Cloud, type PartyAsk } from "./cloud";
@@ -50,6 +51,8 @@ export interface AskSave {
     custom?: { name: string; text?: string };
     rounds?: number;
     minutes?: number;
+    /** R1: the form the caster picked (Polymorph): it comes with the effect. */
+    form?: { creature: string; name: string; kind: ShapeKind };
   };
 }
 
@@ -907,11 +910,12 @@ export function effectPayload(e: NonNullable<AskSave["effect"]>) {
   };
 }
 /** A failed save's effect, and the caster's DC kept on it for its repeat saves. */
-export function effectOps(b: AskSave): { type: "addEffect" | "updateEffect"; payload: Record<string, unknown> }[] {
+export function effectOps(b: AskSave): { type: "addEffect" | "updateEffect" | "transform"; payload: Record<string, unknown> }[] {
   if (!b.effect) return [];
   return [
     { type: "addEffect", payload: effectPayload(b.effect) },
     { type: "updateEffect", payload: { instanceId: b.effect.instanceId, dc: b.dc } },
+    ...(b.effect.form ? [{ type: "transform" as const, payload: { kind: b.effect.form.kind, creature: b.effect.form.creature, uses: 0, effect: b.effect.instanceId } }] : []),
   ];
 }
 

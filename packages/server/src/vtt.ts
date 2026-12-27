@@ -240,7 +240,7 @@ export function bridge(env: Env): Bridge {
         for (const c of changes) {
           const e = order.find((x) => x.key === c.key && x.kind === "monster");
           const to = e && settled(e, c);
-          const res = to ? await ask({ action: "monster", key: c.key, ...to }) : undefined;
+          const res = to ? await ask({ action: "monster", key: c.key, ...to, ...(c.do === "hurt" && e?.form ? { over: Math.max(0, c.amount - (e.temp ?? 0) - (e.hp ?? 0)) } : {}) }) : undefined;
           if (res?.ok) order = ((await res.json()) as { order: CombatEntry[] }).order;
           else missed++;
         }

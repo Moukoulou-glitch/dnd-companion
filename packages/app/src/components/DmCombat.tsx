@@ -6,10 +6,10 @@ import { registry } from "../content";
 import type { Ability } from "@dnd/schema";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
-import { concentrationSave, kindName, legendaryResistance, lrLeftOf, monsterSheet, trueName } from "../monsterAsks";
+import { concentrationSave, kindName, legendaryResistance, lrLeftOf, monsterDamage, monsterSheet, trueName } from "../monsterAsks";
 import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
 import { CombatLogView, PartySummary } from "./PartySummary";
-import { GroupRoll, MonsterEffects, MonsterRolls } from "./MonsterRolls";
+import { GroupRoll, heldNoMore, MonsterEffects, MonsterRolls } from "./MonsterRolls";
 import { StatBlockEditor } from "./StatBlockEditor";
 import { loadDmCreatures } from "../dmCreatures";
 import { MonsterActs, MonsterIncoming, type DmTools, type MonsterAsks } from "./MonsterActs";
@@ -163,7 +163,7 @@ export function DmCombat({ tools, ma, start, openSheet, send, pc }: { tools?: Dm
       return (
         <>
           {tools && <MonsterIncoming encounters={data.encounters} ma={ma} reload={() => load(true)} />}
-          <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(tools ? { ma } : {})} onEdit={(start) => setView({ kind: "edit", enc: vEnc.id, key: m.key, ...(start ? { start } : {}) })} />
+          <MonsterView e={vEnc} m={m} back={() => setView(null)} run={run} {...(pc ? { look: pc } : {})} {...(tools ? { ma } : {})} onEdit={(start) => setView({ kind: "edit", enc: vEnc.id, key: m.key, ...(start ? { start } : {}) })} />
         </>
       );
   }
@@ -529,14 +529,17 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
                 <span>
                   {trueName(x)}
                   {x.trueName && <span className="alias-tag">🎭 {x.name}</span>}
+                  {x.form && <span className="alias-tag form">{x.form.name}</span>}
                   {(x.hp ?? 0) <= 0 && <em> · down</em>}
                 </span>
                 <small>
                   AC {x.ac} · HP {x.hp}/{x.maxHp}
                   {x.temp ? ` +${x.temp}` : ""}
                   {x.conditions?.length ? ` · ${x.conditions.join(", ")}` : ""}
+                  {x.effects?.length ? ` · ${x.effects.map((f) => f.name).join(", ")}` : ""}
                   {x.recharge?.length ? ` · recharging` : ""}
                 </small>
+                {x.effects?.some((f) => heldNoMore(f, look)) && <small className="warn">Its caster stopped concentrating: {x.effects.filter((f) => heldNoMore(f, look)).map((f) => f.name).join(", ")}</small>}
                 <span className="enc-hp" aria-hidden="true">
                   <i style={{ width: `${Math.max(0, Math.min(100, (100 * (x.hp ?? 0)) / Math.max(1, x.maxHp ?? 1)))}%` }} />
                 </span>
@@ -1025,7 +1028,16 @@ function AliasRow({ m, patch }: { m: EncounterEntry; patch: (p: Record<string, u
   );
 }
 
-function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void>; ma?: MonsterAsks; onEdit?: (start?: CreatureDef) => void }) {
+/** The highest level among the fight's characters: what a form's CR is read against, until the DM says otherwise. */
+const tableLevel = (e: Encounter, look?: (id: string) => DmPc | undefined): number => {
+  const levels = e.order.flatMap((x) => {
+    const p = x.characterId ? look?.(x.characterId) : undefined;
+    return p ? [(p.classes.match(/\d+/g) ?? []).reduce((n, l) => n + Number(l), 0)] : [];
+  });
+  return Math.min(20, Math.max(...levels, 0) || 20);
+};
+
+function MonsterView({ e, m, back, run, ma, onEdit, look }: { look?: (id: string) => DmPc | undefined; e: Encounter; m: EncounterEntry; back: () => void; run: (p: Promise<unknown>) => Promise<void>; ma?: MonsterAsks; onEdit?: (start?: CreatureDef) => void }) {
   const [amount, setAmount] = useState("");
   const [rolled, setRolled] = useState("");
   const def = m.creature ? registry.find(m.creature, "creature") : undefined;
@@ -1035,7 +1047,9 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
   const temp = m.temp ?? 0;
   const damage = () => {
     const fromTemp = Math.min(temp, n);
-    const left = Math.max(0, hp - (n - fromTemp));
+    const dealt = monsterDamage(m, n);
+    // R1: a form at 0 isn't it at 0: it's back in its own form.
+    const left = dealt.hp === 0 && !dealt.down ? 1 : dealt.hp;
     // C5: its concentration is tested (or ends at 0).
     let lost = false;
     if (m.concentration) {
@@ -1048,7 +1062,8 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
         setConcAsk(m.concentration);
       }
     }
-    void patch({ temp: temp - fromTemp, hp: left, ...(lost ? { concentration: null } : {}) });
+    if (dealt.over !== undefined) setRolled((was) => `${was ? `${was} ` : ""}${m.form!.name}: ${dealt.text}.`);
+    void patch({ temp: temp - fromTemp, hp: dealt.hp, ...(dealt.over !== undefined ? { over: dealt.over } : {}), ...(lost ? { concentration: null } : {}) });
     if (lost) void endHeld(m.concentration!);
     setAmount("");
   };
@@ -1076,6 +1091,7 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
           <h3 className="level-head">
             {trueName(m)}
             {m.trueName && <span className="alias-tag">🎭 {m.name}</span>}
+            {m.form && <span className="alias-tag form">{m.form.name}</span>}
           </h3>
           <p className="note">
             {def ? `${def.size} ${def.type}${def.alignment ? `, ${def.alignment}` : ""} · CR ${crText(def.cr)}` : m.custom?.cr !== undefined ? `CR ${crText(m.custom.cr)}` : "Your own creature"}
@@ -1125,7 +1141,16 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
             </button>
           );
         })}
+        {/* Anything else it was given by name: a tap takes it off. */}
+        {(m.conditions ?? [])
+          .filter((c) => !(CONDITIONS as readonly string[]).includes(c))
+          .map((c) => (
+            <button key={c} className="chip on" aria-pressed onClick={() => void patch({ conditions: (m.conditions ?? []).filter((x) => x !== c) })}>
+              {c} ×
+            </button>
+          ))}
       </div>
+      <MonsterEffects m={m} def={def} patch={patch} {...(look ? { look } : {})} level={tableLevel(e, look)} />
       {withRecharge.length > 0 && (
         <div className="chips" style={{ marginTop: 8 }}>
           {withRecharge
@@ -1201,7 +1226,6 @@ function MonsterView({ e, m, back, run, ma, onEdit }: { e: Encounter; m: Encount
         )}
       </div>
       {ma && <MonsterActs e={e} m={m} def={def} ma={ma} patch={patch} />}
-      <MonsterEffects m={m} patch={patch} />
       <MonsterRolls m={m} def={def} patch={patch} />
       {def ? (
         <div className="stat-block">

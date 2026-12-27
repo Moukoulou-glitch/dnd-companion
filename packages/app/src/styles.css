@@ -6589,3 +6589,15 @@ html.dice-throwing .dm-alerts { animation: none; }
 .dm-alerts .ask-line .enc-actions > .big { flex: 1 1 0; min-width: 72px; padding-inline: 8px; }
 .dm-alerts .ask-line .enc-actions > input { flex: none; }
 .dm-alerts .ask-line .enc-actions > .link { flex: 1 1 100%; }
+
+/* R1: a monster in another's form. */
+.alias-tag.form { border-style: solid; border-color: var(--teal); color: var(--teal); }
+.monster-effects .form-row { border: 1px solid var(--teal); border-radius: 12px; margin-bottom: 8px; }
+.monster-effects .row .big { flex: none; padding: 0 14px; min-height: 40px; font-size: 1rem; }
+.monster-effects > .enc-actions { grid-template-columns: 1fr 1fr; margin: 8px 0 0; }
+.monster-effects .fx-text, .short-rows .row-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.monster-effects .fx-text { cursor: pointer; }
+.monster-effects .fx-text.whole { -webkit-line-clamp: unset; }
+.short-rows .row-sub { -webkit-line-clamp: 2; }
+.monster-effects > .row { flex-wrap: wrap; }
+.monster-effects > .row > .row-main { flex: 1 1 220px; }

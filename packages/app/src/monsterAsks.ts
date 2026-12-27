@@ -209,10 +209,12 @@ const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}`;
 
 /** The monster's sheet from its stat block, or from what the DM gave their own creature. */
 export function monsterSheet(
-  entry: { name: string; ac?: number; custom?: { saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; magicResistance?: boolean } },
+  entry: { name: string; ac?: number; effects?: MonsterEffect[]; custom?: { saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; magicResistance?: boolean } },
   def?: { abilities: Partial<Record<Ability, number>>; skills?: Record<string, number>; saves?: Partial<Record<Ability, number>>; resist?: string[]; immune?: string[]; vulnerable?: string[]; conditionImmune?: string[]; traits?: { name: string }[] },
 ): MonsterSheet {
   const c = entry.custom ?? {};
+  // R1: what its effects make it resist (Stoneskin), besides its own.
+  const also = (k: "resist" | "immune" | "vulnerable") => (entry.effects ?? []).flatMap((x) => x.mods?.[k] ?? []);
   const saves = Object.fromEntries(
     ABILITIES.map((a) => {
       const own = def?.saves?.[a] ?? c.saves?.[a];
@@ -227,9 +229,9 @@ export function monsterSheet(
     ...(def?.skills ? { skills: def.skills } : {}),
     ...(def?.abilities ? { abilities: def.abilities } : {}),
     saves,
-    resist: def?.resist ?? c.resist ?? [],
-    immune: def?.immune ?? c.immune ?? [],
-    vulnerable: def?.vulnerable ?? c.vulnerable ?? [],
+    resist: [...(def?.resist ?? c.resist ?? []), ...also("resist")],
+    immune: [...(def?.immune ?? c.immune ?? []), ...also("immune")],
+    vulnerable: [...(def?.vulnerable ?? c.vulnerable ?? []), ...also("vulnerable")],
     conditionImmune: (def?.conditionImmune ?? c.conditionImmune ?? []).map((x) => x.toLowerCase()),
     magicResistance: def ? !!def.traits?.some((t) => /^magic resistance/i.test(t.name)) : !!c.magicResistance,
   };
@@ -241,6 +243,7 @@ export function monsterSheet(
  */
 export function ruleCovers(rule: string, type: string | undefined, how: { magical?: boolean; fromSpell?: boolean }): boolean {
   const r = rule.toLowerCase();
+  if (r === "all") return true;
   if (/damage from spells/.test(r)) return !!how.fromSpell;
   if (!type) return false;
   const t = type.toLowerCase();
@@ -285,6 +288,19 @@ export function monsterSave(ms: MonsterSheet, ability: Ability, dc: number, how:
 export function afterDamage(hp: number, temp: number, amount: number): { hp: number; temp: number } {
   const fromTemp = Math.min(temp, amount);
   return { hp: Math.max(0, hp - (amount - fromTemp)), temp: temp - fromTemp };
+}
+
+/**
+ * R1: damage on a monster that may be in another's form: the form's hit points go first; at 0 it's back in its own,
+ * with what's left over (`over`, for the server) landing there. `down`: really at 0 hit points.
+ */
+export function monsterDamage(m: { hp?: number; temp?: number; form?: { was: { hp?: number } } }, amount: number): { hp: number; temp: number; over?: number; down: boolean; text: string } {
+  const hp = m.hp ?? 0;
+  const a = afterDamage(hp, m.temp ?? 0, amount);
+  if (!m.form || a.hp > 0 || hp <= 0) return { ...a, down: a.hp === 0, text: String(a.hp) };
+  const over = Math.max(0, amount - Math.min(m.temp ?? 0, amount) - hp);
+  const own = Math.max(0, (m.form.was.hp ?? 0) - over);
+  return { ...a, over, down: own === 0, text: `0: back in its own form, ${own} HP` };
 }
 
 /** How hurt it is, as players see it (the server's own words). */
@@ -488,6 +504,8 @@ export function effectRoll(entry: { effects?: MonsterEffect[]; conditions?: stri
     if (kind === "save" && ability === "dex" && m.dexSave) terms.push({ name: e.name, value: m.dexSave });
     const mode = kind === "attack" ? m.attackMode : kind === "save" ? m.saveMode : m.checkMode;
     if (mode) (modes.push(mode), why.push(`${e.name}: ${mode}`));
+    const some = ability && (kind === "save" ? m.saveModes?.[ability] : kind === "check" ? m.checkModes?.[ability] : undefined);
+    if (some) (modes.push(some), why.push(`${e.name}: ${some}`));
     if (kind === "save" && ability === "dex" && m.dexSaveMode) (modes.push(m.dexSaveMode), why.push(`${e.name}: ${m.dexSaveMode} on Dexterity saves`));
   }
   if (kind === "attack") {

@@ -294,6 +294,37 @@ export interface CombatEntry {
   laMax?: number;
   laLeft?: number;
   concentration?: string;
+  /** R1: in another creature's form (Polymorph): `creature` and the numbers above are the form's, `was` its own. */
+  form?: MonsterForm;
+}
+interface MonsterForm {
+  name: string;
+  /** The effect (its id in `effects`) that holds it: either gone, the other is too. */
+  effect?: string;
+  was: Pick<CombatEntry, "creature" | "custom" | "ac" | "hp" | "maxHp" | "recharge" | "lrMax" | "lrUsed" | "laMax" | "laLeft">;
+}
+const FORM_KEPT = ["creature", "custom", "ac", "hp", "maxHp", "recharge", "lrMax", "lrUsed", "laMax", "laLeft"] as const;
+/** R1: it takes a form: its own numbers are kept (once: a form changed for another keeps the first ones), the form's stand. */
+function takeForm(e: CombatEntry, v: Record<string, unknown>): boolean {
+  const name = short(v.name, 60);
+  const hp = int(v.hp, 1, 5000);
+  const ac = int(v.ac, 0, 40);
+  if (!name || hp === undefined || ac === undefined || typeof v.creature !== "string" || !CREATURE_ID.test(v.creature)) return false;
+  const was = e.form?.was ?? (Object.fromEntries(FORM_KEPT.flatMap((k) => (e[k] === undefined ? [] : [[k, e[k]]]))) as MonsterForm["was"]);
+  for (const k of FORM_KEPT) delete e[k];
+  Object.assign(e, { creature: v.creature, ac, hp, maxHp: hp, recharge: [] });
+  e.form = { name, was, ...(short(v.effect, 60) ? { effect: short(v.effect, 60)! } : {}) };
+  return true;
+}
+/** Back in its own form, with the hit points it had less what the form couldn't take; the effect that held it ends. */
+function endForm(e: CombatEntry, over = 0): void {
+  if (!e.form) return;
+  const { was, effect } = e.form;
+  for (const k of FORM_KEPT) delete e[k];
+  Object.assign(e, was);
+  e.hp = Math.max(0, (was.hp ?? 0) - over);
+  if (effect) e.effects = (e.effects ?? []).filter((x) => x.id !== effect);
+  delete e.form;
 }
 /** M2: an effect on a monster: rounds left (counted down at the start of its turn), and its changes. */
 interface MonsterEffect {
@@ -301,10 +332,15 @@ interface MonsterEffect {
   name: string;
   rounds?: number;
   from?: string;
-  mods?: Record<string, string | number>;
+  mods?: Record<string, unknown>;
   /** The condition it gives (Hold Person: paralyzed): the chip goes when it ends. */
   condition?: string;
+  /** R1: the character who cast it, and whether it lasts only while they concentrate (the DM is told when they stop). */
+  by?: string;
+  concentration?: boolean;
 }
+const CREATURE_ID = /^creature:[A-Za-z0-9:_-]{1,100}$/;
+const MOD_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
 const MOD_DICE = /^[+−-]?\s*(\d+d\d+|\d+)(\s*[+−-]\s*(\d+d\d+|\d+))*$/;
 const MOD_MODES = new Set(["advantage", "disadvantage"]);
 /** An effect as the DM's phone sent it, each part checked. */
@@ -313,22 +349,29 @@ function effectIn(v: unknown): MonsterEffect | undefined {
   const o = v as Record<string, unknown>;
   const name = short(o.name, 60);
   if (!name) return undefined;
-  const mods: Record<string, string | number> = {};
+  const mods: Record<string, unknown> = {};
   if (o.mods && typeof o.mods === "object" && !Array.isArray(o.mods)) {
     for (const [k, x] of Object.entries(o.mods as Record<string, unknown>)) {
-      if (!/^(ac|attack|save|check|dexSave|attackMode|saveMode|checkMode|dexSaveMode|attackers|note)$/.test(k)) continue;
-      if (k === "ac") {
+      if (!/^(ac|attack|damage|save|check|dexSave|attackMode|saveMode|checkMode|dexSaveMode|saveModes|checkModes|attackers|resist|immune|vulnerable|note)$/.test(k)) continue;
+      // R1: a mode for some abilities' saves or checks (Enlarge: Strength), and damage it resists, is immune or vulnerable to.
+      if (k === "saveModes" || k === "checkModes") {
+        const by = x && typeof x === "object" && !Array.isArray(x) ? Object.entries(x as Record<string, unknown>).filter(([a, v2]) => MOD_ABILITIES.includes(a) && typeof v2 === "string" && MOD_MODES.has(v2)) : [];
+        if (by.length) mods[k] = Object.fromEntries(by);
+      } else if (k === "resist" || k === "immune" || k === "vulnerable") {
+        const words = Array.isArray(x) ? x.flatMap((w) => (short(w, 80) ? [short(w, 80)!] : [])).slice(0, 14) : [];
+        if (words.length) mods[k] = words;
+      } else if (k === "ac") {
         const n = int(x, -10, 10);
         if (n !== undefined) mods.ac = n;
       } else if (k.endsWith("Mode") || k === "attackers") {
         if (typeof x === "string" && MOD_MODES.has(x)) mods[k] = x;
       } else if (k === "note") {
-        if (short(x, 120)) mods.note = short(x, 120)!;
+        if (short(x, 300)) mods.note = short(x, 300)!;
       } else if (typeof x === "string" && x.length <= 20 && MOD_DICE.test(x.trim())) mods[k] = x.trim();
     }
   }
   const rounds = int(o.rounds, 0, 1000);
-  return { id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}) };
+  return { id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}), ...(short(o.by, 100) ? { by: short(o.by, 100)! } : {}), ...(o.concentration === true ? { concentration: true } : {}) };
 }
 /** C5b: a line in a combat's log. */
 async function logLine(env: Env, encounter: string, at: number, kind: string, text: string, dmText?: string, data?: unknown): Promise<void> {
@@ -359,6 +402,8 @@ function startTurnOf(entriesJson: string, key: string | null): string {
     // The condition an ended one gave goes too (unless another still gives it).
     const gone = ended.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition] : []));
     if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c));
+    // The form it held ends with it.
+    if (e.form?.effect && ended.some((x) => x.id === e.form!.effect)) endForm(e);
   }
   return JSON.stringify(entries);
 }
@@ -478,7 +523,7 @@ export function encounterOut(row: EncounterRow, viewer?: string) {
       viewer === undefined
         ? e
         : e.kind === "monster"
-          ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e) }
+          ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e), ...(e.form ? { formName: e.form.name } : {}) }
           : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer, ...(e.out ? { out: true } : {}) },
     ),
   };
@@ -1252,6 +1297,11 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             const hp = int(p.hp, 0, 5000);
             const was = e.hp ?? 0;
             if (hp !== undefined) e.hp = Math.min(hp, e.maxHp ?? hp);
+            // R1: a form at 0 hit points: its own again, and the damage left over lands on it.
+            if (hp !== undefined && was > 0 && e.hp === 0 && e.form) {
+              lines.push(["note", `${e.name} is back in its own form.`]);
+              endForm(e, int(p.over, 0, 5000) ?? 0);
+            }
             // C5b: in the log when it falls (or is back up).
             if (hp !== undefined && was > 0 && e.hp === 0) lines.push(["down", `${e.name} is down.`]);
             if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) lines.push(["up", `${e.name} is back up.`]);
@@ -1259,6 +1309,14 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             if (temp !== undefined) e.temp = temp;
             if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
             if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [effectIn(x)!] : [])).slice(0, 20);
+            // R1: into a form, or out of it; the effect that holds it ended: out of it too.
+            if (p.form && typeof p.form === "object" && !Array.isArray(p.form)) {
+              if (!takeForm(e, p.form as Record<string, unknown>)) return fail(400, "That form can't be used.");
+              lines.push(["note", `${e.name} turns into: ${e.form!.name}.`]);
+            } else if (e.form && (p.form === null || (Array.isArray(p.effects) && e.form.effect && !(e.effects ?? []).some((x) => x.id === e.form!.effect)))) {
+              lines.push(["note", `${e.name} is back in its own form.`]);
+              endForm(e);
+            }
             if (Array.isArray(p.recharge)) e.recharge = (p.recharge as unknown[]).flatMap((c) => (short(c, 80) ? [short(c, 80)!] : [])).slice(0, 20);
             if (short(p.name, 60)) e.name = short(p.name, 60)!;
             // P2: the name players are told; none (or its own): its own again, said in the log when the DM reveals it.

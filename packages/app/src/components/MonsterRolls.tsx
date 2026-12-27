@@ -1,8 +1,13 @@
 import { useState } from "react";
-import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, type CreatureDef, type Skill } from "@dnd/schema";
+import { shapeKindOf, type DerivedSheet, type ShapeKind } from "@dnd/engine";
+import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, type Character, type CreatureDef, type EffectDef, type Skill } from "@dnd/schema";
 import { AdminApi, type EffectMods, type Encounter, type EncounterEntry, type MonsterEffect } from "../cloud";
 import { registry } from "../content";
-import { afterDamage, changeSave, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, kindName, lrLeftOf, monsterRoll, monsterSheet, rollDice, trueName, type Mode } from "../monsterAsks";
+import { changeSave, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, kindName, lrLeftOf, monsterDamage, monsterRoll, monsterSheet, rollDice, trueName, type Mode } from "../monsterAsks";
+import { effectIds, effectOnMonster, formOf } from "../monsterEffects";
+import { AddEffectPanel } from "./Effects";
+import { TransformPanel } from "./Shapes";
+import type { DmPc } from "./DmCharacters";
 import { SaveChange } from "./SaveChange";
 import type { MonsterAsks } from "./MonsterActs";
 
@@ -216,8 +221,7 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
     const d = raw > 0 ? damageOnMonster([{ amount: raw, ...(dtype.trim() ? { type: dtype.trim().toLowerCase() } : {}) }], ms, { magical: magic, fromSpell: magic }) : undefined;
     const lands = d?.total ?? 0;
     const c = !ok && cond ? conditionFrom({ effect: `condition:${cond}`, name: cond }, ms) : {};
-    const after = afterDamage(m.hp ?? 0, m.temp ?? 0, lands);
-    const down = after.hp === 0;
+    const { down } = monsterDamage(m, lands);
     const rawConc: { holds: boolean; text: string } | undefined = !!m.concentration && lands > 0 ? (down ? { holds: false, text: "drops to 0: concentration ends" } : concentrationSave(ms, lands, 1 + Math.floor(Math.random() * 20), m.conditions ?? [], m.effects ?? [])) : undefined;
     const concFailed = !!rawConc && !rawConc.holds && !down;
     // L1: Legendary Resistance keeps it (not at 0 hit points).
@@ -231,11 +235,11 @@ export function GroupRoll({ e, ma, run, onClose }: { e: Encounter; ma?: MonsterA
     for (const l of lines) {
       const m = e.order.find((x) => x.key === l.key);
       if (!m) continue;
-      const after = afterDamage(m.hp ?? 0, m.temp ?? 0, l.lands);
+      const after = monsterDamage(m, l.lands);
       const conditions = l.chip && !(m.conditions ?? []).includes(l.chip) ? [...(m.conditions ?? []), l.chip] : undefined;
       const lost = m.concentration && l.conc && !l.conc.holds ? m.concentration : undefined;
       const spent = (l.useLr ? 1 : 0) + (l.concLr && l.concFailed ? 1 : 0);
-      const patch = { ...(l.lands > 0 ? { hp: after.hp, temp: after.temp } : {}), ...(conditions ? { conditions } : {}), ...(spent ? { lrUsed: Math.min(m.lrMax ?? 0, (m.lrUsed ?? 0) + spent) } : {}), ...(lost ? { concentration: null } : {}) };
+      const patch = { ...(l.lands > 0 ? { hp: after.hp, temp: after.temp, ...(after.over !== undefined ? { over: after.over } : {}) } : {}), ...(conditions ? { conditions } : {}), ...(spent ? { lrUsed: Math.min(m.lrMax ?? 0, (m.lrUsed ?? 0) + spent) } : {}), ...(lost ? { concentration: null } : {}) };
       if (Object.keys(patch).length) await admin.combatDo(e.id, "monster", { key: m.key, ...patch });
       const label = kind === "save" ? `${ABILITY_NAMES[ability]} save` : `${skill ? SKILL_NAMES[skill as Skill] : ABILITY_NAMES[ability]} check`;
       const health = healthOf(l.lands > 0 ? after.hp : (m.hp ?? 0), m.maxHp ?? m.hp ?? 1);
@@ -413,6 +417,9 @@ export function modsText(m: EffectMods | undefined): string {
   if (m.attack) bits.push(`attacks ${m.attack}`);
   if (m.save) bits.push(`saves ${m.save}`);
   if (m.check) bits.push(`checks ${m.check}`);
+  if (m.damage) bits.push(`weapon damage ${m.damage}`);
+  for (const [k, what] of [["saveModes", "saves"], ["checkModes", "checks"]] as const) for (const [ab, mode] of Object.entries(m[k] ?? {})) bits.push(`${short(ab as Ability)} ${what}: ${mode}`);
+  for (const [k, what] of [["resist", "resistant to"], ["immune", "immune to"], ["vulnerable", "vulnerable to"]] as const) if (m[k]?.length) bits.push(`${what} ${m[k]!.join(", ")}`);
   if (m.dexSave) bits.push(`Dex saves ${m.dexSave}`);
   if (m.attackMode) bits.push(`its attacks: ${m.attackMode}`);
   if (m.saveMode) bits.push(`its saves: ${m.saveMode}`);
@@ -422,18 +429,45 @@ export function modsText(m: EffectMods | undefined): string {
   return bits.join(" · ");
 }
 
+/** What isn't a spell or an effect of the list: one tap each. */
+const QUICK = ["dodge", "reckless"];
+/** R1: an effect a character's concentration held, and they don't concentrate on it now (by the app's word). */
+export const heldNoMore = (fx: MonsterEffect, look?: (id: string) => DmPc | undefined): boolean => {
+  const p = fx.by && fx.concentration ? look?.(fx.by) : undefined;
+  const now = p?.concentration?.toLowerCase();
+  // By the spell's name: "Τεστ Δέος's Polymorph", or the effect's own.
+  return !!p && !(now && (fx.name.toLowerCase().startsWith(now) || !!fx.from?.toLowerCase().endsWith(now)));
+};
+
 /**
  * M2: effects on the monster: put on from the list (Bless, Bane, Slow, Hold Person…) or the DM's own (its name, how
  * long, what it changes); they count down at the start of its turn and change its rolls and AC where the app knows how.
  */
-export function MonsterEffects({ m, patch }: { m: EncounterEntry; patch: (p: Record<string, unknown>) => Promise<void> }) {
+export function MonsterEffects({ m, def, patch, level = 20, look }: { m: EncounterEntry; def?: CreatureDef | undefined; patch: (p: Record<string, unknown>) => Promise<void>; /** The level a form's CR is read against (your table's rule: the caster's). */ level?: number; /** A character as it is now: whether it still concentrates. */ look?: (id: string) => DmPc | undefined }) {
+  // R1: choosing a form: for an effect just picked or one it has (`fx`), or on its own.
+  /** The effect whose text is open in full. */
+  const [whole, setWhole] = useState<string | null>(null);
+  const [forming, setForming] = useState<{ kind: ShapeKind; fx?: MonsterEffect; isNew?: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
   const [own, setOwn] = useState({ name: "", rounds: "10", ac: "", attack: "", save: "", check: "", attackers: "" });
   const list = m.effects ?? [];
-  const put = (fx: MonsterEffect) => {
+  const put = (fx: MonsterEffect, form?: CreatureDef) => {
     const conditions = fx.condition && !(m.conditions ?? []).includes(fx.condition) ? [...(m.conditions ?? []), fx.condition] : undefined;
-    void patch({ effects: [...list.filter((x) => x.id !== fx.id), fx], ...(conditions ? { conditions } : {}) });
+    void patch({ effects: [...list.filter((x) => x.id !== fx.id), fx], ...(conditions ? { conditions } : {}), ...(form ? { form: formOf(form, fx.id) } : {}) });
     setAdding(false);
+    setForming(null);
+  };
+  const defOf = (fx: MonsterEffect) => effectIds(fx.id).map((id) => registry.find(id, "effect")).find(Boolean);
+  const pick = (d: EffectDef, choice?: string) => {
+    // A condition is its chip.
+    if (d.category === "condition") {
+      const c = d.name.toLowerCase();
+      if (!(m.conditions ?? []).includes(c)) void patch({ conditions: [...(m.conditions ?? []), c] });
+      return setAdding(false);
+    }
+    const fx = effectOnMonster(d, { ...(choice ? { choice } : {}), ac: m.ac ?? 10, ...(def ? { creature: def } : {}) });
+    if (d.transform) return setForming({ kind: shapeKindOf(d.transform), fx, isNew: true });
+    put(fx);
   };
   const end = (fx: MonsterEffect) => {
     const rest = list.filter((x) => x.id !== fx.id);
@@ -441,10 +475,47 @@ export function MonsterEffects({ m, patch }: { m: EncounterEntry; patch: (p: Rec
     void patch({ effects: rest, ...(dropChip ? { conditions: (m.conditions ?? []).filter((c) => c !== fx.condition) } : {}) });
   };
   const term = (v: string) => (v.trim() && /^[+−-]?\s*(\d+d\d+|\d+)(\s*[+−-]\s*(\d+d\d+|\d+))*$/.test(v.trim()) ? (/^[+−-]/.test(v.trim()) ? v.trim() : `+${v.trim()}`) : undefined);
+  if (forming)
+    return (
+      <div className="monster-effects">
+        <p className="sub-head">{forming.fx ? `${forming.fx.name}: which creature?` : "Turn it into"}</p>
+        <TransformPanel
+          kind={forming.kind}
+          of={trueName(m)}
+          sheet={{ level } as unknown as DerivedSheet}
+          reg={registry}
+          character={(m.form ? { shape: {} } : {}) as Character}
+          onPick={(_k, d) => (forming.fx ? put(forming.fx, d) : (void patch({ form: formOf(d) }), setForming(null)))}
+        />
+        <div className="enc-actions">
+          <button className="big" onClick={() => setForming(null)}>
+            Cancel
+          </button>
+          {forming.isNew && (
+            <button className="big" onClick={() => put(forming.fx!)}>
+              Choose it later
+            </button>
+          )}
+        </div>
+      </div>
+    );
   return (
     <div className="monster-effects">
       <p className="sub-head">Effects</p>
-      {!list.length && <p className="note">None.</p>}
+      {m.form && (
+        <div className="row form-row">
+          <div className="row-main">
+            <div className="row-title">In the form of: {m.form.name}</div>
+            <div className="row-sub">
+              Its own: {m.form.was.hp}/{m.form.was.maxHp} HP, AC {m.form.was.ac}. At 0 hit points it's back in it, and the damage left over lands there.
+            </div>
+          </div>
+          <button className="big" onClick={() => void patch({ form: null })}>
+            Turn back
+          </button>
+        </div>
+      )}
+      {!list.length && !m.form && <p className="note">None.</p>}
       {list.map((fx) => (
         <div key={fx.id} className="row">
           <div className="row-main">
@@ -452,29 +523,42 @@ export function MonsterEffects({ m, patch }: { m: EncounterEntry; patch: (p: Rec
               {fx.name}
               {fx.rounds !== undefined ? <small> · {fx.rounds} {fx.rounds === 1 ? "round" : "rounds"} left</small> : null}
             </div>
-            <div className="row-sub">
-              {[fx.from ? `from ${fx.from}` : "", fx.condition ? `${fx.condition}` : "", modsText(fx.mods), fx.mods?.note ?? ""].filter(Boolean).join(" · ")}
+            <div className={`row-sub fx-text${whole === fx.id ? " whole" : ""}`} onClick={() => setWhole(whole === fx.id ? null : fx.id)}>
+              {[fx.from ? (fx.from.includes("'s ") ? fx.from : `from ${fx.from}`) : "", fx.condition ? `${fx.condition}` : "", modsText(fx.mods), fx.mods?.note ?? ""].filter(Boolean).join(" · ")}
             </div>
+            {heldNoMore(fx, look) && <div className="row-sub warn">{look!(fx.by!)!.name} doesn't concentrate on it any more: end it?</div>}
           </div>
+          {defOf(fx)?.transform && (
+            <button className={`big${m.form?.effect === fx.id ? "" : " primary"}`} onClick={() => setForming({ kind: shapeKindOf(defOf(fx)!.transform!), fx })}>
+              {m.form?.effect === fx.id ? "Change form" : "Choose form"}
+            </button>
+          )}
           <button className="big" onClick={() => end(fx)}>
             End
           </button>
         </div>
       ))}
       {!adding ? (
-        <button className="link" onClick={() => setAdding(true)}>
-          + Effect
-        </button>
+        <div className="enc-actions">
+          <button className="big" onClick={() => setAdding(true)}>
+            + Effect or spell
+          </button>
+          <button className="big" onClick={() => setForming({ kind: "truepolymorph" })}>
+            {m.form ? "Another form" : "Change its form"}
+          </button>
+        </div>
       ) : (
-        <div className="group">
-          <div className="chips">
-            {EFFECT_PRESETS.map((p) => (
-              <button key={p.id} className="chip" title={[modsText(p.mods), p.mods.note].filter(Boolean).join(" · ")} onClick={() => put({ id: p.id, name: p.name, mods: p.mods, ...(p.rounds ? { rounds: p.rounds } : {}), ...(p.condition ? { condition: p.condition } : {}) })}>
+        <div>
+          <AddEffectPanel registry={registry} act={() => []} close={() => setAdding(false)} monster transforms already={list.flatMap((x) => effectIds(x.id))} onPick={pick} />
+          <div className="chips" style={{ marginTop: 8 }}>
+            {EFFECT_PRESETS.filter((p) => QUICK.includes(p.id)).map((p) => (
+              <button key={p.id} className="chip" title={[modsText(p.mods), p.mods.note].filter(Boolean).join(" · ")} onClick={() => put({ id: p.id, name: p.name, mods: p.mods, ...(p.rounds ? { rounds: p.rounds } : {}) })}>
                 {p.name}
               </button>
             ))}
           </div>
-          <p className="note small-note">Or your own:</p>
+          <details>
+            <summary>Your own effect</summary>
           <input className="search" placeholder="Name" aria-label="Effect name" value={own.name} onChange={(ev) => setOwn({ ...own, name: ev.target.value })} />
           <div className="row-gap">
             <label>
@@ -501,9 +585,6 @@ export function MonsterEffects({ m, patch }: { m: EncounterEntry; patch: (p: Rec
             <option value="disadvantage">Attacks against it: disadvantage</option>
           </select>
           <div className="enc-actions">
-            <button className="big" onClick={() => setAdding(false)}>
-              Cancel
-            </button>
             <button
               className="big primary"
               disabled={!own.name.trim()}
@@ -524,6 +605,10 @@ export function MonsterEffects({ m, patch }: { m: EncounterEntry; patch: (p: Rec
               Put it on
             </button>
           </div>
+          </details>
+          <button className="big wide" style={{ marginTop: 8 }} onClick={() => setAdding(false)}>
+            Cancel
+          </button>
         </div>
       )}
     </div>

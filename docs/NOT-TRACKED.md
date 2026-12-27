@@ -151,8 +151,8 @@ Things the app shows as a description only, or tracks partly. Kept up to date as
 
 ## Polymorph, True Polymorph and Shapechange
 
-- Cast on another creature, nothing changes on your sheet (its statistics are the DM's). True Polymorph into an object, and its permanence after a full hour, aren't tracked: remove the effect when it's dispelled.
-- Shapechange: your class features and spells while in a form are up to the form's body (the app reminds you); equipment falling, merging or being worn isn't tracked. Animal Shapes (on others) isn't tracked.
+- Cast on another creature, nothing changes on your sheet: you pick the form, and it goes with the save to the party member or the monster in the DM's combat. A monster's skills and saves in a form are the form's; what stays its own (Animal Shapes: its Intelligence, Wisdom and Charisma) is the DM's to apply, and so is a shapechanger's automatic success. True Polymorph into an object, and its permanence after a full hour, aren't tracked: remove the effect when it's dispelled.
+- Shapechange: your class features and spells while in a form are up to the form's body (the app reminds you); equipment falling, merging or being worn isn't tracked. Animal Shapes on others is put on by the DM.
 
 ## Sending
 

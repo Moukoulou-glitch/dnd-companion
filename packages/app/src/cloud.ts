@@ -1,3 +1,4 @@
+import type { Ability } from "@dnd/schema";
 /**
  * Saving characters to the signed-in account (the Worker in packages/server), when the app is served
  * from there. On GitHub Pages (or in development) there is no /api: the app keeps working on the device
@@ -383,6 +384,10 @@ export interface EncounterEntry {
   laMax?: number;
   laLeft?: number;
   concentration?: string;
+  /** R1 (the DM's view): in another creature's form: that creature is `creature` now; `was` is its own. */
+  form?: { name: string; effect?: string; was: { creature?: string; ac?: number; hp?: number; maxHp?: number } };
+  /** What players see it as (Polymorph). */
+  formName?: string;
   custom?: {
     text?: string;
     cr?: number;
@@ -617,6 +622,9 @@ export interface MonsterEffect {
   mods?: EffectMods;
   /** The condition it gives (Hold Person: paralyzed): its chip goes when it ends. */
   condition?: string;
+  /** R1: who cast it (a character's id), and that it lasts only while they concentrate. */
+  by?: string;
+  concentration?: boolean;
 }
 export interface EffectMods {
   /** AC up or down (Shield of Faith +2, Slow −2). */
@@ -625,7 +633,16 @@ export interface EffectMods {
   attack?: string;
   save?: string;
   check?: string;
+  /** Added to its weapon damage (Enlarge +1d4, Reduce −1d4). */
+  damage?: string;
   dexSave?: string;
+  /** Some abilities' saves or checks (Enlarge: Strength with advantage). */
+  saveModes?: Partial<Record<Ability, "advantage" | "disadvantage">>;
+  checkModes?: Partial<Record<Ability, "advantage" | "disadvantage">>;
+  /** Damage it resists, is immune or vulnerable to while it's on (Stoneskin, Protection from Energy). */
+  resist?: string[];
+  immune?: string[];
+  vulnerable?: string[];
   attackMode?: "advantage" | "disadvantage";
   saveMode?: "advantage" | "disadvantage";
   checkMode?: "advantage" | "disadvantage";

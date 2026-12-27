@@ -1,3 +1,4 @@
+import { aboutIt, spellsWithout } from "../monsterEffects";
 import { NumberStep } from "./Adjust";
 import { ChangesEditor, changeValid, changesToModifiers, describeChanges, emptyChange, type ChangeDraft } from "./ChangesEditor";
 import { RichText } from "./Conditions";
@@ -556,7 +557,10 @@ export function AddEffectPanel({
   onSpecial,
   already = [],
   transforms = false,
+  monster = false,
 }: {
+  /** R1: for a monster: also what's for the caster alone (Mirror Image), spells the app has only by name, no level to pick. */
+  monster?: boolean;
   /** With onPick: Polymorph, True Polymorph and the like are offered too (the DM picks the form next). */
   transforms?: boolean;
   registry: ContentRegistry;
@@ -570,7 +574,7 @@ export function AddEffectPanel({
   /** Effects already on that creature: a spell can't go on it twice (its effects don't add up). */
   already?: string[];
 }) {
-  const [tab, setTab] = useState<"condition" | "spell" | "other" | "custom">("condition");
+  const [tab, setTab] = useState<"condition" | "spell" | "other" | "custom">(monster ? "spell" : "condition");
   const [q, setQ] = useState("");
   /** An effect with a choice (Bardic Inspiration's die, Hexed's ability) asks for it before it's added. */
   const [picking, setPicking] = useState<string | null>(null);
@@ -583,10 +587,12 @@ export function AddEffectPanel({
     close();
   };
   // Effects someone or something else puts on you; caster-only ones (Hex, Hunter's Mark) come from casting.
-  const all = useMemo(() => registry.list("effect").filter((d) => !d.selfOnly && !(onPick && d.transform && !transforms)), [registry, onPick, transforms]);
+  const all = useMemo(() => [...registry.list("effect").filter((d) => (monster || !d.selfOnly) && !(onPick && d.transform && !transforms)), ...(monster ? spellsWithout(registry.list("spell"), (id) => registry.has(id)) : [])].sort((a, b) => (monster ? a.name.localeCompare(b.name) : 0)), [registry, onPick, transforms, monster]);
   // Every word must match: the name, and on Other also what it does ("paladin aura", "potion fire").
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const list = all.filter((d: EffectDef) => {
+    // R1: on a monster a search looks in all three, by name first of all.
+    if (monster && words.length) return words.every((w) => d.name.toLowerCase().includes(w));
     if (d.category !== tab) return false;
     const hay = (tab === "spell" ? d.name : `${d.name} ${d.summary ?? ""}`).toLowerCase();
     return words.every((w) => hay.includes(w));
@@ -615,22 +621,22 @@ export function AddEffectPanel({
         <CustomBuilder act={act} close={close} registry={registry} />
       ) : (
         <>
-          <input className="search" type="search" placeholder={tab === "spell" ? "Search spells" : tab === "condition" ? "Search conditions" : "Search by name or what it does"} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="search" type="search" placeholder={monster ? "Search every spell, condition and effect" : tab === "spell" ? "Search spells" : tab === "condition" ? "Search conditions" : "Search by name or what it does"} value={q} onChange={(e) => setQ(e.target.value)} />
           {words.length > 0 && !list.length && <p className="note">Nothing matches “{q.trim()}”.</p>}
-          <div className="group">
+          <div className={monster ? "group short-rows" : "group"}>
             {list.map((d) => {
               // The same spell twice on one creature: the second doesn't add anything, so it isn't offered.
               const on = d.category === "spell" && already.includes(d.id);
               // A spell that grows with its level, put on someone else: at which level (Aid at 3rd: +10).
-              const levels = onPick && d.upcast ? Array.from({ length: 10 - d.upcast.baseLevel }, (_, i) => d.upcast!.baseLevel + i) : undefined;
+              const levels = onPick && d.upcast && !monster ? Array.from({ length: 10 - d.upcast.baseLevel }, (_, i) => d.upcast!.baseLevel + i) : undefined;
               return (
               <Fragment key={d.id}>
                 <button className="row" disabled={on} aria-disabled={on} onClick={() => (on ? undefined : d.choice || levels ? setPicking(picking === d.id ? null : d.id) : add(d))}>
                   <div className="row-main">
                     <div className="row-title">{d.name}</div>
-                    {on ? <div className="row-sub">Already on it: the same spell doesn't add up. Change or end the one it has.</div> : d.summary && <div className="row-sub">{d.summary}</div>}
+                    {on ? <div className="row-sub">Already on it: the same spell doesn't add up. Change or end the one it has.</div> : d.summary && <div className="row-sub">{!monster ? d.summary : d.id.startsWith("spell:") ? d.summary : aboutIt(d.summary)}</div>}
                   </div>
-                  {on ? <span className="tag">On</span> : d.rounds && <span className="tag">{d.rounds} rounds</span>}
+                  {on ? <span className="tag">On</span> : d.rounds && <span className="tag">{d.rounds} {d.rounds === 1 ? "round" : "rounds"}</span>}
                 </button>
                 {levels && !d.choice && picking === d.id && (
                   <div className="pick-inline">

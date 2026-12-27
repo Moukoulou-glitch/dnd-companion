@@ -1183,3 +1183,60 @@ describe("P2: a monster under another name", () => {
     expect((await mon({ alias: "  " })).trueName).toBeUndefined();
   });
 });
+
+describe("R1: a monster in another creature's form", () => {
+  const fight = async () => {
+    await save(ADMIN, "d1");
+    await call("PUT", "/api/admin/characters/d1/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id as string;
+    const act = async (body: unknown) => (await call("POST", `/api/admin/combat/${id}`, ADMIN, body)).data;
+    const e = await act({ action: "add", monsters: [{ name: "Goblin", creature: "creature:goblin", hp: 7, ac: 15, init: 5, lrMax: 1 }] });
+    const key = e.order.find((x: { kind: string }) => x.kind === "monster").key as string;
+    const mon = async (p: Record<string, unknown>) => (await act({ action: "monster", key, ...p })).order.find((x: { key: string }) => x.key === key);
+    return { id, act, mon, key };
+  };
+  const poly = { id: "polymorph", name: "Polymorph", rounds: 2 };
+  const toad = { creature: "creature:giant-toad", name: "Giant Toad", ac: 11, hp: 39, effect: "polymorph" };
+  it("takes the form's numbers, changes it for another, and is back with its own hit points", async () => {
+    const { mon } = await fight();
+    await mon({ hp: 6 });
+    expect(await mon({ effects: [poly], form: toad })).toMatchObject({ creature: "creature:giant-toad", ac: 11, hp: 39, maxHp: 39, form: { name: "Giant Toad", was: { creature: "creature:goblin", hp: 6, maxHp: 7, ac: 15, lrMax: 1 } } });
+    await mon({ hp: 20 });
+    expect(await mon({ form: { ...toad, creature: "creature:frog", name: "Frog", hp: 1 } })).toMatchObject({ hp: 1, maxHp: 1, form: { name: "Frog", was: { hp: 6 } } });
+    const back = await mon({ form: null });
+    expect(back).toMatchObject({ creature: "creature:goblin", ac: 15, hp: 6, maxHp: 7, lrMax: 1, effects: [] });
+    expect(back.form).toBeUndefined();
+  });
+  it("at 0: back in its own form with the damage left over; ending the effect ends it; so does its time", async () => {
+    const { mon, act, id } = await fight();
+    await mon({ effects: [poly], form: toad });
+    expect(await mon({ hp: 0, temp: 0, over: 3 })).toMatchObject({ creature: "creature:goblin", hp: 4, effects: [] });
+    await mon({ effects: [poly], form: toad });
+    expect((await mon({ effects: [] })).form).toBeUndefined();
+    // More left over than it had: down.
+    await mon({ effects: [poly], form: toad });
+    expect((await mon({ hp: 0, over: 50 })).hp).toBe(0);
+    await mon({ hp: 7 });
+    await mon({ effects: [{ ...poly, rounds: 1 }], form: toad });
+    await act({ action: "begin" });
+    const m = (await act({ action: "next" })).order.find((x: { kind: string }) => x.kind === "monster");
+    expect([m.form, m.hp, m.effects]).toEqual([undefined, 7, []]);
+    const log = (await call("GET", `/api/combat/${id}/log`, ADMIN)).data.log.map((l: { text: string }) => l.text);
+    expect(log).toContain("Goblin turns into: Giant Toad.");
+    expect(log).toContain("Goblin is down.");
+  });
+  it("players see what it turned into, never its numbers; nonsense is refused", async () => {
+    const { mon, id, key } = await fight();
+    await call("PUT", "/api/admin/players/eleni@gmail.com", ADMIN, {});
+    await save("eleni@gmail.com", "e1");
+    await call("PUT", "/api/admin/characters/e1/tags", ADMIN, { campaign: "Έρω" });
+    await mon({ form: { ...toad, effect: undefined } });
+    const seen = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === key);
+    expect(seen).toEqual({ key, kind: "monster", name: "Goblin", init: 5, health: "unhurt", formName: "Giant Toad" });
+    expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key, form: { name: "x", creature: "../x", hp: 1, ac: 1 } })).status).toBe(400);
+    // New parts of an effect are checked too.
+    const e = await mon({ effects: [{ id: "a", name: "A", by: "e1", concentration: true, mods: { damage: "+1d4", saveModes: { str: "advantage", bad: "advantage", dex: "x" }, resist: ["fire", 3], hack: 1 } }] });
+    expect(e.effects).toEqual([{ id: "a", name: "A", by: "e1", concentration: true, mods: { damage: "+1d4", saveModes: { str: "advantage" }, resist: ["fire"] } }]);
+  });
+});

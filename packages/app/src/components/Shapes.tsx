@@ -83,7 +83,10 @@ export function TransformPanel({
   onPick,
   maxCr,
   only,
+  of,
 }: {
+  /** R1: on another creature (its name), not on you. */
+  of?: string;
   /** Only creatures whose names match (Potion of Dragon's Majesty: an adult dragon); no level or CR limit then. */
   only?: string;
   /** A lower limit than the caster's level (Shapechanger: a beast of CR 1 or lower). */
@@ -132,18 +135,19 @@ export function TransformPanel({
           {limits.elemental ? " Elementals take two uses." : ""}
         </p>
       )}
-      {kind === "shapechange" && (
+      {kind === "shapechange" && !of && (
         <p className="note">
           A creature of CR {crText(polyMax)} or lower (your level), not a construct or an undead. Its body replaces yours; your Intelligence, Wisdom and Charisma, your skills and saves, and your features stay with you.
         </p>
       )}
-      {kind === "animalshapes" && (
+      {kind === "animalshapes" && !of && (
         <p className="note">A beast of CR 4 or lower, Large or smaller. Your Intelligence, Wisdom and Charisma and your alignment stay yours. While the spell lasts, an action changes you into another form.</p>
       )}
       {kind !== "wildshape" && kind !== "shapechange" && kind !== "animalshapes" && (
         <>
           <p className="note">
-            {kind === "truepolymorph" ? "What type of creature? Its statistics, mind included, replace yours." : "Which beast? Its statistics, mind included, replace yours."}{" "}
+            {kind === "truepolymorph" ? "What type of creature? Its statistics, mind included, replace " : "Which beast? Its statistics, mind included, replace "}
+            {of ? `${of}'s.` : "yours."}{" "}
             {maxCr !== undefined ? `Shapechanger: a beast of CR ${crText(maxCr)} or lower.` : "Your table's rule: its CR can be up to the caster's level."}
           </p>
           <label className="roll-entry">
@@ -152,7 +156,7 @@ export function TransformPanel({
           </label>
         </>
       )}
-      {character.shape && <p className="note">You're in a form now: picking another replaces it{kind === "wildshape" ? " and uses Wild Shape again" : ""}.</p>}
+      {character.shape && <p className="note">{of ? "It's" : "You're"} in a form now: picking another replaces it{kind === "wildshape" ? " and uses Wild Shape again" : ""}.</p>}
       <input className="search" type="search" placeholder={kind === "truepolymorph" || kind === "shapechange" ? "Search creatures (name or type)" : "Search beasts"} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="group">{ok.map(row)}</div>
       {ok.length === 0 && <p className="note">Nothing within the rules matches. Load a bestiary book file for more beasts.</p>}
