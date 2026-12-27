@@ -1,10 +1,12 @@
 import { FightDone, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
 import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
+import { Areas, type AreasChange } from "./shared/areas";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
 import { Handout, PictureKept, type HandoutChange, type HandoutData } from "./shared/handouts";
+import type { Diagonals } from "./shared/measure";
 import { z } from "zod";
 
 /** Characters as the companion keeps them; what's in them is read by its own rules (rules.worker.ts). */
@@ -71,6 +73,8 @@ export const api = {
   sight: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/sight`, Sight),
   setSight: (c: string, scene: string, s: Sight) => call("PUT", `${of(c)}/scenes/${scene}/sight`, Ok, undefined, s),
   forget: (c: string, scene: string) => call("DELETE", `${of(c)}/scenes/${scene}/seen`, Ok),
+  areas: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/areas`, Areas),
+  changeAreas: (c: string, scene: string, a: AreasChange) => call("PATCH", `${of(c)}/scenes/${scene}/areas`, WallsKept, undefined, a),
   lights: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/lights`, Lights),
   changeLights: (c: string, scene: string, l: LightsChange) => call("PATCH", `${of(c)}/scenes/${scene}/lights`, WallsKept, undefined, l),
   walls: (c: string, scene: string) => get(`${of(c)}/scenes/${scene}/walls`, Walls),
@@ -87,6 +91,7 @@ export const api = {
   changeHandout: (c: string, id: string, h: HandoutChange) => call("PATCH", `${of(c)}/handouts/${id}`, Handout, undefined, h),
   deleteHandout: (c: string, id: string) => call("DELETE", `${of(c)}/handouts/${id}`, Ok),
   putBefore: (c: string, handout: string | null) => call("PUT", `${of(c)}/handouts/before`, Ok, undefined, { handout }),
+  setDiagonals: (c: string, diagonals: Diagonals) => call("PUT", `${of(c)}/measure`, Ok, undefined, { diagonals }),
   setScreen: (c: string, s: Screen) => call("PUT", `${of(c)}/screen`, Ok, undefined, s),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),

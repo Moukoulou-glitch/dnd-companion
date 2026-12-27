@@ -5,6 +5,7 @@
 import packs from "virtual:content-packs";
 import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
+import { spellArea } from "./shared/areas";
 import { VEIL } from "./shared/look";
 import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
@@ -70,6 +71,10 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
       console.error(err);
       return say({ is: "change" });
     }
+  }
+  if (m.do === "areas") {
+    const spells = registry.list("spell").flatMap((s) => spellArea(s) ?? []);
+    return say({ is: "areas", spells: [...new Map(spells.map((s) => [s.name, s])).values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
   if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
   for (const c of m.characters) {

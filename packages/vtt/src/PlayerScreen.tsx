@@ -5,11 +5,17 @@ import { bytesOf, fromText } from "./shared/fog";
 import { unpackBits } from "./shared/blocks";
 import { Eye } from "./Eye";
 import { FightList } from "./FightList";
+import { HeightField } from "./HeightField";
+import { HEIGHT_MAX, HEIGHT_MIN } from "./shared/table";
 import { HandoutView } from "./HandoutView";
 import { Thumb } from "./HandoutsPanel";
 import type { SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
+import type { SeenArea } from "./shared/areas";
+import { useEsc } from "./useEsc";
+import { RulerPanel } from "./RulerPanel";
+import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
 
 /** A player's table: the scene the DM shows, and their own token to move. */
@@ -17,7 +23,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined; areas: SeenArea[] }>();
   const [handouts, setHandouts] = useState<{ all: SeenHandout[]; showing: Showing | null }>({ all: [], showing: null });
   /** The handout open here, and the list of them. */
   const [reading, setReading] = useState<string>();
@@ -28,13 +34,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
   /** Moved here, not yet heard back. */
-  const [moved, setMoved] = useState<Record<string, { x: number; y: number }>>({});
+  const [moved, setMoved] = useState<Record<string, { x?: number; y?: number; height?: number }>>({});
   const [selected, setSelected] = useState<string>();
   const [zoom, setZoom] = useState(100);
   const [missing, setMissing] = useState(false);
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
   const room = useRoom(campaign, (m) => {
+    ruler.heard(m);
     if (m.type === "table") {
       setTable(m);
       setMoved({});
@@ -59,8 +66,17 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       }),
     [table, moved, fight],
   );
-  const latest = useRef({ tokens, room });
-  latest.current = { tokens, room };
+  /** Their own token selected, and how high it goes. */
+  const own = tokens.find((t) => t.mine && t.id === selected);
+  const fly = (height: number) => {
+    if (own && room.say({ type: "height", token: own.id, height })) setMoved((m) => ({ ...m, [own.id]: { ...m[own.id], height } }));
+  };
+  const raise = (by: number) => {
+    if (own) fly(Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, (own.height ?? 0) + by)));
+    return !!own;
+  };
+  const latest = useRef({ tokens, room, raise });
+  latest.current = { tokens, room, raise };
   const map = table?.scene?.map;
   useEffect(() => {
     if (!map) return;
@@ -72,8 +88,9 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       mayMove: (id) => latest.current.room.live && !!latest.current.tokens.find((t) => t.id === id)?.mine,
       drag: (id, x, y) => void latest.current.room.say({ type: "drag", token: id, x, y }),
       move: (id, x, y) => {
-        if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { x, y } }));
+        if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { ...m[id], x, y } }));
       },
+      raise: (by) => latest.current.raise(by),
       remove: () => undefined,
       door: (d) => void (shared || latest.current.room.say({ type: "door", door: d.id, open: !d.open })),
     }));
@@ -91,6 +108,11 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   useEffect(() => {
     if (table?.scene) view.current?.setGrid(table.scene.grid);
   }, [grid, map?.id]);
+  const ruler = useRuler(view, table?.scene?.id, table?.scene?.grid, room.say);
+  useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
+  // One hand: the ruler takes the map while it's up, and tokens stay where they are.
+  useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
+  useRulerKey(host, () => !shared && ruler.setOn(!ruler.on));
   const cover = table?.scene?.cover;
   useEffect(() => {
     // One that can't be read opens nothing.
@@ -136,6 +158,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     view.current?.look(next.x, next.y);
     host.current?.focus({ preventScroll: true });
   };
+  useEsc(full, () => {
+    if (ruler.on) ruler.setOn(false);
+    else if (listed) setListed(false);
+    else if (selected) setSelected(undefined);
+    else return false;
+    host.current?.focus({ preventScroll: true });
+    return true;
+  });
   const wait = room.error ? undefined : !table ? "Joining the table…" : !table.scene ? (shared ? "Show a scene to the players, and it shows here by itself." : "Your DM hasn't put a scene on the table yet. It shows here by itself.") : eyes?.eyes.length === 0 ? (shared ? "None of the characters has a token on this map yet." : "Your character has no token on this map yet, so there's nothing to see. Ask your DM to place it.") : undefined;
   const party = table?.party ?? [];
   const see = (of: string | null) => void room.say({ type: "eyes", of });
@@ -163,7 +193,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         {shared && fight && <span className="scene-name">{seeing}</span>}
         {mine.length > 0 && <button onClick={find}>{mine.length === 1 ? "Find my token" : "Find my tokens"}</button>}
         {handouts.all.length > 0 && (
-          <button aria-expanded={listed} onClick={() => setListed(!listed)}>
+          <button aria-expanded={listed} onClick={() => (ruler.setOn(false), setListed(!listed))}>
             Handouts ({handouts.all.length})
           </button>
         )}
@@ -179,6 +209,19 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
           Whole map
         </button>
+        {!shared && map && (
+          <button
+            aria-expanded={ruler.on}
+            title="Measure (M)"
+            onClick={() => {
+              setListed(false);
+              setSelected(undefined);
+              ruler.setOn(!ruler.on);
+            }}
+          >
+            Ruler
+          </button>
+        )}
         {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch(() => undefined)}>{full ? "Exit full screen" : "Full screen"}</button>}
       </div>
       {fight && (
@@ -224,6 +267,21 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         </div>
       )}
       <RoomNote room={room} joined={!!table} />
+      {ruler.on && table?.scene && (
+        <RulerPanel
+          hand={ruler}
+          grid={table.scene.grid}
+          close={() => {
+            ruler.setOn(false);
+            host.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+      {own && !ruler.on && !listed && !shared && (
+        <section className="panel slim" aria-label={`Your token: ${own.name}`}>
+          <HeightField value={own.height ?? 0} set={fly} label="Your height (ft)" />
+        </section>
+      )}
       {listed && handouts.all.length > 0 && (
         <section className="panel" aria-label="Handouts">
           <div className="panel-head">

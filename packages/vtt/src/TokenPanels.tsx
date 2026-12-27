@@ -5,6 +5,8 @@ import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
 import { FighterPart } from "./FightDm";
 import { SentNote } from "./SentNote";
+import { HeightField } from "./HeightField";
+import { named } from "./RulerPanel";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
 import { GlowFields } from "./LightsPanel";
@@ -255,7 +257,7 @@ function Unseen({ token, campaign, change }: { token: Shown; campaign: string; c
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, characters, change, copy, remove, close, eyes, setEyes, fight, changes }: { changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, here, pick: other, characters, change, copy, remove, close, eyes, setEyes, fight, changes }: { /** Who else is in the same place. */ here: Shown[]; pick: (id: string) => void; changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -295,6 +297,16 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           }}
         />
       </div>
+      {here.length > 0 && (
+        <div className="chips" role="group" aria-label="In the same place">
+          <span className="muted small">Also here:</span>
+          {here.map((t) => (
+            <button key={t.id} type="button" className="chip" onClick={() => other(t.id)}>
+              {named(t)}
+            </button>
+          ))}
+        </div>
+      )}
       <NumbersOf token={token} changes={changes} />
       {token.fighter && <FighterPart key={token.fighter.key} f={token.fighter} changes={changes} />}
       <label className="stack">
@@ -338,6 +350,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           ))}
         </select>
       </label>
+      <HeightField value={token.height ?? 0} set={(height) => change({ height })} />
       <div className="row">
         <label className="stack grow">
           <span>Shape</span>

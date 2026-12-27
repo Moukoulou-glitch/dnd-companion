@@ -2,11 +2,12 @@ import { Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import { imageUrl } from "./api";
 import type { Faint, Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
+import { peek, piles, under, type Place } from "./shared/stack";
 import type { Token } from "./shared/table";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** Not quite there. */ faint?: Faint };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean };
 /** The DM's, with the name to show (its own label, or its character's). */
 export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
@@ -28,7 +29,10 @@ interface Made {
   /** How much of it is seen: on its way to how much should be. */
   alpha: number;
   label: Text;
+  /** How far it peeks out from under another: on its way there. */
+  out: number;
   ac: Text;
+  high: Text;
   looks: string;
 }
 const UNIT = 100;
@@ -60,6 +64,10 @@ export class TokenLayer {
   private selected?: string;
   /** Several selected together (the DM's): they move as one. */
   private group: ReadonlySet<string> = new Set();
+  /** Who's on top of whom, where some stand in one place. */
+  private piles = new Map<string, Place>();
+  /** How many there are in each pile. */
+  private readonly counts: Text[] = [];
   private pointed?: string;
   private dragged?: { id: string; x: number; y: number; /** How far it has come: the rest of its group too. */ dx: number; dy: number };
   /** Dragged by someone else: where, and since when. */
@@ -101,6 +109,7 @@ export class TokenLayer {
   }
   setCell(size: number) {
     this.cell = size;
+    this.arrange();
   }
 
   set(tokens: Drawn[], selected: string | undefined, group: ReadonlySet<string> = new Set()) {
@@ -108,13 +117,12 @@ export class TokenLayer {
     this.group = group;
     const here = new Set(tokens.map((t) => t.id));
     for (const id of [...this.made.keys()]) if (!here.has(id)) this.drop1(id);
-    // The big ones below: a dragon doesn't hide who's under its wing.
-    const order = [...tokens].sort((a, b) => b.size - a.size);
-    for (const t of order) {
+    // The big ones below (arrange): a dragon doesn't hide who's under its wing.
+    for (const t of tokens) {
       const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
-        const was = m && { x: m.x, y: m.y, alpha: m.alpha };
+        const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out };
         if (m) this.drop1(t.id);
         m = Object.assign(this.make(t, looks), was);
         this.made.set(t.id, m);
@@ -122,8 +130,18 @@ export class TokenLayer {
       // It stands somewhere new: whoever dragged it let go.
       if (m.token.x !== t.x || m.token.y !== t.y) this.others.delete(t.id);
       m.token = t;
-      this.world.addChild(m.body);
     }
+    // As they're told, whatever was made anew.
+    this.told = tokens;
+    this.arrange();
+  }
+  private told: Drawn[] = [];
+  /** Who's over whom. One on its way somewhere isn't in a pile till it's let go. */
+  private arrange() {
+    const moving = new Set([...this.others.keys(), ...(this.dragged ? [this.dragged.id, ...this.together(this.dragged.id).map((t) => t.id)] : [])]);
+    this.piles = piles(this.told.filter((t) => !moving.has(t.id)), this.cell, this.selected);
+    const at = (t: Drawn) => this.piles.get(t.id)?.at ?? -1;
+    for (const t of [...this.told].sort((a, b) => b.size - a.size || at(b) - at(a))) this.world.addChild(this.made.get(t.id)!.body);
     if (this.started) this.world.addChild(this.ring);
   }
   private drop1(id: string) {
@@ -134,6 +152,7 @@ export class TokenLayer {
     m.body.destroy({ children: true, texture: false });
     m.label.destroy();
     m.ac.destroy();
+    m.high.destroy();
   }
 
   private make(t: Drawn, looks: string): Made {
@@ -144,9 +163,10 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
+    m.high.anchor.set(0, 0.5);
     if (t.image)
       void this.picture(t.image).then((texture) => {
         if (!texture || this.gone || this.made.get(t.id) !== m) return;
@@ -160,18 +180,24 @@ export class TokenLayer {
         this.changed();
       });
     body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
-    this.labels.addChild(m.ac, m.label);
+    this.labels.addChild(m.ac, m.high, m.label);
     return m;
   }
+  /** The DM's, trying a token's eyes: how that one has another (none: as told). */
+  eyes?: ((t: Drawn) => Faint | undefined) | undefined;
+  private faintOf(t: Drawn): Faint | undefined {
+    return this.eyes ? this.eyes(t) : t.faint;
+  }
   private alphaOf(t: Drawn, now: number): number {
-    const f = t.faint && FAINT[t.faint];
+    const as = this.faintOf(t);
+    const f = as && FAINT[as];
     const base = t.hidden ? 0.5 : t.down ? 0.55 : 1;
     // Each in its own time, slowly in and out of sight.
     return f ? Math.min(base, f.alpha + (this.still.matches ? 0 : f.by * Math.sin(now / 620 + ((t.x + t.y) % 7)))) : base;
   }
   /** Whether one of them comes and goes: another frame is needed, but not at once. */
   get shimmers(): boolean {
-    return !this.still.matches && [...this.made.values()].some((m) => m.token.faint && FAINT[m.token.faint].by);
+    return !this.still.matches && [...this.made.values()].some((m) => FAINT[this.faintOf(m.token) ?? "hidden"].by);
   }
   private picture(id: string): Promise<Texture | undefined> {
     let p = this.pictures.get(id);
@@ -194,16 +220,16 @@ export class TokenLayer {
     return p;
   }
 
-  /** The token at a point of the map: the smallest there, the last added first. */
+  /** The token one sees at a point of the map: the smallest there, and of a pile, whoever's on top (or peeks out there). */
   at(x: number, y: number): Drawn | undefined {
-    return [...this.made.values()]
-      .map((m) => m.token)
-      .filter((t) => {
-        const r = (t.size * this.cell) / 2;
-        return t.shape === "circle" ? Math.hypot(t.x - x, t.y - y) <= r : Math.max(Math.abs(t.x - x), Math.abs(t.y - y)) <= r;
-      })
-      .reverse()
-      .sort((a, b) => a.size - b.size)[0];
+    const seen = this.told.map((t) => ({ ...t, x: t.x + peek(this.piles.get(t.id)) * t.size * this.cell }));
+    const place = (t: Drawn) => this.piles.get(t.id)?.at ?? 0;
+    const hit = under(seen, this.cell, x, y).sort((a, b) => Number(!!b.mine) - Number(!!a.mine) || a.size - b.size || place(a) - place(b))[0];
+    return hit && this.made.get(hit.id)?.token;
+  }
+  /** All who stand at a point, in an order that's the same whoever's picked. */
+  all(x: number, y: number): Drawn[] {
+    return under(this.told, this.cell, x, y);
   }
   /** The pointer is over this one (or none): whether that's news. */
   point(id: string | undefined): boolean {
@@ -218,6 +244,15 @@ export class TokenLayer {
   shownAt(id: string): { x: number; y: number } | undefined {
     return this.made.get(id);
   }
+  /** Where one sees it: in a pile, beside where it stands. */
+  seenAt(id: string): { x: number; y: number; size: number } | undefined {
+    const m = this.made.get(id);
+    return m && { x: m.x + m.out * m.token.size * this.cell, y: m.y, size: m.token.size };
+  }
+  standing(id: string): { x: number; y: number; size: number; height?: number } | undefined {
+    const m = this.made.get(id);
+    return m && { x: m.x, y: m.y, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}) };
+  }
   /** Those that go along when this one's dragged. */
   together(id: string): Drawn[] {
     return this.group.has(id) ? [...this.group].flatMap((g) => (g === id ? [] : (this.made.get(g)?.token ?? []))) : [];
@@ -231,16 +266,21 @@ export class TokenLayer {
   }
   drag(id: string, x: number, y: number) {
     const t = this.made.get(id)?.token;
+    const news = !this.dragged;
     this.dragged = { id, x, y, dx: t ? x - t.x : 0, dy: t ? y - t.y : 0 };
+    if (news) this.arrange();
   }
   /** Someone else is dragging it. */
   dragOther(id: string, x: number, y: number) {
+    const news = !this.others.has(id);
     this.others.set(id, { x, y, at: performance.now() });
+    if (news) this.arrange();
   }
   /** Let go: where it was left, and its size. */
   drop(): { x: number; y: number; size: number } | undefined {
     const d = this.dragged;
     this.dragged = undefined;
+    if (d) this.arrange();
     const t = d && this.made.get(d.id)?.token;
     return d && t ? { x: d.x, y: d.y, size: t.size } : undefined;
   }
@@ -256,6 +296,7 @@ export class TokenLayer {
     this.turn.clear();
     this.bars.clear();
     this.info.visible = false;
+    let counted = 0;
     const told = this.pointed && this.made.has(this.pointed) ? this.pointed : this.selected;
     for (const m of this.made.values()) {
       const t = m.token;
@@ -263,7 +304,10 @@ export class TokenLayer {
       const held = d?.id === t.id ? d : d && this.group.has(d.id) && this.group.has(t.id) ? { x: t.x + d.dx, y: t.y + d.dy } : undefined;
       const other = this.others.get(t.id);
       // No word for a while: they lost their line in the middle of it.
-      if (other && now - other.at > 10_000) this.others.delete(t.id);
+      if (other && now - other.at > 10_000) {
+        this.others.delete(t.id);
+        this.arrange();
+      }
       const to = held ?? this.others.get(t.id) ?? t;
       if (held || Math.hypot(to.x - m.x, to.y - m.y) * scale < 0.5) [m.x, m.y] = [to.x, to.y];
       else {
@@ -274,21 +318,31 @@ export class TokenLayer {
       if (Math.abs(alpha - m.alpha) < 0.02) m.alpha = alpha;
       else {
         m.alpha += (alpha - m.alpha) * (this.still.matches ? 1 : 1 - Math.exp(-Math.min(100, now - before) / 180));
-        more ||= !t.faint;
+        more ||= !this.faintOf(t);
       }
       m.body.alpha = m.alpha;
-      m.label.alpha = t.hidden || t.faint ? 0.7 : 1;
-      const { x, y } = m;
+      m.label.alpha = t.hidden || this.faintOf(t) ? 0.7 : 1;
       const side = t.size * this.cell;
+      const pile = this.piles.get(t.id);
+      const out = peek(pile);
+      if (Math.abs(out - m.out) < 0.01) m.out = out;
+      else {
+        m.out += (out - m.out) * step;
+        more = true;
+      }
+      const x = m.x + m.out * side;
+      const { y } = m;
       m.body.position.set(x, y);
       m.body.scale.set(side / UNIT);
       m.face.rotation = (t.rotation * Math.PI) / 180;
       // Names where there's room for them; the one pointed at or selected, always (over the others).
       const named = t.id === this.selected || t.id === this.pointed;
-      m.label.visible = named || m.label.width <= side * scale * 1.3;
+      const low = !!pile?.at;
+      m.label.visible = named || (!low && m.label.width <= side * scale * 1.3);
       if (named) this.labels.addChild(m.label);
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
-      this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told);
+      this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told, low);
+      if (pile && pile.of > 1 && !low && side * scale >= 26) this.count(counted++, pile.of, left + (x + side * 0.46) * scale, top + (y + side * 0.06) * scale);
       if (t.turn) {
         // Rings, not a disc: one that's down is see-through.
         const wide = Math.max(side * 0.1, 7 / scale);
@@ -299,19 +353,55 @@ export class TokenLayer {
       if (t.id !== this.selected && !this.group.has(t.id)) continue;
       const r = side / 2 + 4 / scale;
       (t.shape === "circle" ? this.ring.circle(x, y, r) : this.ring.roundRect(x - r, y - r, 2 * r, 2 * r, side * 0.08)).stroke({ color: 0xf2d27a, width: 3 / scale });
-    }    return more;
+    }
+    for (const c of this.counts.slice(counted)) c.visible = false;
+    return more;
+  }
+  /** How many are here, at the side of the one on top. */
+  private count(i: number, n: number, x: number, y: number) {
+    let c = this.counts[i];
+    if (!c) {
+      c = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 15, fill: "#0c1018" }, resolution: this.resolution });
+      c.anchor.set(0.5);
+      this.counts.push(c);
+    }
+    this.labels.addChild(c);
+    if (c.text !== String(n)) c.text = String(n);
+    c.visible = true;
+    c.position.set(Math.round(x), Math.round(y));
+    this.bars.circle(Math.round(x), Math.round(y), 11).fill(0xf2d27a).stroke({ color: 0x0c1018, width: 1.5 });
   }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
-  private numbers(m: Made, x: number, y: number, side: number, told: boolean) {
+  private numbers(m: Made, x: number, y: number, side: number, told: boolean, /** Under another: that one's are shown. */ low: boolean) {
     const n = m.token.numbers;
+    // Too small for any of it.
+    const bottom = y + side / 2;
+    if (low) side = Math.min(side, 17);
+    const high = m.token.height ?? 0;
+    m.high.visible = !!high && side >= 26;
+    if (m.high.visible) {
+      // At its upper left: which way, and how many feet.
+      const text = String(Math.abs(high));
+      if (m.high.text !== text) m.high.text = text;
+      const [cx, cy] = [Math.round(x - side * 0.4), Math.round(y - side * 0.38)];
+      const w = m.high.width + 20;
+      const a = m.token.hidden || this.faintOf(m.token) ? 0.7 : 1;
+      const d = high > 0 ? 1 : -1;
+      this.bars.roundRect(cx - w / 2, cy - 9, w, 18, 9).fill({ color: high > 0 ? 0xbfe3ff : 0xd8b48a, alpha: a }).stroke({ color: 0x0c1018, width: 1.5, alpha: a });
+      const ax = cx - w / 2 + 9;
+      this.bars.poly([ax - 4, cy + 3 * d, ax + 4, cy + 3 * d, ax, cy - 4 * d]).fill({ color: 0x0c1018, alpha: a });
+      m.high.alpha = a;
+      m.high.position.set(ax + 6, cy);
+    }
     m.ac.visible = !!n && side >= 54;
-    const alpha = m.token.hidden || m.token.faint ? 0.6 : 1;
-    const faint = m.token.faint ? FAINT[m.token.faint].text : "";
-    if (m.token.down) {
+    const as = this.faintOf(m.token);
+    const alpha = m.token.hidden || as ? 0.6 : 1;
+    const faint = as ? FAINT[as].text : "";
+    if (m.token.down && !low) {
       const a = side * 0.26;
       this.bars.moveTo(x - a, y - a).lineTo(x + a, y + a).moveTo(x + a, y - a).lineTo(x - a, y + a).stroke({ color: 0xc23b48, width: Math.max(3, side * 0.09), cap: "round", alpha });
     }
-    if (told && !n && (m.token.health || faint)) this.tell([m.token.health, faint].filter(Boolean).join(" · "), x, y + side / 2);
+    if (told && !n && (m.token.health || faint)) this.tell([m.token.health, faint].filter(Boolean).join(" · "), x, bottom);
     if (!n) return;
     if (side >= 18) {
       const w = side * 0.78;
@@ -337,7 +427,7 @@ export class TokenLayer {
       m.ac.position.set(Math.round(cx), Math.round(cy));
     }
     if (told) {
-      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}`, x, y + side / 2);
+      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}`, x, bottom);
     }
   }
   /** Words under the name of the one pointed at or selected. */

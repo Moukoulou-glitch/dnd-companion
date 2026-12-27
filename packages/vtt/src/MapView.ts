@@ -6,7 +6,11 @@ import { loadTile, packOf } from "./tiles";
 import { paintOpen } from "./cutTiles";
 import { BlockSource } from "./BlockSource";
 import { Veil } from "./Veil";
-import { blockStates } from "./shared/blocks";
+import { AreaLayer } from "./AreaLayer";
+import type { Bearer, SeenArea } from "./shared/areas";
+import { RulerLayer } from "./RulerLayer";
+import { blockStates, tokenInSight } from "./shared/blocks";
+import type { Diagonals, Ruler, Spot } from "./shared/measure";
 import type { SeenDoor } from "./shared/live";
 import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
@@ -45,6 +49,8 @@ export interface TokenEvents {
   drag?(id: string, x: number, y: number): void;
   move(id: string, x: number, y: number): void;
   remove(id: string): void;
+  /** The ones selected go so many feet higher; whether there was one that may. */
+  raise?(by: number): boolean;
   /** Several at once, in a box drawn over them (none given: the left button moves the map too). */
   many?(ids: string[]): void;
   /** One more with those selected, or one less (Shift and a click). */
@@ -91,6 +97,8 @@ export class MapView {
   private blocks?: BlockSource | undefined;
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
+  private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
+  private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id), (id) => this.tokens.seenAt(id));
   private doors: SeenDoor[] = [];
   private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
@@ -141,8 +149,8 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.doorSigns, this.tokens.world, this.drawing, this.box);
-    this.app.stage.addChild(this.ground, this.above, this.tokens.labels);
+    this.above.addChild(this.spread.shapes, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -330,6 +338,38 @@ export class MapView {
     this.host.classList.toggle("boxing", !!tool);
     this.redraw();
   }
+  /** Areas of effect; `doing`: the one in hand; `touched`: ringed. */
+  setAreas(areas: SeenArea[], doing?: () => SeenArea | undefined, touched: { id: string; how: "in" | "edge" }[] = []) {
+    Object.assign(this.spread, { areas, doing, touched });
+    this.ask();
+  }
+  /** A token where it's drawn now, and how big it is. */
+  bearer(id: string): Bearer | undefined {
+    return this.tokens.standing(id);
+  }
+  /** What someone measures, by their name; one's own: "" (nobody named: all the others' go). */
+  setRuler(by: string | undefined, ruler?: Ruler) {
+    if (by === undefined) this.rulers.clearOthers();
+    else this.rulers.set(by, ruler);
+    this.ask();
+  }
+  setDiagonals(how: Diagonals) {
+    this.rulers.diagonals = how;
+    this.ask();
+  }
+  /** Who stands at a point, as a place to measure from. */
+  standing(x: number, y: number): Spot | undefined {
+    const t = this.tokenAt(x, y);
+    return t && { x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
+  }
+  /** All who stand at a point, to pick one of. */
+  allAt(x: number, y: number): (Bearer & { id: string; name: string })[] {
+    return this.tokens.all(x, y).map((t) => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) }));
+  }
+  tokenAt(x: number, y: number): (Bearer & { id: string }) | undefined {
+    const t = this.tokens.at(x, y);
+    return t && { id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
+  }
   private flame?: ReturnType<typeof setTimeout> | undefined;
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
   redraw() {
@@ -351,6 +391,7 @@ export class MapView {
     const key = at ? `${chosen.id} ${at.x} ${at.y}` : "";
     if (key === this.eyesDrawn) return;
     this.eyesDrawn = key;
+    this.tokens.eyes = undefined;
     if (!t || !at) return this.unveil();
     const cell = this.grid.size;
     const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1 })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size }] : []))];
@@ -363,6 +404,8 @@ export class MapView {
       lit.filter((l) => l.dark).map((l) => ({ x: l.at.x, y: l.at.y, radius: l.at.bright })),
     );
     this.veiled().set(look.told(), undefined);
+    // Those it sees through its senses: the invisible whole, an illusion for what it is.
+    this.tokens.eyes = (o) => (o.id === chosen.id || !o.faint || o.faint === "ethereal" || o.hidden ? (o.truly?.as === "illusion" && !o.faint && tokenInSight(look.real, cell, o) ? "illusion" : o.faint) : tokenInSight(look.feels, cell, o) ? undefined : o.faint);
   }
   /** Dragged by someone else. */
   dragged(id: string, x: number, y: number) {
@@ -474,6 +517,8 @@ export class MapView {
     this.drawing.clear();
     this.tool?.draw(this.drawing, this.scale);
     const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
+    this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y);
+    this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
     this.app.render();
     if (more) this.ask();
   }
@@ -603,6 +648,8 @@ export class MapView {
     /** A token held: where it was taken hold of, from its middle; it moves once the pointer has really moved. */
     let told = 0;
     let held: { id: string; pointer: number; dx: number; dy: number; from: { x: number; y: number }; moved: boolean } | undefined;
+    /** A press on the one that was selected already, with others in the same place: let go there, it's the next one's turn. */
+    let next: { id: string; x: number; y: number } | undefined;
     let beside: { x: number; y: number } | undefined;
     const down = new Map<number, { x: number; y: number }>();
     /** The pointer the tool has taken, and a click that may be one for it. */
@@ -641,7 +688,14 @@ export class MapView {
       else if (e.button === 0 && !down.size && !held && !this.boxing) {
         const p = at(e);
         const m = { x: (p.x - this.left) / this.scale, y: (p.y - this.top) / this.scale };
-        const hit = this.tokens.at(m.x, m.y);
+        const seen = this.tokens.at(m.x, m.y);
+        const all = seen ? this.tokens.all(m.x, m.y) : [];
+        const chosen = this.tokens.chosen();
+        // (A player's own comes before another's they were looking at.)
+        const again = e.shiftKey || (seen && chosen && (this.on.mayMove?.(seen.id) ?? true) && !(this.on.mayMove?.(chosen.id) ?? true)) ? -1 : all.findIndex((t) => t.id === chosen?.id);
+        // The one selected stays in hand, though another is over it; a click goes on to the one below.
+        const hit = again < 0 ? seen : all[again];
+        next = again >= 0 && all.length > 1 && !this.tokens.together(chosen!.id).length ? { id: all[(again + 1) % all.length]!.id, ...p } : undefined;
         const door = hit ? undefined : this.doorAt(m);
         if (door) knock = { door, ...p };
         // A click beside the tokens lets go of the one selected; moving the map doesn't.
@@ -716,6 +770,13 @@ export class MapView {
       down.set(e.pointerId, now);
     }, on);
     const up = (e: PointerEvent) => {
+      const after = next;
+      next = undefined;
+      if (after && e.type === "pointerup" && Math.hypot(at(e).x - after.x, at(e).y - after.y) < 4) {
+        this.on.select(after.id);
+        // It comes to the front, under the pointer.
+        if (e.pointerType !== "touch") this.tokens.point(after.id);
+      }
       if (taken === e.pointerId) {
         taken = undefined;
         return this.tool?.up(exact(e), { free: e.altKey, straight: e.shiftKey });
@@ -790,6 +851,7 @@ export class MapView {
         e.preventDefault();
         return e.key === "Enter" ? this.closePath() : this.clearDrawn();
       }
+      if ((e.key === "PageUp" || e.key === "PageDown") && this.on.raise?.(e.key === "PageUp" ? 5 : -5)) return e.preventDefault();
       const chosen = this.tokens.chosen();
       if (chosen) {
         // The one selected moves by a square, instead of the map.

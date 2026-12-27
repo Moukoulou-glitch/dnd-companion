@@ -1,0 +1,98 @@
+import { Container, Graphics, Text } from "pixi.js";
+import { lying, onGround, type Bearer, type SeenArea } from "./shared/areas";
+
+const ring = (at: { x: number; y: number }, r: number) => Array.from({ length: 96 }, (_, i) => ({ x: at.x + r * Math.cos((i * Math.PI) / 48), y: at.y + r * Math.sin((i * Math.PI) / 48) }));
+/** So long a stroke, so long a gap, round a shape. */
+function dashes(g: Graphics, points: { x: number; y: number }[], on: number, off: number) {
+  let left = on;
+  let pen = true;
+  points.forEach((a, i) => {
+    const b = points[(i + 1) % points.length]!;
+    const long = Math.hypot(b.x - a.x, b.y - a.y);
+    if (pen) g.moveTo(a.x, a.y);
+    for (let d = 0; d < long; ) {
+      const step = Math.min(left, long - d);
+      d += step;
+      left -= step;
+      const [x, y] = [a.x + ((b.x - a.x) * d) / long, a.y + ((b.y - a.y) * d) / long];
+      if (pen) g.lineTo(x, y);
+      if (left > 1e-9) continue;
+      pen = !pen;
+      left = pen ? on : off;
+      if (pen) g.moveTo(x, y);
+    }
+  });
+}
+
+/** Areas of effect as they lie on the map, under the tokens; their names over it. */
+export class AreaLayer {
+  readonly shapes = new Graphics();
+  /** Round those the one picked touches. */
+  readonly rings = new Graphics();
+  readonly words = new Container();
+  areas: SeenArea[] = [];
+  /** In hand: in place of its own, or a new one. */
+  doing?: (() => SeenArea | undefined) | undefined;
+  touched: { id: string; how: "in" | "edge" }[] = [];
+  private readonly texts: Text[] = [];
+  constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined, /** Where a token is seen, for its ring. */ private readonly seen: (id: string) => Bearer | undefined) {}
+
+  /** Worked out once for each as it is. */
+  private readonly grounds = new Map<string, { key: string; is: ReturnType<typeof onGround> }>();
+  private ground(a: SeenArea, cell: number, who: Bearer | undefined) {
+    const key = JSON.stringify([a.shape, a.size, a.width, a.tall, a.height, a.tilt, a.direction, a.x, a.y, cell, who?.x, who?.y, who?.size, who?.height]);
+    const had = this.grounds.get(a.id);
+    if (had?.key === key) return had.is;
+    const is = onGround(a, cell, who);
+    if (this.grounds.size > 200) this.grounds.clear();
+    this.grounds.set(a.id, { key, is });
+    return is;
+  }
+  draw(cell: number, scale: number, left: number, top: number) {
+    const g = this.shapes.clear();
+    const rings = this.rings.clear();
+    const px = 1 / scale;
+    const doing = this.doing?.();
+    let used = 0;
+    for (const a of [...this.areas.filter((x) => x.id !== doing?.id), ...(doing ? [doing] : [])]) {
+      const who = a.on ? this.bearer(a.on) : undefined;
+      if (a.on && !who) continue;
+      const l = lying(a, cell, who);
+      const color = parseInt(a.color.slice(1), 16);
+      const down = this.ground(a, cell, who);
+      if (down !== "all") {
+        // From above; what isn't at the ground there is only an outline.
+        for (const [width, c, alpha] of [[5, 0x0c1018, 0.55], [2.5, color, 1]] as const) {
+          dashes(g, l.corners ?? ring(l.from, l.circle!), 11 * px, 8 * px);
+          g.stroke({ color: c, width: width * px, alpha });
+        }
+      }
+      if (down !== "none") {
+        const on = down === "all" ? l : down;
+        const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle) : g.poly(on.corners!));
+        shape().fill({ color, alpha: 0.24 }).stroke({ color: 0x0c1018, width: 5 * px, alpha: 0.55, join: "round" });
+        shape().stroke({ color, width: 2.5 * px, join: "round" });
+      }
+      const words = [a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
+      if (!words) continue;
+      let t = this.texts[used];
+      if (!t) {
+        t = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 16, fill: "#ffffff", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution() });
+        t.anchor.set(0.5, 1);
+        this.texts.push(t);
+        this.words.addChild(t);
+      }
+      used++;
+      if (t.text !== words) t.text = words;
+      t.visible = true;
+      // Over its highest point.
+      const [x, y] = l.circle !== undefined ? [l.from.x, l.from.y - l.circle] : [l.corners!.reduce((s, p) => s + p.x, 0) / l.corners!.length, Math.min(...l.corners!.map((p) => p.y))];
+      t.position.set(Math.round(left + x * scale), Math.round(top + y * scale - 4));
+    }
+    for (const t of this.texts.slice(used)) t.visible = false;
+    for (const { id, how } of this.touched) {
+      const t = this.seen(id);
+      if (t) rings.circle(t.x, t.y, (t.size * cell) / 2 + 3 * px).stroke({ color: how === "in" ? 0xff7a59 : 0xf2d27a, width: (how === "in" ? 4 : 2.5) * px });
+    }
+  }
+}

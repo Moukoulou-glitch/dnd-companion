@@ -8,11 +8,13 @@ import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } 
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import type { RoomAnswer, RoomApi } from "./room";
 import type { Viewer } from "./live";
+import { AreasChange } from "../../vtt/src/shared/areas";
 import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
 import { HandoutChange, HandoutData, PICTURE_BYTES, type For } from "../../vtt/src/shared/handouts";
 import { z } from "zod";
+import { Diagonals } from "../../vtt/src/shared/measure";
 import { LIVE_VERSION, Screen, Sight } from "../../vtt/src/shared/live";
 
 export interface Env extends AuthEnv {
@@ -79,6 +81,10 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const s = at === "PUT " ? Screen.safeParse(await body()) : undefined;
     return s?.success ? answer(await room.setScreen(s.data)) : fail(400, "That can't be set.", "bad-request");
   }
+  if (what === "measure") {
+    const d = at === "PUT " ? Diagonals.safeParse(((await body()) as { diagonals?: unknown } | undefined)?.diagonals) : undefined;
+    return d?.success ? answer(await room.setDiagonals(d.data)) : fail(400, "That can't be set.", "bad-request");
+  }
   if (what === "handouts") {
     if (at === "GET ") return json({ handouts: await room.handouts() });
     if (at === "POST /pictures") {
@@ -121,6 +127,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return s.success ? answer(await room.setSight(sight[1]!, s.data)) : fail(400, "That can't be set.", "bad-request");
     }
     if (sight?.[2] === "seen" && req.method === "DELETE") return answer(await room.forget(sight[1]!));
+    const areas = /^\/([0-9a-f-]{36})\/areas$/.exec(rest)?.[1];
+    if (areas && req.method === "GET") return answer(await room.areas(areas));
+    if (areas && req.method === "PATCH") {
+      const change = AreasChange.safeParse(await body());
+      return change.success ? answer(await room.changeAreas(areas, change.data)) : fail(400, "Those areas can't be kept.", "bad-request");
+    }
     const lights = /^\/([0-9a-f-]{36})\/lights$/.exec(rest)?.[1];
     if (lights && req.method === "GET") return answer(await room.lights(lights));
     if (lights && req.method === "PATCH") {
@@ -229,7 +241,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       path = shared[1]! + shared[2]!;
     }
     const screen = !!shared;
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen|handouts)(\/.*)?$/.exec(path);
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen|handouts|measure)(\/.*)?$/.exec(path);
     const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
     if (live) {
       // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.

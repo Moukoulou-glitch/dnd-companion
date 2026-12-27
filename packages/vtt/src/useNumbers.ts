@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import type { SpellArea } from "./shared/areas";
 import { bookStore } from "./bookStore";
 import type { CharacterOp } from "@dnd/vtt-contract";
 import type { Change, CreatureFacts, FromRules, Numbers, SavedCharacter, ToRules, Worked } from "./shared/numbers";
@@ -31,7 +32,7 @@ export interface Books {
 }
 
 /** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
-export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** What the content here says of creatures; those it has. */ facts(creatures: string[]): Promise<Record<string, CreatureFacts>>; hand: CharacterHand } {
+export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** What the content here says of creatures; those it has. */ facts(creatures: string[]): Promise<Record<string, CreatureFacts>>; hand: CharacterHand; /** The spells with an area, by the content here. */ spells(): Promise<SpellArea[]> } {
   const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
   const [late, setLate] = useState<string>();
   const [files, setFiles] = useState<string[]>([]);
@@ -61,6 +62,7 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   /** Waiting for sizes, answered in the order they asked. */
   const worked = useRef<((w: Worked | undefined) => void)[]>([]);
   const measured = useRef<((of: Record<string, CreatureFacts>) => void)[]>([]);
+  const listed = useRef<((spells: SpellArea[]) => void)[]>([]);
   const others = useRef(watched);
   others.current = watched;
   const send = (m: ToRules) => rules.current?.postMessage(m);
@@ -81,6 +83,7 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
         if (telling.current || m.error) setNote(m.error ? { text: `That file can't be read: ${m.error}`, bad: true } : m.entries ? { text: `Loaded: ${m.entries.toLocaleString("en")} entries.` } : m.files ? { text: "No book content was found in that file. Use the one you load in the Companion.", bad: true } : undefined);
         telling.current = false;
       } else if (m.is === "creatures") measured.current.shift()?.(m.of);
+      else if (m.is === "areas") listed.current.shift()?.(m.spells);
       else if (m.is === "change") worked.current.shift()?.(m.worked);
       else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
     };
@@ -178,6 +181,15 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       }),
     [],
   );
+  const spells = useCallback(
+    () =>
+      new Promise<SpellArea[]>((done) => {
+        if (!rules.current) return done([]);
+        listed.current.push(done);
+        send({ do: "areas" });
+      }),
+    [],
+  );
   const now = useCallback(() => round.current(), []);
   const [hand] = useState<CharacterHand>(() => {
     const change = (id: string, to: (p: { add: CharacterOp[]; gone: string[] }) => { add: CharacterOp[]; gone: string[] }) => {
@@ -219,5 +231,5 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       },
     };
   });
-  return { numbers, books, now, facts, hand, ...(late ? { late } : {}) };
+  return { numbers, books, now, facts, hand, spells, ...(late ? { late } : {}) };
 }

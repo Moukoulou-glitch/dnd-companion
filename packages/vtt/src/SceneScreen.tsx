@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
 import { across } from "./shared/numbers";
-import { freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
+import { HEIGHT_MAX, HEIGHT_MIN, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -21,6 +21,15 @@ import type { Light } from "./shared/lights";
 import type { Wall } from "./shared/walls";
 import { HandoutsPanel } from "./HandoutsPanel";
 import type { Handout, Showing } from "./shared/handouts";
+import { AreaTool } from "./AreaTool";
+import { AreasPanel } from "./AreasPanel";
+import { aimed, onGround, tidy, touched, type Area, type SpellArea } from "./shared/areas";
+import { inside } from "./shared/blocks";
+import { Eyes } from "./shared/eyes";
+import { under } from "./shared/stack";
+import { useEsc } from "./useEsc";
+import { RulerPanel } from "./RulerPanel";
+import { useRuler, useRulerKey } from "./useRuler";
 import { ScreenPanel } from "./ScreenPanel";
 import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
@@ -68,7 +77,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts" | "ruler" | "areas">();
   const [handouts, setHandouts] = useState<{ all: Handout[]; showing: Showing | null }>({ all: [], showing: null });
   const [screen, setScreen] = useState<Screen>();
   const [selected, setSelected] = useState<string>();
@@ -77,7 +86,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [shown, setShown] = useState<string | null>();
   const [sight, setSight] = useState<Sight>({ on: false, shared: false, memory: false, ambient: "day" });
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late, now: askNow, facts, hand: people } = useNumbers(campaign, here.length > 0);
+  const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere } = useNumbers(campaign, here.length > 0);
   /** The companion's combat, while there's one. */
   const [heardFight, setFight] = useState<Fight | null>(null);
   const hand = useFightDo(campaign, heardFight, setError);
@@ -95,6 +104,18 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     return { edition: r.edition, all: r.lights };
   }, (c) => api.changeLights(campaign, scene.id, c), scene.id, setError);
   const lights = lightTools.all;
+  const areaTools = useThings<Area>(async () => {
+    const r = await api.areas(campaign, scene.id);
+    return { edition: r.edition, all: r.areas };
+  }, (c) => api.changeAreas(campaign, scene.id, c), scene.id, setError);
+  const areas = areaTools.all;
+  const [area, setArea] = useState<string>();
+  const [spells, setSpells] = useState<SpellArea[]>([]);
+  /** Where the area picked was last pointed, and at whom. */
+  const [pointed, setPointed] = useState<{ area: string; x: number; y: number; of: string | undefined }>();
+  const changeArea = useRef(areaTools.change);
+  changeArea.current = areaTools.change;
+  const [spread] = useState(() => new AreaTool({ token: (x, y) => view.current?.tokenAt(x, y), bearer: (id) => view.current?.bearer(id), change: (c) => changeArea.current(c), pick: setArea, aimed: (area, x, y) => setPointed({ area, x, y, of: view.current?.tokenAt(x, y)?.id }), redraw: () => view.current?.redraw() }));
   const [light, setLight] = useState<string>();
   const changeLight = useRef(lightTools.change);
   changeLight.current = lightTools.change;
@@ -131,6 +152,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "saved") return askNow();
       if (m.type === "fight") return setFight(m.fight);
+      ruler.heard(m);
       if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), showing: m.showing });
       if (m.type !== "dm") return;
       setShown(m.shown);
@@ -142,6 +164,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       fog.heard(m.cover);
       wallTools.heard(m.walls);
       lightTools.heard(m.lights);
+      areaTools.heard(m.areas);
     },
     (say) => {
       say({ type: "look", scene: scene.id });
@@ -149,16 +172,52 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       tell(say);
     },
   );
+  const ruler = useRuler(view, scene.id, grid, room.say);
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
   const lighting = panel === "lights" && !chosen;
+  const measuring = panel === "ruler" && !chosen;
+  useEffect(() => ruler.setOn(measuring), [measuring]);
+  const spreading = panel === "areas" && !chosen && group.size < 2;
   useEffect(() => {
-    view.current?.setTool(walling ? tool : lighting ? lamp : undefined);
+    if (!spreading) return setArea(undefined);
+    let gone = false;
+    void spellsHere().then((s) => !gone && setSpells(s));
+    return () => void (gone = true);
+  }, [spreading, books.files, spellsHere]);
+  const [sides] = useState(() => new Eyes());
+  /** Whom the area picked touches, by where they stand (not while they're dragged). */
+  const touching = useMemo(() => {
+    const a = areas.find((x) => x.id === area);
+    if (!a || !spreading) return [];
+    const seen = walls.length ? (from: { x: number; y: number }) => {
+      const open = sides.at(JSON.stringify(walls), 0, scene.map, () => walls).from(from);
+      return (p: { x: number; y: number }) => inside(open, p);
+    } : undefined;
+    return touched(a, tokens, grid.size, seen);
+  }, [areas, area, spreading, tokens, walls, grid.size, scene, sides]);
+  const grounded = useMemo(() => {
+    const a = spreading ? areas.find((x) => x.id === area) : undefined;
+    const bearer = a?.on ? tokens.find((t) => t.id === a.on) : undefined;
+    return a && (!a.on || bearer) ? onGround(a, grid.size, bearer) : undefined;
+  }, [areas, area, spreading, tokens, grid.size]);
+  useEffect(() => {
+    Object.assign(spread, { areas, grid, picked: area });
+    view.current?.setAreas(areas, () => spread.doing, touching.flatMap((t) => (t.own || t.how === "past" ? [] : [{ id: t.id, how: t.how }])));
+  }, [spread, areas, grid, area, touching, scene]);
+  const takeRuler = () => {
+    setSelected(undefined);
+    setGroup(new Set());
+    setPanel(measuring ? undefined : "ruler");
+  };
+  useRulerKey(host, takeRuler);
+  useEffect(() => {
+    view.current?.setTool(walling ? tool : lighting ? lamp : measuring ? ruler.tool : spreading ? spread : undefined);
     if (!lighting) setLight(undefined);
     if (!walling) pickWalls([]);
-  }, [walling, lighting, tool, lamp, scene]);
+  }, [walling, lighting, measuring, spreading, tool, lamp, spread, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
   const senses = JSON.stringify(chosen?.numbers?.senses ?? chosen?.senses ?? {});
@@ -191,7 +250,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     },
     moveAll: (to: { id: string; x: number; y: number }[]) => {
       for (const t of to) change(t.id, { x: t.x, y: t.y });
-    }, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, door: (id: string) => {
+    }, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, raise: (by: number) => {
+    const all = tokens.filter((t) => (group.size ? group.has(t.id) : t.id === selected));
+    for (const t of all) change(t.id, { height: Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, (t.height ?? 0) + by)) });
+    return all.length > 0;
+  }, door: (id: string) => {
     const w = walls.find((x) => x.id === id);
     if (w) wallTools.change({ remove: [], put: [{ ...w, open: !w.open }] });
   } };
@@ -207,6 +270,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       move: (id, x, y) => on.current.move(id, x, y),
       drag: (id, x, y) => on.current.drag(id, x, y),
       remove: (id) => on.current.remove(id),
+      raise: (by) => on.current.raise(by),
       door: (d) => on.current.door(d.id),
     }));
     v.setGrid(scene.grid);
@@ -269,10 +333,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       /* the choice just won't be remembered */
     }
   }, [snapping]);
-  // Esc: first what's in hand on the map (MapView), then what's open beside it, as its Close does. In full screen the
-  // browser takes Esc for itself, unless asked not to (Chrome, Edge): then the last Esc leaves it.
-  const esc = useRef<() => boolean>(() => false);
-  esc.current = () => {
+  useEsc(full, () => {
     if (chosen || group.size) {
       setSelected(undefined);
       setGroup(new Set());
@@ -280,21 +341,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     else return false;
     back();
     return true;
-  };
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
-      if (esc.current()) e.preventDefault();
-      else if (document.fullscreenElement) void document.exitFullscreen();
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, []);
-  useEffect(() => {
-    const keys = (navigator as { keyboard?: { lock?(k: string[]): Promise<void>; unlock?(): void } }).keyboard;
-    if (full) void keys?.lock?.(["Escape"]).catch(() => undefined);
-    else keys?.unlock?.();
-  }, [full]);
+  });
   const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch((e) => setError(asError(e)));
   return (
     <div className="table" ref={frame}>
@@ -325,6 +372,20 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             {shown === scene.id ? "Players see this" : "Show to players"}
           </button>
         )}
+        <button aria-expanded={measuring} title="Measure (M)" onClick={takeRuler}>
+          Ruler
+        </button>
+        <button
+          aria-expanded={spreading}
+          title="Areas of effect"
+          onClick={() => {
+            setSelected(undefined);
+            setGroup(new Set());
+            setPanel(spreading ? undefined : "areas");
+          }}
+        >
+          Areas
+        </button>
         <button
           aria-expanded={panel === "tokens" && !chosen}
           onClick={() => {
@@ -433,14 +494,16 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           key={chosen.id}
           campaign={campaign}
           token={chosen}
+          here={under(tokens, grid.size, chosen.x, chosen.y).filter((t) => t.id !== chosen.id)}
+          pick={now.select}
           characters={characters}
           fight={fight}
           changes={changes}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, senses: own, creature, label, name, x, y } = chosen;
-            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, height, senses: own, creature, label, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(height ? { height } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}
@@ -506,6 +569,59 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           }}
           picked={light}
           pick={setLight}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {spreading && (
+        <AreasPanel
+          tool={spread}
+          things={areaTools}
+          tokens={tokens}
+          touched={touching}
+          grounded={grounded}
+          aims={(() => {
+            const a = areas.find((x) => x.id === area);
+            const all = a && pointed?.area === a.id ? (view.current?.allAt(pointed.x, pointed.y) ?? []).filter((t) => t.id !== a.on) : [];
+            return all.length > 1 ? { all, of: all.find((t) => t.id === pointed!.of)?.id ?? all[0]!.id } : undefined;
+          })()}
+          aimAt={(id) => {
+            const a = areas.find((x) => x.id === area);
+            const t = view.current?.bearer(id);
+            if (!a || !t) return;
+            areaTools.change({ remove: [], put: [tidy({ ...a, ...aimed(a, grid.size, a.on ? view.current?.bearer(a.on) : undefined, t) })] });
+            setPointed({ ...pointed!, of: id });
+          }}
+          walls={walls.length > 0}
+          spells={spells}
+          picked={area}
+          pick={setArea}
+          select={(ids) => now.many(ids)}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {measuring && (
+        <RulerPanel
+          hand={ruler}
+          grid={grid}
+          count={(how) => {
+            ruler.setDiagonals(how);
+            api.setDiagonals(campaign, how).catch((e) => setError(asError(e)));
+          }}
+          scale={(size) =>
+            void api.changeScene(campaign, scene.id, { grid: { ...grid, size } }).then(
+              (s) => {
+                setGrid(s.grid);
+                view.current?.setGrid(s.grid);
+              },
+              (e) => setError(asError(e)),
+            )
+          }
           close={() => {
             setPanel(undefined);
             back();
