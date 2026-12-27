@@ -181,6 +181,9 @@ const TokenPlace = {
   size: z.number().refine((n) => (SIZES as readonly number[]).includes(n)),
   rotation: z.number().min(0).max(359),
 };
+/** Feet from a scene's ground: how high, or how deep, something may be. */
+export const [HEIGHT_MIN, HEIGHT_MAX] = [-1000, 10_000];
+export const Height = z.number().int().min(HEIGHT_MIN).max(HEIGHT_MAX);
 export const TokenData = z
   .object({
     ...TokenLook,
@@ -205,6 +208,8 @@ export const TokenData = z
     creature: z.string().max(120).optional(),
     /** A creature's own senses, in feet, when it has no sheet: from its stat block. */
     senses: z.record(z.string().max(40), z.number().min(0).max(100_000)).optional(),
+    /** How high over the scene's ground it is, in feet (below it: less than 0; none: on it). */
+    height: Height.optional(),
     /** The light it carries. */
     glow: Glow.nullable().optional(),
   })

@@ -1,6 +1,6 @@
 import { Container, Graphics, Text } from "pixi.js";
 import { reach } from "./shared/lights";
-import { measure, type Diagonals, type Ruler } from "./shared/measure";
+import { inWords, measure, type Diagonals, type Ruler } from "./shared/measure";
 import type { Grid } from "./shared/table";
 
 const MINE = 0xf2d27a;
@@ -67,7 +67,7 @@ export class RulerLayer {
         // Each corner: how far it is till there.
         r.spots.slice(1, -1).forEach((s, i) => this.say(`${m.feet[i]}`, ...at(s.x, s.y), color, false));
         const unit = grid.type.startsWith("hex") ? "hex" : "square";
-        this.say(`${m.total} ft${m.squares === undefined ? "" : ` · ${m.squares} ${unit}${m.squares === 1 ? "" : unit === "hex" ? "es" : "s"}`}${by ? ` (${by})` : ""}`, ...at(last.x, last.y), color, true);
+        this.say(`${inWords(m)}${m.squares === undefined || m.up ? "" : ` · ${m.squares} ${unit}${m.squares === 1 ? "" : unit === "hex" ? "es" : "s"}`}${by ? ` (${by})` : ""}`, ...at(last.x, last.y), color, true);
       }
     }
     for (const t of this.texts.slice(this.used)) t.visible = false;

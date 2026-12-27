@@ -6,10 +6,10 @@ import { SeenHandout, Handout, Showing } from "./handouts";
 import { Looked } from "./look";
 import { SeenArea } from "./areas";
 import { Diagonals, Ruler } from "./measure";
-import { Grid, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
+import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 11;
+export const LIVE_VERSION = 12;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -35,6 +35,8 @@ export const ToRoom = z.discriminatedUnion("type", [
   /** Being dragged: shown to the others, kept nowhere. */
   z.object({ type: z.literal("drag"), token: Id, x: At, y: At }).strict(),
   z.object({ type: z.literal("move"), token: Id, x: At, y: At }).strict(),
+  /** How high it is now, in feet. */
+  z.object({ type: z.literal("height"), token: Id, height: Height }).strict(),
   /** The DM's: the scene open on their screen (none: the campaign's page). */
   z.object({ type: z.literal("look"), scene: Id.nullable() }).strict(),
   /** The DM's: the numbers that changed. */
@@ -61,7 +63,7 @@ export const Screen = z.object({ turn: z.boolean(), who: z.string().max(100), mo
 export type Screen = z.infer<typeof Screen>;
 export const SCREEN: Screen = { turn: true, who: "all", monsters: "last" };
 /** A token as a player gets it: no character's id, no word on who else is hidden. */
-export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional() });
+export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true, height: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional() });
 export type SeenToken = z.infer<typeof SeenToken>;
 /** Not its name: "Ambush at the mill" tells too much. */
 export const SeenScene = z.object({ id: z.string(), map: SceneMap, grid: Grid, /** What of it is open (fog.ts); none: all of it. */ cover: z.string().nullable(), /** What their characters see of it (look.ts); none: no eyes needed, all of it. */ sight: Looked.nullable(), memory: z.boolean() });

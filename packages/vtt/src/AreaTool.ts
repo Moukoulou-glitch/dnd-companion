@@ -1,6 +1,5 @@
 import type { Graphics } from "pixi.js";
-import { aims, lying, placeFor, type Area, type AreaKind, type Bearer } from "./shared/areas";
-import { towards } from "./shared/lights";
+import { aimed, aims, lying, tidy, placeFor, type Area, type AreaKind, type Bearer } from "./shared/areas";
 import { NO_GRID, type Grid } from "./shared/table";
 import type { Change, Corner } from "./shared/walls";
 import type { How, Tool } from "./WallTool";
@@ -43,7 +42,8 @@ export class AreaTool implements Tool {
     const direction = aims(kind.shape) ? { direction: 90 } : {};
     if (who && (self || aims(kind.shape))) return { ...kind, id, x: who.x, y: who.y, on: who.id, ...direction };
     const at = how.free ? { x: p[0], y: p[1] } : placeFor(this.grid, kind, p[0], p[1]);
-    return { ...kind, id, ...at, ...(kind.shape === "cube" ? { direction: 0 } : direction) };
+    // On someone who isn't on the ground: up there.
+    return { ...kind, id, ...at, ...(who?.height ? { height: who.height } : {}), ...(kind.shape === "cube" ? { direction: 0 } : direction) };
   }
   down(p: Corner, how: How, mouse: boolean): boolean {
     const one = this.areas.find((a) => a.id === this.picked);
@@ -74,9 +74,10 @@ export class AreaTool implements Tool {
     h.moved = true;
     if (h.aim) {
       const b = h.area.on ? this.on.bearer(h.area.on) : undefined;
-      const way = towards(b ?? h.area, { x: p[0], y: p[1] });
-      // By fives; to the degree with Alt.
-      h.area = { ...h.area, direction: how.free ? way : (Math.round(way / 5) * 5) % 360 };
+      // Over someone: at them, as high as they are. By fives; to the degree with Alt.
+      const who = this.on.token(p[0], p[1]);
+      const { direction, tilt } = aimed(h.area, this.grid.size, b, { x: p[0], y: p[1], height: who && who.id !== h.area.on ? who.height : 0 }, how.free);
+      h.area = tidy({ ...h.area, direction, tilt });
     } else if (!h.area.on) {
       const to = how.free ? { x: p[0], y: p[1] } : placeFor(this.grid, h.area, p[0], p[1]);
       h.area = { ...h.area, ...to };

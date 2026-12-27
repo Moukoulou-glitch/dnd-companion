@@ -176,6 +176,9 @@ export class Live {
         // Not theirs to move (any more): shown where it is.
         if (this.store.mayMove(v, m.token) && this.store.changeToken(m.token, { x: m.x, y: m.y }).ok) return this.changed();
         return this.tell(s, this.view(v));
+      case "height":
+        if (this.store.mayMove(v, m.token) && this.store.changeToken(m.token, { height: m.height }).ok) return this.changed();
+        return this.tell(s, this.view(v));
       case "door": {
         const r = v.dm || v.screen ? undefined : this.store.tryDoor(v.characters, m.door, m.open);
         if (r === "done") return this.changed();

@@ -49,6 +49,8 @@ export interface TokenEvents {
   drag?(id: string, x: number, y: number): void;
   move(id: string, x: number, y: number): void;
   remove(id: string): void;
+  /** The ones selected go so many feet higher; whether there was one that may. */
+  raise?(by: number): boolean;
   /** Several at once, in a box drawn over them (none given: the left button moves the map too). */
   many?(ids: string[]): void;
   /** One more with those selected, or one less (Shift and a click). */
@@ -358,11 +360,11 @@ export class MapView {
   /** Who stands at a point, as a place to measure from. */
   standing(x: number, y: number): Spot | undefined {
     const t = this.tokenAt(x, y);
-    return t && { x: t.x, y: t.y, size: t.size };
+    return t && { x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
   }
   tokenAt(x: number, y: number): (Bearer & { id: string }) | undefined {
     const t = this.tokens.at(x, y);
-    return t && { id: t.id, x: t.x, y: t.y, size: t.size };
+    return t && { id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
   }
   private flame?: ReturnType<typeof setTimeout> | undefined;
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -829,6 +831,7 @@ export class MapView {
         e.preventDefault();
         return e.key === "Enter" ? this.closePath() : this.clearDrawn();
       }
+      if ((e.key === "PageUp" || e.key === "PageDown") && this.on.raise?.(e.key === "PageUp" ? 5 : -5)) return e.preventDefault();
       const chosen = this.tokens.chosen();
       if (chosen) {
         // The one selected moves by a square, instead of the map.

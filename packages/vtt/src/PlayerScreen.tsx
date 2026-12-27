@@ -5,6 +5,8 @@ import { bytesOf, fromText } from "./shared/fog";
 import { unpackBits } from "./shared/blocks";
 import { Eye } from "./Eye";
 import { FightList } from "./FightList";
+import { HeightField } from "./HeightField";
+import { HEIGHT_MAX, HEIGHT_MIN } from "./shared/table";
 import { HandoutView } from "./HandoutView";
 import { Thumb } from "./HandoutsPanel";
 import type { SeenHandout, Showing } from "./shared/handouts";
@@ -32,7 +34,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
   /** Moved here, not yet heard back. */
-  const [moved, setMoved] = useState<Record<string, { x: number; y: number }>>({});
+  const [moved, setMoved] = useState<Record<string, { x?: number; y?: number; height?: number }>>({});
   const [selected, setSelected] = useState<string>();
   const [zoom, setZoom] = useState(100);
   const [missing, setMissing] = useState(false);
@@ -64,8 +66,17 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       }),
     [table, moved, fight],
   );
-  const latest = useRef({ tokens, room });
-  latest.current = { tokens, room };
+  /** Their own token selected, and how high it goes. */
+  const own = tokens.find((t) => t.mine && t.id === selected);
+  const fly = (height: number) => {
+    if (own && room.say({ type: "height", token: own.id, height })) setMoved((m) => ({ ...m, [own.id]: { ...m[own.id], height } }));
+  };
+  const raise = (by: number) => {
+    if (own) fly(Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, (own.height ?? 0) + by)));
+    return !!own;
+  };
+  const latest = useRef({ tokens, room, raise });
+  latest.current = { tokens, room, raise };
   const map = table?.scene?.map;
   useEffect(() => {
     if (!map) return;
@@ -77,8 +88,9 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       mayMove: (id) => latest.current.room.live && !!latest.current.tokens.find((t) => t.id === id)?.mine,
       drag: (id, x, y) => void latest.current.room.say({ type: "drag", token: id, x, y }),
       move: (id, x, y) => {
-        if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { x, y } }));
+        if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { ...m[id], x, y } }));
       },
+      raise: (by) => latest.current.raise(by),
       remove: () => undefined,
       door: (d) => void (shared || latest.current.room.say({ type: "door", door: d.id, open: !d.open })),
     }));
@@ -264,6 +276,11 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
             host.current?.focus({ preventScroll: true });
           }}
         />
+      )}
+      {own && !ruler.on && !listed && !shared && (
+        <section className="panel slim" aria-label={`Your token: ${own.name}`}>
+          <HeightField value={own.height ?? 0} set={fly} label="Your height (ft)" />
+        </section>
       )}
       {listed && handouts.all.length > 0 && (
         <section className="panel" aria-label="Handouts">

@@ -5,6 +5,7 @@ import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
 import { FighterPart } from "./FightDm";
 import { SentNote } from "./SentNote";
+import { HeightField } from "./HeightField";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
 import { GlowFields } from "./LightsPanel";
@@ -338,6 +339,7 @@ export function TokenPanel({ campaign, token, characters, change, copy, remove, 
           ))}
         </select>
       </label>
+      <HeightField value={token.height ?? 0} set={(height) => change({ height })} />
       <div className="row">
         <label className="stack grow">
           <span>Shape</span>

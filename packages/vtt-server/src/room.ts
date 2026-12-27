@@ -659,7 +659,7 @@ export class RoomStore {
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
       const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, t)) ? "invisible" : undefined;
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}) }];
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}) }];
     });
     const doors = (look ? this.eyes.doors(look.sees) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
@@ -801,6 +801,7 @@ export class RoomStore {
     const { id: _, ...now } = was;
     const t = TokenData.safeParse({ ...now, ...change });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
+    if (!t.data.height) delete t.data.height;
     // A beam that's carried turns the way its bearer goes.
     const { glow } = t.data;
     if (glow?.angle && glow.angle < 360 && !("glow" in change) && Math.hypot(t.data.x - was.x, t.data.y - was.y) > 1) t.data.glow = { ...glow, direction: towards(was, t.data) };

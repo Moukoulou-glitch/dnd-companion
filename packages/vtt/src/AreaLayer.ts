@@ -28,7 +28,8 @@ export class AreaLayer {
       const shape = () => (l.circle !== undefined ? g.circle(l.from.x, l.from.y, l.circle) : g.poly(l.corners!));
       shape().fill({ color, alpha: 0.24 }).stroke({ color: 0x0c1018, width: 5 * px, alpha: 0.55, join: "round" });
       shape().stroke({ color, width: 2.5 * px, join: "round" });
-      if (!a.label) continue;
+      const words = [a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
+      if (!words) continue;
       let t = this.texts[used];
       if (!t) {
         t = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 16, fill: "#ffffff", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution() });
@@ -37,7 +38,7 @@ export class AreaLayer {
         this.words.addChild(t);
       }
       used++;
-      if (t.text !== a.label) t.text = a.label;
+      if (t.text !== words) t.text = words;
       t.visible = true;
       // Over its highest point.
       const [x, y] = l.circle !== undefined ? [l.from.x, l.from.y - l.circle] : [l.corners!.reduce((s, p) => s + p.x, 0) / l.corners!.length, Math.min(...l.corners!.map((p) => p.y))];

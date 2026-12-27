@@ -4,7 +4,7 @@ import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
 import { across } from "./shared/numbers";
-import { freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
+import { HEIGHT_MAX, HEIGHT_MIN, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -197,7 +197,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, [areas, area, spreading, tokens, walls, grid.size, scene, sides]);
   useEffect(() => {
     Object.assign(spread, { areas, grid, picked: area });
-    view.current?.setAreas(areas, () => spread.doing, touching.filter((t) => !t.own));
+    view.current?.setAreas(areas, () => spread.doing, touching.flatMap((t) => (t.own || t.how === "past" ? [] : [{ id: t.id, how: t.how }])));
   }, [spread, areas, grid, area, touching, scene]);
   const takeRuler = () => {
     setSelected(undefined);
@@ -242,7 +242,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     },
     moveAll: (to: { id: string; x: number; y: number }[]) => {
       for (const t of to) change(t.id, { x: t.x, y: t.y });
-    }, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, door: (id: string) => {
+    }, move: (id: string, x: number, y: number) => change(id, { x, y }), drag: (id: string, x: number, y: number) => void room.say({ type: "drag", token: id, x, y }), remove: setAsking, raise: (by: number) => {
+    const all = tokens.filter((t) => (group.size ? group.has(t.id) : t.id === selected));
+    for (const t of all) change(t.id, { height: Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, (t.height ?? 0) + by)) });
+    return all.length > 0;
+  }, door: (id: string) => {
     const w = walls.find((x) => x.id === id);
     if (w) wallTools.change({ remove: [], put: [{ ...w, open: !w.open }] });
   } };
@@ -258,6 +262,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       move: (id, x, y) => on.current.move(id, x, y),
       drag: (id, x, y) => on.current.drag(id, x, y),
       remove: (id) => on.current.remove(id),
+      raise: (by) => on.current.raise(by),
       door: (d) => on.current.door(d.id),
     }));
     v.setGrid(scene.grid);
@@ -487,8 +492,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, senses: own, creature, label, name, x, y } = chosen;
-            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, height, senses: own, creature, label, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(height ? { height } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}

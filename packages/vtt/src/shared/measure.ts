@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { FEET_A_SQUARE } from "./lights";
-import { MAP_SIDE, hexStep, snap, type Grid } from "./table";
+import { Height, MAP_SIDE, hexStep, snap, type Grid } from "./table";
 
 /**
  * How squares are counted. `five`: each 5 feet, slanting too (PHB p. 192, playing on a grid). `alternate`: every
@@ -15,7 +15,7 @@ export type Diagonals = z.infer<typeof Diagonals>;
 
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
 /** A place measured from or to: a point, or all the room a creature takes (`size` squares across). */
-export const Spot = z.object({ x: At, y: At, size: z.number().min(0.25).max(20).optional() }).strict();
+export const Spot = z.object({ x: At, y: At, size: z.number().min(0.25).max(20).optional(), /** Feet over the ground. */ height: Height.optional() }).strict();
 export type Spot = z.infer<typeof Spot>;
 export const SPOTS_MAX = 24;
 /** `range`: a circle of so many feet round the first. */
@@ -56,10 +56,24 @@ function straight(grid: Grid, a: Spot, b: Spot): number {
   return Math.hypot(gap(a.x - b.x), gap(a.y - b.y));
 }
 
+/**
+ * How much higher the second is than the first, in feet: between their nearest levels, as squares are counted. A
+ * creature is taken to be as tall as it's wide; a place on the map is on the ground.
+ */
+export function rise(a: Spot, b: Spot): number {
+  const tall = (s: Spot) => (s.size === undefined ? 0 : (Math.max(1, s.size) - 1) * FEET_A_SQUARE);
+  const [p, q] = [a.height ?? 0, b.height ?? 0];
+  return q > p ? Math.max(0, q - p - tall(a)) : -Math.max(0, p - q - tall(b));
+}
+
 export interface Measured {
   /** Feet from the first place to each of the others, along the way. */
   feet: number[];
+  /** Across the map: what's counted by the grid. */
   total: number;
+  /** From the first to the last: how much higher (lower: less than 0), and the straight line there, `total` and that together. */
+  up: number;
+  whole: number;
   /** In squares or hexes, when they're what was counted. */
   squares?: number;
 }
@@ -85,8 +99,12 @@ export function measure(grid: Grid, how: Diagonals, spots: readonly Spot[]): Mea
     }
     feet.push(Math.round(sum * FEET_A_SQUARE));
   }
-  return { feet, total: feet.at(-1) ?? 0, ...(counts(grid, how) ? { squares } : {}) };
+  const total = feet.at(-1) ?? 0;
+  const up = spots.length > 1 ? rise(spots[0]!, spots.at(-1)!) : 0;
+  return { feet, total, up, whole: up ? Math.round(Math.hypot(total, up)) : total, ...(counts(grid, how) ? { squares } : {}) };
 }
+/** "36 ft (30 across, 20 up)". */
+export const inWords = (m: Measured) => (m.up ? `${m.whole} ft (${m.total} across, ${Math.abs(m.up)} ${m.up > 0 ? "up" : "down"})` : `${m.total} ft`);
 /** Where a point belongs: the middle of its square, when squares are counted. */
 export const spotAt = (grid: Grid, how: Diagonals, x: number, y: number): Spot => (counts(grid, how) ? snap(grid, 1, x, y) : { x, y });
 /** The grid's size when a line on the map is so many feet: for maps with no grid of their own. */

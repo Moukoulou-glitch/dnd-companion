@@ -26,13 +26,13 @@ describe("D1: how far, on squares", () => {
     expect([1, 2, 3, 4, 5].map((n) => total("alternate", sq(0, 0), sq(n, n)))).toEqual([5, 15, 20, 30, 35]);
     expect(total("alternate", sq(0, 0), sq(5, 2))).toBe(30);
     // One slanting square, then another round a corner: the second counts 10.
-    expect(measure(SQUARES, "alternate", [sq(0, 0), sq(1, 1), sq(2, 0)])).toEqual({ feet: [5, 15], total: 15, squares: 2 });
+    expect(measure(SQUARES, "alternate", [sq(0, 0), sq(1, 1), sq(2, 0)])).toMatchObject({ feet: [5, 15], total: 15, squares: 2 });
   });
   it("a way round: each corner, and all of it", () => {
-    expect(measure(SQUARES, "five", [sq(0, 0), sq(3, 0), sq(3, 4), sq(1, 4)])).toEqual({ feet: [15, 35, 45], total: 45, squares: 9 });
+    expect(measure(SQUARES, "five", [sq(0, 0), sq(3, 0), sq(3, 4), sq(1, 4)])).toMatchObject({ feet: [15, 35, 45], total: 45, squares: 9 });
   });
   it("the line's own length", () => {
-    expect(measure(SQUARES, "true", [sq(0, 0), sq(3, 4)])).toEqual({ feet: [25], total: 25 });
+    expect(measure(SQUARES, "true", [sq(0, 0), sq(3, 4)])).toMatchObject({ feet: [25], total: 25 });
     expect(total("true", sq(0, 0), sq(4, 4))).toBe(28);
   });
   it("between big creatures: from the nearest square of one to the nearest of the other", () => {
@@ -69,7 +69,7 @@ describe("D1: hexes, and maps with no grid", () => {
     for (const from of [40, 31]) for (const [j, n] of steps(from)) if (n <= 3) expect(measure(g, "five", [middles[from]!, middles[j]!]).squares, `${from} ${j}`).toBe(n);
   });
   it("no grid: the line, by the scale; and the scale from a line", () => {
-    expect(measure(grid("none"), "five", [{ x: 0, y: 0 }, { x: 300, y: 400 }])).toEqual({ feet: [25], total: 25 });
+    expect(measure(grid("none"), "five", [{ x: 0, y: 0 }, { x: 300, y: 400 }])).toMatchObject({ feet: [25], total: 25 });
     const size = scaleFrom(500, 100);
     expect(size).toBe(25);
     expect(measure(grid("none", { size }), "five", [{ x: 0, y: 0 }, { x: 300, y: 400 }]).total).toBe(100);

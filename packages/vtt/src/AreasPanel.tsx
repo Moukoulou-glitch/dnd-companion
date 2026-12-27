@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AreaTool } from "./AreaTool";
-import { AREA_FEET, Shape, aims, wordsOf, type Area, type AreaKind, type SpellArea, type Touched } from "./shared/areas";
+import { HeightField } from "./HeightField";
+import { AREA_FEET, Shape, aims, tidy, tilts, wordsOf, type Area, type AreaKind, type SpellArea, type Touched } from "./shared/areas";
 import type { Shown } from "./TokenLayer";
 import type { Things } from "./useThings";
 
@@ -9,12 +10,12 @@ const SIZE: Record<Shape, string> = { sphere: "Radius (ft)", cylinder: "Radius (
 const FIRST: Record<Shape, number> = { sphere: 20, cylinder: 10, cone: 15, cube: 15, line: 100 };
 
 function KindFields({ kind, change }: { kind: AreaKind; change: (k: Partial<AreaKind>) => void }) {
-  const feet = (name: "size" | "width", text: string) => <Feet key={`${name} ${kind.shape}`} text={text} value={kind[name] ?? 5} set={(n) => change({ [name]: n })} />;
+  const feet = (name: "size" | "width" | "tall", text: string) => <Feet key={`${name} ${kind.shape}`} text={text} value={kind[name] ?? (name === "size" || name === "width" ? 5 : kind.shape === "cube" ? kind.size : undefined)} set={(n) => change({ [name]: n })} />;
   return (
     <>
       <div className="chips" role="radiogroup" aria-label="Shape">
         {Shape.options.map((s) => (
-          <button key={s} type="button" className="chip" role="radio" aria-checked={kind.shape === s} aria-pressed={kind.shape === s} onClick={() => kind.shape !== s && change({ shape: s, size: FIRST[s] })}>
+          <button key={s} type="button" className="chip" role="radio" aria-checked={kind.shape === s} aria-pressed={kind.shape === s} onClick={() => kind.shape !== s && change({ shape: s, size: FIRST[s], ...(s === "cylinder" ? { tall: 40 } : {}) })}>
             {NAMES[s]}
           </button>
         ))}
@@ -22,6 +23,7 @@ function KindFields({ kind, change }: { kind: AreaKind; change: (k: Partial<Area
       <div className="row">
         {feet("size", SIZE[kind.shape])}
         {kind.shape === "line" && feet("width", "Width (ft)")}
+        {(kind.shape === "cylinder" || kind.shape === "cube") && feet("tall", "Height (ft)")}
         <label className="stack">
           <span>Colour</span>
           <input type="color" value={kind.color} onChange={(e) => change({ color: e.target.value.toLowerCase() })} />
@@ -31,9 +33,10 @@ function KindFields({ kind, change }: { kind: AreaKind; change: (k: Partial<Area
   );
 }
 /** Kept when it's a size there can be; typed on meanwhile. */
-function Feet({ text, value, set }: { text: string; value: number; set: (n: number) => void }) {
-  const [typed, setTyped] = useState(String(value));
-  useEffect(() => setTyped(String(value)), [value]);
+function Feet({ text, value, set }: { text: string; value: number | undefined; set: (n: number) => void }) {
+  const text1 = value === undefined ? "" : String(value);
+  const [typed, setTyped] = useState(text1);
+  useEffect(() => setTyped(text1), [text1]);
   return (
     <label className="stack grow">
       <span>{text}</span>
@@ -44,12 +47,13 @@ function Feet({ text, value, set }: { text: string; value: number; set: (n: numb
         max={AREA_FEET}
         step={5}
         value={typed}
+        placeholder="Any"
         onChange={(e) => {
           setTyped(e.target.value);
           const n = Math.round(Number(e.target.value));
           if (n >= 5 && n <= AREA_FEET) set(n);
         }}
-        onBlur={() => setTyped(String(value))}
+        onBlur={() => setTyped(text1)}
       />
     </label>
   );
@@ -78,20 +82,20 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
   }, [undo]);
   const put = (c: Partial<Area>) => {
     if (!one) return;
-    const { width, on, ...rest } = { ...one, ...c };
-    change({ remove: [], put: [{ ...rest, ...(rest.shape === "line" ? { width: width ?? 5 } : {}), ...(on ? { on } : {}), ...(aims(rest.shape) ? { direction: rest.direction ?? 90 } : {}) }] });
+    const next = { ...one, ...c };
+    change({ remove: [], put: [tidy({ ...next, ...(aims(next.shape) ? { direction: next.direction ?? 90 } : {}) })] });
   };
   const byName = useMemo(() => new Map(spells.map((s) => [s.name.toLowerCase(), s])), [spells]);
   const cast = (name: string) => {
     setSpell(name);
     const s = byName.get(name.trim().toLowerCase());
-    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), color: n.color, label: s.name, self: s.self }));
+    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), color: n.color, label: s.name, self: s.self }));
   };
   /** Another shape or size isn't that spell's any more; another colour is. */
   const own = (k: Partial<AreaKind>) => {
     if ("color" in k) return setNext((n) => ({ ...n, ...k }));
     setSpell("");
-    setNext(({ shape, size, width, color, self }) => ({ shape, size, ...(width ? { width } : {}), color, ...(self ? { self } : {}), ...k }));
+    setNext(({ label: _, ...n }) => tidy({ ...n, ...k }));
   };
   const others = touched.filter((t) => !t.own);
   /** Ticked or not by hand; otherwise, those it covers. */
@@ -121,6 +125,13 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
               <input type="range" aria-label="Direction in degrees" min={0} max={355} step={5} value={one.direction ?? 0} onChange={(e) => put({ direction: Number(e.target.value) })} />
             </label>
           )}
+          {tilts(one.shape) && (
+            <label className="row">
+              <span className="grow">{one.tilt ? `${Math.abs(one.tilt)}° ${one.tilt > 0 ? "up" : "down"}` : "Level"}</span>
+              <input type="range" aria-label="Up or down, in degrees" min={-90} max={90} step={5} value={one.tilt ?? 0} onChange={(e) => put({ tilt: Number(e.target.value) })} />
+            </label>
+          )}
+          {!one.on && <HeightField value={one.height ?? 0} set={(height) => put({ height })} />}
           <Named key={one.id} area={one} put={put} />
           <label className="stack">
             <span>Goes with</span>
@@ -156,12 +167,12 @@ export function AreasPanel({ tool, things, tokens, touched, walls, spells, picke
                 <input type="checkbox" checked={ticked(t)} onChange={(e) => setTicks({ ...ticks, [t.id]: e.target.checked })} />
                 <span className="grow">
                   {tokens.find((x) => x.id === t.id)?.name}
-                  {(t.how === "edge" || t.covered) && <span className="muted small block">{[t.how === "edge" ? "only at its edge" : "", t.covered ? "maybe behind cover" : ""].filter(Boolean).join(", ")}</span>}
+                  {(t.how !== "in" || t.covered) && <span className="muted small block">{[t.how === "edge" ? "only at its edge" : t.how === "past" ? "goes over or under them" : "", t.covered ? "maybe behind cover" : ""].filter(Boolean).join(", ")}</span>}
                 </span>
               </label>
             ))}
             {others.length > 0 && (
-              <p className="muted small">Counted in: at least half of one of its squares. {walls ? "“Maybe behind cover”: no straight line to them from where it starts; some spells go round corners." : ""}</p>
+              <p className="muted small">Counted in: at least half of one of its squares, by height too; a creature is taken to be as tall as it's wide. {walls ? "“Maybe behind cover”: no straight line to them from where it starts; some spells go round corners." : ""}</p>
             )}
           </fieldset>
           <div className="ask-do">

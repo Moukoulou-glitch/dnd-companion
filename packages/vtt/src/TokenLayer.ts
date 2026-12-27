@@ -29,6 +29,7 @@ interface Made {
   alpha: number;
   label: Text;
   ac: Text;
+  high: Text;
   looks: string;
 }
 const UNIT = 100;
@@ -134,6 +135,7 @@ export class TokenLayer {
     m.body.destroy({ children: true, texture: false });
     m.label.destroy();
     m.ac.destroy();
+    m.high.destroy();
   }
 
   private make(t: Drawn, looks: string): Made {
@@ -144,9 +146,10 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
+    m.high.anchor.set(0, 0.5);
     if (t.image)
       void this.picture(t.image).then((texture) => {
         if (!texture || this.gone || this.made.get(t.id) !== m) return;
@@ -160,7 +163,7 @@ export class TokenLayer {
         this.changed();
       });
     body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
-    this.labels.addChild(m.ac, m.label);
+    this.labels.addChild(m.ac, m.high, m.label);
     return m;
   }
   /** The DM's, trying a token's eyes: how that one has another (none: as told). */
@@ -224,9 +227,9 @@ export class TokenLayer {
   shownAt(id: string): { x: number; y: number } | undefined {
     return this.made.get(id);
   }
-  standing(id: string): { x: number; y: number; size: number } | undefined {
+  standing(id: string): { x: number; y: number; size: number; height?: number } | undefined {
     const m = this.made.get(id);
-    return m && { x: m.x, y: m.y, size: m.token.size };
+    return m && { x: m.x, y: m.y, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}) };
   }
   /** Those that go along when this one's dragged. */
   together(id: string): Drawn[] {
@@ -315,6 +318,22 @@ export class TokenLayer {
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
   private numbers(m: Made, x: number, y: number, side: number, told: boolean) {
     const n = m.token.numbers;
+    const high = m.token.height ?? 0;
+    m.high.visible = !!high && side >= 26;
+    if (m.high.visible) {
+      // At its upper left: which way, and how many feet.
+      const text = String(Math.abs(high));
+      if (m.high.text !== text) m.high.text = text;
+      const [cx, cy] = [Math.round(x - side * 0.4), Math.round(y - side * 0.38)];
+      const w = m.high.width + 20;
+      const a = m.token.hidden || this.faintOf(m.token) ? 0.7 : 1;
+      const d = high > 0 ? 1 : -1;
+      this.bars.roundRect(cx - w / 2, cy - 9, w, 18, 9).fill({ color: high > 0 ? 0xbfe3ff : 0xd8b48a, alpha: a }).stroke({ color: 0x0c1018, width: 1.5, alpha: a });
+      const ax = cx - w / 2 + 9;
+      this.bars.poly([ax - 4, cy + 3 * d, ax + 4, cy + 3 * d, ax, cy - 4 * d]).fill({ color: 0x0c1018, alpha: a });
+      m.high.alpha = a;
+      m.high.position.set(ax + 6, cy);
+    }
     m.ac.visible = !!n && side >= 54;
     const as = this.faintOf(m.token);
     const alpha = m.token.hidden || as ? 0.6 : 1;
