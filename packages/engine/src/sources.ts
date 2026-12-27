@@ -122,8 +122,11 @@ export function collectSources(c: Character, baseReg: ContentRegistry, duplicate
     mark(cl.class);
   });
 
+  // One the race or a feature already brought (Variant Human's) counts once; the sheet says so.
+  const brought = new Set(out.filter((s) => s.id.startsWith("feat:")).map((s) => s.id));
   for (const feat of c.feats) {
     const def = reg.get(feat.feat, "feat");
+    if (brought.has(def.id)) continue;
     out.push({ id: def.id, label: def.name, grant: def.grant ?? {}, choices: choicesFor(def.id) });
     def.features.forEach(pushFeature);
     pushChosenFeatures(def.id, def.choices);

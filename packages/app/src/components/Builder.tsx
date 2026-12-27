@@ -5,6 +5,8 @@ import { roll } from "@dnd/dice";
 import {
   POINT_BUY_BUDGET,
   POINT_BUY_COST,
+  racePicks,
+  type RacePick,
   STANDARD_ARRAY,
   buildItems,
   NO_PICK,
@@ -208,8 +210,72 @@ export function backgroundSkills(b: { grant?: { proficiencies?: { kind: string; 
   return [...new Set(out)];
 }
 
+type Picks = Record<string, Record<string, string[]>>;
+
+/** The race's increases to place as they stand: its own, and those of the way picked (Fizban's dragonborn). */
+const picksOf = (reg: ContentRegistry, race: string | undefined, picks: Picks): RacePick[] => {
+  if (!race) return [];
+  const r = racePicks(reg, race);
+  return [...r.picks, ...(r.ways?.options.find((o) => picks[r.ways!.source]?.[r.ways!.choice]?.includes(o.id))?.picks ?? [])];
+};
+
+/** The +1s a race lets you place (Variant Human, Half-Elf): picked here, with the scores in front of you. */
+function RacePicker({ reg, race, raceName, picks, setPicks, landed }: { reg: ContentRegistry; race: string; raceName: string; picks: Picks; setPicks: (p: Picks) => void; /** Abilities the race's fixed increases are on: each goes on a different one. */ landed: Ability[] }) {
+  const { ways } = racePicks(reg, race);
+  const list = picksOf(reg, race, picks);
+  if (!list.length && !ways) return null;
+  const got = (p: RacePick) => picks[p.source]?.[p.choice] ?? [];
+  const put = (p: RacePick, a: Ability) => {
+    const now = got(p);
+    const next = now.includes(a) ? now.filter((x) => x !== a) : p.count === 1 ? [a] : [...now, a];
+    setPicks({ ...picks, [p.source]: { ...picks[p.source], [p.choice]: next } });
+  };
+  return (
+    <div className="race-picks">
+      <p className="sub-head">{raceName}'s increases</p>
+      {ways && (
+        <div className="chips">
+          {ways.options.map((o) => {
+            const on = !!picks[ways.source]?.[ways.choice]?.includes(o.id);
+            return (
+              <button key={o.id} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setPicks({ [ways.source]: { [ways.choice]: [o.id] } })}>
+                {o.name.replace(/^Ability Scores: /, "")}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {list.map((p) => {
+        const now = got(p);
+        const left = p.count - now.length;
+        return (
+          <div key={`${p.source}|${p.choice}`}>
+            <p className="note">
+              {signed(p.amount)} to {p.count === 1 ? "one ability" : `${p.count} different abilities`}
+              {left > 0 ? `: ${left} left to pick.` : "."}
+            </p>
+            <div className="chips">
+              {ABILITIES.filter((a) => !p.from || p.from.includes(a)).map((a) => {
+                const on = now.includes(a);
+                // The same source's other increase, or a fixed one, is already there.
+                const taken = landed.includes(a) || list.some((x) => x !== p && x.source === p.source && got(x).includes(a));
+                return (
+                  <button key={a} className={`chip${on ? " on" : ""}`} aria-pressed={on} disabled={!on && (taken || (left <= 0 && p.count > 1))} onClick={() => put(p, a)}>
+                    {ABILITY_NAMES[a]}
+                    {on ? ` ${signed(p.amount)}` : ""}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Ability scores: standard array, point buy, rolled, or typed in. */
-function AbilityStep({ scores, setScores, raceName, fixed, moves, setMoves }: { scores: Record<Ability, number>; setScores: (s: Record<Ability, number>) => void; raceName: string; fixed: Partial<Record<Ability, number>>; moves: RaceMoves; setMoves: (m: RaceMoves) => void }) {
+function AbilityStep({ scores, setScores, raceName, fixed, moves, setMoves, picker, picked }: { /** The race's increases to place, and what they add so far. */ picker: ReactNode; picked: Partial<Record<Ability, number>>; scores: Record<Ability, number>; setScores: (s: Record<Ability, number>) => void; raceName: string; fixed: Partial<Record<Ability, number>>; moves: RaceMoves; setMoves: (m: RaceMoves) => void }) {
   const raceBonus = movedBonuses(fixed, moves);
   const [method, setMethod] = useState<"array" | "points" | "roll" | "manual">("array");
   const [pool, setPool] = useState<number[]>(STANDARD_ARRAY);
@@ -272,9 +338,10 @@ function AbilityStep({ scores, setScores, raceName, fixed, moves, setMoves }: { 
         </p>
       )}
       <RaceBonusMover raceName={raceName} fixed={fixed} moves={moves} onChange={setMoves} />
+      {picker}
       <div className="group">
         {ABILITIES.map((a) => {
-          const bonus = raceBonus[a] ?? 0;
+          const bonus = (raceBonus[a] ?? 0) + (picked[a] ?? 0);
           return (
             <div className="row" key={a}>
               <div className="row-main">
@@ -320,6 +387,8 @@ export interface NewCharacterInput {
   abilities: Record<Ability, number>;
   /** The race's increases put on other abilities (Customizing Your Origin). */
   raceMoves?: RaceMoves;
+  /** The race's increases placed in the builder, by source and choice. */
+  choices?: Picks;
   equipment?: { item: string; quantity: number }[];
   gear?: string[];
   gold?: number;
@@ -526,6 +595,7 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
   const [background, setBackground] = useState<string>();
   const [scores, setScores] = useState<Record<Ability, number>>({ str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 });
   const [raceMoves, setRaceMoves] = useState<RaceMoves>({});
+  const [picks, setPicks] = useState<Picks>({});
 
   // Races with subraces show as "Dwarf: Hill Dwarf"; the table's own races come with them.
   // In a family the base race comes first (Dragonborn, then Chromatic, Gem, Metallic).
@@ -537,6 +607,14 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
   const raceDef = race ? reg.find(race, "race") : undefined;
   const classDef = cls ? reg.find(cls, "class") : undefined;
 
+  const fixed = raceDef?.grant?.abilityBonuses ?? {};
+  const pickedBonus: Partial<Record<Ability, number>> = {};
+  for (const p of picksOf(reg, race, picks)) for (const a of (picks[p.source]?.[p.choice] ?? []) as Ability[]) pickedBonus[a] = (pickedBonus[a] ?? 0) + p.amount;
+  // Only what was picked: an empty one is asked for in the checklist, as before.
+  const madePicks = Object.fromEntries(Object.entries(picks).flatMap(([s, by]) => {
+    const some = Object.entries(by).filter(([, v]) => v.length);
+    return some.length ? [[s, Object.fromEntries(some)]] : [];
+  }));
   const canNext = [name.trim().length > 0, !!race, !!cls, true, true, true, true][step];
   const next = () => setStep((s) => Math.min(steps.length - 1, s + 1));
 
@@ -579,7 +657,10 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
           search="Search races"
           selected={race}
           onPick={(r) => {
-            if (r.id !== race) setRaceMoves({});
+            if (r.id !== race) {
+              setRaceMoves({});
+              setPicks({});
+            }
             setRace(r.id);
             next();
           }}
@@ -600,7 +681,23 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
         />
       )}
 
-      {step === 3 && <AbilityStep scores={scores} setScores={setScores} raceName={raceDef?.name ?? "Your race"} fixed={raceDef?.grant?.abilityBonuses ?? {}} moves={raceMoves} setMoves={setRaceMoves} />}
+      {step === 3 && (
+        <AbilityStep
+          scores={scores}
+          setScores={setScores}
+          raceName={raceDef?.name ?? "Your race"}
+          fixed={fixed}
+          moves={raceMoves}
+          setMoves={(m) => {
+            setRaceMoves(m);
+            // A fixed increase moved onto one picked here: that pick is free again.
+            const on = Object.keys(movedBonuses(fixed, m));
+            setPicks(Object.fromEntries(Object.entries(picks).map(([s, by]) => [s, Object.fromEntries(Object.entries(by).map(([ch, v]) => [ch, v.filter((a) => !on.includes(a))]))])));
+          }}
+          picked={pickedBonus}
+          picker={race ? <RacePicker reg={reg} race={race} raceName={raceDef?.name ?? "Your race"} picks={picks} setPicks={setPicks} landed={Object.keys(movedBonuses(fixed, raceMoves)) as Ability[]} /> : null}
+        />
+      )}
 
       {step === 4 && (
         <>
@@ -641,7 +738,7 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
               <span className="identity-value">{background ? reg.find(background, "background")?.name : "none"}</span>
             </div>
           </div>
-          <p className="note">Next: a checklist of what's left to choose (skills, languages, spells…). You can come back to it any time from the Sheet tab.</p>
+          <p className="note">Next: a checklist of what's left to choose (skills, languages, spells, a feat…). You can come back to it any time from the Sheet tab.</p>
           <button
             className="big primary wide"
             disabled={!name.trim() || !race || !cls}
@@ -655,6 +752,7 @@ export function NewCharacterPanel({ reg, onCreate }: { reg: ContentRegistry; onC
                 ...(background ? { background } : {}),
                 abilities: scores,
                 ...(Object.keys(raceMoves).length ? { raceMoves } : {}),
+                ...(Object.keys(madePicks).length ? { choices: madePicks } : {}),
                 ...kitResult(reg, cls, background, kit),
               })
             }
@@ -683,6 +781,7 @@ function pickedText(item: BuildItem, reg: ContentRegistry): string {
       if (item.kind === "subclass") return reg.find(v, "subclass")?.name ?? v;
       if (item.kind === "asi") return reg.find(v, "feat")?.name ?? v.replace(/(\w+)\+(\d)/g, (_, a: string, n: string) => `${ABILITY_NAMES[a as Ability] ?? a} +${n}`);
       if (item.choice?.kind === "feature") return reg.find(v, "feature")?.name ?? v;
+      if (item.choice?.kind === "feat") return reg.find(v, "feat")?.name ?? v;
       if (item.choice?.kind === "spell") return reg.find(v, "spell")?.name ?? v;
       if (item.choice?.kind === "skill") return SKILL_NAMES[v as Skill] ?? v;
       if (item.choice?.kind === "ability") return ABILITY_NAMES[v as Ability] ?? v;
@@ -1065,7 +1164,7 @@ function AsiEditor({ item, c, reg, act, back }: { item: BuildItem; c: Character;
           <PickList
             items={feats}
             selected={rec?.feat}
-            unavailable={(f) => featTaken(c, f.id, rec?.feat ? c.feats.find((x) => x.feat === rec.feat)?.from : undefined)}
+            unavailable={(f) => featTaken(c, f.id, rec?.feat ? c.feats.find((x) => x.feat === rec.feat)?.from : undefined, reg)}
             onPick={(f) => {
               act("chooseAsi", { class: item.class, level: item.level, feat: f.id }, `${f.name} taken.`);
               back();

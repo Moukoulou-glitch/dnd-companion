@@ -406,6 +406,14 @@
           "label": "Language",
           "kind": "language",
           "count": 1
+        },
+        {
+          "id": "feat",
+          "label": "Feat",
+          "kind": "feat",
+          "count": 1,
+          "newOnly": true,
+          "none": true
         }
       ]
     },

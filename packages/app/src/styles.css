@@ -6601,3 +6601,8 @@ html.dice-throwing .dm-alerts { animation: none; }
 .short-rows .row-sub { -webkit-line-clamp: 2; }
 .monster-effects > .row { flex-wrap: wrap; }
 .monster-effects > .row > .row-main { flex: 1 1 220px; }
+
+/* S1: the race's increases to place, in the builder. */
+.race-picks { margin: 4px 0 14px; }
+.race-picks .chips { margin: 4px 0 8px; }
+.race-picks .chip:disabled { opacity: 0.4; }

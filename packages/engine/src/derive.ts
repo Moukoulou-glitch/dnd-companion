@@ -1,6 +1,6 @@
 import { METAMAGIC, METAMAGIC_POOLS, type MetamagicId } from "./metamagic.js";
 import { expandedFromSources, onClassList } from "./expanded.js";
-import { maxSpellLevel, spellPicks } from "./build.js";
+import { pickedFeats, maxSpellLevel, spellPicks } from "./build.js";
 import {
   ABILITIES,
   ABILITY_NAMES,
@@ -920,7 +920,7 @@ export function derive(c: Character, baseReg: ContentRegistry): DerivedSheet {
   }
   // The same feat twice (one the rules don't let you repeat).
   {
-    const seen = new Set<string>();
+    const seen = new Set<string>(pickedFeats(c, reg, sources).keys());
     for (const f of c.feats) {
       if (seen.has(f.feat) && f.feat !== "feat:elemental-adept") warnings.push(`${reg.find(f.feat, "feat")?.name ?? f.feat} is taken twice; it counts once. Pick another feat for ${f.from ?? "one of them"}.`);
       seen.add(f.feat);

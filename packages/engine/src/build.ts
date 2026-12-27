@@ -1,9 +1,9 @@
 import { activeFeatures } from "./sources.js";
 import { expandedSpellLists, onClassList } from "./expanded.js";
 import { withCustom } from "./custom.js";
-import { ABILITIES, ABILITY_NAMES, Character, SKILL_NAMES, SKILLS, type Ability, type ChoiceDef, type ClassDef, type ItemDef, type Skill } from "@dnd/schema";
+import { ABILITIES, ABILITY_NAMES, Character, SKILL_NAMES, SKILLS, type Ability, type ChoiceDef, type Grant, type ClassDef, type ItemDef, type Skill } from "@dnd/schema";
 import type { ContentRegistry } from "./registry.js";
-import { collectSources } from "./sources.js";
+import { collectSources, type Source } from "./sources.js";
 import { derive, featureOrigins, schoolFreePicks } from "./derive.js";
 import { NO_PICK, backgroundForBuild } from "./backgroundChoices.js";
 
@@ -174,7 +174,8 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
   const seen = new Set<string>();
   // Feats and the features they bring (Magic Initiate's class pick) keep their numbers.
   const fromFeats = new Set<string>();
-  for (const f of [...c.feats, ...c.extras.filter((x) => x.kind === "feat").map((x) => ({ feat: x.value }))]) {
+  const allSources = collectSources(c, reg);
+  for (const f of [...c.feats, ...c.extras.filter((x) => x.kind === "feat").map((x) => ({ feat: x.value })), ...[...pickedFeats(c, reg, allSources).keys()].map((feat) => ({ feat }))]) {
     fromFeats.add(f.feat);
     const def = reg.find(f.feat, "feat");
     for (const id of def?.features ?? []) fromFeats.add(id);
@@ -182,7 +183,6 @@ export function buildItems(c: Character, reg: ContentRegistry): BuildItem[] {
   }
   const OVER_OK = new Set(["skill", "language", "tool", "spell"]);
   let sheet: ReturnType<typeof derive> | undefined;
-  const allSources = collectSources(c, reg);
   // Which class (and level) a feature's choice belongs to, so two "Fighting Style" picks can be told apart.
   const origins = featureOrigins(c, reg, allSources);
   for (const s of allSources) {
@@ -311,7 +311,7 @@ export function choiceOptions(ch: ChoiceDef, reg: ContentRegistry, slotMax?: num
   if (!ch.none) return opts;
   // The book's own picks say so; "No skill" / "No language" comes last.
   const marked = ch.defaults ? opts.map((o) => (ch.defaults!.includes(o.value) ? { ...o, detail: "The background's own skill." } : o)) : opts;
-  const what = ch.kind === "skill" || ch.kind === "language" || ch.kind === "tool" ? ch.kind : "pick";
+  const what = ch.kind === "skill" || ch.kind === "language" || ch.kind === "tool" || ch.kind === "feat" ? ch.kind : "pick";
   return [...marked, { value: NO_PICK, label: `No ${what}`, detail: `Leave it out: nothing more to choose here.` }];
 }
 
@@ -391,7 +391,7 @@ function optionsOf(ch: ChoiceDef, reg: ContentRegistry, slotMax?: number): Choic
         .list("feat")
         .filter((f) => !from || from.includes(f.id))
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((f) => ({ value: f.id, label: f.name, ...(f.summary || f.prerequisite ? { detail: `${f.prerequisite ? `Prerequisite: ${f.prerequisite.text}. ` : ""}${f.summary ?? ""}`.trim() } : {}) }));
+        .map((f) => ({ value: f.id, label: f.name, ...(f.summary || f.prerequisite ? { detail: `${f.prerequisite && !/^prerequisite/i.test(f.summary ?? "") ? `Prerequisite: ${f.prerequisite.text}. ` : ""}${f.summary ?? ""}`.trim() } : {}) }));
   }
 }
 
@@ -500,6 +500,37 @@ export function multiclassIssues(c: Character, reg: ContentRegistry, classId: st
   return [...new Set(out)];
 }
 
+/** One set of increases a race lets the player place: "+1 to two abilities". */
+export interface RacePick {
+  source: string;
+  choice: string;
+  count: number;
+  amount: number;
+  from?: string[];
+}
+/** The race's increases to place, and ways to choose between (Fizban's dragonborn: +2 and +1, or three +1). */
+export function racePicks(reg: ContentRegistry, raceId: string): { picks: RacePick[]; ways?: { source: string; choice: string; options: { id: string; name: string; picks: RacePick[] }[] } } {
+  const of = (d: { id: string; grant?: Grant | undefined; choices?: ChoiceDef[] | undefined } | undefined): RacePick[] => {
+    const list = d?.grant?.abilityChoice;
+    return (!d || !list ? [] : Array.isArray(list) ? list : [list]).flatMap((a) => {
+      const ch = d!.choices?.find((x) => x.id === a.choice && x.kind === "ability");
+      return ch ? [{ source: d!.id, choice: ch.id, count: ch.count, amount: a.amount, ...(ch.from?.length ? { from: ch.from } : {}) }] : [];
+    });
+  };
+  const race = reg.find(raceId, "race");
+  const picks = [...of(race), ...(race?.features ?? []).flatMap((id) => of(reg.find(id, "feature")))];
+  for (const ch of race?.choices ?? []) {
+    if (ch.kind !== "feature") continue;
+    const options = (ch.from ?? []).flatMap((id) => {
+      const f = reg.find(id, "feature");
+      const p = of(f);
+      return f && p.length ? [{ id, name: f.name, picks: p }] : [];
+    });
+    if (options.length) return { picks, ways: { source: race!.id, choice: ch.id, options } };
+  }
+  return { picks };
+}
+
 /** A new level 1 character, at full hit points (the hit die plus Constitution, and any race bonus). */
 /** Items for "any martial weapon" and the like: tagged by the SRD, or (for book items) known by their stats. */
 export function itemsForTag(reg: ContentRegistry, tag: string): ItemDef[] {
@@ -538,6 +569,8 @@ export function newCharacter(
   abilities: Record<Ability, number>;
   /** The race's increases put on other abilities (Customizing Your Origin). */
   raceMoves?: Partial<Record<Ability, Ability>>;
+  /** Picks already made in the builder (Variant Human's +1s), by source and choice. */
+  choices?: Record<string, Record<string, string[]>>;
   background?: string;
   alignment?: string;
   player?: string;
@@ -561,6 +594,7 @@ export function newCharacter(
     ...(input.raceMoves && Object.entries(input.raceMoves).some(([a, b]) => a !== b) ? { raceMoves: Object.fromEntries(Object.entries(input.raceMoves).filter(([a, b]) => a !== b)) } : {}),
     ...(input.background ? { background: input.background } : {}),
     classes: [{ class: input.class, level: 1 }],
+    ...(input.choices ? { choices: input.choices } : {}),
     hp: { current: 1, temp: 0 },
     asiBaseline: {},
     builtInApp: true,
@@ -594,7 +628,7 @@ export function newCharacter(
  */
 export function alreadyOwned(c: Character, reg: ContentRegistry, source: string, ch: ChoiceDef): Map<string, string> {
   const out = new Map<string, string>();
-  if (!["skill", "tool", "language", "feature"].includes(ch.kind)) return out;
+  if (!["skill", "tool", "language", "feature", "feat"].includes(ch.kind)) return out;
   const without: Character = { ...c, choices: { ...c.choices, [source]: { ...(c.choices[source] ?? {}), [ch.id]: [] } } };
   let sheet: ReturnType<typeof derive>;
   try {
@@ -603,6 +637,13 @@ export function alreadyOwned(c: Character, reg: ContentRegistry, source: string,
     return out;
   }
   const sources = collectSources(without, reg);
+  if (ch.kind === "feat") {
+    for (const f of reg.list("feat")) {
+      const why = featTaken(without, f.id, undefined, reg);
+      if (why) out.set(f.id, why);
+    }
+    return out;
+  }
   const kindOf = /^(class|race|background|feat|feature):/.exec(source)?.[1] as "class" | "race" | "background" | "feat" | "feature" | undefined;
   const def = kindOf ? (reg.find(source, kindOf) as { grant?: { proficiencies?: { kind: string; target: unknown }[] }; startingGrant?: { proficiencies?: { kind: string; target: unknown }[] }; multiclassGrant?: { proficiencies?: { kind: string; target: unknown }[] } } | undefined) : undefined;
   const grantKind = [...(def?.grant?.proficiencies ?? []), ...(def?.startingGrant?.proficiencies ?? []), ...(def?.multiclassGrant?.proficiencies ?? [])].find((p) => typeof p.target === "object" && (p.target as { choice?: string }).choice === ch.id)?.kind;
@@ -635,9 +676,21 @@ export function alreadyOwned(c: Character, reg: ContentRegistry, source: string,
 /** Feats the rules let you take more than once (each time for something different). */
 export const REPEATABLE_FEATS = new Set(["feat:elemental-adept"]);
 
+/** Feats picked in a choice of the race or a feature (Variant Human, Human Above All), and the name of what gives each. */
+export function pickedFeats(c: Character, reg: ContentRegistry, sources: Source[] = collectSources(c, reg)): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const s of sources) {
+    if (!/^(race|background|feature|feat):/.test(s.id)) continue;
+    for (const ch of defChoices(c, reg, s.id)) if (ch.kind === "feat") for (const v of s.choices[ch.id] ?? []) if (v !== NO_PICK && !out.has(v)) out.set(v, s.label);
+  }
+  return out;
+}
+
 /** Why a feat can't be taken again (you have it already, from where), or undefined. `from`: the pick being changed, not counted. */
-export function featTaken(c: Character, featId: string, from?: string): string | undefined {
+export function featTaken(c: Character, featId: string, from?: string, reg?: ContentRegistry): string | undefined {
   if (REPEATABLE_FEATS.has(featId)) return undefined;
   const have = c.feats.find((f) => f.feat === featId && f.from !== from);
-  return have ? `You already have it${have.from ? ` (${have.from})` : ""}.` : undefined;
+  if (have) return `You already have it${have.from ? ` (${have.from})` : ""}.`;
+  const by = reg && pickedFeats(c, reg).get(featId);
+  return by ? `You already have it (${by}).` : undefined;
 }
