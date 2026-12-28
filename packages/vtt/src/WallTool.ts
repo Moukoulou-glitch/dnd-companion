@@ -1,8 +1,8 @@
 import type { Graphics } from "pixi.js";
-import { chains, moveCorner, nearCorner, nearWall, opening, simplify, type Corner, type Wall, type WallsChange } from "./shared/walls";
+import { chains, cut, moveCorner, nearCorner, nearWall, opening, simplify, type Corner, type Wall, type WallsChange } from "./shared/walls";
 import type { Grid } from "./shared/table";
 
-export type Drawing = { does: "pick" } | { does: "draw"; kind: Wall["kind"]; how: "corners" | "room" | "hand" };
+export type Drawing = { does: "pick" } | { does: "erase" } | { does: "draw"; kind: Wall["kind"]; how: "corners" | "room" | "hand" };
 /** Alt: exactly there, joined to nothing. Shift: straight across, up or down from the corner before. */
 export interface How {
   free: boolean;
@@ -85,6 +85,10 @@ export class WallTool implements Tool {
       this.held = { from: c, to: c };
       return true;
     }
+    if (d.does === "erase") {
+      if (mouse) this.press = p;
+      return mouse;
+    }
     if (d.kind !== "wall" || d.how === "corners") {
       if (mouse) this.press = p;
       return mouse;
@@ -109,7 +113,11 @@ export class WallTool implements Tool {
   up(p: Corner, how: How) {
     this.move(p, how);
     const moved = (from: Corner) => Math.hypot(from[0] - p[0], from[1] - p[1]) > this.near(6);
-    if (this.press) {
+    if (this.press && this.doing.does === "erase") {
+      const from = this.press;
+      this.press = undefined;
+      this.erase(from, moved(from) ? p : from);
+    } else if (this.press) {
       // A drag draws a piece from where it began to where it ends; a click, one corner.
       const from = this.press;
       this.press = undefined;
@@ -137,8 +145,13 @@ export class WallTool implements Tool {
     }
     this.on.redraw();
   }
+  private erase(from: Corner, to: Corner) {
+    const c = cut(this.walls, from, to, this.near(12), this.id);
+    if (c) this.on.change(c.change);
+  }
   click(p: Corner, how: How) {
     const d = this.doing;
+    if (d.does === "erase") return this.erase(p, p);
     if (d.does === "pick") {
       const id = nearWall(this.walls, p, this.near(10))?.wall.id;
       return this.on.pick(id ? [id] : [], how.straight);
@@ -206,6 +219,15 @@ export class WallTool implements Tool {
       g.rect(Math.min(x, r), Math.min(y, b), Math.abs(r - x), Math.abs(b - y)).fill({ color: 0xf2d27a, alpha: 0.12 }).stroke({ color: 0xf2d27a, width: 1.5 / scale });
     }
     const d = this.doing;
+    if (d.does === "erase" && this.pointer) {
+      // What would go.
+      const c = cut(this.walls, this.press ?? this.pointer, this.pointer, this.near(12), () => "");
+      if (c) {
+        line(c.piece, 0x0c1018, 11, 0.8);
+        line(c.piece, 0xff6b6b, 6);
+      }
+      return;
+    }
     if (d.does !== "draw") return;
     const color = WALL_COLOURS[d.kind];
     const p = this.pointer;

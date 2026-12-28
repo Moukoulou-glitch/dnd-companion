@@ -33,6 +33,9 @@ interface Made {
   out: number;
   ac: Text;
   high: Text;
+  /** The bar as it's drawn: on its way to what it is, and what was just lost, a moment behind. */
+  bar?: { hp: number; lost: number; temp: number } | undefined;
+  temp: Text;
   looks: string;
 }
 const UNIT = 100;
@@ -122,7 +125,7 @@ export class TokenLayer {
       const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
-        const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out };
+        const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out, bar: m.bar };
         if (m) this.drop1(t.id);
         m = Object.assign(this.make(t, looks), was);
         this.made.set(t.id, m);
@@ -153,6 +156,7 @@ export class TokenLayer {
     m.label.destroy();
     m.ac.destroy();
     m.high.destroy();
+    m.temp.destroy();
   }
 
   private make(t: Drawn, looks: string): Made {
@@ -163,10 +167,11 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0" }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
     m.high.anchor.set(0, 0.5);
+    m.temp.anchor.set(0.5);
     if (t.image)
       void this.picture(t.image).then((texture) => {
         if (!texture || this.gone || this.made.get(t.id) !== m) return;
@@ -180,7 +185,7 @@ export class TokenLayer {
         this.changed();
       });
     body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
-    this.labels.addChild(m.ac, m.high, m.label);
+    this.labels.addChild(m.ac, m.high, m.temp, m.label);
     return m;
   }
   /** The DM's, trying a token's eyes: how that one has another (none: as told). */
@@ -349,6 +354,7 @@ export class TokenLayer {
       m.label.visible = named || (!low && m.label.width <= side * scale * 1.3);
       if (named) this.labels.addChild(m.label);
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
+      more = this.fill(m, now - before) || more;
       this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told, low);
       if (pile && pile.of > 1 && !low && side * scale >= 26) this.count(counted++, pile.of, left + (x + side * 0.46) * scale, top + (y + side * 0.06) * scale);
       if (t.turn) {
@@ -379,6 +385,22 @@ export class TokenLayer {
     c.position.set(Math.round(x), Math.round(y));
     this.bars.circle(Math.round(x), Math.round(y), 11).fill(0xf2d27a).stroke({ color: 0x0c1018, width: 1.5 });
   }
+  /** Moves its bar towards what it is; whether it has further to go. */
+  private fill(m: Made, ms: number): boolean {
+    const n = m.token.numbers;
+    if (!n || n.max <= 0) {
+      m.bar = undefined;
+      return false;
+    }
+    const part = (v: number) => Math.max(0, Math.min(1, v / n.max));
+    const to = { hp: part(n.hp), temp: part(n.temp) };
+    const b = (m.bar ??= { ...to, lost: to.hp });
+    const go = (from: number, till: number, by: number) => (this.still.matches || Math.abs(till - from) < 0.004 ? till : from + (till - from) * (1 - Math.exp(-Math.min(50, ms) / by)));
+    b.hp = go(b.hp, to.hp, 90);
+    b.temp = go(b.temp, to.temp, 90);
+    b.lost = b.lost < b.hp ? b.hp : go(b.lost, to.hp, 420);
+    return b.hp !== to.hp || b.temp !== to.temp || b.lost !== to.hp;
+  }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
   private numbers(m: Made, x: number, y: number, side: number, told: boolean, /** Under another: that one's are shown. */ low: boolean) {
     const n = m.token.numbers;
@@ -401,7 +423,8 @@ export class TokenLayer {
       m.high.alpha = a;
       m.high.position.set(ax + 6, cy);
     }
-    m.ac.visible = !!n && side >= 54;
+    m.ac.visible = !!n && side >= 34;
+    m.temp.visible = false;
     const as = this.faintOf(m.token);
     const alpha = m.token.hidden || as ? 0.6 : 1;
     const faint = as ? FAINT[as].text : "";
@@ -416,19 +439,37 @@ export class TokenLayer {
       const h = Math.max(4, Math.min(12, side * 0.1));
       const [left, top] = [x - w / 2, y + side / 2 - h - side * 0.04];
       this.bars.roundRect(left - 1.5, top - 1.5, w + 3, h + 3, h / 2 + 1.5).fill({ color: 0x0c1018, alpha: 0.9 * alpha });
-      const part = n.max > 0 ? Math.max(0, Math.min(1, n.hp / n.max)) : 0;
-      if (part > 0) this.bars.roundRect(left, top, Math.max(h, w * part), h, h / 2).fill({ color: hpColour(n.hp, n.max), alpha });
-      // Temporary hit points: a second line along the top, as long as they are against the maximum.
-      if (n.temp > 0 && n.max > 0) this.bars.roundRect(left, top - 1, Math.max(h, w * Math.min(1, n.temp / n.max)), Math.max(2, h * 0.35), 1).fill({ color: 0x7da4e8, alpha });
+      const b = m.bar;
+      if (b && b.lost > b.hp) this.bars.roundRect(left, top, Math.max(h, w * b.lost), h, h / 2).fill({ color: 0xf3eee0, alpha: 0.85 * alpha });
+      if (b && b.hp > 0) this.bars.roundRect(left, top, Math.max(h, w * b.hp), h, h / 2).fill({ color: hpColour(n.hp, n.max), alpha });
+      // Temporary hit points: a bar of their own over it, as long as they are against the maximum, with how many.
+      if (b && b.temp > 0) {
+        const t = top - h - 3;
+        const long = Math.max(h * 1.6, w * b.temp);
+        this.bars.roundRect(left - 1.5, t - 1.5, w + 3, h + 3, h / 2 + 1.5).fill({ color: 0x0c1018, alpha: 0.75 * alpha });
+        this.bars.roundRect(left, t, long, h, h / 2).fill({ color: 0x4fb4ff, alpha });
+        this.bars.roundRect(left + h * 0.4, t + h * 0.18, Math.max(1, long - h * 0.8), Math.max(1, h * 0.22), 1).fill({ color: 0xffffff, alpha: 0.55 * alpha });
+        m.temp.visible = side >= 44 && n.temp > 0;
+        if (m.temp.visible) {
+          const text = `+${n.temp}`;
+          if (m.temp.text !== text) m.temp.text = text;
+          m.temp.alpha = alpha;
+          m.temp.position.set(Math.round(Math.min(left + w - m.temp.width / 2, left + long + m.temp.width / 2 + 3)), Math.round(t + h / 2));
+        }
+      }
     }
     if (m.ac.visible) {
-      const s = Math.min(15, side * 0.17);
-      const [cx, cy] = [x + side * 0.36, y - side * 0.36];
+      const s = Math.max(11, Math.min(20, side * 0.2));
+      const [cx, cy] = [x + side * 0.38, y - side * 0.36];
+      const size = Math.round(Math.max(14, s * 1.25));
+      if (m.ac.style.fontSize !== size) m.ac.style.fontSize = size;
       // A shield.
       this.bars
         .poly([cx - s, cy - s * 0.95, cx, cy - s * 1.15, cx + s, cy - s * 0.95, cx + s, cy + s * 0.2, cx, cy + s * 1.3, cx - s, cy + s * 0.2])
-        .fill({ color: 0x263042, alpha: 0.95 * alpha })
-        .stroke({ color: 0xc9d1e0, width: 1.5, alpha });
+        .fill({ color: 0xe9edf5, alpha })
+        .stroke({ color: 0x0c1018, width: 2.5, join: "round", alpha });
+      const k = s * 0.8;
+      this.bars.poly([cx - k, cy - k * 0.9, cx, cy - k * 1.1, cx + k, cy - k * 0.9, cx + k, cy + k * 0.2, cx, cy + k * 1.25, cx - k, cy + k * 0.2]).stroke({ color: 0x5b7fb5, width: 1.5, join: "round", alpha });
       const text = String(n.ac);
       if (m.ac.text !== text) m.ac.text = text;
       m.ac.alpha = alpha;

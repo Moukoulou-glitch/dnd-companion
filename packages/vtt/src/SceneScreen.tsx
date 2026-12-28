@@ -29,7 +29,7 @@ import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
 import { MoveBar } from "./MoveBar";
 import { useWay } from "./useWay";
-import { heldBy, type Way } from "./shared/movement";
+import { heldBy, helplessBy, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -195,7 +195,11 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const held = mover?.fighter ? heldBy(mover.fighter.conditions) : [];
   const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block] : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
   const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base;
-  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, tokens);
+  const bodies = useMemo(
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden })),
+    [tokens],
+  );
+  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies);
   const prone = (mover?.character ? mover.numbers?.conditions : mover?.fighter?.conditions)?.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);

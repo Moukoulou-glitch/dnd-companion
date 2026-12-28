@@ -68,7 +68,7 @@ const numbers = async () => {
 for (const who of ["dm", ...PLAYERS]) {
   count.worker++;
   count.room++;
-  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=13`, { headers: { "x-table-who": who, origin: VTT } });
+  const s = new WebSocket(`${VTT.replace("http", "ws")}${C}/live?v=14`, { headers: { "x-table-who": who, origin: VTT } });
   await new Promise((r, f) => (s.once("open", r), s.once("error", f)));
   s.on("close", (code) => {
     console.log(who, "was shown out:", code);

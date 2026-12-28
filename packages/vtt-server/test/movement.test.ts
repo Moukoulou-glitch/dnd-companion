@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Bridge, Fight } from "@dnd/vtt-contract";
 import { covers, lying, onGround, spellArea, tidy, touched, type Area, type AreaKind } from "../../vtt/src/shared/areas.js";
-import { STOPS_MAX, budget, count, heldBy, inFeet, roughOf, type Rough, type Stop, type Way } from "../../vtt/src/shared/movement.js";
+import { STOPS_MAX, helplessBy, warnings, type Body, budget, count, heldBy, inFeet, roughOf, type Rough, type Stop, type Way } from "../../vtt/src/shared/movement.js";
 import { ToRoom, FromRoom } from "../../vtt/src/shared/live.js";
 import { NO_GRID, packTiles, type Grid, type NewToken } from "../../vtt/src/shared/table.js";
 import { AreaTool } from "../../vtt/src/AreaTool.js";
@@ -72,6 +72,49 @@ describe("D4: what a way costs", () => {
     expect(budget(undefined, 5, { walk: 0 }, false).left).toBe(-5);
     expect([inFeet(25, budget(undefined, 25, undefined, false)), inFeet(25, budget(undefined, 25, WALK, false)), inFeet(40, budget(undefined, 40, WALK, false))]).toEqual(["25 ft", "25 of 30 ft · 5 left", "40 of 30 ft · 10 over"]);
     expect(heldBy(["Prone", "Grappled", "stunned"])).toEqual(["Grappled", "stunned"]);
+  });
+});
+
+describe("E1: creatures in the way", () => {
+  const who = (id: string, c: number, r: number, more: Partial<Body> = {}): Body => ({ id, name: id, x: c * 100 + 50, y: r * 100 + 50, size: 1, side: "foe", ...more });
+  const go = (stops: Stop[], others: Body[], size = 1) => count(GRID, "five", { stops }, size, WALK, even, others, "hero");
+  it("an ally's space costs as difficult ground, once with it; an enemy's too, and it's said", () => {
+    const across = [at(0, 0), at(4, 0)];
+    expect(go(across, [who("friend", 2, 0, { side: "hero" })])).toMatchObject({ spent: 25, rough: 5, through: [{ name: "friend", foe: false }], ends: [] });
+    expect(go(across, [who("goblin", 2, 0)])).toMatchObject({ spent: 25, through: [{ name: "goblin", foe: true }] });
+    expect(count(GRID, "five", { stops: across }, 1, WALK, () => true, [who("friend", 2, 0, { side: "hero" })], "hero").spent).toBe(40);
+    // Beside it, over it, or it's dead: nothing.
+    for (const more of [{ y: 150 }, { height: 10 }, { down: true }]) expect(go(across, [who("goblin", 2, 0, more)])).toMatchObject({ spent: 20, through: [] });
+  });
+  it("two sizes apart, or helpless, an enemy may be passed; still slowly", () => {
+    const across = [at(0, 1), at(8, 1)];
+    const foe = (more: Partial<Body>) => go(across, [who("x", 4, 1, more)]).through[0]?.foe;
+    expect([foe({ size: 3 }), foe({ size: 2, x: 400, y: 200 }), foe({ size: 0.5 }), foe({ helpless: true }), foe({ side: undefined })]).toEqual([false, true, false, false, false]);
+    expect([helplessBy(["Stunned"]), helplessBy(["Prone"]), helplessBy(undefined)]).toEqual([true, false, false]);
+  });
+  it("where it may not end; whoever it began with isn't in its way", () => {
+    expect(go([at(0, 0), at(2, 0)], [who("friend", 2, 0, { side: "hero" })]).ends).toEqual(["friend"]);
+    expect(go([at(0, 0), at(2, 0), at(3, 0)], [who("friend", 2, 0, { side: "hero" })]).ends).toEqual([]);
+    const horse = who("horse", 0, 0, { size: 2, x: 100, y: 100, side: "hero" });
+    expect(go([at(0, 0), at(1, 0)], [horse])).toMatchObject({ spent: 5, ends: [] });
+  });
+  it("leaving an enemy's reach: walking round it isn't, going off is, by any way there; pushed, never", () => {
+    const g = [who("goblin", 1, 1)];
+    expect(go([at(0, 0), at(2, 0)], g).leaves).toEqual([]);
+    expect(go([at(0, 0), at(4, 0)], g).leaves).toEqual(["goblin"]);
+    expect(go([at(0, 0), at(0, 0, { height: 20 })], g).leaves).toEqual(["goblin"]);
+    expect(go([at(0, 0), at(4, 0, { free: true })], g).leaves).toEqual([]);
+    expect(go([at(0, 0), at(4, 0)], [who("goblin", 1, 1, { helpless: true }), who("friend", 1, 1, { side: "hero" })]).leaves).toEqual([]);
+    // Past one, from out of its reach and out again.
+    expect(go([at(0, 0), at(9, 0)], [who("ogre", 4, 1)]).leaves).toEqual(["ogre"]);
+    // One the players don't know of: no word of whose space it is; that it may strike, to the DM's page alone.
+    expect(go([at(0, 0), at(4, 0)], [who("lurker", 1, 0, { hidden: true })])).toMatchObject({ spent: 20, through: [], leaves: ["lurker"] });
+  });
+  it("in words; a Disengage quiets the last", () => {
+    const c = { through: [{ name: "A", foe: true }, { name: "B", foe: false }], ends: ["B"], leaves: ["A"] };
+    expect(warnings(c).map((w) => w.short)).toEqual(["Through A", "Can't stop on B", "Opportunity attack: A"]);
+    expect(warnings(c, true)).toHaveLength(2);
+    expect(cost([at(0, 0), at(2, 0, { how: "squeeze" })]).spent).toBe(20);
   });
 });
 
@@ -233,7 +276,7 @@ describe("D4: what the room keeps of it, and tells", () => {
     const say = (x: ReturnType<typeof sit>, m: ToRoom) => live.said(x.seat, x.seat, JSON.stringify(m));
     await say(mine, { type: "move", token: t.lyra, x: 250, y: 50 });
     expect(mine.last()).toMatchObject({ counting: true, ways: { [t.lyra]: { stops: [{ x: 50 }, { x: 250 }] } } });
-    expect([theirs.last(), screen.last()].map((v) => "ways" in v && v.ways)).toEqual([{}, {}]);
+    expect([theirs.last(), screen.last()].map((v) => "ways" in v && Object.keys(v.ways))).toEqual([[], [t.lyra]]);
     expect(dm.last()).toMatchObject({ ways: { [t.lyra]: {} } });
     const of = (x: ReturnType<typeof sit>, id: string) => {
       const v = x.last();
@@ -254,7 +297,7 @@ describe("D4: what the room keeps of it, and tells", () => {
     t.s.changeToken(t.goblin, { hidden: false });
     live.changed();
     expect(dm.last()).toMatchObject({ ways: { [t.goblin]: { stops: [{ x: 550 }, { x: 650 }] } } });
-    expect("ways" in mine.last() && (mine.last() as { ways: object }).ways).toEqual({});
+    for (const x of [mine, screen]) expect((x.last() as { ways: object }).ways).toEqual({});
   });
   it("difficult ground the DM doesn't show isn't said", () => {
     const t = table();

@@ -99,6 +99,35 @@ export function opening(walls: Wall[], kind: "door" | "window", from: Corner, to
   return { remove: [wall.id], put: [...put, made([a.at, b.at])] };
 }
 
+/** The piece of a wall or window (never a door) between two points on it, or its straight side under one point: where it is, and the change that takes it away. */
+export function cut(walls: Wall[], from: Corner, to: Corner, by: number, id: () => string): { piece: Corner[]; change: WallsChange } | undefined {
+  const a = nearWall(walls.filter((w) => w.kind !== "door"), from, by);
+  if (!a) return undefined;
+  const { wall } = a;
+  const ends = [0];
+  wall.points.slice(1).forEach((c, i) => ends.push(ends[i]! + far(wall.points[i]!, c)));
+  const total = ends.at(-1)!;
+  let s: number;
+  let e: number;
+  if (far(from, to) <= by / 2) {
+    // From one corner to the next.
+    const i = Math.max(1, ends.findIndex((x) => x > a.along + 1e-6) < 0 ? ends.length - 1 : ends.findIndex((x) => x > a.along + 1e-6));
+    [s, e] = [ends[i - 1]!, ends[i]!];
+  } else {
+    // Wherever the pointer went, the nearest place of the same wall.
+    const b = nearWall([wall], to, Infinity)!;
+    [s, e] = [Math.min(a.along, b.along), Math.max(a.along, b.along)];
+  }
+  if (e - s < 1) return undefined;
+  const ring = closed(wall);
+  const around = ring && e - s > total / 2 && far(from, to) > by / 2;
+  const left = around ? [part(wall.points, s, e)] : ring ? [[...part(wall.points, e, total), ...part(wall.points, 0, s).slice(1)]] : [part(wall.points, 0, s), part(wall.points, e, total)];
+  const piece = around ? [...part(wall.points, e, total), ...part(wall.points, 0, s).slice(1)] : part(wall.points, s, e);
+  // What's too short to be seen goes too.
+  const long = (p: Corner[]) => p.slice(1).reduce((n, c, i) => n + far(p[i]!, c), 0);
+  return { piece, change: { remove: [wall.id], put: left.filter((p) => p.length > 1 && long(p) >= 2).map((points): Wall => ({ ...wall, id: id(), points })) } };
+}
+
 /** A line drawn by hand with only the corners that matter: none is further than `by` from it. */
 export function simplify(points: Corner[], by: number): Corner[] {
   if (points.length < 3) return points;

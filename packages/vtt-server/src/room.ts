@@ -657,7 +657,7 @@ export class RoomStore {
       const real = !!look && tokenInSight(look.real, grid.size, t);
       if (!own && (t.hidden || (t.ethereal && !(look && tokenInSight(look.beyond, grid.size, t))) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t)))) return [];
       const who = t.character ? people.get(t.character) : undefined;
-      const vitals = who?.vitals ? Vitals.omit({ senses: true, ...(mine ? {} : { speeds: true as const }) }).safeParse(JSON.parse(who.vitals)) : undefined;
+      const vitals = who?.vitals ? Vitals.omit({ senses: true, ...(mine || whose === "screen" ? {} : { speeds: true as const }) }).safeParse(JSON.parse(who.vitals)) : undefined;
       const monster = t.monster ? this.fight()?.order.find((e) => e.key === t.monster) : undefined;
       const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && unseen(monster));
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
@@ -743,8 +743,13 @@ export class RoomStore {
   }
   /** A player's: their own alone. Where a monster came from isn't theirs to know. */
   waysOf(whose: Whose): Record<string, Way> {
-    if (whose === "screen") return {};
-    return Object.fromEntries(Object.entries(this.ways()).filter(([id]) => whose.includes(this.token(id)?.character ?? "")));
+    return Object.fromEntries(
+      Object.entries(this.ways()).filter(([id]) => {
+        const t = this.token(id);
+        // The shared screen shows the heroes' ways, whoever's.
+        return !!t?.character && (whose === "screen" ? !t.hidden : whose.includes(t.character));
+      }),
+    );
   }
   /** It moved, by someone's hand. */
   private stepped(was: Token, now: Token) {
@@ -771,6 +776,9 @@ export class RoomStore {
     else if (act.do === "how") {
       const { how: _, ...rest } = w;
       this.keepWay(id, { ...rest, ...(act.how ? { how: act.how } : {}) });
+    } else if (act.do === "calm") {
+      const { calm: _, ...rest } = w;
+      this.keepWay(id, { ...rest, ...(act.calm ? { calm: true } : {}) });
     } else if (act.do === "again") this.keepWay(id, { ...w, stops: [stopAt(t)], dash: 0 });
     else if (w.stops.length < 2) return false;
     else if (act.do === "free") {

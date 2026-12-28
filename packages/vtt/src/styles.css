@@ -1336,3 +1336,14 @@ textarea.field {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.move-warn {
+  margin: 0;
+  padding: 8px 10px 8px 26px;
+  font-size: 15px;
+  color: #ffcf87;
+  background: #3a2a12;
+  border-radius: 8px;
+}
+.move-top {
+  flex-wrap: wrap;
+}

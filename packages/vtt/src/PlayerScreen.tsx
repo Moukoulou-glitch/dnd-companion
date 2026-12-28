@@ -15,7 +15,7 @@ import type { Drawn } from "./TokenLayer";
 import type { SeenArea } from "./shared/areas";
 import { MoveBar } from "./MoveBar";
 import { useWay } from "./useWay";
-import type { Way } from "./shared/movement";
+import type { Body, Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -115,9 +115,13 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const ruler = useRuler(view, table?.scene?.id, table?.scene?.grid, room.say);
   // Their own turn: what they've walked, and what's left.
   const now = fight?.begun && fight.turn !== null ? fight.order[fight.turn] : undefined;
-  const mover = table?.counting && !shared && now?.mine ? tokens.find((t) => t.id === now.token && t.mine) : undefined;
+  const mover = table?.counting && now ? tokens.find((t) => t.id === now.token && (shared ? !now.monster : now.mine && t.mine)) : undefined;
   const speeds = mover && table?.tokens.find((t) => t.id === mover.id)?.vitals?.speeds;
-  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, tokens);
+  const bodies = useMemo(
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down })),
+    [tokens, fight],
+  );
+  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, shared);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
@@ -248,7 +252,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           {...(shared ? { through: table?.through, see: (id: string) => see(id) } : {})}
         >
           {shared && all}
-          {mover && (
+          {mover && !shared && (
             <MoveBar
               way={table?.ways[mover.id]}
               counted={walked}

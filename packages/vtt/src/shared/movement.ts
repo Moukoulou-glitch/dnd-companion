@@ -8,7 +8,7 @@ import { covers, lying, type Bearer, type SeenArea } from "./areas";
 import { measure, type Diagonals } from "./measure";
 import { Height, MAP_SIDE, type Grid } from "./table";
 
-export const Mode = z.enum(["walk", "fly", "climb", "swim", "crawl"]);
+export const Mode = z.enum(["walk", "fly", "climb", "swim", "crawl", "squeeze"]);
 export type Mode = z.infer<typeof Mode>;
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
 /** Where it stopped. `how` it came there (none: as it looks: up in the air, flying); `free`: it cost nothing (pushed, teleported). */
@@ -17,10 +17,10 @@ export type Stop = z.infer<typeof Stop>;
 export const STOPS_MAX = 200;
 export const DASH_MAX = 5;
 /** A creature's way in this turn, from where it began. `how`: what it goes on by, when it was said. */
-export const Way = z.object({ stops: z.array(Stop).min(1).max(STOPS_MAX), dash: z.number().int().min(0).max(DASH_MAX), how: Mode.optional() });
+export const Way = z.object({ stops: z.array(Stop).min(1).max(STOPS_MAX), dash: z.number().int().min(0).max(DASH_MAX), how: Mode.optional(), /** It Disengaged. */ calm: z.boolean().optional() });
 export type Way = z.infer<typeof Way>;
 /** What one can do with it. `back`: to the last stop, and its feet with it. `free`: the last bit cost nothing (or did). `again`: counted from here. */
-export const WayDo = z.discriminatedUnion("do", [z.object({ do: z.literal("back") }), z.object({ do: z.literal("free") }), z.object({ do: z.literal("again") }), z.object({ do: z.literal("dash"), dash: z.number().int().min(0).max(DASH_MAX) }), z.object({ do: z.literal("how"), how: Mode.nullable() })]);
+export const WayDo = z.discriminatedUnion("do", [z.object({ do: z.literal("back") }), z.object({ do: z.literal("free") }), z.object({ do: z.literal("again") }), z.object({ do: z.literal("dash"), dash: z.number().int().min(0).max(DASH_MAX) }), z.object({ do: z.literal("how"), how: Mode.nullable() }), z.object({ do: z.literal("calm"), calm: z.boolean() })]);
 export type WayDo = z.infer<typeof WayDo>;
 
 type Speeds = Readonly<Record<string, number>>;
@@ -39,6 +39,34 @@ export function roughOf(areas: readonly SeenArea[], cell: number, bearer: (id: s
   return (x, y) => all.some((l) => covers(l, { x, y }));
 }
 
+/** Someone else on the map, as far as moving past them goes. `side`: the heroes', or against them (none: neither). */
+export interface Body {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  size: number;
+  height?: number | undefined;
+  side?: "hero" | "foe" | undefined;
+  /** Dead or out: not in anyone's way. */
+  down?: boolean | undefined;
+  /** Can't act: enemies may pass, and it strikes nobody. */
+  helpless?: boolean | undefined;
+  /** The DM's alone to know of. */
+  hidden?: boolean | undefined;
+}
+/** The size categories, as far as the squares across tell: Tiny, Small or Medium, Large, Huge, Gargantuan. */
+const rank = (squares: number) => (squares < 1 ? 0 : squares < 2 ? 2 : squares < 3 ? 3 : squares < 4 ? 4 : 5);
+/** Whether one creature's room and another's meet, or come within `by` feet. */
+function meets(a: { x: number; y: number; size: number; height?: number | undefined }, b: Body, cell: number, by = 0): boolean {
+  const near = ((Math.max(1, a.size) + Math.max(1, b.size)) / 2) * cell + (by / FEET_A_SQUARE) * cell - cell * 0.02;
+  const [low, high] = [a.height ?? 0, b.height ?? 0];
+  const tall = (n: number) => Math.max(1, n) * FEET_A_SQUARE;
+  return Math.abs(a.x - b.x) < near && Math.abs(a.y - b.y) < near && low < high + tall(b.size) + by && high < low + tall(a.size) + by;
+}
+const HARMLESS = ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"];
+export const helplessBy = (conditions: readonly string[] | undefined) => !!conditions?.some((c) => HARMLESS.includes(c.toLowerCase()));
+
 export interface Leg {
   from: Stop;
   to: Stop;
@@ -54,7 +82,13 @@ export interface Counted {
   legs: Leg[];
   /** All it has cost. */
   spent: number;
-  /** Of that, for difficult ground; and for climbing, swimming or crawling. */
+  /** Those it went through; `foe`: an enemy it may not pass by the rules (PHB p. 191). */
+  through: { name: string; foe: boolean }[];
+  /** In whose room it is now: it may not end its move there. */
+  ends: string[];
+  /** Enemies whose reach (5 feet, for all that's known here) it left. */
+  leaves: string[];
+  /** Of that, for difficult ground, creatures in the way among it; and for climbing, swimming, crawling or squeezing. */
   rough: number;
   slow: number;
 }
@@ -65,7 +99,7 @@ const flat = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
 export const modeOf = (how: Mode | undefined, speeds: Speeds | undefined, high: boolean): Mode => how ?? (high && speeds?.fly ? "fly" : "walk");
 
 /** `size`: squares across. */
-export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size: number, speeds: Speeds | undefined, rough: Rough): Counted {
+export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size: number, speeds: Speeds | undefined, rough: Rough, others: readonly Body[] = [], side?: Body["side"]): Counted {
   // Up and across in two steps is one slanting line: rising goes with the bit before or after it.
   const parts: { from: Stop; to: Stop; free: boolean; across: boolean }[] = [];
   for (let i = 1; i < way.stops.length; i++) {
@@ -76,6 +110,12 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
     else parts.push({ from, to, free: !!to.free, across });
   }
   const legs: Leg[] = [];
+  const start = way.stops[0]!;
+  // Whoever it began with (a rider and the horse) isn't in its way.
+  const about = others.filter((b) => !b.down && !meets({ ...start, size }, b, grid.size));
+  const against = (b: Body) => !!side && !!b.side && b.side !== side;
+  const through = new Map<string, { name: string; foe: boolean }>();
+  const leaves = new Set<string>();
   /** Those counted one after the other, so that every second slanting square is every second along the whole way. */
   let run: Stop[] = [];
   const square = grid.type === "square" && how !== "true";
@@ -96,17 +136,25 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
     const [dx, dy] = [(to.x - from.x) / grid.size, (to.y - from.y) / grid.size];
     const n = square ? Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))) : Math.max(1, Math.ceil(Math.hypot(dx, dy) * 2));
     let bad = 0;
-    if (onGround && across)
+    let was = { ...from, size };
+    if (across || up(to) !== up(from))
       for (let i = 1; i <= n; i++) {
         const [u, v] = square ? [Math.round((dx * i) / n), Math.round((dy * i) / n)] : [(dx * i) / n, (dy * i) / n];
-        if (stands(size, grid.size, from.x + u * grid.size, from.y + v * grid.size, rough)) bad++;
+        const here = { x: from.x + u * grid.size, y: from.y + v * grid.size, height: up(from) + ((up(to) - up(from)) * i) / n, size };
+        const met = about.filter((b) => !b.hidden && meets(here, b, grid.size));
+        for (const b of met) through.set(b.id, { name: b.name, foe: against(b) && !b.helpless && Math.abs(rank(b.size) - rank(size)) < 2 });
+        for (const b of others) if (!b.down && !b.helpless && against(b) && meets(was, b, grid.size, FEET_A_SQUARE) && !meets(here, b, grid.size, FEET_A_SQUARE)) leaves.add(b.name);
+        was = here;
+        if (across && (met.length || (onGround && stands(size, grid.size, here.x, here.y, rough)))) bad++;
       }
     const more = (feet * bad) / n;
-    const slow = mode === "crawl" || ((mode === "climb" || mode === "swim") && !speeds?.[mode]) ? feet : 0;
+    const slow = mode === "crawl" || mode === "squeeze" || ((mode === "climb" || mode === "swim") && !speeds?.[mode]) ? feet : 0;
     legs.push({ from, to, mode, free, feet, rough: square ? Math.round(more / FEET_A_SQUARE) * FEET_A_SQUARE : Math.round(more), slow });
   }
   const sum = (of: (l: Leg) => number) => legs.reduce((s, l) => s + of(l), 0);
-  return { legs, spent: sum((l) => l.feet + l.rough + l.slow), rough: sum((l) => l.rough), slow: sum((l) => l.slow) };
+  const last = way.stops.at(-1)!;
+  const ends = way.stops.length > 1 ? about.filter((b) => !b.hidden && meets({ ...last, size }, b, grid.size)).map((b) => b.name) : [];
+  return { legs, through: [...through.values()], ends, leaves: [...leaves], spent: sum((l) => l.feet + l.rough + l.slow), rough: sum((l) => l.rough), slow: sum((l) => l.slow) };
 }
 const bare = (stops: Stop[]) => stops.map(({ x, y }) => ({ x, y }));
 /** Whether any square it fills is difficult. */
@@ -137,6 +185,16 @@ export function budget(way: Pick<Way, "dash" | "how"> | undefined, spent: number
 }
 /** "25 of 30 ft": what's written by a creature on its way. */
 export const inFeet = (spent: number, b: Budget) => (b.all === undefined ? `${spent} ft` : b.left! < 0 ? `${spent} of ${b.all} ft · ${-b.left!} over` : `${spent} of ${b.all} ft · ${b.left} left`);
+/** What the rules say about a way, in words: the longer for a panel, the shorter by the creature itself. */
+export function warnings(c: Pick<Counted, "through" | "ends" | "leaves">, calm = false): { long: string; short: string }[] {
+  const foes = c.through.filter((t) => t.foe).map((t) => t.name);
+  const [all, reach] = [(n: string[]) => n.join(", "), calm ? [] : c.leaves];
+  return [
+    ...(foes.length ? [{ long: `Through ${all(foes)}: an enemy's space can't be passed, unless it's two sizes larger or smaller`, short: `Through ${all(foes)}` }] : []),
+    ...(c.ends.length ? [{ long: `In ${all(c.ends)}'s space: a move can't end there`, short: `Can't stop on ${all(c.ends)}` }] : []),
+    ...(reach.length ? [{ long: `Leaves the reach of ${all(reach)}: an opportunity attack, unless it Disengages`, short: `Opportunity attack: ${all(reach)}` }] : []),
+  ];
+}
 /** What stops a creature going anywhere, by the conditions on it (PHB, appendix A). */
 const HELD = ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"];
 export const heldBy = (conditions: readonly string[] | undefined) => conditions?.filter((c) => HELD.includes(c.toLowerCase())) ?? [];

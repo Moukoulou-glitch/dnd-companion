@@ -4,7 +4,7 @@ import type { Grid } from "./shared/table";
 import type { Things } from "./useThings";
 import type { Wall } from "./shared/walls";
 
-type Does = "pick" | Wall["kind"];
+type Does = "pick" | "erase" | Wall["kind"];
 
 /** Walls, doors and windows: drawing them, and changing one. */
 export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: WallTool; tools: Things<Wall>; grid: Grid; picked: ReadonlySet<string>; pick: (ids: string[]) => void; close: () => void }) {
@@ -15,7 +15,7 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
   const { all: walls, change, undo } = tools;
   const one = picked.size === 1 ? walls.find((w) => picked.has(w.id)) : undefined;
   useEffect(() => {
-    const d: Drawing = does === "pick" ? { does } : { does: "draw", kind: does, how };
+    const d: Drawing = does === "pick" || does === "erase" ? { does } : { does: "draw", kind: does, how };
     tool.drawing = d;
   }, [tool, does, how]);
   useEffect(() => {
@@ -24,7 +24,7 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       // By where the key is, so that a Greek keyboard does the same.
-      const to = ({ KeyW: "wall", KeyD: "door", KeyN: "window", KeyS: "pick" } as Record<string, Does>)[e.code];
+      const to = ({ KeyW: "wall", KeyD: "door", KeyN: "window", KeyS: "pick", KeyE: "erase" } as Record<string, Does>)[e.code];
       if (to && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement && e.target.type === "text")) {
         setDoes(to);
         pick([]);
@@ -60,6 +60,8 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
   const hint =
     does === "pick"
       ? "Click a wall, door or window, or drag a box over several (Shift adds more). Drag a corner to move it. Delete takes them away."
+      : does === "erase"
+        ? "Drag along a wall: the piece in red goes, and the rest stays. A click takes one straight side. Doors go with Select."
       : does !== "wall"
         ? `Drag from one side of the ${does} to the other, or click both. On a wall it takes that piece's place.`
         : how === "corners"
@@ -75,16 +77,16 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
           Close
         </button>
       </div>
-      {radio<Does>("Tool", does, (v) => (setDoes(v), pick([])), [["wall", "Wall (W)"], ["door", "Door (D)"], ["window", "Window (N)"], ["pick", "Select (S)"]])}
+      {radio<Does>("Tool", does, (v) => (setDoes(v), pick([])), [["wall", "Wall (W)"], ["door", "Door (D)"], ["window", "Window (N)"], ["pick", "Select (S)"], ["erase", "Erase (E)"]])}
       {does === "wall" && radio("Draw", how, setHow, [["corners", "Corners"], ["room", "Room"], ["hand", "Freehand"]])}
       <p className="small">{hint}</p>
-      {does !== "pick" && grid.type === "square" && (
+      {does !== "pick" && does !== "erase" && grid.type === "square" && (
         <label className="row check">
           <input type="checkbox" checked={snapping} onChange={(e) => setSnapping(e.target.checked)} />
           <span>Corners line up with the grid</span>
         </label>
       )}
-      {does !== "pick" && <p className="muted small">Drag with the right button to move the map. Shift keeps a wall straight; Alt joins it to nothing.</p>}
+      {does !== "pick" && does !== "erase" && <p className="muted small">Drag with the right button to move the map. Shift keeps a wall straight; Alt joins it to nothing.</p>}
       {does === "pick" && one && (
         <div className="numbers">
           <label className="stack">
