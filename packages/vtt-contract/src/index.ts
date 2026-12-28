@@ -59,6 +59,8 @@ export const Fighter = z.object({
   conditions: z.array(z.string()).optional(),
   effects: z.array(z.string()).optional(),
   concentration: z.string().optional(),
+  /** E2: what a monster has used since its turn began. */
+  used: z.object({ action: z.boolean().optional(), bonus: z.boolean().optional(), reaction: z.boolean().optional() }).optional(),
   /** How hurt it looks: what players are told of a monster, in the companion's words. */
   health: z.string().optional(),
 });
@@ -80,10 +82,12 @@ export const MonsterChange = z.discriminatedUnion("do", [
   z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
   z.object({ do: z.literal("set"), key: Key, now: Points, to: Points }).strict(),
+  /** E2: its action, bonus action or reaction used, or given back. */
+  z.object({ do: z.literal("used"), key: Key, what: z.enum(["action", "bonus", "reaction"]), used: z.boolean() }).strict(),
 ]);
 export type MonsterChange = z.infer<typeof MonsterChange>;
 /** What a change leaves a monster with (none: it doesn't apply). The same here and there, so the DM's screen needn't wait. */
-export function settled(m: { hp?: number | undefined; maxHp?: number | undefined; temp?: number | undefined }, c: MonsterChange): { hp?: number; temp?: number; conditions?: string[] } | undefined {
+export function settled(m: { hp?: number | undefined; maxHp?: number | undefined; temp?: number | undefined; used?: Fighter["used"] }, c: MonsterChange): { hp?: number; temp?: number; conditions?: string[]; used?: NonNullable<Fighter["used"]> } | undefined {
   const [hp, temp, max] = [m.hp ?? 0, m.temp ?? 0, m.maxHp ?? 1];
   switch (c.do) {
     // Damage takes the temporary ones first; those don't add up (as on the phone).
@@ -95,6 +99,8 @@ export function settled(m: { hp?: number | undefined; maxHp?: number | undefined
       return { temp: Math.max(temp, c.amount) };
     case "conditions":
       return { conditions: c.conditions };
+    case "used":
+      return { used: { ...m.used, [c.what]: c.used } };
     case "set":
       return hp === c.now.hp && temp === c.now.temp ? { hp: c.to.hp, temp: c.to.temp } : undefined;
   }
@@ -125,6 +131,8 @@ export const CharacterOp = z.discriminatedUnion("type", [
   z.object({ ...Stamp, type: z.literal("heal"), payload: z.object({ amount: Amount }).strict() }).strict(),
   z.object({ ...Stamp, type: z.literal("setTempHp"), payload: z.object({ amount: Amount }).strict() }).strict(),
   z.object({ ...Stamp, type: z.literal("addEffect"), payload: z.object({ instanceId: z.string().uuid(), effect: z.string().regex(/^condition:[a-z]{1,30}$/), from: z.string().max(60) }).strict() }).strict(),
+  /** E2: of its turn: an action used or given back (`dash`: to Dash), feet moved. */
+  z.object({ ...Stamp, type: z.literal("useEconomy"), payload: z.object({ kind: z.enum(["action", "bonus", "reaction", "attack", "move"]), amount: z.number().int().min(-5000).max(5000), dash: z.boolean().optional() }).strict() }).strict(),
   z.object({ ...Stamp, type: z.literal("removeEffect"), payload: z.object({ instanceId: Key }).strict() }).strict(),
 ]);
 export type CharacterOp = z.infer<typeof CharacterOp>;

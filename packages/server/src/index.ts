@@ -289,6 +289,8 @@ export interface CombatEntry {
   // C5: its reaction used this round (back at the start of its turn), Legendary Resistance used (of `lrMax`),
   // legendary actions (`laMax` a round, `laLeft` until its turn), and the spell it concentrates on.
   reactionUsed?: boolean;
+  /** E2: its action and bonus action used this turn (back at the start of its next). */
+  used?: { action?: boolean; bonus?: boolean };
   lrUsed?: number;
   lrMax?: number;
   laMax?: number;
@@ -394,6 +396,7 @@ function startTurnOf(entriesJson: string, key: string | null): string {
   const e = entries.find((x) => x.key === key && x.kind === "monster");
   if (!e) return entriesJson;
   e.reactionUsed = false;
+  delete e.used;
   if (e.laMax) e.laLeft = e.laMax;
   // M2: its effects count down; those that run out end.
   if (e.effects?.length) {
@@ -1338,6 +1341,12 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             if (short(p.initNote, 60)) e.initNote = short(p.initNote, 60)!;
             // C5: reaction, Legendary Resistance, legendary actions, concentration.
             if (typeof p.reactionUsed === "boolean") e.reactionUsed = p.reactionUsed;
+            // E2: what of its turn is used; a word on one leaves the others as they are.
+            if (p.used && typeof p.used === "object" && !Array.isArray(p.used)) {
+              const u = p.used as Record<string, unknown>;
+              for (const k of ["action", "bonus"] as const) if (typeof u[k] === "boolean") e.used = { ...e.used, [k]: u[k] as boolean };
+              if (typeof u.reaction === "boolean") e.reactionUsed = u.reaction;
+            }
             for (const k of ["lrUsed", "lrMax", "laMax", "laLeft"] as const) {
               const v = int(p[k], 0, 10);
               if (v !== undefined) e[k] = v;

@@ -57,7 +57,7 @@ export class WayLayer {
     t.visible = true;
     const [x, y] = [Math.round(left + at.x * scale), Math.round(top + (at.y - (at.size * cell) / 2) * scale - 10)];
     t.position.set(x, y);
-    if (!warns.length || !moving) return;
+    if (!warns.length) return;
     if (!this.warn) {
       this.warn = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 16, fill: "#ffb84d", align: "center", stroke: { color: "#0c1018", width: 5, join: "round" } }, resolution: this.resolution() });
       this.warn.anchor.set(0.5, 1);

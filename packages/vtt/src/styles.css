@@ -1347,3 +1347,64 @@ textarea.field {
 .move-top {
   flex-wrap: wrap;
 }
+.move-warn.aside {
+  margin: 10px 12px;
+}
+.turn-left {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.numbers .turn-left {
+  padding: 0;
+}
+.turn-chip {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+button.turn-chip {
+  cursor: pointer;
+}
+button.turn-chip:hover {
+  border-color: var(--teal);
+}
+.turn-chip svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  overflow: visible;
+  stroke-width: 1.5;
+  transition: fill 0.25s;
+}
+.turn-chip .action {
+  fill: #5fd38a;
+  stroke: #5fd38a;
+}
+.turn-chip .bonus {
+  fill: #ffa94d;
+  stroke: #ffa94d;
+}
+.turn-chip .reaction {
+  fill: #d79bff;
+  stroke: #d79bff;
+}
+.turn-chip[data-used="true"] {
+  font-weight: 400;
+  color: var(--muted);
+}
+.turn-chip[data-used="true"] svg {
+  fill: transparent;
+}

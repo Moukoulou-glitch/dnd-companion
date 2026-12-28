@@ -7,10 +7,11 @@ import { Looked } from "./look";
 import { SeenArea } from "./areas";
 import { Diagonals, Ruler } from "./measure";
 import { Way, WayDo } from "./movement";
+import { Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 14;
+export const LIVE_VERSION = 15;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -31,6 +32,8 @@ export const Vitals = z.object({
   senses: z.record(z.string().max(40), z.number().min(0).max(100_000)).optional(),
   /** Its speeds now, in feet: walk, fly, swim, climb. */
   speeds: z.record(z.string().max(20), z.number().min(0).max(100_000)).optional(),
+  /** In a combat: what's left of its turn. */
+  turn: Turn.optional(),
 });
 export type Vitals = z.infer<typeof Vitals>;
 

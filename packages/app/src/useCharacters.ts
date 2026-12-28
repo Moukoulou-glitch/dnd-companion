@@ -301,7 +301,8 @@ export function useCharacters() {
       if (!had) continue;
       for (const e of had.character.effects) endedNames.set(e.id, e.custom?.name ?? registry.find(registry.effectId(e.effect), "effect")?.name ?? "an effect");
       const known = new Set(had.operations.map((o) => o.id));
-      const ids = s2.data.ops.filter((o) => !known.has(o.id) && (o.author === "dm" || o.author.startsWith("party:"))).map((o) => o.id);
+      // The feet of a token moved on the tabletop, and the like: they show where they're counted, no word on each.
+      const ids = s2.data.ops.filter((o) => !known.has(o.id) && (o.author === "dm" || o.author.startsWith("party:")) && !(o.author === "dm" && o.type === "useEconomy")).map((o) => o.id);
       if (ids.length) fromDm.set(s2.id, ids);
     }
     for (const s2 of plan.take) await loadFrom(s2.data, s2.version, false);

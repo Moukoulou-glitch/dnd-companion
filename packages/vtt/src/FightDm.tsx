@@ -6,11 +6,13 @@ import { SentNote } from "./SentNote";
 import { asError } from "./useLoaded";
 import { FightList } from "./FightList";
 import { Conditions, HurtForm } from "./HurtForm";
+import { monsterMarks } from "./shared/turns";
+import { TurnChips } from "./TurnChips";
 import type { Shown } from "./TokenLayer";
 
 const hpOf = (f: Fighter) => `${f.hp}${f.temp ? `+${f.temp}` : ""}/${f.maxHp}`;
 
-type Points = Pick<Fighter, "hp" | "temp" | "conditions">;
+type Points = Pick<Fighter, "hp" | "temp" | "conditions" | "used">;
 /**
  * The companion's combat, and what the DM does to it: a monster's hit points and conditions show at once, worked out
  * as the companion will, and are sent one after the other; turns wait for its word.
@@ -72,7 +74,7 @@ export function useFightDo(campaign: string, heard: Fight | null, failed: (e: Ap
 export type FightHand = ReturnType<typeof useFightDo>;
 
 /** The DM's: whose turn, on to the next, and the combat's monsters onto the map. */
-export function FightDm({ fight, tokens, hand, find, place, reveal, move, counting, count }: { fight: Fight; tokens: Shown[]; hand: FightHand; find: (token: string) => void; place: (monsters: Fighter[], hidden: boolean) => Promise<void>; reveal: (tokens: string[]) => void; /** The movement of the one whose turn it is. */ move?: ReactNode; counting: boolean; count: (on: boolean) => void }) {
+export function FightDm({ fight, tokens, hand, find, place, reveal, move, turn, counting, count }: { fight: Fight; tokens: Shown[]; hand: FightHand; find: (token: string) => void; place: (monsters: Fighter[], hidden: boolean) => Promise<void>; reveal: (tokens: string[]) => void; /** The movement of the one whose turn it is. */ move?: ReactNode; /** What it has left beside that. */ turn?: ReactNode; counting: boolean; count: (on: boolean) => void }) {
   const [hidden, setHidden] = useState(true);
   const [placing, setPlacing] = useState(false);
   const tokenOf = (f: Fighter) => tokens.find((t) => (f.kind === "pc" ? !!f.characterId && t.character === f.characterId : t.monster === f.key));
@@ -90,6 +92,7 @@ export function FightDm({ fight, tokens, hand, find, place, reveal, move, counti
         return { key: f.key, name: dmName(f, f.name), init: f.init, monster: f.kind === "monster", ...(f.out ? { out: true } : {}), ...(f.kind === "monster" ? { note: hpOf(f), down: f.hp === 0 } : n ? { note: `${n.hp}/${n.max}` } : {}), token: t?.id ?? null };
       })}
     >
+      {turn}
       {hand.said && (
         <p className="fight-said" role="status">
           {hand.said}
@@ -160,6 +163,7 @@ export function FighterPart({ f, changes }: { f: Fighter; changes: Changes }) {
         HP <strong>{f.ac}</strong> AC
       </p>
       <HurtForm act={(h) => changes.act(f.key, [{ name: dmName(f, f.name), monster: f, change: { do: h.do === "damage" ? "hurt" : h.do, key: f.key, amount: h.amount } }])} />
+      <TurnChips marks={monsterMarks(f.used, true)} use={(what, used) => void changes.act(f.key, [{ name: dmName(f, f.name), monster: f, change: { do: "used", key: f.key, what, used } }])} />
       <SentNote changes={changes} on={f.key} />
       {!!f.effects?.length && <p>Effects: {f.effects.join(", ")}</p>}
       {f.concentration && <p>Concentrating on {f.concentration}</p>}

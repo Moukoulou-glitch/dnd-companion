@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BridgeCharacter, Fight, Fighter } from "@dnd/vtt-contract";
+import { dmName, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
@@ -29,7 +29,10 @@ import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
 import { MoveBar } from "./MoveBar";
 import { useWay } from "./useWay";
-import { heldBy, helplessBy, type Body, type Way } from "./shared/movement";
+import { useTurn } from "./useTurn";
+import { TurnChips } from "./TurnChips";
+import { marksOf, monsterMarks } from "./shared/turns";
+import { DASH_MAX, heldBy, helplessBy, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -200,6 +203,20 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     [tokens],
   );
   const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies);
+  // What it has left, on its token and in the list; and its feet, the same on the map and on its sheet.
+  const upNumbers = up?.characterId ? numbers.get(up.characterId) : undefined;
+  const upTurn = upNumbers && upNumbers !== "unread" ? upNumbers.turn : undefined;
+  const upMarks = up && (up.kind === "monster" ? monsterMarks(up.used, true) : marksOf(upTurn, true, fight!.round));
+  const upWay = mover?.character ? ways[mover.id] : undefined;
+  useTurn(
+    campaign,
+    fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined,
+    counting ? mover?.character ?? undefined : undefined,
+    upTurn,
+    upWay && { spent: Math.round(walked.spent), dash: upWay.dash },
+    (dash) => void (mover && room.say({ type: "way", token: mover.id, act: { do: "dash", dash: Math.min(DASH_MAX, dash) } })),
+    (character, to) => void changes.quietly(character, up!.name, { do: "walk", ...to }),
+  );
   const prone = (mover?.character ? mover.numbers?.conditions : mover?.fighter?.conditions)?.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);
@@ -316,9 +333,9 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, [campaign, scene]);
   useEffect(() => {
     // A monster's bar and shield: the combat's numbers.
-    const drawn = tokens.map((t) => ({ ...t, numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers }));
-    view.current?.setTokens(drawn.map(({ numbers, ...t }) => ({ ...t, ...(numbers ? { numbers } : {}) })), selected, group);
-  }, [tokens, selected, group]);
+    const drawn = tokens.map((t) => ({ ...t, numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
+    view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}) })), selected, group);
+  }, [tokens, selected, group, fight]);
   // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
   // before tokens kept theirs only learns whose it is.
   const others = tokens.filter((t) => t.fighter?.creature && t.creature !== t.fighter.creature).map((t) => `${t.id} ${t.fighter!.creature}`).join();
@@ -507,6 +524,18 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             setCounting(on);
             api.setCounting(campaign, on).catch((e) => setError(asError(e)));
           }}
+          turn={
+            up &&
+            upMarks && (
+              <TurnChips
+                marks={upMarks}
+                use={(kind, used) => {
+                  const name = dmName(up, up.name);
+                  void changes.act(up.key, [up.kind === "monster" ? { name, monster: up, change: { do: "used", key: up.key, what: kind, used } } : { name, character: up.characterId!, change: { do: "use", kind, used } }]);
+                }}
+              />
+            )
+          }
           move={
             mover && (
               <MoveBar

@@ -15,13 +15,25 @@ import type { Drawn } from "./TokenLayer";
 import type { SeenArea } from "./shared/areas";
 import { MoveBar } from "./MoveBar";
 import { useWay } from "./useWay";
-import type { Body, Way } from "./shared/movement";
+import { TurnChips } from "./TurnChips";
+import { marksOf } from "./shared/turns";
+import { warnings, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
 
 const NONE: SeenArea[] = [];
+/** Not over and over, when a reload doesn't help. */
+const mayReload = () => {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem("tabletop-reloaded") ?? 0) < 60_000) return false;
+    sessionStorage.setItem("tabletop-reloaded", String(Date.now()));
+    return true;
+  } catch {
+    return false;
+  }
+};
 /** A player's table: the scene the DM shows, and their own token to move. */
 export default function PlayerScreen({ campaign, shared = false }: { campaign: string; /** The one screen the players share round a table: it only shows. */ shared?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
@@ -61,12 +73,16 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     } else if (m.type === "locked") setLocked((n) => n + 1);
     else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
   });
+  // Nothing of theirs is lost by it: a page from before a new version takes it by itself (once; then it's said).
+  useEffect(() => {
+    if (room.error?.code === "reload" && mayReload()) location.reload();
+  }, [room.error]);
   const tokens = useMemo(
     () =>
       (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => {
         const i = fight?.order.findIndex((f) => f.token === t.id) ?? -1;
         const f = fight?.order[i];
-        return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true } : {}) } : {}) };
+        return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f && fight!.begun && !f.out && !f.monster && t.vitals ? { marks: marksOf(t.vitals.turn, i === fight!.turn, fight!.round) } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true } : {}) } : {}) };
       }),
     [table, moved, fight],
   );
@@ -116,12 +132,15 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   // Their own turn: what they've walked, and what's left.
   const now = fight?.begun && fight.turn !== null ? fight.order[fight.turn] : undefined;
   const mover = table?.counting && now ? tokens.find((t) => t.id === now.token && (shared ? !now.monster : now.mine && t.mine)) : undefined;
+  /** What the one whose turn it is has left: their own on their page, any hero's on the shared screen. */
+  const mine1 = now && (shared ? !now.monster : now.mine) ? tokens.find((t) => t.id === now.token)?.marks : undefined;
   const speeds = mover && table?.tokens.find((t) => t.id === mover.id)?.vitals?.speeds;
   const bodies = useMemo(
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down })),
     [tokens, fight],
   );
-  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, shared);
+  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, true);
+  const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
@@ -252,6 +271,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           {...(shared ? { through: table?.through, see: (id: string) => see(id) } : {})}
         >
           {shared && all}
+          {mine1 && <TurnChips marks={mine1} />}
+          {shared && warned.length > 0 && (
+            <ul className="move-warn aside" role="status">
+              {warned.map((w) => (
+                <li key={w.long}>{w.long}</li>
+              ))}
+            </ul>
+          )}
           {mover && !shared && (
             <MoveBar
               way={table?.ways[mover.id]}

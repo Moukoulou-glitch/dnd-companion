@@ -1194,6 +1194,17 @@ function MonsterView({ e, m, back, run, ma, onEdit, look }: { look?: (id: string
         </div>
       )}
       <div className="monster-c5">
+        {(["action", "bonus"] as const).map((k) => (
+          <div className="row" key={k}>
+            <div className="row-main">
+              <div className="row-title">{k === "action" ? "Action" : "Bonus action"}</div>
+              <div className="row-sub">{m.used?.[k] ? "Used this turn: back at the start of its next." : "Ready."}</div>
+            </div>
+            <button className="big" onClick={() => void patch({ used: { [k]: !m.used?.[k] } })}>
+              {m.used?.[k] ? "Ready again" : "Mark used"}
+            </button>
+          </div>
+        ))}
         <div className="row">
           <div className="row-main">
             <div className="row-title">Reaction</div>

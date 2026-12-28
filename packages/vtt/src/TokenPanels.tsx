@@ -5,6 +5,7 @@ import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
 import { FighterPart } from "./FightDm";
 import { SentNote } from "./SentNote";
+import { TurnChips } from "./TurnChips";
 import { HeightField } from "./HeightField";
 import { named } from "./RulerPanel";
 import { imageUrl } from "./api";
@@ -186,6 +187,7 @@ function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
       </p>
       <p>{n.classes}</p>
       <HurtForm typed act={(h) => changes.act(who, [{ name: token.name, character: who, change: h }])} />
+      {n.turn && <TurnChips marks={{ action: n.turn.action > 0, bonus: n.turn.bonus, reaction: n.turn.reaction }} use={(kind, used) => void changes.act(who, [{ name: token.name, character: who, change: { do: "use", kind, used } }])} />}
       <SentNote changes={changes} on={who} />
       <Conditions on={n.conditions} set={(name, on) => void changes.act(who, [{ name: token.name, character: who, change: { do: "condition", name, on } }])} />
       {SENSES.some((s) => n.senses[s]) && <p>{SENSES.filter((s) => n.senses[s]).map((s) => `${s.replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase())} ${n.senses[s]} ft`).join(", ")}</p>}

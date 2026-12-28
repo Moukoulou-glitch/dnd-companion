@@ -4,6 +4,7 @@ import { api, ApiError } from "./api";
 import type { FightHand } from "./FightDm";
 import type { Change } from "./shared/numbers";
 import type { CharacterHand } from "./useNumbers";
+import { KIND_NAMES } from "./shared/turns";
 import { asError } from "./useLoaded";
 
 /** What's done to one: a character, by the companion's rules; or a monster of its combat. */
@@ -32,6 +33,13 @@ const what = (c: Change | MonsterChange) => {
       return c.on ? c.name : `no longer ${c.name}`;
     case "conditions":
       return c.conditions.join(", ") || "no conditions";
+    case "use":
+    case "used": {
+      const kind = c.do === "use" ? c.kind : c.what;
+      return `${KIND_NAMES[kind].toLowerCase()} ${c.used ? "used" : "back"}`;
+    }
+    case "walk":
+      return `${c.moved} ft moved`;
     case "set":
       return "undone";
   }
@@ -86,7 +94,7 @@ export function useChanges(campaign: string, people: CharacterHand, hand: FightH
         const after = { ...t.monster, ...to };
         const c = t.monster.concentration;
         changes.push(t.change);
-        undoing.push(to.conditions ? { do: "conditions", key: t.monster.key, conditions: t.monster.conditions ?? [] } : { do: "set", key: t.monster.key, now: { hp: after.hp ?? 0, temp: after.temp ?? 0 }, to: { hp: t.monster.hp ?? 0, temp: t.monster.temp ?? 0 } });
+        undoing.push(t.change.do === "used" ? { ...t.change, used: !!t.monster.used?.[t.change.what] } : to.conditions ? { do: "conditions", key: t.monster.key, conditions: t.monster.conditions ?? [] } : { do: "set", key: t.monster.key, now: { hp: after.hp ?? 0, temp: after.temp ?? 0 }, to: { hp: t.monster.hp ?? 0, temp: t.monster.temp ?? 0 } });
         told.push(lineOf(t.name, t.change, hp(t.monster), hp(after), t.change.do === "hurt" && c ? [after.hp === 0 ? `Its concentration on ${c} ends: end it in the Companion.` : `It's concentrating on ${c}: a Constitution save, DC ${Math.max(10, Math.floor(t.change.amount / 2))}. Settle it in the Companion.`] : []));
         return;
       }
@@ -133,11 +141,31 @@ export function useChanges(campaign: string, people: CharacterHand, hand: FightH
     void deliver(jobs).then((lost) => lost.length && lost.length === jobs.length && setSent((s) => (s?.lines === told ? undefined : s)));
     return told.length > 0;
   };
+  /** Done by itself (the feet of a token that moved): nothing said, and the last thing to undo stays as it was. */
+  const quietly = async (character: string, name: string, change: Change) => {
+    const w = await people.work(character, change);
+    if (!w?.ops.length) return;
+    const ids = w.ops.map((o) => o.id);
+    people.lay(character, w.ops);
+    await deliver([
+      {
+        name,
+        done: queue(character, async () => {
+          try {
+            people.kept(character, ids, (await firmly(() => api.changeCharacter(campaign, character, w.ops))).version);
+          } catch (e) {
+            people.drop(character, ids);
+            throw e;
+          }
+        }),
+      },
+    ]);
+  };
   const undo = () => {
     const go = back.current;
     back.current = undefined;
     void go?.();
   };
-  return { act, undo, sent };
+  return { act, quietly, undo, sent };
 }
 export type Changes = ReturnType<typeof useChanges>;

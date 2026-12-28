@@ -379,6 +379,8 @@ export interface EncounterEntry {
   effects?: MonsterEffect[];
   // C5 (the DM's view): reaction used this round, Legendary Resistance, legendary actions, concentration.
   reactionUsed?: boolean;
+  /** E2: its action and bonus action used this turn (the tabletop shows and sets them too). */
+  used?: { action?: boolean; bonus?: boolean };
   lrUsed?: number;
   lrMax?: number;
   laMax?: number;

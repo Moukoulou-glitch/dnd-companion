@@ -7,6 +7,7 @@ import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, s
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
 import { VEIL } from "./shared/look";
+import { turnOf } from "./shared/turns";
 import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
@@ -35,13 +36,16 @@ function numbers(c: SavedCharacter): Numbers {
   const lacks = referencesOf(ch, []).flatMap((r) => standIns.get(r.id) ?? []);
   if (ch.shape && !sheet.shape) lacks.push("its form");
   if (ops.length !== c.data.ops.length) lacks.push("some of its latest changes: reload this page");
+  const speeds = sheet.shape ? { ...sheet.shape.speeds } : { walk: sheet.speed.total, ...Object.fromEntries(sheet.speeds.map((s) => [s.mode, s.total.total])) };
   return {
     ...glance(ch, sheet, registry),
     size: across(sheet.shape?.size ?? sheet.size.now),
     sizeWhy: sheet.shape ? [sheet.shape.name, ...(sheet.shape.sizeWhy ?? []).map((w) => w.split(":")[0]!)] : sheet.size.why.map((w) => w.split(":")[0]!),
     // In another form, that form's own.
     senses: { ...(sheet.shape ? sheet.shape.senseRanges : sheet.senses), ...(sheet.effects.some((e) => e.id === "effect:see-invisibility") ? { [VEIL]: 100_000 } : {}) },
-    speeds: sheet.shape ? { ...sheet.shape.speeds } : { walk: sheet.speed.total, ...Object.fromEntries(sheet.speeds.map((s) => [s.mode, s.total.total])) },
+    // Steady Aim and the like: nowhere to go for the rest of the turn.
+    speeds: ch.combat?.myTurn && ch.combat.speedZero ? Object.fromEntries(Object.keys(speeds).map((k) => [k, 0])) : speeds,
+    ...(ch.combat ? { turn: turnOf(ch.combat, sheet.attacksPerAction) } : {}),
     invisible: sheet.effects.some((e) => e.id === "condition:invisible" || e.includes.some((i) => i.id === "condition:invisible")),
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),

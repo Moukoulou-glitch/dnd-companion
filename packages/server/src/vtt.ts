@@ -219,7 +219,7 @@ export function bridge(env: Env): Bridge {
         if (e.kind === "pc") return { ...who, ...(e.characterId ? { characterId: e.characterId } : {}) };
         const size = e.creature ? sizes.get(e.creature) : undefined;
         const own = e.creature ? defenses.get(e.creature) : e.custom ? defensesOf(e.custom) : undefined;
-        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}) };
+        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}), ...(e.used || e.reactionUsed ? { used: { ...e.used, ...(e.reactionUsed ? { reaction: true } : {}) } } : {}) };
       });
       return { ok: true, value: { id: f.id, round: f.round, turn: f.turn, seq: f.seq, order: out } satisfies Fight };
     },

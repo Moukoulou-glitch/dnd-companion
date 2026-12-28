@@ -4,10 +4,11 @@ import type { Faint, Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
 import { peek, piles, under, type Place } from "./shared/stack";
 import type { Token } from "./shared/table";
+import { KINDS, inWords, type Kind, type Marks } from "./shared/turns";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean };
 /** The DM's, with the name to show (its own label, or its character's). */
 export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
@@ -36,9 +37,13 @@ interface Made {
   /** The bar as it's drawn: on its way to what it is, and what was just lost, a moment behind. */
   bar?: { hp: number; lost: number; temp: number } | undefined;
   temp: Text;
+  /** How lit each of its marks is: on its way to all or nothing. */
+  lit: Partial<Record<Kind, number>>;
   looks: string;
 }
 const UNIT = 100;
+/** Action, bonus action, reaction: told apart by shape as by colour (TurnChips has the same). */
+const MARKS: Record<Kind, number> = { action: 0x5fd38a, bonus: 0xffa94d, reaction: 0xd79bff };
 
 /** The first letters of a name's first two words. */
 export const initials = (name: string) =>
@@ -63,7 +68,7 @@ export class TokenLayer {
   private readonly bars = new Graphics();
   /** Around the one whose turn it is: under the tokens, so that it hides nobody. */
   private readonly turn = new Graphics();
-  private readonly info = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } } });
+  private readonly info = new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, align: "center", fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } } });
   private selected?: string;
   /** Several selected together (the DM's): they move as one. */
   private group: ReadonlySet<string> = new Set();
@@ -125,7 +130,7 @@ export class TokenLayer {
       const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
-        const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out, bar: m.bar };
+        const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out, bar: m.bar, lit: m.lit };
         if (m) this.drop1(t.id);
         m = Object.assign(this.make(t, looks), was);
         this.made.set(t.id, m);
@@ -167,7 +172,7 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, lit: {}, out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
     m.high.anchor.set(0, 0.5);
@@ -355,6 +360,7 @@ export class TokenLayer {
       if (named) this.labels.addChild(m.label);
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
       more = this.fill(m, now - before) || more;
+      if (!low && side * scale >= 34) more = this.marks(m, left + x * scale, top + y * scale, side * scale, now - before) || more;
       this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told, low);
       if (pile && pile.of > 1 && !low && side * scale >= 26) this.count(counted++, pile.of, left + (x + side * 0.46) * scale, top + (y + side * 0.06) * scale);
       if (t.turn) {
@@ -400,6 +406,35 @@ export class TokenLayer {
     b.temp = go(b.temp, to.temp, 90);
     b.lost = b.lost < b.hp ? b.hp : go(b.lost, to.hp, 420);
     return b.hp !== to.hp || b.temp !== to.temp || b.lost !== to.hp;
+  }
+  /** Along its left side, what it has left of its turn: bright, or an empty outline. Whether one is still on its way. */
+  private marks(m: Made, x: number, y: number, side: number, ms: number): boolean {
+    const of = m.token.marks;
+    if (!of) {
+      m.lit = {};
+      return false;
+    }
+    let more = false;
+    const alpha = m.token.hidden || this.faintOf(m.token) ? 0.6 : 1;
+    const r = Math.max(5, Math.min(11, side * 0.09));
+    KINDS.forEach((k, i) => {
+      const left = of[k];
+      if (left === undefined) return void delete m.lit[k];
+      const to = left ? 1 : 0;
+      const was = m.lit[k] ?? to;
+      const lit = (m.lit[k] = this.still.matches || Math.abs(to - was) < 0.02 ? to : was + (to - was) * (1 - Math.exp(-Math.min(50, ms) / 150)));
+      if (lit !== to) more = true;
+      // Round its left side, clear of the height above and the hit points below.
+      const a = Math.PI + (1 - i) * Math.max(0.42, (2.5 * r) / side);
+      const [cx, cy] = [x + Math.cos(a) * side * 0.52, y - Math.sin(a) * side * 0.52];
+      // It swells as it comes back or goes.
+      const s = r * (0.82 + 0.18 * lit + 0.7 * lit * (1 - lit) * 2);
+      const shape = (by: number) => (k === "action" ? this.bars.circle(cx, cy, by) : this.bars.poly(k === "bonus" ? [cx, cy - by * 1.15, cx + by * 1.1, cy + by * 0.8, cx - by * 1.1, cy + by * 0.8] : [cx, cy - by * 1.2, cx + by * 1.2, cy, cx, cy + by * 1.2, cx - by * 1.2, cy]));
+      shape(s + 1.5).fill({ color: 0x0c1018, alpha: 0.92 * alpha });
+      if (lit > 0) shape(s).fill({ color: MARKS[k], alpha: lit * alpha });
+      if (lit < 1) shape(s - 0.5).stroke({ color: MARKS[k], width: 1.5, alpha: 0.55 * (1 - lit) * alpha });
+    });
+    return more;
   }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
   private numbers(m: Made, x: number, y: number, side: number, told: boolean, /** Under another: that one's are shown. */ low: boolean) {
@@ -476,7 +511,8 @@ export class TokenLayer {
       m.ac.position.set(Math.round(cx), Math.round(cy));
     }
     if (told) {
-      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}`, x, bottom);
+      const left = m.token.marks ? `\n${inWords(m.token.marks)}` : "";
+      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}${left}`, x, bottom);
     }
   }
   /** Words under the name of the one pointed at or selected. */

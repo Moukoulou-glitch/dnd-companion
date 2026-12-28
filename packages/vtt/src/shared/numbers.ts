@@ -1,4 +1,5 @@
 import type { SpellArea } from "./areas";
+import type { Kind, Turn } from "./turns";
 import type { Glance } from "@dnd/engine";
 import type { CharacterOp } from "@dnd/vtt-contract";
 import { hpTier, type HpTier } from "../../../app/src/hp";
@@ -16,6 +17,8 @@ export interface Numbers extends Glance {
   senses: Record<string, number>;
   /** Its speeds now, in feet: walk, fly, swim, climb. */
   speeds: Record<string, number>;
+  /** In a combat: what's left of its turn. */
+  turn?: Turn;
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
@@ -39,7 +42,7 @@ export interface CreatureFacts {
   speeds: Record<string, number>;
 }
 /** What the DM does to a character from its token. */
-export type Change = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number } | { do: "condition"; name: string; on: boolean };
+export type Change = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number } | { do: "condition"; name: string; on: boolean } | { do: "use"; kind: Kind; used: boolean } | /** So many feet and Dashes this turn, all in all. */ { do: "walk"; moved: number; dashes: number };
 /** A change as the companion's rules take it: what to send, and what comes of it, in words. */
 export interface Worked {
   ops: CharacterOp[];

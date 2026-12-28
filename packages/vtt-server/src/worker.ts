@@ -5,7 +5,7 @@ import type { AreasChange } from "../../vtt/src/shared/areas";
 import type { LightsChange } from "../../vtt/src/shared/lights";
 import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts";
 import type { Diagonals } from "../../vtt/src/shared/measure";
-import type { Screen, Sight } from "../../vtt/src/shared/live";
+import { CLOSED, LIVE_VERSION, type Screen, type Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
 import type { FogChange } from "../../vtt/src/shared/fog";
 import type { Env } from "./index";
@@ -40,6 +40,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
         return r.ok ? { characters: v.screen ? [] : r.value.characters.filter((c) => c.mine).map((c) => c.id), names: Object.fromEntries(r.value.characters.map((c) => [c.id, c.name])) } : undefined;
       },
     );
+    // Pages from before this version came: a socket outlives the code it was opened with, and they'd go on half told.
+    for (const w of ctx.getWebSockets()) if ((w.deserializeAttachment() as { v?: number } | null)?.v !== LIVE_VERSION) w.close(CLOSED.reload, "A new version");
     // Answered without waking the room: an open table costs nothing while nobody does anything.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
@@ -54,7 +56,7 @@ export class Room extends DurableObject<Env> implements RoomApi {
       viewer: socket.deserializeAttachment() as Viewer,
       keep(v) {
         this.viewer = v;
-        socket.serializeAttachment(v);
+        socket.serializeAttachment({ ...v, v: LIVE_VERSION });
       },
       send: (text) => socket.send(text),
       close: (code, why) => socket.close(code, why),
@@ -64,7 +66,7 @@ export class Room extends DurableObject<Env> implements RoomApi {
     const { viewer, names } = JSON.parse(decodeURIComponent(req.headers.get("x-viewer")!)) as { viewer: Viewer; names: Record<string, string> };
     const [theirs, ours] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(ours);
-    ours.serializeAttachment(viewer);
+    ours.serializeAttachment({ ...viewer, v: LIVE_VERSION });
     this.store.setNames(names);
     this.live.joined(this.seat(ours));
     // What happened while nobody was here.
