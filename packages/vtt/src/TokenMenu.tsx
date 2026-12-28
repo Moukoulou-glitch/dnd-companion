@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { dmName } from "@dnd/vtt-contract";
 import { HeightField } from "./HeightField";
 import { Conditions, HurtForm, type Hurt } from "./HurtForm";
@@ -19,7 +19,7 @@ export interface MenuAt {
  * A right click on a token: what's done most in play, by the pointer. The amount has the keyboard: a number and Enter
  * is damage. `group`: a click on one of several selected is about them all.
  */
-export function TokenMenu({ at, token, group, here, marks, changes, change, open, other, close }: { at: MenuAt; token: Shown; group: Shown[]; /** Who else is in the same place. */ here: Shown[]; marks: Marks | undefined; changes: Changes; change: (id: string, c: TokenChange) => void; /** All there is about it, in its panel. */ open: () => void; other: (id: string) => void; close: () => void }) {
+export function TokenMenu({ at, token, group, here, marks, changes, change, faces, open, other, close }: { /** The pictures it may wear, to pick from. */ faces?: ReactNode; at: MenuAt; token: Shown; group: Shown[]; /** Who else is in the same place. */ here: Shown[]; marks: Marks | undefined; changes: Changes; change: (id: string, c: TokenChange) => void; /** All there is about it, in its panel. */ open: () => void; other: (id: string) => void; close: () => void }) {
   const box = useRef<HTMLElement>(null);
   const [place, setPlace] = useState({ left: at.x, top: at.y });
   // By the pointer, and whole on the screen, also when it grows.
@@ -82,6 +82,7 @@ export function TokenMenu({ at, token, group, here, marks, changes, change, open
           <Conditions on={conditions} set={(c, to) => void changes.act(on, [f ? { name, monster: f, change: { do: "conditions", key: f.key, conditions: to ? [...conditions, c] : conditions.filter((x) => x !== c) } } : { name, character: token.character!, change: { do: "condition", name: c, on: to } }])} />
         </>
       )}
+      {all.length === 1 && faces}
       {all.length === 1 && <HeightField value={token.height ?? 0} set={(height) => change(token.id, { height })} label="Height (ft)" />}
       <div className="menu-do">
         <button type="button" className="plain" onClick={() => (all.forEach((t) => change(t.id, { hidden: !unseen })), close())}>

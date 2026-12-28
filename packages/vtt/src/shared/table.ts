@@ -2,6 +2,8 @@
  * Maps, scenes and grids: what the tabletop's page and its Worker agree on. The tabletop's own, so it isn't in
  * vtt-contract (which the companion is built from too).
  */
+import { PictureLink } from "@dnd/vtt-contract";
+import { Face } from "./faces";
 import { z } from "zod";
 import { Glow } from "./lights";
 
@@ -219,15 +221,20 @@ export const TokenData = z
   })
   .strict();
 export type TokenData = z.infer<typeof TokenData>;
-export const Token = TokenData.extend({ id: z.string() });
+/** `face`: which of its pictures it wears, kept beside it (an older version of this app reads the token all the same). */
+export const Token = TokenData.extend({ id: z.string(), face: Face.optional() });
 export type Token = z.infer<typeof Token>;
 export const Tokens = z.object({ tokens: z.array(Token) });
 /** A new token: where, and what's known of it; the rest as that character looked last, or plain. */
 export const NewToken = TokenData.partial().required({ x: true, y: true }).strict();
 export type NewToken = z.infer<typeof NewToken>;
-export const TokenChange = TokenData.partial().strict().refine((c) => Object.keys(c).length > 0);
+export const TokenChange = TokenData.partial().extend({ face: Face.nullable().optional() }).strict().refine((c) => Object.keys(c).length > 0);
 export type TokenChange = z.infer<typeof TokenChange>;
 export const ImageKept = z.object({ image: z.string() });
+/** Pictures by link that are here: so each is fetched once, and players never ask the web for it. */
+export const Links = z.object({ links: z.record(z.string()) });
+export const NewLink = z.object({ link: PictureLink, image: z.string().uuid() }).strict();
+export type NewLink = z.infer<typeof NewLink>;
 export const PLAIN_TOKEN: Omit<TokenData, "x" | "y"> = { image: null, color: "#d9a441", shape: "circle", size: 1, rotation: 0, character: null, label: null, hidden: false };
 
 /** Whether a token's size goes with its character's. (From before there was a choice: one of an unusual size was chosen.) */

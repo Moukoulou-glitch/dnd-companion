@@ -1,4 +1,5 @@
 import type { Ability } from "@dnd/schema";
+import type { Looks } from "@dnd/vtt-contract";
 /**
  * Saving characters to the signed-in account (the Worker in packages/server), when the app is served
  * from there. On GitHub Pages (or in development) there is no /api: the app keeps working on the device
@@ -555,6 +556,8 @@ export class AdminApi {
   /** M3: the DM's own stat blocks, kept in the account. */
   creatures = () => this.call<{ creatures: unknown[] }>("/api/admin/creatures");
   saveCreature = (creature: { id: string }) => this.call<{ ok: true }>(`/api/admin/creatures/${creature.id}`, { method: "PUT", body: JSON.stringify({ creature }) });
+  looks = () => this.call<{ looks: Record<string, Looks> }>("/api/admin/looks");
+  saveLooks = (id: string, looks: Looks) => this.call<{ ok: true }>(`/api/admin/looks/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ looks }) });
   deleteCreature = (id: string) => this.call<{ ok: true }>(`/api/admin/creatures/${id}`, { method: "DELETE" });
   /** L1: `exclude`: characters of the campaign left out of it. */
   startCombat = (campaign: string, exclude: string[] = []) => this.call<Encounter>("/api/admin/combat", { method: "POST", body: JSON.stringify({ campaign, ...(exclude.length ? { exclude } : {}) }) });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { IMAGE_BYTES, IMAGE_SIDE } from "./shared/table";
-import { api, ApiError } from "./api";
+import { ApiError } from "./api";
+import { cutPicture } from "./cutPicture";
 import { asError } from "./useLoaded";
 
 const VIEW = 320;
@@ -79,16 +79,7 @@ export function PictureDialog({ campaign, file, shape, color, done, close }: { c
     setBusy(true);
     setError(undefined);
     try {
-      const s = square(picture);
-      const side = Math.min(IMAGE_SIDE, Math.max(64, Math.round(s.side)));
-      const cut = new OffscreenCanvas(side, side);
-      const c = cut.getContext("2d")!;
-      c.imageSmoothingQuality = "high";
-      c.drawImage(picture, s.x, s.y, s.side, s.side, 0, 0, side, side);
-      let blob = await cut.convertToBlob({ type: "image/webp", quality: 0.9 });
-      // A browser that makes no WebP made a PNG, which can be too big.
-      if (blob.size > IMAGE_BYTES) blob = await cut.convertToBlob({ type: "image/jpeg", quality: 0.9 });
-      done((await api.addImage(campaign, new Uint8Array(await blob.arrayBuffer()))).image);
+      done(await cutPicture(campaign, picture, square(picture)));
     } catch (e) {
       setError(asError(e));
       setBusy(false);

@@ -106,6 +106,25 @@ export function settled(m: { hp?: number | undefined; maxHp?: number | undefined
   }
 }
 
+/** E3: a picture on the web that a token may wear: imgur's own files, and nowhere else. */
+export const PictureLink = z.string().regex(/^https:\/\/i\.imgur\.com\/[A-Za-z0-9]{4,20}\.(png|jpe?g|webp)$/);
+/** A link as it's pasted, made the file's own: the page of one picture (imgur.com/abc) too. An album's isn't one picture's. */
+export function pictureLink(text: string): string | undefined {
+  const m = /^(?:https?:\/\/)?(?:(?:www|m|i)\.)?imgur\.com\/([A-Za-z0-9]{4,20})(?:\.(png|jpe?g|webp|gif|gifv))?(?:[?#].*)?$/i.exec(text.trim());
+  // Only small letters after the dot; a moving one gives its first picture as a .png.
+  const ending = m?.[2]?.toLowerCase();
+  return m ? `https://i.imgur.com/${m[1]}.${ending && !ending.startsWith("gif") ? ending : "png"}` : undefined;
+}
+export const LOOKS_MAX = 12;
+/** One more picture, by a name: the DM's to pick, or shown by itself while something's on (`when`: its name). */
+export const LookSlot = z.object({ id: z.string().regex(/^[a-z0-9-]{1,40}$/), name: z.string().trim().min(1).max(40), url: PictureLink, when: z.string().trim().max(60).nullable() }).strict();
+export type LookSlot = z.infer<typeof LookSlot>;
+/** The pictures of a character or a stat block: the DM's alone to set and to see as links. */
+export const Looks = z.object({ main: PictureLink.nullable(), slots: z.array(LookSlot).max(LOOKS_MAX) }).strict();
+export type Looks = z.infer<typeof Looks>;
+/** Whose they are: a character's id, or a stat block's. */
+export const LooksOf = z.string().regex(/^(creature:[A-Za-z0-9:_-]{1,100}|[A-Za-z0-9_-]{1,100})$/);
+
 /** What the DM does to a combat from the map: done by the companion, as if pressed there. */
 export const FightDo = z.discriminatedUnion("do", [
   z.object({ do: z.literal("begin") }).strict(),
@@ -152,6 +171,8 @@ export interface Bridge {
   fightDo(email: string, campaignId: string, fight: string, what: FightDo): Promise<BridgeResult<FightDone>>;
   /** 5b, the DM's: added to the newest copy of a character of this campaign; those already there are passed over. "refused": it kept changing, or they aren't changes the map may make. */
   append(email: string, campaignId: string, character: string, ops: CharacterOp[]): Promise<BridgeResult<{ version: number }>>;
+  /** E3, the DM's: every character's and stat block's pictures, by whose they are. */
+  looks(email: string): Promise<BridgeResult<Record<string, Looks>>>;
   /** 5b, the DM's: changes sent with `append` undone, as an undo in the companion. */
   takeBack(email: string, campaignId: string, character: string, ops: string[]): Promise<BridgeResult<{ version: number }>>;
 }

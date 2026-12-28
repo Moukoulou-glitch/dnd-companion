@@ -1,5 +1,5 @@
-import { FightDone, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
-import { ImageKept, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
+import { FightDone, Looks, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
+import { ImageKept, Links, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewLink, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
 import { Areas, type AreasChange } from "./shared/areas";
 import { Lights, type LightsChange } from "./shared/lights";
@@ -16,6 +16,7 @@ const Saved = z.object({
   more: z.boolean(),
   changed: z.array(z.object({ id: z.string(), name: z.string(), version: z.number(), data: z.object({ snapshot: z.unknown(), ops: z.array(z.unknown()), undone: z.unknown().optional() }) })),
 });
+const AllLooks = z.object({ looks: z.record(Looks) });
 const Changed = z.object({ version: z.number() });
 const Added = z.object({ added: z.number() });
 
@@ -96,6 +97,15 @@ export const api = {
   setScreen: (c: string, s: Screen) => call("PUT", `${of(c)}/screen`, Ok, undefined, s),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),
+  looks: (c: string) => get(`${of(c)}/looks`, AllLooks),
+  links: (c: string) => get(`${of(c)}/links`, Links),
+  /** A picture from the web, through the room's Worker. */
+  webPicture: async (c: string, link: string): Promise<Blob> => {
+    const res = await fetch(`${of(c)}/links/file`, { method: "POST", body: JSON.stringify({ link }), headers: { "content-type": "application/json" }, credentials: "same-origin", redirect: "manual" });
+    if (!res.ok) throw new ApiError("That picture didn't come.", "bad-file");
+    return res.blob();
+  },
+  keepLink: (c: string, l: NewLink) => call("POST", `${of(c)}/links`, Ok, undefined, l),
   addImage: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/images`, ImageKept, undefined, picture),
 };
 export const liveUrl = (campaign: string) => `${location.origin.replace(/^http/, "ws")}${of(campaign)}/live?v=${LIVE_VERSION}`;

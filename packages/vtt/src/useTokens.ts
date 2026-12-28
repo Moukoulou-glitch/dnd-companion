@@ -79,7 +79,7 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const change = useCallback(
     (id: string, c: TokenChange) => {
-      setTokens((all) => all.map((t) => (t.id === id ? { ...t, ...c } : t)));
+      setTokens((all) => all.map((t) => (t.id === id ? { ...t, ...c, face: c.face === undefined ? t.face : (c.face ?? undefined) } : t)));
       waiting.current.set(id, { ...waiting.current.get(id), ...c });
       clearTimeout(timers.current.get(id));
       timers.current.set(id, setTimeout(() => void send(id), 150));

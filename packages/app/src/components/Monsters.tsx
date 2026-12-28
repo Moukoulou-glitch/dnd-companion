@@ -3,6 +3,7 @@ import { ABILITIES, type CreatureAction, type CreatureDef } from "@dnd/schema";
 import { registry } from "../content";
 import { dmCreatures, importDmCreatures, loadDmCreatures } from "../dmCreatures";
 import { StatBlockEditor } from "./StatBlockEditor";
+import { TokenLooks } from "./TokenLooks";
 
 /** A3: the DM's Monsters: the Bestiary to browse, and stat blocks of your own (new, or edited from a copy). */
 
@@ -25,6 +26,7 @@ const baseType = (t: string) => {
   const m = /^swarm of \w+ (\w+?)s?$/.exec(s);
   return m ? m[1]! : s;
 };
+const CONDITIONS = ["Blinded", "Charmed", "Frightened", "Grappled", "Invisible", "Paralyzed", "Petrified", "Poisoned", "Prone", "Restrained", "Stunned", "Unconscious"];
 const mine = (c: CreatureDef) => c.id.startsWith("creature:dm-");
 
 type View = { kind: "list" } | { kind: "block"; id: string } | { kind: "edit"; start?: CreatureDef };
@@ -80,6 +82,7 @@ export function Monsters() {
           ‹ All monsters
         </button>
         <StatBlockView c={c} />
+        <TokenLooks key={c.id} of={c.id} whens={["Bloodied", ...CONDITIONS]} />
         <div className="admin-actions">
           {mine(c) ? (
             <>

@@ -120,6 +120,7 @@ import { filesIn, THIS_DEVICE, useCharacters } from "./useCharacters";
 import { backupDue, daysSince, lastBackup, snoozeBackup, snoozedUntil } from "./backup";
 import { formatMinutes } from "./time";
 import { DiePick } from "./components/DiePick";
+import { TokenLooks } from "./components/TokenLooks";
 
 /** The table's homebrew axe whose d4 is rolled before an attack (asked in openAttack). */
 const LAPSA_ITEM = "item:battleaxe-of-regina-lapsa";
@@ -7680,6 +7681,7 @@ export function App() {
           openCrit={() => open("Critical hit", () => (live.current.character && live.current.sheet ? <CritPanel character={live.current.character} sheet={live.current.sheet} act={live.current.act} /> : null))}
           openPb={() => open("Proficiency bonus", () => (live.current.character && live.current.sheet ? <PbPanel character={live.current.character} sheet={live.current.sheet} act={live.current.act} /> : null))}
           openAdjust={(k) => open(k === "save" ? "Saving throws: bonus or penalty" : k === "skill" ? "Skills: bonus or penalty" : "Passive senses: bonus or penalty", () => (live.current.character ? <RollAdjustPanel kind={k} c={live.current.character} act={live.current.act} /> : null))} />}
+      {tab === "sheet" && isDm && <div className="sheet-looks"><TokenLooks key={c.id} of={c.id} whens={["Bloodied", ...sheet.actions.filter((a) => a.toggles.length || a.duration || a.untilTurnStart).map((a) => a.name), ...sheet.toggles.map((x) => x.label), ...sheet.effects.map((e) => e.name)]} /></div>}
       {tab === "story" && (
         <BackstoryTab
           key={c.id}

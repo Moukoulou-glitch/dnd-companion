@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import { LOOKS_MAX, pictureLink, type Looks } from "@dnd/vtt-contract";
+import { AdminApi } from "../cloud";
+
+/**
+ * E3: the pictures a token wears on the tabletop, by imgur link: the DM's alone, on a character or a stat block.
+ * Kept beside the character, not in it: its player never gets them.
+ */
+const api = new AdminApi();
+/** A row as it's typed: what can't be used yet stays here, and isn't sent. */
+interface Row {
+  id: string;
+  name: string;
+  link: string;
+  when: string;
+}
+const NONE: Looks = { main: null, slots: [] };
+const rowsOf = (l: Looks): Row[] => l.slots.map((s) => ({ id: s.id, name: s.name, link: s.url, when: s.when ?? "" }));
+
+function Preview({ link }: { link: string }) {
+  const url = pictureLink(link);
+  const [bad, setBad] = useState(false);
+  useEffect(() => setBad(false), [url]);
+  return (
+    <span className="look-face" aria-hidden="true">
+      {url && !bad ? <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setBad(true)} /> : bad ? "!" : ""}
+    </span>
+  );
+}
+
+export function TokenLooks({ of, whens }: { /** A character's id, or a stat block's. */ of: string; /** What can be on, to pick from. */ whens: string[] }) {
+  const [kept, setKept] = useState<Looks>();
+  const [main, setMain] = useState("");
+  const [rows, setRows] = useState<Row[]>([]);
+  const [said, setSaid] = useState<{ text: string; bad?: boolean }>();
+  useEffect(() => {
+    let gone = false;
+    setKept(undefined);
+    setSaid(undefined);
+    void api.looks().then((r) => {
+      if (gone) return;
+      if ("error" in r) return setSaid({ text: r.error, bad: true });
+      const l = r.looks[of] ?? NONE;
+      setKept(l);
+      setMain(l.main ?? "");
+      setRows(rowsOf(l));
+    });
+    return () => void (gone = true);
+  }, [of]);
+  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const latest = useRef("");
+  /** Kept as soon as it can be: a row with no name or no picture yet waits for them. */
+  const save = (m: string, all: Row[]) => {
+    const wrong = [m, ...all.map((r) => r.link)].find((x) => x.trim() && !pictureLink(x));
+    if (wrong) return setSaid({ text: `Not a picture on imgur: ${wrong.trim().slice(0, 60)}. Paste the link of one picture, like https://i.imgur.com/abc1234.png.`, bad: true });
+    const next: Looks = { main: pictureLink(m) ?? null, slots: all.flatMap((r) => (r.name.trim() && pictureLink(r.link) ? [{ id: r.id, name: r.name.trim().slice(0, 40), url: pictureLink(r.link)!, when: r.when.trim().slice(0, 60) || null }] : [])) };
+    const text = JSON.stringify(next);
+    if (text === (latest.current || JSON.stringify(kept ?? NONE))) return setSaid(undefined);
+    latest.current = text;
+    setSaid({ text: "Saving…" });
+    line.current = line.current.then(async () => {
+      const r = await api.saveLooks(of, next);
+      if ("error" in r) {
+        latest.current = "";
+        return setSaid({ text: `Not saved: ${r.error}`, bad: true });
+      }
+      setKept(next);
+      setSaid({ text: "Saved." });
+    });
+  };
+  useEffect(() => void (latest.current = ""), [of]);
+  const change = (i: number, c: Partial<Row>) => setRows((was) => was.map((r, j) => (j === i ? { ...r, ...c } : r)));
+  const list = `whens-${of.replace(/[^A-Za-z0-9]/g, "-")}`;
+  return (
+    <section className="token-looks">
+      <h2 className="sub-head">Pictures on the tabletop</h2>
+      <p className="note">Only you see these. Links from imgur.com: the picture of the token, and others for a form or while something is on.</p>
+      {kept && (
+        <>
+          <div className="look-row">
+            <Preview link={main} />
+            <label>
+              <span>Its token</span>
+              <input className="text" value={main} placeholder="https://i.imgur.com/…" inputMode="url" autoCapitalize="off" spellCheck={false} onChange={(e) => setMain(e.target.value)} onBlur={() => save(main, rows)} />
+            </label>
+          </div>
+          {rows.map((r, i) => (
+            <div className="look-row" key={r.id}>
+              <Preview link={r.link} />
+              <div className="look-fields">
+                <label>
+                  <span>Name</span>
+                  <input className="text" value={r.name} maxLength={40} placeholder="Werewolf" onChange={(e) => change(i, { name: e.target.value })} onBlur={() => save(main, rows)} />
+                </label>
+                <label>
+                  <span>Picture</span>
+                  <input className="text" value={r.link} placeholder="https://i.imgur.com/…" inputMode="url" autoCapitalize="off" spellCheck={false} onChange={(e) => change(i, { link: e.target.value })} onBlur={() => save(main, rows)} />
+                </label>
+                <label>
+                  <span>By itself while on</span>
+                  <input className="text" value={r.when} maxLength={60} list={list} placeholder="Nothing: you pick it on the map" onChange={(e) => change(i, { when: e.target.value })} onBlur={() => save(main, rows)} />
+                </label>
+              </div>
+              <button
+                className="link"
+                aria-label={`Remove ${r.name || "this picture"}`}
+                onClick={() => {
+                  const next = rows.filter((_, j) => j !== i);
+                  setRows(next);
+                  save(main, next);
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+          <datalist id={list}>
+            {[...new Set(whens)].map((w) => (
+              <option key={w} value={w} />
+            ))}
+          </datalist>
+          {rows.length < LOOKS_MAX && (
+            <button className="big wide" onClick={() => setRows([...rows, { id: crypto.randomUUID(), name: "", link: "", when: "" }])}>
+              + Another picture
+            </button>
+          )}
+          {rows.length > 1 && rows.filter((r) => r.when.trim()).length > 1 && <p className="note">When two could show, the one higher up does.</p>}
+        </>
+      )}
+      {said && (
+        <p className={said.bad ? "warn" : "note"} role="status">
+          {said.text}
+        </p>
+      )}
+    </section>
+  );
+}

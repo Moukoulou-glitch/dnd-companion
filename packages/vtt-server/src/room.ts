@@ -2,7 +2,7 @@
  * A campaign's room: its scenes and maps, in the room's own database (a Durable Object's SQLite). Nothing about a
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
-import { LABEL_MAX, PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
+import { LABEL_MAX, PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewLink, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
 import { COVERED, OPEN, fromText, openAt, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
 import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
 import type { Seen } from "../../vtt/src/shared/vision";
@@ -12,6 +12,7 @@ import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
+import { Face } from "../../vtt/src/shared/faces";
 import { STOPS_MAX, Way, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
@@ -66,6 +67,8 @@ export interface RoomApi {
   changeToken(id: string, change: TokenChange): Promise<RoomAnswer<Token>>;
   deleteToken(id: string): Promise<RoomAnswer<{ ok: true }>>;
   addImage(body: ArrayBuffer): Promise<RoomAnswer<{ image: string }>>;
+  links(): Promise<{ links: Record<string, string> }>;
+  keepLink(l: NewLink): Promise<RoomAnswer<{ ok: true }>>;
   handouts(): Promise<Handout[]>;
   addPicture(body: ArrayBuffer): Promise<RoomAnswer<{ picture: string }>>;
   addHandout(h: HandoutData): Promise<RoomAnswer<Handout>>;
@@ -133,6 +136,8 @@ export class RoomStore {
     sql.exec("CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, scene TEXT NOT NULL, image TEXT, data TEXT NOT NULL, created_at INTEGER NOT NULL)");
     sql.exec("CREATE INDEX IF NOT EXISTS tokens_scene ON tokens (scene)");
     sql.exec("CREATE TABLE IF NOT EXISTS looks (character TEXT PRIMARY KEY, image TEXT, data TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS faces (token TEXT PRIMARY KEY, data TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS links (link TEXT PRIMARY KEY, image TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
     // 3a: which scene the players see; characters' names and numbers as last told (the companion's, never changed here).
     // Their pictures apart from the tokens': those go when no token has them.
@@ -242,6 +247,7 @@ export class RoomStore {
     const s = this.rows<{ map: number }>("SELECT map FROM scenes WHERE id = ?", id)[0];
     if (!s) return { ok: false, error: "not-found" };
     this.sql.exec("DELETE FROM scenes WHERE id = ?", id);
+    this.sql.exec("DELETE FROM faces WHERE token IN (SELECT id FROM tokens WHERE scene = ?)", id);
     this.sql.exec("DELETE FROM tokens WHERE scene = ?", id);
     for (const t of ["covers", "walls", "wall_editions", "sights", "seen", "lights", "light_editions", "areas", "area_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
     this.sql.exec("DELETE FROM cut_tiles WHERE scene = ?", id);
@@ -580,7 +586,7 @@ export class RoomStore {
     // In every scene: one waiting in the next room too.
     if (f)
       for (const r of this.monsterTokens()) {
-        const { id, ...t } = r;
+        const { id, face: _, ...t } = r;
         const now = this.named(t, f, was);
         if (now.label === t.label) continue;
         this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify(now), id);
@@ -630,7 +636,7 @@ export class RoomStore {
       if (this.rows<{ vitals: string | null }>("SELECT vitals FROM people WHERE character = ?", id)[0]?.vitals === text) continue;
       this.sql.exec("INSERT INTO people (character, vitals) VALUES (?, ?) ON CONFLICT(character) DO UPDATE SET vitals = excluded.vitals", id, text);
       for (const r of this.rows<{ id: string; scene: string; data: string }>("SELECT id, scene, data FROM tokens WHERE json_extract(data, '$.character') = ?", id)) {
-        const { id: token, ...t } = this.readToken(r)[0] ?? { id: "" };
+        const { id: token, face: _, ...t } = this.readToken(r)[0] ?? { id: "", face: undefined };
         const now = token ? this.asBig(t as TokenData, r.scene) : t;
         if (now !== t) this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify(now), token);
       }
@@ -786,7 +792,7 @@ export class RoomStore {
       this.keepWay(id, { ...w, stops: [...w.stops.slice(0, -1), free ? step : { ...step, free: true }] });
     } else {
       const to = w.stops.at(-2)!;
-      const { id: _, height: __, ...data } = t;
+      const { id: _, height: __, face: ___, ...data } = t;
       this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify({ ...data, x: to.x, y: to.y, ...(to.height ? { height: to.height } : {}) }), id);
       this.keepWay(id, { ...w, stops: w.stops.slice(0, -1) });
     }
@@ -860,11 +866,15 @@ export class RoomStore {
 
   /** Pictures no token and no character's look uses go, a day after they came (one may be on its way to a token). */
   private dropImages() {
-    this.sql.exec("DELETE FROM images WHERE created_at < ? AND id NOT IN (SELECT image FROM tokens WHERE image IS NOT NULL) AND id NOT IN (SELECT image FROM looks WHERE image IS NOT NULL) AND id NOT IN (SELECT json_extract(data, '$.truly.image') FROM tokens WHERE json_extract(data, '$.truly.image') IS NOT NULL)", this.now() - DAY);
+    this.sql.exec("DELETE FROM images WHERE created_at < ? AND id NOT IN (SELECT image FROM tokens WHERE image IS NOT NULL) AND id NOT IN (SELECT image FROM looks WHERE image IS NOT NULL) AND id NOT IN (SELECT json_extract(data, '$.truly.image') FROM tokens WHERE json_extract(data, '$.truly.image') IS NOT NULL) AND id NOT IN (SELECT image FROM links) AND id NOT IN (SELECT json_extract(data, '$.base') FROM faces WHERE json_extract(data, '$.base') IS NOT NULL)", this.now() - DAY);
   }
   private readToken(r: { id: string; data: string }): Token[] {
-    const t = TokenData.safeParse(JSON.parse(r.data));
-    return t.success ? [{ id: r.id, ...t.data }] : [];
+    // Kept beside it, never in it.
+    const { face: _, ...data } = JSON.parse(r.data) as { face?: unknown };
+    const t = TokenData.safeParse(data);
+    if (!t.success) return [];
+    const face = this.rows<{ token: string; data: string }>("SELECT token, data FROM faces").find((f) => f.token === r.id);
+    return [{ id: r.id, ...t.data, ...(face ? { face: Face.parse(JSON.parse(face.data)) } : {}) }];
   }
   private token(id: string): Token | undefined {
     return this.rows<{ id: string; data: string }>("SELECT id, data FROM tokens WHERE id = ?", id).flatMap((r) => this.readToken(r))[0];
@@ -902,10 +912,11 @@ export class RoomStore {
     this.remember(made);
     return { ok: true, value: { id, ...made } };
   }
-  changeToken(id: string, change: TokenChange): RoomAnswer<Token> {
+  changeToken(id: string, { face, ...change }: TokenChange): RoomAnswer<Token> {
     const was = this.token(id);
     if (!was) return { ok: false, error: "not-found" };
-    const { id: _, ...now } = was;
+    const { id: _, face: had, ...now } = was;
+    if (face?.base && !this.hasImage(face.base)) return { ok: false, error: "bad-request" };
     const t = TokenData.safeParse({ ...now, ...change });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     if (!t.data.height) delete t.data.height;
@@ -921,8 +932,11 @@ export class RoomStore {
     if (["image", "color", "shape", "size", "fixed", "character"].some((k) => k in change)) this.remember(data);
     // Another size moves its middle, not itself.
     if (!("size" in change) && !("fixed" in change) && (Math.hypot(data.x - was.x, data.y - was.y) >= 1 || (data.height ?? 0) !== (was.height ?? 0))) this.stepped(was, { id, ...data });
+    if (face) this.sql.exec("INSERT OR REPLACE INTO faces (token, data) VALUES (?, ?)", id, JSON.stringify(face));
+    else if (face === null) this.sql.exec("DELETE FROM faces WHERE token = ?", id);
     if ("image" in change || "truly" in change) this.dropImages();
-    return { ok: true, value: { id, ...data } };
+    const wears = face === undefined ? had : face;
+    return { ok: true, value: { id, ...data, ...(wears ? { face: wears } : {}) } };
   }
   deleteToken(id: string): RoomAnswer<{ ok: true }> {
     if (!this.rows("SELECT id FROM tokens WHERE id = ?", id).length) return { ok: false, error: "not-found" };
@@ -933,6 +947,7 @@ export class RoomStore {
       this.areasChanged(scene);
     }
     this.sql.exec("DELETE FROM tokens WHERE id = ?", id);
+    this.sql.exec("DELETE FROM faces WHERE token = ?", id);
     this.dropImages();
     return { ok: true, value: { ok: true } };
   }
@@ -942,6 +957,14 @@ export class RoomStore {
     const id = crypto.randomUUID();
     this.sql.exec("INSERT INTO images (id, type, body, created_at) VALUES (?, ?, ?, ?)", id, type, body.slice().buffer, this.now());
     return { ok: true, value: { image: id } };
+  }
+  links(): { links: Record<string, string> } {
+    return { links: Object.fromEntries(this.rows<{ link: string; image: string }>("SELECT link, image FROM links").map((r) => [r.link, r.image])) };
+  }
+  keepLink({ link, image }: NewLink): RoomAnswer<{ ok: true }> {
+    if (!this.hasImage(image)) return { ok: false, error: "bad-request" };
+    this.sql.exec("INSERT OR REPLACE INTO links (link, image) VALUES (?, ?)", link, image);
+    return { ok: true, value: { ok: true } };
   }
   image(id: string, dm: boolean, whose: Whose = []): { type: string; body: ArrayBuffer } | null {
     const shown = this.rows<{ id: string }>("SELECT id FROM pictures WHERE id = ?", id).length > 0;

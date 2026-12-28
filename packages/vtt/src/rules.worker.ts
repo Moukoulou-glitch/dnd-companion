@@ -9,7 +9,7 @@ import { spellArea } from "./shared/areas";
 import { VEIL } from "./shared/look";
 import { sharingBy } from "./shared/movement";
 import { turnOf } from "./shared/turns";
-import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
+import { across, type FromRules, hurt, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
 let registry = ContentRegistry.fromValidated(packs);
@@ -38,8 +38,11 @@ function numbers(c: SavedCharacter): Numbers {
   if (ch.shape && !sheet.shape) lacks.push("its form");
   if (ops.length !== c.data.ops.length) lacks.push("some of its latest changes: reload this page");
   const speeds = sheet.shape ? { ...sheet.shape.speeds } : { walk: sheet.speed.total, ...Object.fromEntries(sheet.speeds.map((s) => [s.mode, s.total.total])) };
+  const g = glance(ch, sheet, registry);
   return {
-    ...glance(ch, sheet, registry),
+    ...g,
+    active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max)],
+    ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     size: across(sheet.shape?.size ?? sheet.size.now),
     sizeWhy: sheet.shape ? [sheet.shape.name, ...(sheet.shape.sizeWhy ?? []).map((w) => w.split(":")[0]!)] : sheet.size.why.map((w) => w.split(":")[0]!),
     // In another form, that form's own.

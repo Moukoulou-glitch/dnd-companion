@@ -3,10 +3,10 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, type Bridge } from "@dnd/vtt-contract";
-import { BATCH_BYTES, IMAGE_BYTES, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
+import { CONTRACT_VERSION, CharacterOps, FightDo, PictureLink, type Bridge } from "@dnd/vtt-contract";
+import { BATCH_BYTES, IMAGE_BYTES, NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
-import type { RoomAnswer, RoomApi } from "./room";
+import { imageType, type RoomAnswer, type RoomApi } from "./room";
 import type { Viewer } from "./live";
 import { AreasChange } from "../../vtt/src/shared/areas";
 import { LightsChange } from "../../vtt/src/shared/lights";
@@ -26,6 +26,8 @@ export interface Env extends AuthEnv {
   COMPANION_URL: string;
 }
 
+/** A picture from the web, before it's cut to a token's size. */
+const WEB_BYTES = 20_000_000;
 const GUARD = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "same-origin" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
 const fail = (status: number, error: string, code: string) => json({ error, code }, status);
@@ -173,6 +175,21 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       return answer(await room.changeToken(one, change.data));
     }
     if (one && req.method === "DELETE") return answer(await room.deleteToken(one));
+  } else if (what === "links") {
+    if (at === "GET ") return json(await room.links());
+    // Should imgur turn the DM's browser away, it's asked from here: only for a picture's own link, and nothing of ours goes along.
+    if (at === "POST /file") {
+      const link = PictureLink.safeParse(((await body()) as { link?: unknown } | undefined)?.link);
+      if (!link.success) return fail(400, "That isn't a picture's link.", "bad-request");
+      const res = await fetch(link.data, { redirect: "manual", headers: { accept: "image/*" } }).catch(() => undefined);
+      const file = res?.ok && Number(res.headers.get("content-length") ?? 0) <= WEB_BYTES ? new Uint8Array(await res.arrayBuffer()) : undefined;
+      const type = file && file.length <= WEB_BYTES ? imageType(file) : undefined;
+      return type ? new Response(file, { headers: { ...GUARD, "content-type": type, "cache-control": "no-store" } }) : fail(502, "That picture didn't come.", "bad-file");
+    }
+    if (at === "POST ") {
+      const l = NewLink.safeParse(await body());
+      return l.success ? answer(await room.keepLink(l.data), 201) : fail(400, "That isn't a picture's link.", "bad-request");
+    }
   } else if (what === "images") {
     if (at === "POST ") {
       const picture = await bytes(IMAGE_BYTES);
@@ -243,7 +260,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       path = shared[1]! + shared[2]!;
     }
     const screen = !!shared;
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|shown|screen|handouts|measure)(\/.*)?$/.exec(path);
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|links|shown|screen|handouts|measure)(\/.*)?$/.exec(path);
     const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
     if (live) {
       // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.
@@ -257,6 +274,11 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       const names = Object.fromEntries(r.value.characters.map((c) => [c.id, c.name]));
       // A request of our own: nothing the browser sent goes to the room as our word.
       return await env.ROOMS.get(env.ROOMS.idFromName(live[1]!) as never).fetch(new Request("https://room/live", { headers: { upgrade: "websocket", "x-viewer": encodeURIComponent(JSON.stringify({ viewer, names })) } }));
+    }
+    const looks = /^\/api\/campaigns\/([0-9a-f-]{36})\/looks$/.exec(path);
+    if (looks && req.method === "GET") {
+      const r = me.admin ? await env.COMPANION.looks(email) : undefined;
+      return r?.ok ? json({ looks: r.value }) : fail(404, "That campaign isn't one of yours.", "not-found");
     }
     const saved = /^\/api\/campaigns\/([0-9a-f-]{36})\/saved$/.exec(path);
     if (saved && req.method === "GET") {

@@ -21,6 +21,10 @@ export interface Numbers extends Glance {
   turn?: Turn;
   /** It may end its turn where others are, by its form or a feature. */
   shares?: boolean;
+  /** What's on it now, by name: effects, stances, how hurt it is. For the DM's page (which picture it wears), told to nobody. */
+  active: string[];
+  /** The stat block it has turned into. */
+  form?: string;
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
@@ -58,6 +62,8 @@ export interface Worked {
 export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "areas" } | { do: "change"; character: SavedCharacter; change: Change };
 export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked } | { is: "areas"; spells: SpellArea[] };
 
+/** How hurt it is, by the words a picture may wait for. */
+export const hurt = (hp: number, max: number) => (hp <= 0 ? ["Down"] : hp <= max / 2 ? ["Bloodied"] : []);
 /** A monster in the combat that can't be seen: by the condition, or a spell on it that brings it. */
 export const unseen = (f: { conditions?: string[] | undefined; effects?: string[] | undefined } | undefined): boolean => !!f && (!!f.conditions?.some((c) => c.toLowerCase() === "invisible") || !!f.effects?.some((e) => /^(greater )?invisibility\b/i.test(e)));
 /** Squares across, by the size's name ("Medium or Small" in a stat block: its larger). */

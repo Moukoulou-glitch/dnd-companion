@@ -32,6 +32,8 @@ import { MoveBar } from "./MoveBar";
 import { TokenMenu, type MenuAt } from "./TokenMenu";
 import { Toolbar, type Icon, type ToolButton } from "./Toolbar";
 import { useEnded } from "./useEnded";
+import { useFaces } from "./useFaces";
+import { FacePick } from "./FacePick";
 import { useToolKeys } from "./useToolKeys";
 import { useWay } from "./useWay";
 import { useTurn } from "./useTurn";
@@ -105,7 +107,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const hand = useFightDo(campaign, heardFight, setError);
   const fight = hand.fight;
   const changes = useChanges(campaign, people, hand, setError);
-  const { tokens, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
+  const { tokens, ready: tokensRead, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
+  const faces = useFaces(campaign, tokens, fight, tokensRead, change, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
   const wallTools = useThings<Wall>(async () => {
     const r = await api.walls(campaign, scene.id);
@@ -452,6 +455,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           marks={menuOf.fighter ? monsterMarks(menuOf.fighter.used, true) : menuOf.numbers?.turn && { action: menuOf.numbers.turn.action > 0, bonus: menuOf.numbers.turn.bonus, reaction: menuOf.numbers.turn.reaction }}
           changes={changes}
           change={change}
+          faces={<FacePick campaign={campaign} token={menuOf} faces={faces} change={(c) => change(menuOf.id, c)} />}
           open={() => {
             setMenu(undefined);
             now.select(menuOf.id);
@@ -531,6 +535,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           characters={characters}
           fight={fight}
           changes={changes}
+          faces={<FacePick campaign={campaign} token={chosen} faces={faces} change={(c) => change(chosen.id, c)} />}
           sharing={chosen.numbers?.shares ? "by its sheet" : blocks[blockOf(chosen) ?? ""]?.shares}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}

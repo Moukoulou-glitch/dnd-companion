@@ -6,7 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import type { Bell } from "@dnd/vtt-contract";
+import { Looks, LooksOf, type Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -255,6 +255,18 @@ export async function encountersTable(env: Env): Promise<void> {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS combat_log (id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, dm_text TEXT, data TEXT)").run();
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS combat_summaries (id TEXT PRIMARY KEY, campaign TEXT NOT NULL, characters TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, data TEXT NOT NULL)").run();
   encountersReady.add(env.DB);
+}
+/** E3: made when first needed, like the DM's stat blocks'. */
+const looksReady = new WeakSet<object>();
+async function looksTable(env: Env): Promise<void> {
+  if (looksReady.has(env.DB)) return;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS looks (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)").run();
+  looksReady.add(env.DB);
+}
+export async function looksOf(env: Env): Promise<Record<string, Looks>> {
+  await looksTable(env);
+  const rows = (await env.DB.prepare("SELECT id, data FROM looks").all<{ id: string; data: string }>()).results ?? [];
+  return Object.fromEntries(rows.flatMap((r) => { const l = Looks.safeParse(JSON.parse(r.data)); return l.success ? [[r.id, l.data]] : []; }));
 }
 export interface CombatEntry {
   key: string;
@@ -1166,6 +1178,20 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
       const text = JSON.stringify(c);
       if (text.length > 60_000) return fail(400, "That stat block is too long.");
       await env.DB.prepare("INSERT OR REPLACE INTO dm_creatures (id, data, updated_at) VALUES (?, ?, ?)").bind(cr[1]!, text, now).run();
+      return json({ ok: true });
+    }
+    // E3: the pictures tokens wear on the tabletop, by link: the DM's, never in what a player gets of their character.
+    if (path === "/api/admin/looks" && req.method === "GET") return json({ looks: await looksOf(env) });
+    const look = /^\/api\/admin\/looks\/([^/]{1,120})$/.exec(path);
+    if (look && req.method === "PUT") {
+      const id = LooksOf.safeParse(decodeURIComponent(look[1]!));
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      const l = Looks.safeParse(body.value.looks);
+      if (!id.success || !l.success) return fail(400, "Those aren't pictures the tabletop can use: only imgur links.");
+      await looksTable(env);
+      if (!l.data.main && !l.data.slots.length) await env.DB.prepare("DELETE FROM looks WHERE id = ?").bind(id.data).run();
+      else await env.DB.prepare("INSERT OR REPLACE INTO looks (id, data, updated_at) VALUES (?, ?, ?)").bind(id.data, JSON.stringify(l.data), now).run();
       return json({ ok: true });
     }
     // C1: the DM's combats: every one, and the campaigns in session with their characters (to start one).

@@ -1,5 +1,6 @@
 import { VEIL } from "./shared/look";
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { dmName, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
@@ -259,7 +260,7 @@ function Unseen({ token, campaign, change }: { token: Shown; campaign: string; c
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, here, pick: other, characters, change, copy, remove, close, eyes, setEyes, fight, changes, sharing }: { /** By what it may be where others are, when its sheet or stat block says. */ sharing?: string | undefined; /** Who else is in the same place. */ here: Shown[]; pick: (id: string) => void; changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, here, pick: other, characters, change, copy, remove, close, eyes, setEyes, fight, changes, sharing, faces }: { /** The pictures the DM keeps for it in the companion. */ faces?: ReactNode; /** By what it may be where others are, when its sheet or stat block says. */ sharing?: string | undefined; /** Who else is in the same place. */ here: Shown[]; pick: (id: string) => void; changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -284,7 +285,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
           {token.image ? "Change picture" : "Add a picture"}
         </button>
         {token.image && (
-          <button className="plain" onClick={() => change({ image: null })}>
+          <button className="plain" onClick={() => change({ image: null, face: { by: "own", slot: null, base: null } })}>
             Take off
           </button>
         )}
@@ -299,6 +300,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
           }}
         />
       </div>
+      {faces}
       {here.length > 0 && (
         <div className="chips" role="group" aria-label="In the same place">
           <span className="muted small">Also here:</span>
@@ -426,7 +428,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
           close={() => setFile(undefined)}
           done={(image) => {
             setFile(undefined);
-            change({ image });
+            change({ image, face: { by: "own", slot: null, base: null } });
           }}
         />
       )}

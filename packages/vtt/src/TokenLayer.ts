@@ -37,11 +37,14 @@ interface Made {
   /** The bar as it's drawn: on its way to what it is, and what was just lost, a moment behind. */
   bar?: { hp: number; lost: number; temp: number } | undefined;
   temp: Text;
+  /** Another picture: what it wore, going, once the new one is here (`from`). */
+  fade?: { old: Container; from?: number } | undefined;
   /** How lit each of its marks is: on its way to all or nothing. */
   lit: Partial<Record<Kind, number>>;
   looks: string;
 }
 const UNIT = 100;
+const FADE_MS = 650;
 /** Action, bonus action, reaction: told apart by shape as by colour (TurnChips has the same). */
 const MARKS: Record<Kind, number> = { action: 0x5fd38a, bonus: 0xffa94d, reaction: 0xd79bff };
 
@@ -130,9 +133,16 @@ export class TokenLayer {
       const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
+        // The same one in another picture (a form taken, a mask off): the old one stays till the new is here.
+        const old = m && !this.still.matches && m.token.image !== t.image && m.token.shape === t.shape && !m.fade ? m.face : undefined;
+        old?.removeFromParent();
         const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out, bar: m.bar, lit: m.lit };
         if (m) this.drop1(t.id);
         m = Object.assign(this.make(t, looks), was);
+        if (old) {
+          m.body.addChildAt(old, 1);
+          m.fade = { old, ...(t.image ? {} : { from: performance.now() }) };
+        }
         this.made.set(t.id, m);
       }
       // It stands somewhere new: whoever dragged it let go.
@@ -179,7 +189,10 @@ export class TokenLayer {
     m.temp.anchor.set(0.5);
     if (t.image)
       void this.picture(t.image).then((texture) => {
-        if (!texture || this.gone || this.made.get(t.id) !== m) return;
+        if (this.gone || this.made.get(t.id) !== m) return;
+        // Here, or never to be: either way the old one goes.
+        if (m.fade) m.fade.from = performance.now();
+        if (!texture) return this.changed();
         const s = new Sprite(texture);
         s.anchor.set(0.5);
         s.setSize(UNIT - 6);
@@ -353,6 +366,20 @@ export class TokenLayer {
       m.body.position.set(x, y);
       m.body.scale.set(side / UNIT);
       m.face.rotation = (t.rotation * Math.PI) / 180;
+      if (m.fade) {
+        m.fade.old.rotation = m.face.rotation;
+        const gone = m.fade.from === undefined ? 0 : (now - m.fade.from) / FADE_MS;
+        if (gone >= 1) {
+          m.fade.old.destroy({ children: true, texture: false });
+          m.fade = undefined;
+        } else if (gone > 0) {
+          m.fade.old.alpha = 1 - gone;
+          // A ring of its colour runs out from it as it changes.
+          const by = side / 2 + gone * side * 0.35;
+          (t.shape === "circle" ? this.turn.circle(x, y, by) : this.turn.roundRect(x - by, y - by, 2 * by, 2 * by, side * 0.12)).stroke({ color: t.color, width: Math.max(3 / scale, side * 0.09 * (1 - gone)), alpha: 1 - gone });
+        }
+        more ||= m.fade?.from !== undefined;
+      }
       // Names where there's room for them; the one pointed at or selected, always (over the others).
       const named = t.id === this.selected || t.id === this.pointed;
       const low = !!pile?.at;

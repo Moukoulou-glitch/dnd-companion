@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
+import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
 import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts.js";
 import type { Diagonals } from "../../vtt/src/shared/measure.js";
 import type { Screen, Sight } from "../../vtt/src/shared/live.js";
@@ -63,6 +63,8 @@ export function rooms() {
           changeToken: async (id: string, c: TokenChange) => s.changeToken(id, c),
           deleteToken: async (id: string) => s.deleteToken(id),
           addImage: async (b: ArrayBuffer) => s.addImage(new Uint8Array(b)),
+          links: async () => s.links(),
+          keepLink: async (l: NewLink) => s.keepLink(l),
           handouts: async () => s.handouts(),
           addPicture: async (b: ArrayBuffer) => s.addPicture(new Uint8Array(b)),
           addHandout: async (h: HandoutData) => s.addHandout(h),

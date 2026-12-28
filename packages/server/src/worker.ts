@@ -30,6 +30,9 @@ export class VttBridge extends WorkerEntrypoint<Env> implements Bridge {
   saved(email: string, campaignId: string, known: Record<string, number>) {
     return bridge(this.env).saved(email, campaignId, known);
   }
+  looks(email: string) {
+    return bridge(this.env).looks(email);
+  }
   fight(campaignId: string) {
     return bridge(this.env).fight(campaignId);
   }

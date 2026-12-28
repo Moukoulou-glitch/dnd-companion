@@ -4,7 +4,7 @@
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
 import { CONTRACT_VERSION, CharacterOps, FightDo, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
-import { activeCampaigns, answer, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
+import { activeCampaigns, answer, looksOf, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
 const campaignsReady = new WeakSet<object>();
@@ -195,6 +195,7 @@ export function bridge(env: Env): Bridge {
         for (const o of gone) out[o.id] = ((out[o.id] ?? 0) + 1) | 1;
         return { ops: had.filter((o) => !gone.includes(o)), undone: out };
       }),
+    looks: async (email) => ((await whoIs(email)).admin ? { ok: true, value: await looksOf(env) } : { ok: false, error: "denied" }),
     fight: async (campaignId) => {
       const found = await fightRow(campaignId);
       if (!found) return { ok: false, error: "not-found" };

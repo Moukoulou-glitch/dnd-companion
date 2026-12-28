@@ -1548,3 +1548,43 @@ button.turn-chip:hover {
     top: 76px;
   }
 }
+.faces {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.panel .faces {
+  margin-bottom: 12px;
+}
+.face-pick {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 64px;
+  padding: 4px 2px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.15;
+  color: var(--text);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.face-pick > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.face-pick:hover {
+  background: var(--panel-raised);
+}
+.face-pick[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: #1f6f63;
+}
+.face-pick[data-worn="true"] {
+  border-color: var(--line);
+}
