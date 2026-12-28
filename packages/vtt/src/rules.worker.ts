@@ -7,6 +7,7 @@ import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, s
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
 import { VEIL } from "./shared/look";
+import { sharingBy } from "./shared/movement";
 import { turnOf } from "./shared/turns";
 import { across, type FromRules, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
@@ -45,6 +46,7 @@ function numbers(c: SavedCharacter): Numbers {
     senses: { ...(sheet.shape ? sheet.shape.senseRanges : sheet.senses), ...(sheet.effects.some((e) => e.id === "effect:see-invisibility") ? { [VEIL]: 100_000 } : {}) },
     // Steady Aim and the like: nowhere to go for the rest of the turn.
     speeds: ch.combat?.myTurn && ch.combat.speedZero ? Object.fromEntries(Object.keys(speeds).map((k) => [k, 0])) : speeds,
+    ...(sharingBy(sheet.shape ? sheet.shape.traits : [...sheet.features, ...sheet.effects].map((f) => ({ name: f.name, text: "" }))) ? { shares: true } : {}),
     ...(ch.combat ? { turn: turnOf(ch.combat, sheet.attacksPerAction) } : {}),
     invisible: sheet.effects.some((e) => e.id === "condition:invisible" || e.includes.some((i) => i.id === "condition:invisible")),
     version: c.version,
@@ -81,7 +83,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     const spells = registry.list("spell").flatMap((s) => spellArea(s) ?? []);
     return say({ is: "areas", spells: [...new Map(spells.map((s) => [s.name, s])).values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
-  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], speeds: Object.fromEntries(Object.entries(c.speed).filter((s): s is [string, number] => typeof s[1] === "number")), senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
+  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], ...(sharingBy(c.traits) ? { shares: sharingBy(c.traits)! } : {}), speeds: Object.fromEntries(Object.entries(c.speed).filter((s): s is [string, number] => typeof s[1] === "number")), senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
   for (const c of m.characters) {
     try {
       say({ is: "numbers", id: c.id, numbers: numbers(c) });

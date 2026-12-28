@@ -212,6 +212,8 @@ export const TokenData = z
     height: Height.optional(),
     /** Its walking speed in feet, when the DM says it: a creature's with no sheet. */
     speed: z.number().int().min(0).max(1000).nullable().optional(),
+    /** It may end its turn where others are (Incorporeal Movement, a swarm): the DM says so, when its stat block isn't here to. */
+    shares: z.boolean().optional(),
     /** The light it carries. */
     glow: Glow.nullable().optional(),
   })

@@ -13,7 +13,9 @@ import type { SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import type { SeenArea } from "./shared/areas";
+import { EndedNote } from "./EndedNote";
 import { MoveBar } from "./MoveBar";
+import { useEnded } from "./useEnded";
 import { useWay } from "./useWay";
 import { TurnChips } from "./TurnChips";
 import { marksOf } from "./shared/turns";
@@ -49,6 +51,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
+  const [alone, setAlone] = useState(0);
   /** Moved here, not yet heard back. */
   const [moved, setMoved] = useState<Record<string, { x?: number; y?: number; height?: number }>>({});
   const [selected, setSelected] = useState<string>();
@@ -71,6 +74,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       if (m.showing && m.showing.at !== was?.at) setReading(m.showing.id);
       else if (!m.showing && was) setReading((r) => (r === was.id ? undefined : r));
     } else if (m.type === "locked") setLocked((n) => n + 1);
+    else if (m.type === "alone") setAlone((n) => n + 1);
     else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
   });
   // Nothing of theirs is lost by it: a page from before a new version takes it by itself (once; then it's said).
@@ -132,14 +136,17 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   // Their own turn: what they've walked, and what's left.
   const now = fight?.begun && fight.turn !== null ? fight.order[fight.turn] : undefined;
   const mover = table?.counting && now ? tokens.find((t) => t.id === now.token && (shared ? !now.monster : now.mine && t.mine)) : undefined;
+  /** Their own in the fight, to mark its turn: the one whose turn it is, or the one picked, or the first. */
+  const marked = shared || !fight?.begun ? undefined : ((f) => f.find((t) => t.id === now?.token) ?? f.find((t) => t.id === selected) ?? f[0])(tokens.filter((t) => t.mine && t.marks));
   /** What the one whose turn it is has left: their own on their page, any hero's on the shared screen. */
-  const mine1 = now && (shared ? !now.monster : now.mine) ? tokens.find((t) => t.id === now.token)?.marks : undefined;
+  const mine1 = shared ? (now && !now.monster ? tokens.find((t) => t.id === now.token)?.marks : undefined) : marked?.marks;
   const speeds = mover && table?.tokens.find((t) => t.id === mover.id)?.vitals?.speeds;
   const bodies = useMemo(
-    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down })),
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down, shares: !!(t.shares || t.numbers?.shares) })),
     [tokens, fight],
   );
   const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, true);
+  const { crowded, close: uncrowd } = useEnded(fight?.begun ? `${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, table?.scene?.grid.size ?? 100);
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
@@ -163,7 +170,13 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     const t = setTimeout(() => setLocked(0), 2500);
     return () => clearTimeout(t);
   }, [locked]);
-  useEffect(() => view.current?.setTokens(tokens, selected), [tokens, selected, map?.id]);
+  useEffect(() => {
+    if (!alone) return;
+    const t = setTimeout(() => setAlone(0), 5000);
+    return () => clearTimeout(t);
+  }, [alone]);
+  const packed = crowded.map((c) => c.id).join();
+  useEffect(() => view.current?.setTokens(packed ? tokens.map((t) => (packed.split(",").includes(t.id) ? { ...t, crowded: true } : t)) : tokens, selected), [tokens, selected, map?.id, packed]);
   useEffect(() => {
     document.title = "Table · Tabletop";
     const f = () => setFull(!!document.fullscreenElement);
@@ -271,7 +284,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           {...(shared ? { through: table?.through, see: (id: string) => see(id) } : {})}
         >
           {shared && all}
-          {mine1 && <TurnChips marks={mine1} />}
+          {mine1 && <TurnChips marks={mine1} {...(marked ? { use: (kind, used) => void room.say({ type: "use", token: marked.id, kind, used }) } : {})} />}
           {shared && warned.length > 0 && (
             <ul className="move-warn aside" role="status">
               {warned.map((w) => (
@@ -354,6 +367,12 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         </section>
       )}
       {open && <HandoutView key={open.id} campaign={campaign} handout={open} close={() => setReading(undefined)} />}
+      <EndedNote crowded={crowded} {...(shared ? {} : { close: uncrowd })} />
+      {alone > 0 && room.live && !locked && (
+        <div className="bar note" role="status">
+          <span>Your DM's map isn't open now, so it can't reach your sheet. Mark it in the Companion.</span>
+        </div>
+      )}
       {locked > 0 && room.live && !broken && !missing && (
         <div className="bar note" role="status">
           <span>It's locked.</span>

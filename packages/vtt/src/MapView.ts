@@ -58,6 +58,8 @@ export interface TokenEvents {
   toggle?(id: string): void;
   /** Several moved as one. */
   moveAll?(to: { id: string; x: number; y: number }[]): void;
+  /** A right click on a token, at a point of the window (or the menu key, with one selected). */
+  menu?(id: string, x: number, y: number): void;
   /** A door clicked. */
   door?(d: SeenDoor): void;
 }
@@ -804,7 +806,11 @@ export class MapView {
         const p = at(e);
         if (e.type === "pointerup" && Math.hypot(p.x - right.x, p.y - right.y) < 4) {
           if (this.pathing) this.closePath();
-          else this.tool?.key("Enter");
+          else if (this.tool) this.tool.key("Enter");
+          else if (this.on.menu) {
+            const hit = this.tokens.at((p.x - this.left) / this.scale, (p.y - this.top) / this.scale);
+            if (hit) this.on.menu(hit.id, e.clientX, e.clientY);
+          }
         }
         right = undefined;
       }
@@ -862,6 +868,11 @@ export class MapView {
       }
       if ((e.key === "PageUp" || e.key === "PageDown") && this.on.raise?.(e.key === "PageUp" ? 5 : -5)) return e.preventDefault();
       const chosen = this.tokens.chosen();
+      if (chosen && e.key === "ContextMenu" && this.on.menu) {
+        e.preventDefault();
+        const r = host.getBoundingClientRect();
+        return this.on.menu(chosen.id, r.left + this.left + chosen.x * this.scale, r.top + this.top + chosen.y * this.scale);
+      }
       if (chosen) {
         // The one selected moves by a square, instead of the map.
         const by = this.grid.size * (this.snapping && chosen.size < 1 ? 0.5 : 1);

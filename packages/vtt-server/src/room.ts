@@ -663,7 +663,7 @@ export class RoomStore {
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
       const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, t)) ? "invisible" : undefined;
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}) }];
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}) }];
     });
     const doors = (look ? this.eyes.doors(look.sees) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
@@ -853,6 +853,11 @@ export class RoomStore {
     return !!t && (v.dm || (this.sees(v, id) && !!t.character && v.characters.includes(t.character)));
   }
 
+  /** The character of a player's own that a token of theirs stands for. */
+  characterOf(v: { dm: boolean; characters: string[]; look: string | null }, id: string): string | undefined {
+    return !v.dm && this.mayMove(v, id) ? (this.token(id)?.character ?? undefined) : undefined;
+  }
+
   /** Pictures no token and no character's look uses go, a day after they came (one may be on its way to a token). */
   private dropImages() {
     this.sql.exec("DELETE FROM images WHERE created_at < ? AND id NOT IN (SELECT image FROM tokens WHERE image IS NOT NULL) AND id NOT IN (SELECT image FROM looks WHERE image IS NOT NULL) AND id NOT IN (SELECT json_extract(data, '$.truly.image') FROM tokens WHERE json_extract(data, '$.truly.image') IS NOT NULL)", this.now() - DAY);
@@ -905,6 +910,7 @@ export class RoomStore {
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     if (!t.data.height) delete t.data.height;
     if (t.data.speed == null) delete t.data.speed;
+    if (!t.data.shares) delete t.data.shares;
     // A beam that's carried turns the way its bearer goes.
     const { glow } = t.data;
     if (glow?.angle && glow.angle < 360 && !("glow" in change) && Math.hypot(t.data.x - was.x, t.data.y - was.y) > 1) t.data.glow = { ...glow, direction: towards(was, t.data) };

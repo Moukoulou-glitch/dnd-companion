@@ -7,11 +7,11 @@ import { Looked } from "./look";
 import { SeenArea } from "./areas";
 import { Diagonals, Ruler } from "./measure";
 import { Way, WayDo } from "./movement";
-import { Turn } from "./turns";
+import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 15;
+export const LIVE_VERSION = 16;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -34,6 +34,8 @@ export const Vitals = z.object({
   speeds: z.record(z.string().max(20), z.number().min(0).max(100_000)).optional(),
   /** In a combat: what's left of its turn. */
   turn: Turn.optional(),
+  /** It may end its turn where others are. */
+  shares: z.boolean().optional(),
 });
 export type Vitals = z.infer<typeof Vitals>;
 
@@ -45,6 +47,8 @@ export const ToRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("height"), token: Id, height: Height }).strict(),
   /** What the one whose turn it is does about its movement. */
   z.object({ type: z.literal("way"), token: Id, act: WayDo }).strict(),
+  /** An action, a bonus action or a reaction of their own character: used, or given back. The DM's browser writes it on the sheet. */
+  z.object({ type: z.literal("use"), token: Id, kind: Kind, used: z.boolean() }).strict(),
   /** The DM's: the scene open on their screen (none: the campaign's page). */
   z.object({ type: z.literal("look"), scene: Id.nullable() }).strict(),
   /** The DM's: the numbers that changed. */
@@ -71,7 +75,7 @@ export const Screen = z.object({ turn: z.boolean(), who: z.string().max(100), mo
 export type Screen = z.infer<typeof Screen>;
 export const SCREEN: Screen = { turn: true, who: "all", monsters: "last" };
 /** A token as a player gets it: no character's id, no word on who else is hidden. */
-export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true, height: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional() });
+export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true, height: true }).extend({ name: z.string(), mine: z.boolean(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional(), /** A character's: it may end its turn where others are. */ shares: z.boolean().optional() });
 export type SeenToken = z.infer<typeof SeenToken>;
 /** Not its name: "Ambush at the mill" tells too much. */
 export const SeenScene = z.object({ id: z.string(), map: SceneMap, grid: Grid, /** What of it is open (fog.ts); none: all of it. */ cover: z.string().nullable(), /** What their characters see of it (look.ts); none: no eyes needed, all of it. */ sight: Looked.nullable(), memory: z.boolean() });
@@ -102,6 +106,10 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("handouts"), all: z.array(z.union([Handout, SeenHandout])), showing: Showing.nullable() }),
   /** A player's: what of a scene they've seen so far (blocks.ts), told when there's more of it. */
   z.object({ type: z.literal("seen"), scene: z.string(), bits: z.string() }),
+  /** The DM's: what a player has marked of their turn, to be written on the sheet. Told to one page of the DM's alone. */
+  z.object({ type: z.literal("use"), character: z.string(), kind: Kind, used: z.boolean() }),
+  /** Nobody's there to write it: the DM has no scene open. */
+  z.object({ type: z.literal("alone") }),
   /** The door they tried is locked. */
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */

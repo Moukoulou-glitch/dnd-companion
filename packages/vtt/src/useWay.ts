@@ -18,8 +18,8 @@ export function useWay(view: RefObject<MapView | undefined>, scene: string | und
   const stops = way?.stops ?? (who ? [{ x: who.x, y: who.y, ...(who.height ? { height: who.height } : {}) }] : []);
   const rough = roughOf(areas, grid?.size ?? 100, (id) => bodies.find((t) => t.id === id));
   const others = bodies.filter((b) => b.id !== who?.id);
-  const side = bodies.find((b) => b.id === who?.id)?.side;
-  const of = (all: typeof stops) => (grid && all.length ? count(grid, diagonals, { stops: all }, who?.size ?? 1, speeds, rough, others, side) : { legs: [], through: [], ends: [], leaves: [], spent: 0, rough: 0, slow: 0 });
+  const own = bodies.find((b) => b.id === who?.id);
+  const of = (all: typeof stops) => (grid && all.length ? count(grid, diagonals, { stops: all }, who?.size ?? 1, speeds, rough, others, own?.side, own?.shares) : { legs: [], through: [], ends: [], leaves: [], spent: 0, rough: 0, slow: 0 });
   useEffect(() => {
     view.current?.setWay(
       who && {

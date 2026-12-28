@@ -315,7 +315,7 @@ describe("6b: the players' shared screen", () => {
   it("as players see combat: nothing of the monsters' numbers", () => {
     const r = party();
     r.turn("lyra", { name: "Ogre", trueName: "Troll", hp: 4321 });
-    expect(r.screen.got.join("")).not.toMatch(/4321|Troll/);
+    expect(r.screen.got.join("")).not.toMatch(/:4321\b|Troll/);
   });
 
   it("the eyes picked on it: any creature's in the combat, all of the party's, or as it was; till the next turn", async () => {

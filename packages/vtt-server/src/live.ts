@@ -182,6 +182,13 @@ export class Live {
       case "way":
         if (!v.screen && this.store.mayMove(v, m.token) && this.store.way(m.token, m.act)) return this.changed();
         return this.tell(s, this.view(v));
+      case "use": {
+        const character = v.dm || v.screen ? undefined : this.store.characterOf(v, m.token);
+        if (!character) return;
+        // One page of the DM's, or it would be written twice.
+        const dm = this.seats().find((o) => o.viewer.dm && o.viewer.look);
+        return dm ? this.tell(dm, { type: "use", character, kind: m.kind, used: m.used }) : this.tell(s, { type: "alone" });
+      }
       case "door": {
         const r = v.dm || v.screen ? undefined : this.store.tryDoor(v.characters, m.door, m.open);
         if (r === "done") return this.changed();

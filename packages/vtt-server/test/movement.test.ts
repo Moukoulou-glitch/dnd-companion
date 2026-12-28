@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Bridge, Fight } from "@dnd/vtt-contract";
+import { tableRegistry } from "../../engine/test/helpers.js";
 import { covers, lying, onGround, spellArea, tidy, touched, type Area, type AreaKind } from "../../vtt/src/shared/areas.js";
-import { STOPS_MAX, helplessBy, warnings, type Body, budget, count, heldBy, inFeet, roughOf, type Rough, type Stop, type Way } from "../../vtt/src/shared/movement.js";
+import { STOPS_MAX, sharingBy, helplessBy, warnings, type Body, budget, count, heldBy, inFeet, roughOf, type Rough, type Stop, type Way } from "../../vtt/src/shared/movement.js";
 import { ToRoom, FromRoom } from "../../vtt/src/shared/live.js";
 import { NO_GRID, packTiles, type Grid, type NewToken } from "../../vtt/src/shared/table.js";
 import { AreaTool } from "../../vtt/src/AreaTool.js";
@@ -78,6 +79,19 @@ describe("D4: what a way costs", () => {
 describe("E1: creatures in the way", () => {
   const who = (id: string, c: number, r: number, more: Partial<Body> = {}): Body => ({ id, name: id, x: c * 100 + 50, y: r * 100 + 50, size: 1, side: "foe", ...more });
   const go = (stops: Stop[], others: Body[], size = 1) => count(GRID, "five", { stops }, size, WALK, even, others, "hero");
+  it("one with Incorporeal Movement, or in a swarm's space, may end there; it still costs as difficult ground", () => {
+    const over = [at(0, 0), at(2, 0)];
+    const goblin = who("goblin", 2, 0, { side: "foe" });
+    const plain = count(GRID, "five", { stops: over }, 1, undefined, () => false, [goblin], "hero");
+    const ghost = count(GRID, "five", { stops: over }, 1, undefined, () => false, [goblin], "hero", true);
+    expect([plain.ends.length, plain.through[0]!.foe, plain.spent]).toEqual([1, true, 15]);
+    expect([ghost.ends.length, ghost.through[0]!.foe, ghost.spent]).toEqual([0, false, 15]);
+    expect(count(GRID, "five", { stops: over }, 1, undefined, () => false, [{ ...goblin, shares: true }], "hero").ends).toEqual([]);
+    const reg = tableRegistry();
+    const by = (id: string) => sharingBy(reg.find(id, "creature")?.traits);
+    expect([by("creature:specter"), by("creature:air-elemental"), by("creature:fire-elemental"), by("creature:swarm-of-insects")]).toEqual(["Incorporeal Movement", "Air Form", "Fire Form", "Swarm"]);
+    expect([by("creature:ogre"), by("creature:black-pudding"), by("creature:gelatinous-cube")]).toEqual([undefined, undefined, undefined]);
+  });
   it("an ally's space costs as difficult ground, once with it; an enemy's too, and it's said", () => {
     const across = [at(0, 0), at(4, 0)];
     expect(go(across, [who("friend", 2, 0, { side: "hero" })])).toMatchObject({ spent: 25, rough: 5, through: [{ name: "friend", foe: false }], ends: [] });
@@ -93,7 +107,7 @@ describe("E1: creatures in the way", () => {
     expect([helplessBy(["Stunned"]), helplessBy(["Prone"]), helplessBy(undefined)]).toEqual([true, false, false]);
   });
   it("where it may not end; whoever it began with isn't in its way", () => {
-    expect(go([at(0, 0), at(2, 0)], [who("friend", 2, 0, { side: "hero" })]).ends).toEqual(["friend"]);
+    expect(go([at(0, 0), at(2, 0)], [who("friend", 2, 0, { side: "hero" })]).ends.map((e) => e.name)).toEqual(["friend"]);
     expect(go([at(0, 0), at(2, 0), at(3, 0)], [who("friend", 2, 0, { side: "hero" })]).ends).toEqual([]);
     const horse = who("horse", 0, 0, { size: 2, x: 100, y: 100, side: "hero" });
     expect(go([at(0, 0), at(1, 0)], [horse])).toMatchObject({ spent: 5, ends: [] });
@@ -111,7 +125,7 @@ describe("E1: creatures in the way", () => {
     expect(go([at(0, 0), at(4, 0)], [who("lurker", 1, 0, { hidden: true })])).toMatchObject({ spent: 20, through: [], leaves: ["lurker"] });
   });
   it("in words; a Disengage quiets the last", () => {
-    const c = { through: [{ name: "A", foe: true }, { name: "B", foe: false }], ends: ["B"], leaves: ["A"] };
+    const c = { through: [{ name: "A", foe: true }, { name: "B", foe: false }], ends: [{ id: "b", name: "B" }], leaves: ["A"] };
     expect(warnings(c).map((w) => w.short)).toEqual(["Through A", "Can't stop on B", "Opportunity attack: A"]);
     expect(warnings(c, true)).toHaveLength(2);
     expect(cost([at(0, 0), at(2, 0, { how: "squeeze" })]).spent).toBe(20);
@@ -298,6 +312,33 @@ describe("D4: what the room keeps of it, and tells", () => {
     live.changed();
     expect(dm.last()).toMatchObject({ ways: { [t.goblin]: { stops: [{ x: 550 }, { x: 650 }] } } });
     for (const x of [mine, screen]) expect((x.last() as { ways: object }).ways).toEqual({});
+  });
+  it("E10: a player marks their own turn; one page of the DM's writes it, nobody else's word counts", async () => {
+    const t = table();
+    const bren = t.add({ character: "bren", x: 850 });
+    const all = [sit(t, {}), sit(t, { screen: true, characters: [] }), sit(t, { dm: true, characters: [], look: null }), sit(t, { dm: true, characters: [], look: t.scene }), sit(t, { dm: true, characters: [], look: t.scene })];
+    const [mine, screen, away, dm, dm2] = all as [ReturnType<typeof sit>, ReturnType<typeof sit>, ReturnType<typeof sit>, ReturnType<typeof sit>, ReturnType<typeof sit>];
+    let seats = all;
+    const live = new Live(t.s, () => seats.map((x) => x.seat), async () => ({ characters: ["lyra"], names: {} }), () => 0);
+    const say = (x: ReturnType<typeof sit>, token: string) => live.said(x.seat, x.seat, JSON.stringify({ type: "use", token, kind: "bonus", used: true } satisfies ToRoom));
+    await say(mine, t.lyra);
+    expect(all.map((x) => x.got)).toEqual([[], [], [], [JSON.stringify({ type: "use", character: "lyra", kind: "bonus", used: true })], []]);
+    // Another's, a monster's; the screen's.
+    await say(mine, bren);
+    await say(mine, t.goblin);
+    await say(screen, t.lyra);
+    expect([dm.got.length, dm2.got.length, mine.got.length]).toEqual([1, 0, 0]);
+    // No scene open at the DM's: said to the one who asked.
+    seats = [mine, screen, away];
+    await say(mine, t.lyra);
+    expect([mine.got, away.got]).toEqual([[JSON.stringify({ type: "alone" })], []]);
+  });
+  it("a character that may share a space is told to players as such; a monster that may, isn't", () => {
+    const t = table();
+    for (const id of [t.lyra, t.goblin]) t.s.changeToken(id, { shares: true, hidden: false });
+    expect(t.s.table(["lyra"]).tokens.map((x) => [x.id, x.shares])).toEqual([[t.lyra, true], [t.goblin, undefined]]);
+    t.s.changeToken(t.lyra, { shares: false });
+    expect(t.s.table(["lyra"]).tokens[0]).not.toHaveProperty("shares");
   });
   it("difficult ground the DM doesn't show isn't said", () => {
     const t = table();

@@ -8,7 +8,7 @@ import { KINDS, inWords, type Kind, type Marks } from "./shared/turns";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean };
 /** The DM's, with the name to show (its own label, or its character's). */
 export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
@@ -207,7 +207,7 @@ export class TokenLayer {
   }
   /** Whether one of them comes and goes: another frame is needed, but not at once. */
   get shimmers(): boolean {
-    return !this.still.matches && [...this.made.values()].some((m) => FAINT[this.faintOf(m.token) ?? "hidden"].by);
+    return !this.still.matches && [...this.made.values()].some((m) => m.token.crowded || FAINT[this.faintOf(m.token) ?? "hidden"].by);
   }
   private picture(id: string): Promise<Texture | undefined> {
     let p = this.pictures.get(id);
@@ -369,6 +369,12 @@ export class TokenLayer {
         const around = (by: number) => (t.shape === "circle" ? this.turn.circle(x, y, by) : this.turn.roundRect(x - by, y - by, 2 * by, 2 * by, side * 0.12));
         around(side / 2 + wide).stroke({ color: 0x55bcb1, width: wide * 1.6, alpha: 0.28 });
         around(side / 2 + wide / 2).stroke({ color: 0x55bcb1, width: wide, alpha: 0.95 });
+      }
+      if (t.crowded) {
+        // It asks to be seen: a ring that comes and goes, wider as it fades.
+        const beat = this.still.matches ? 0 : (Math.sin(now / 260) + 1) / 2;
+        const by = side / 2 + (5 + 5 * beat) / scale;
+        (t.shape === "circle" ? this.ring.circle(x, y, by) : this.ring.roundRect(x - by, y - by, 2 * by, 2 * by, side * 0.1)).stroke({ color: 0xffb84d, width: 4 / scale, alpha: 1 - 0.6 * beat });
       }
       if (t.id !== this.selected && !this.group.has(t.id)) continue;
       const r = side / 2 + 4 / scale;

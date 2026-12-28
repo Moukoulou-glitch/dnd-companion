@@ -3,7 +3,7 @@ import { dmName, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt
 import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
-import { across } from "./shared/numbers";
+import { across, type CreatureFacts } from "./shared/numbers";
 import { HEIGHT_MAX, HEIGHT_MIN, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
@@ -27,7 +27,12 @@ import { aimed, onGround, tidy, touched, type Area, type SpellArea } from "./sha
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
+import { EndedNote } from "./EndedNote";
 import { MoveBar } from "./MoveBar";
+import { TokenMenu, type MenuAt } from "./TokenMenu";
+import { Toolbar, type Icon, type ToolButton } from "./Toolbar";
+import { useEnded } from "./useEnded";
+import { useToolKeys } from "./useToolKeys";
 import { useWay } from "./useWay";
 import { useTurn } from "./useTurn";
 import { TurnChips } from "./TurnChips";
@@ -35,7 +40,7 @@ import { marksOf, monsterMarks } from "./shared/turns";
 import { DASH_MAX, heldBy, helplessBy, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
-import { useRuler, useRulerKey } from "./useRuler";
+import { useRuler } from "./useRuler";
 import { ScreenPanel } from "./ScreenPanel";
 import { VisionPanel } from "./VisionPanel";
 import { FogPanel } from "./FogPanel";
@@ -159,6 +164,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "saved") return askNow();
+      if (m.type === "use") return void changes.quietly(m.character, characters.find((c) => c.id === m.character)?.name ?? "a character", { do: "use", kind: m.kind, used: m.used });
       if (m.type === "fight") return setFight(m.fight);
       ruler.heard(m);
       if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), showing: m.showing });
@@ -187,22 +193,26 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const up = fight?.order.find((f) => f.key === fight.turn);
   const its = up ? tokens.filter((t) => (up.kind === "pc" ? !!up.characterId && t.character === up.characterId : t.monster === up.key)) : [];
   const mover = counting ? (its.find((t) => t.id === selected) ?? its.find((t) => ways[t.id]) ?? its[0]) : undefined;
-  const [blocks, setBlocks] = useState<Record<string, Record<string, number>>>({});
-  const block = mover && !mover.character ? (mover.fighter?.creature ?? mover.creature) : undefined;
+  /** What the stat blocks here say of those on the map. */
+  const [blocks, setBlocks] = useState<Record<string, CreatureFacts>>({});
+  const blockOf = (t: (typeof tokens)[number]) => (t.character ? undefined : (t.fighter?.creature ?? t.creature));
+  const block = mover && blockOf(mover);
+  const kinds = [...new Set(tokens.flatMap((t) => blockOf(t) ?? []))].sort().join(" ");
   useEffect(() => {
-    if (!block) return;
+    if (!kinds) return;
     let gone = false;
-    void facts([block]).then((of) => !gone && of[block] && setBlocks((was) => ({ ...was, [block]: of[block]!.speeds })));
+    void facts(kinds.split(" ")).then((of) => !gone && setBlocks(of));
     return () => void (gone = true);
-  }, [block, books.files, facts]);
+  }, [kinds, books.files, facts]);
   const held = mover?.fighter ? heldBy(mover.fighter.conditions) : [];
-  const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block] : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
+  const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block]?.speeds : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
   const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base;
   const bodies = useMemo(
-    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden })),
-    [tokens],
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
+    [tokens, blocks],
   );
   const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies);
+  const { crowded, close: uncrowd } = useEnded(fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, grid.size);
   // What it has left, on its token and in the list; and its feet, the same on the map and on its sheet.
   const upNumbers = up?.characterId ? numbers.get(up.characterId) : undefined;
   const upTurn = upNumbers && upNumbers !== "unread" ? upNumbers.turn : undefined;
@@ -252,12 +262,29 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     Object.assign(spread, { areas, grid, picked: area });
     view.current?.setAreas(areas, () => spread.doing, touching.flatMap((t) => (t.own || t.how === "past" ? [] : [{ id: t.id, how: t.how }])));
   }, [spread, areas, grid, area, touching, scene]);
-  const takeRuler = () => {
-    setSelected(undefined);
-    setGroup(new Set());
-    setPanel(measuring ? undefined : "ruler");
+  /** Opens a tool's panel, or shuts it. */
+  const button = (is: Exclude<typeof panel, undefined>, icon: Icon, text: string, key: string, title: string): ToolButton => {
+    const open = panel === is && !chosen;
+    return {
+      icon,
+      text,
+      key,
+      title,
+      open,
+      act: () => {
+        setSelected(undefined);
+        setGroup(new Set());
+        setPanel(open ? undefined : is);
+      },
+    };
   };
-  useRulerKey(host, takeRuler);
+  const play = [button("ruler", "ruler", "Ruler", "M", "Measure"), button("areas", "areas", "Areas", "A", "Areas of effect"), button("tokens", "tokens", "Tokens", "T", "Tokens: who's here, and who may come")];
+  const prepare = [button("cover", "cover", "Cover", "C", "Cover what players haven't found"), button("walls", "walls", "Walls", "W", "Walls, doors, windows"), button("vision", "vision", "Vision", "V", "What players see"), button("lights", "lights", "Lights", "L", "Lights, and how dark it is"), button("grid", "grid", "Grid", "G", "The grid on the map")];
+  const forPlayers = [button("handouts", "handouts", "Handouts", "H", "Pictures and words to show them"), button("screen", "screen", "Screen", "P", "Players' screen: a second one for those round the table")];
+  // With the walls in hand, W is the wall itself (WallsPanel).
+  useToolKeys([...play, ...prepare, ...forPlayers], (letter) => letter === "W" && walling);
+  const [menu, setMenu] = useState<MenuAt>();
+  const menuOf = menu && tokens.find((t) => t.id === menu.id);
   useEffect(() => {
     view.current?.setTool(walling ? tool : lighting ? lamp : measuring ? ruler.tool : spreading ? spread : undefined);
     if (!lighting) setLight(undefined);
@@ -302,7 +329,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, door: (id: string) => {
     const w = walls.find((x) => x.id === id);
     if (w) wallTools.change({ remove: [], put: [{ ...w, open: !w.open }] });
-  } };
+  }, menu: (id: string, x: number, y: number) => setMenu({ id, x, y }) };
   const on = useRef(now);
   on.current = now;
   useEffect(() => {
@@ -317,6 +344,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       remove: (id) => on.current.remove(id),
       raise: (by) => on.current.raise(by),
       door: (d) => on.current.door(d.id),
+      menu: (id, x, y) => on.current.menu(id, x, y),
     }));
     v.setGrid(scene.grid);
     v.start().then(
@@ -334,8 +362,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   useEffect(() => {
     // A monster's bar and shield: the combat's numbers.
     const drawn = tokens.map((t) => ({ ...t, numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
-    view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}) })), selected, group);
-  }, [tokens, selected, group, fight]);
+    view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(crowded.some((c) => c.id === t.id) ? { crowded: true } : {}), ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}) })), selected, group);
+  }, [tokens, selected, group, fight, crowded.map((c) => c.id).join()]);
   // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
   // before tokens kept theirs only learns whose it is.
   const others = tokens.filter((t) => t.fighter?.creature && t.creature !== t.fighter.creature).map((t) => `${t.id} ${t.fighter!.creature}`).join();
@@ -379,7 +407,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     }
   }, [snapping]);
   useEsc(full, () => {
-    if (chosen || group.size) {
+    if (menu) setMenu(undefined);
+    else if (chosen || group.size) {
       setSelected(undefined);
       setGroup(new Set());
     } else if (panel) setPanel(undefined);
@@ -401,111 +430,39 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           {here.length} {here.length === 1 ? "player" : "players"}
         </span>
       </div>
-      <div className="bar right">
-        <button aria-label="Zoom out" title="Zoom out (−)" onClick={() => view.current?.zoomBy(0.8)}>
-          −
-        </button>
-        <span className="zoom">{zoom}%</span>
-        <button aria-label="Zoom in" title="Zoom in (+)" onClick={() => view.current?.zoomBy(1.25)}>
-          +
-        </button>
-        <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
-          Whole map
-        </button>
-        {shown !== undefined && (
-          <button className="show" aria-pressed={shown === scene.id} title={shown === scene.id ? "Players see this scene. Click to take it off their table." : "Put this scene on the players' table"} onClick={() => void api.show(campaign, shown === scene.id ? null : scene.id).catch((e) => setError(asError(e)))}>
-            {shown === scene.id ? "Players see this" : "Show to players"}
-          </button>
-        )}
-        <button aria-expanded={measuring} title="Measure (M)" onClick={takeRuler}>
-          Ruler
-        </button>
-        <button
-          aria-expanded={spreading}
-          title="Areas of effect"
-          onClick={() => {
-            setSelected(undefined);
-            setGroup(new Set());
-            setPanel(spreading ? undefined : "areas");
+      <Toolbar
+        zoom={zoom}
+        by={(x) => view.current?.zoomBy(x)}
+        fit={() => view.current?.fit()}
+        {...(shown === undefined ? {} : { show: { on: shown === scene.id, act: () => void api.show(campaign, shown === scene.id ? null : scene.id).catch((e) => setError(asError(e))) } })}
+        play={play}
+        prepare={prepare}
+        players={forPlayers}
+        full={full}
+        fullscreen={() => void fullscreen()}
+        fighting={!!fight?.turn}
+      />
+      <EndedNote crowded={crowded} close={uncrowd} />
+      {menu && menuOf && (
+        <TokenMenu
+          at={menu}
+          token={menuOf}
+          group={group.has(menuOf.id) ? tokens.filter((t) => group.has(t.id)) : []}
+          here={under(tokens, grid.size, menuOf.x, menuOf.y).filter((t) => t.id !== menuOf.id)}
+          marks={menuOf.fighter ? monsterMarks(menuOf.fighter.used, true) : menuOf.numbers?.turn && { action: menuOf.numbers.turn.action > 0, bonus: menuOf.numbers.turn.bonus, reaction: menuOf.numbers.turn.reaction }}
+          changes={changes}
+          change={change}
+          open={() => {
+            setMenu(undefined);
+            now.select(menuOf.id);
           }}
-        >
-          Areas
-        </button>
-        <button
-          aria-expanded={panel === "tokens" && !chosen}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(panel === "tokens" && !chosen ? undefined : "tokens");
+          other={(id) => setMenu({ ...menu, id })}
+          close={() => {
+            setMenu(undefined);
+            back();
           }}
-        >
-          Tokens
-        </button>
-        <button
-          aria-expanded={panel === "cover" && !chosen}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(panel === "cover" && !chosen ? undefined : "cover");
-          }}
-        >
-          Cover
-        </button>
-        <button
-          aria-expanded={walling}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(walling ? undefined : "walls");
-          }}
-        >
-          Walls
-        </button>
-        <button
-          aria-expanded={panel === "vision" && !chosen}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(panel === "vision" && !chosen ? undefined : "vision");
-          }}
-        >
-          Vision
-        </button>
-        <button
-          aria-expanded={lighting}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(lighting ? undefined : "lights");
-          }}
-        >
-          Lights
-        </button>
-        <button
-          aria-expanded={panel === "handouts" && !chosen}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(panel === "handouts" && !chosen ? undefined : "handouts");
-          }}
-        >
-          Handouts
-        </button>
-        <button
-          aria-expanded={panel === "screen" && !chosen}
-          title="A second screen for the players round the table"
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(panel === "screen" && !chosen ? undefined : "screen");
-          }}
-        >
-          Players' screen
-        </button>
-        <button
-          aria-expanded={panel === "grid" && !chosen}
-          onClick={() => {
-            setSelected(undefined);
-            setPanel(panel === "grid" && !chosen ? undefined : "grid");
-          }}
-        >
-          Grid
-        </button>
-        <button onClick={() => void fullscreen()}>{full ? "Exit full screen" : "Full screen"}</button>
-      </div>
+        />
+      )}
       {fight && (
         <FightDm
           fight={fight}
@@ -545,7 +502,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
                 high={(mover.height ?? 0) > 0}
                 notes={[...(held.length ? [`Can't move: ${held.join(", ")}`] : []), ...(prone ? [`Prone: standing up costs half its speed (${Math.floor((speeds?.walk ?? 0) / 2)} ft); otherwise it crawls`] : [])]}
                 act={(act) => void room.say({ type: "way", token: mover.id, act })}
-                {...(mover.character ? {} : { speed: { value: mover.speed ?? (block ? blocks[block]?.walk : undefined), set: (n) => change(mover.id, { speed: n ?? null }) } })}
+                {...(mover.character ? {} : { speed: { value: mover.speed ?? (block ? blocks[block]?.speeds.walk : undefined), set: (n) => change(mover.id, { speed: n ?? null }) } })}
               />
             )
           }
@@ -574,6 +531,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           characters={characters}
           fight={fight}
           changes={changes}
+          sharing={chosen.numbers?.shares ? "by its sheet" : blocks[blockOf(chosen) ?? ""]?.shares}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {

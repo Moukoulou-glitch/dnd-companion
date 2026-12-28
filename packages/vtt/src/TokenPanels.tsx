@@ -259,7 +259,7 @@ function Unseen({ token, campaign, change }: { token: Shown; campaign: string; c
 }
 
 /** One token: its looks, whom it stands for. Each change shows at once and is kept by itself. */
-export function TokenPanel({ campaign, token, here, pick: other, characters, change, copy, remove, close, eyes, setEyes, fight, changes }: { /** Who else is in the same place. */ here: Shown[]; pick: (id: string) => void; changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
+export function TokenPanel({ campaign, token, here, pick: other, characters, change, copy, remove, close, eyes, setEyes, fight, changes, sharing }: { /** By what it may be where others are, when its sheet or stat block says. */ sharing?: string | undefined; /** Who else is in the same place. */ here: Shown[]; pick: (id: string) => void; changes: Changes; fight: Fight | null; eyes?: boolean; setEyes?: (on: boolean) => void; campaign: string; token: Shown; characters: BridgeCharacter[]; change: (c: TokenChange) => void; copy: () => void; remove: () => void; close: () => void }) {
   const [label, setLabel] = useState(token.label ?? "");
   const [file, setFile] = useState<File>();
   const pick = useRef<HTMLInputElement>(null);
@@ -394,6 +394,14 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
         <input type="checkbox" checked={token.hidden} onChange={(e) => change({ hidden: e.target.checked })} />
         <span>{token.character ? "Hidden from the others (its own player still sees it)" : "Hidden from players"}</span>
       </label>
+      {sharing ? (
+        <p className="muted small">It may end its turn where others are: {sharing}.</p>
+      ) : (
+        <label className="row check">
+          <input type="checkbox" checked={!!token.shares} onChange={(e) => change({ shares: e.target.checked })} />
+          <span>May end its turn where others are (Incorporeal Movement, a swarm)</span>
+        </label>
+      )}
       <Unseen token={token} campaign={campaign} change={change} />
       {setEyes && (
         <label className="row check">

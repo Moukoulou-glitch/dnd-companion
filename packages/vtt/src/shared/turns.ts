@@ -19,7 +19,8 @@ export const Turn = z.object({
 export type Turn = z.infer<typeof Turn>;
 
 export const KINDS = ["action", "bonus", "reaction"] as const;
-export type Kind = (typeof KINDS)[number];
+export const Kind = z.enum(KINDS);
+export type Kind = z.infer<typeof Kind>;
 export const KIND_NAMES: Record<Kind, string> = { action: "Action", bonus: "Bonus action", reaction: "Reaction" };
 /** What's still to be used: true; used: false; not said of: no word. */
 export type Marks = Partial<Record<Kind, boolean>>;

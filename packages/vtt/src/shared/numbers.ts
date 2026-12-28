@@ -19,6 +19,8 @@ export interface Numbers extends Glance {
   speeds: Record<string, number>;
   /** In a combat: what's left of its turn. */
   turn?: Turn;
+  /** It may end its turn where others are, by its form or a feature. */
+  shares?: boolean;
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
@@ -40,6 +42,8 @@ export interface CreatureFacts {
   /** In feet. */
   senses: Record<string, number>;
   speeds: Record<string, number>;
+  /** The trait by which it may be where others are. */
+  shares?: string;
 }
 /** What the DM does to a character from its token. */
 export type Change = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number } | { do: "condition"; name: string; on: boolean } | { do: "use"; kind: Kind; used: boolean } | /** So many feet and Dashes this turn, all in all. */ { do: "walk"; moved: number; dashes: number };
