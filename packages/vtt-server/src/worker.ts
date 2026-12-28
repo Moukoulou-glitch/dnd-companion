@@ -235,6 +235,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async setDiagonals(how: Diagonals) {
     return this.whole(() => this.store.setDiagonals(how));
   }
+  async setCounting(on: boolean) {
+    return this.whole(() => this.store.setCounting(on));
+  }
   async setScreen(screen: Screen) {
     return this.whole(() => this.store.setScreen(screen));
   }

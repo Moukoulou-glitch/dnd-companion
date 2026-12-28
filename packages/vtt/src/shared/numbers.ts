@@ -14,6 +14,8 @@ export interface Numbers extends Glance {
   invisible: boolean;
   /** Darkvision and the like: how far, in feet. */
   senses: Record<string, number>;
+  /** Its speeds now, in feet: walk, fly, swim, climb. */
+  speeds: Record<string, number>;
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
@@ -34,6 +36,7 @@ export interface CreatureFacts {
   vulnerable: string[];
   /** In feet. */
   senses: Record<string, number>;
+  speeds: Record<string, number>;
 }
 /** What the DM does to a character from its token. */
 export type Change = { do: "damage"; amount: number; type?: string; magical?: boolean } | { do: "heal"; amount: number } | { do: "temp"; amount: number } | { do: "condition"; name: string; on: boolean };

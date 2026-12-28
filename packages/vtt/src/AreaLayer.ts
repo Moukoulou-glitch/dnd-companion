@@ -24,6 +24,20 @@ function dashes(g: Graphics, points: { x: number; y: number }[], on: number, off
   });
 }
 
+/** Slanting lines over a shape, whatever its sides do: difficult ground. */
+function hatch(g: Graphics, points: { x: number; y: number }[], apart: number) {
+  const of = points.map((p) => p.x + p.y);
+  for (let c = Math.ceil(Math.min(...of) / apart) * apart; c < Math.max(...of); c += apart) {
+    const cuts = points.flatMap((a, i) => {
+      const b = points[(i + 1) % points.length]!;
+      const [u, v] = [a.x + a.y - c, b.x + b.y - c];
+      return u > 0 === v > 0 ? [] : [a.x + ((b.x - a.x) * u) / (u - v)];
+    });
+    cuts.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < cuts.length; i += 2) g.moveTo(cuts[i]!, c - cuts[i]!).lineTo(cuts[i + 1]!, c - cuts[i + 1]!);
+  }
+}
+
 /** Areas of effect as they lie on the map, under the tokens; their names over it. */
 export class AreaLayer {
   readonly shapes = new Graphics();
@@ -40,7 +54,7 @@ export class AreaLayer {
   /** Worked out once for each as it is. */
   private readonly grounds = new Map<string, { key: string; is: ReturnType<typeof onGround> }>();
   private ground(a: SeenArea, cell: number, who: Bearer | undefined) {
-    const key = JSON.stringify([a.shape, a.size, a.width, a.tall, a.height, a.tilt, a.direction, a.x, a.y, cell, who?.x, who?.y, who?.size, who?.height]);
+    const key = JSON.stringify([a.shape, a.size, a.width, a.tall, a.height, a.tilt, a.direction, a.x, a.y, a.points, cell, who?.x, who?.y, who?.size, who?.height]);
     const had = this.grounds.get(a.id);
     if (had?.key === key) return had.is;
     const is = onGround(a, cell, who);
@@ -72,6 +86,10 @@ export class AreaLayer {
         const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle) : g.poly(on.corners!));
         shape().fill({ color, alpha: 0.24 }).stroke({ color: 0x0c1018, width: 5 * px, alpha: 0.55, join: "round" });
         shape().stroke({ color, width: 2.5 * px, join: "round" });
+        if (a.rough) {
+          hatch(g, on.corners ?? ring(l.from, on.circle!), cell / 3);
+          g.stroke({ color, width: 1.5 * px, alpha: 0.75 });
+        }
       }
       const words = [a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
       if (!words) continue;

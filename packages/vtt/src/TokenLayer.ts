@@ -253,6 +253,14 @@ export class TokenLayer {
     const m = this.made.get(id);
     return m && { x: m.x, y: m.y, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}) };
   }
+  /** Where it's going: where a hand has it now, or where it stands. */
+  heading(id: string): { x: number; y: number; size: number } | undefined {
+    const t = this.made.get(id)?.token;
+    if (!t) return undefined;
+    const d = this.dragged;
+    const at = d?.id === id ? d : d && this.group.has(d.id) && this.group.has(id) ? { x: t.x + d.dx, y: t.y + d.dy } : (this.others.get(id) ?? t);
+    return { x: at.x, y: at.y, size: t.size };
+  }
   /** Those that go along when this one's dragged. */
   together(id: string): Drawn[] {
     return this.group.has(id) ? [...this.group].flatMap((g) => (g === id ? [] : (this.made.get(g)?.token ?? []))) : [];

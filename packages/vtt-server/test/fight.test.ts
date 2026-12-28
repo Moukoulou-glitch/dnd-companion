@@ -211,7 +211,8 @@ describe("5a: what each one at the table is told of it", () => {
     const dm = t.sit({ dm: true });
     t.now(F);
     const said = () => dm.got.filter((g) => g.startsWith('{"type":"fight"')).length;
-    expect(JSON.parse(dm.got.at(-1)!)).toEqual({ type: "fight", fight: F });
+    // (After it, the view it comes with: a new turn's movement.)
+    expect(JSON.parse(dm.got.filter((g) => g.startsWith('{"type":"fight"')).at(-1)!)).toEqual({ type: "fight", fight: F });
     const n = said();
     expect(t.store.setFight({ ...F })).toBe(false);
     t.live.changed();

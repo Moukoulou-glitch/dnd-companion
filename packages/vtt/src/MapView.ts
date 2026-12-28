@@ -8,6 +8,7 @@ import { BlockSource } from "./BlockSource";
 import { Veil } from "./Veil";
 import { AreaLayer } from "./AreaLayer";
 import type { Bearer, SeenArea } from "./shared/areas";
+import { WayLayer, type Walked } from "./WayLayer";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
 import type { Diagonals, Ruler, Spot } from "./shared/measure";
@@ -99,6 +100,7 @@ export class MapView {
   private readonly doorSigns = new Graphics();
   private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
   private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id), (id) => this.tokens.seenAt(id));
+  private readonly ways = new WayLayer(() => this.app.renderer.resolution);
   private doors: SeenDoor[] = [];
   private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
@@ -149,8 +151,8 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.spread.shapes, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
-    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words);
+    this.above.addChild(this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -343,6 +345,11 @@ export class MapView {
     Object.assign(this.spread, { areas, doing, touched });
     this.ask();
   }
+  /** The way of the one whose turn it is (none: nothing's counted). */
+  setWay(way: Walked | undefined) {
+    this.ways.way = way;
+    this.ask();
+  }
   /** A token where it's drawn now, and how big it is. */
   bearer(id: string): Bearer | undefined {
     return this.tokens.standing(id);
@@ -518,6 +525,8 @@ export class MapView {
     this.tool?.draw(this.drawing, this.scale);
     const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
     this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y);
+    const on = this.ways.way && this.tokens.heading(this.ways.way.token);
+    this.ways.draw(on && { ...on, ...(this.snapping ? snap(this.grid, on.size, on.x, on.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
     this.app.render();
     if (more) this.ask();

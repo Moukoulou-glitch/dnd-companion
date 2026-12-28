@@ -92,6 +92,7 @@ export const api = {
   deleteHandout: (c: string, id: string) => call("DELETE", `${of(c)}/handouts/${id}`, Ok),
   putBefore: (c: string, handout: string | null) => call("PUT", `${of(c)}/handouts/before`, Ok, undefined, { handout }),
   setDiagonals: (c: string, diagonals: Diagonals) => call("PUT", `${of(c)}/measure`, Ok, undefined, { diagonals }),
+  setCounting: (c: string, counting: boolean) => call("PUT", `${of(c)}/measure`, Ok, undefined, { counting }),
   setScreen: (c: string, s: Screen) => call("PUT", `${of(c)}/screen`, Ok, undefined, s),
   show: (c: string, scene: string | null) => call("PUT", `${of(c)}/shown`, Ok, undefined, { scene }),
   whyNot: (c: string) => get(`${of(c)}/live?v=${LIVE_VERSION}`, Ok),

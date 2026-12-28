@@ -9,13 +9,16 @@ import { Height, MAP_SIDE, snap, type Grid } from "./table";
 export const AREAS_MAX = 60;
 export const AREA_FEET = 500;
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
-export const Shape = z.enum(["sphere", "cylinder", "cone", "cube", "line"]);
+export const Shape = z.enum(["sphere", "cylinder", "cone", "cube", "line", "patch"]);
 export type Shape = z.infer<typeof Shape>;
-/** What an area is, wherever it goes. `size`, in feet: a sphere's or cylinder's radius, a cone's or line's length, a cube's side. */
-export const AreaKind = z.object({ shape: Shape, size: z.number().int().min(5).max(AREA_FEET), /** A line's. */ width: z.number().int().min(5).max(AREA_FEET).optional(), /** How high a cylinder or a cube reaches from where it starts (a cube, none: its side; a cylinder, none: any height). */ tall: z.number().int().min(5).max(AREA_FEET).optional(), color: z.string().regex(/^#[0-9a-f]{6}$/), label: z.string().max(60).optional() }).strict();
+/** A shape drawn by hand: its corners from its middle, in the map's pixels. */
+export const PATCH_MAX = 80;
+const Off = z.number().int().min(-MAP_SIDE).max(MAP_SIDE);
+/** What an area is, wherever it goes. `size`, in feet (a drawn one's says nothing): a sphere's or cylinder's radius, a cone's or line's length, a cube's side. */
+export const AreaKind = z.object({ shape: Shape, size: z.number().int().min(5).max(AREA_FEET), /** A line's. */ width: z.number().int().min(5).max(AREA_FEET).optional(), /** How high a cylinder or a cube reaches from where it starts (a cube, none: its side; a cylinder, none: any height). */ tall: z.number().int().min(5).max(AREA_FEET).optional(), color: z.string().regex(/^#[0-9a-f]{6}$/), label: z.string().max(60).optional(), /** Difficult ground: every foot over it costs one more. */ rough: z.boolean().optional() }).strict();
 export type AreaKind = z.infer<typeof AreaKind>;
 /** `x`, `y`: where it starts (a cube's middle). `direction`: as a light's: 0 is up the map, then clockwise. */
-export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** Players see it. */ shown: z.boolean().optional() }).strict();
+export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional() }).strict();
 export type Area = z.infer<typeof Area>;
 export const SeenArea = Area.omit({ shown: true });
 export type SeenArea = z.infer<typeof SeenArea>;
@@ -32,7 +35,9 @@ export function tidy<K extends Partial<Area> & Pick<AreaKind, "shape">>(a: K): K
   const out = { ...a };
   if (a.shape !== "line") delete out.width;
   else out.width ??= 5;
-  if (a.shape !== "cylinder" && a.shape !== "cube") delete out.tall;
+  if (a.shape !== "cylinder" && a.shape !== "cube" && a.shape !== "patch") delete out.tall;
+  if (a.shape !== "patch") delete out.points;
+  if (!a.rough) delete out.rough;
   if (!tilts(a.shape) || !a.tilt) delete out.tilt;
   if (a.on || !a.height) delete out.height;
   if (!a.on) delete out.on;
@@ -53,6 +58,8 @@ export interface Lying {
   from: Point;
   circle?: number;
   corners?: Point[];
+  /** Drawn by hand: its sides may go in and out. */
+  drawn?: true;
   /** Feet over the ground where it starts. */
   up: number;
 }
@@ -64,6 +71,10 @@ export function lying(a: Placed, cell: number, bearer?: Bearer): Lying {
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   const half = bearer ? (bearer.size / 2) * cell : 0;
   const base = bearer ? (bearer.height ?? 0) : (a.height ?? 0);
+  if (a.shape === "patch") {
+    const o = bearer ?? a;
+    return { from: { x: o.x, y: o.y }, corners: (a.points ?? []).map(([x, y]) => ({ x: o.x + x, y: o.y + y })), drawn: true, up: base };
+  }
   if (!aims(a.shape)) return { from: bearer ? { x: bearer.x, y: bearer.y } : { x: a.x, y: a.y }, circle: px(a.size) + half, up: base };
   const tilt = tilts(a.shape) ? (a.tilt ?? 0) * RAD : 0;
   const [flat, steep] = [Math.cos(tilt), Math.sin(tilt)];
@@ -111,7 +122,7 @@ function solid(a: Placed, l: Lying, cell: number, bearer?: Bearer): (p: Point, l
     };
   }
   if (!tilts(a.shape)) {
-    const tall = a.tall ?? (a.shape === "cube" ? a.size : undefined);
+    const tall = a.tall ?? (a.shape === "cube" ? a.size : a.shape === "patch" ? FEET_A_SQUARE : undefined);
     return (p, low, high) => (tall === undefined || (low < l.up + tall && high > l.up)) && covers(l, p);
   }
   const turn = ((a.direction ?? 0) - 90) * RAD;
@@ -147,6 +158,7 @@ export function onGround(a: Placed, cell: number, bearer?: Bearer): "all" | "non
     if (off >= a.size) return "none";
     return off ? { circle: (Math.sqrt(a.size ** 2 - off ** 2) / FEET_A_SQUARE) * cell + (bearer ? (bearer.size / 2) * cell : 0) } : "all";
   }
+  if (a.shape === "patch") return l.up < STANDING && l.up + (a.tall ?? FEET_A_SQUARE) > 0 ? "all" : "none";
   if (!tilts(a.shape)) return at(a.shape === "cube" && bearer ? middle(l.corners!) : l.circle !== undefined ? l.from : middle(l.corners!)) ? "all" : "none";
   // What a slab cuts from a solid with no hollows has none either: from any point in it, out to its edge each way.
   const [xs, ys] = [l.corners!.map((p) => p.x), l.corners!.map((p) => p.y)];
@@ -198,6 +210,14 @@ export function aimed(a: Placed, cell: number, bearer: Bearer | undefined, to: P
 export function covers(l: Lying, p: Point): boolean {
   if (l.circle !== undefined) return Math.hypot(p.x - l.from.x, p.y - l.from.y) <= l.circle;
   const q = l.corners!;
+  if (l.drawn) {
+    let is = false;
+    q.forEach((a, i) => {
+      const b = q[(i + 1) % q.length]!;
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) is = !is;
+    });
+    return is;
+  }
   // All its corners go round one way: inside is on the same side of each.
   return q.every((a, i) => {
     const b = q[(i + 1) % q.length]!;
@@ -275,6 +295,8 @@ export interface SpellArea {
   size: number;
   width?: number;
   tall?: number;
+  /** It makes the ground difficult, in its own words. */
+  rough?: true;
   /** It starts at the caster. */
   self: boolean;
 }
@@ -304,7 +326,7 @@ export function spellArea(s: { name: string; area?: string | undefined; range?: 
   // How high: as it's written; a square on the ground is no higher than that.
   const high = /(\d+)[- ]f(?:oo|ee)t[- ](?:high|tall)/i.exec(text)?.[1];
   const tall = shape === "cylinder" ? Number(high) : shape === "cube" && (form === "square" || new RegExp(`${size}-foot[- ]square`, "i").test(text)) ? 5 : NaN;
-  return { name: s.name, shape, size, ...(tall >= 5 && tall <= AREA_FEET ? { tall } : {}), ...(width !== undefined ? { width: Math.max(5, width) } : {}), self };
+  return { name: s.name, shape, size, ...(tall >= 5 && tall <= AREA_FEET ? { tall } : {}), ...(/(?:\bis|\bare|becomes?|considered|into|as|considered to be) difficult terrain/i.test(text) ? { rough: true as const } : {}), ...(width !== undefined ? { width: Math.max(5, width) } : {}), self };
 }
 /** "20-foot sphere", "100 × 5-foot line". */
-export const wordsOf = (a: Pick<AreaKind, "shape" | "size" | "width">) => `${a.size}${a.shape === "line" ? ` × ${a.width ?? 5}` : ""} ft ${a.shape}`;
+export const wordsOf = (a: Pick<AreaKind, "shape" | "size" | "width">) => a.shape === "patch" ? "drawn" : `${a.size}${a.shape === "line" ? ` × ${a.width ?? 5}` : ""} ft ${a.shape}`;

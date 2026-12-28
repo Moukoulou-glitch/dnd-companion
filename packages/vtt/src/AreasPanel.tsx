@@ -7,23 +7,23 @@ import { AREA_FEET, Shape, aims, tidy, tilts, wordsOf, type Area, type AreaKind,
 import type { Shown } from "./TokenLayer";
 import type { Things } from "./useThings";
 
-const NAMES: Record<Shape, string> = { sphere: "Sphere", cylinder: "Cylinder", cone: "Cone", cube: "Cube", line: "Line" };
-const SIZE: Record<Shape, string> = { sphere: "Radius (ft)", cylinder: "Radius (ft)", cone: "Length (ft)", cube: "Side (ft)", line: "Length (ft)" };
-const FIRST: Record<Shape, number> = { sphere: 20, cylinder: 10, cone: 15, cube: 15, line: 100 };
+const NAMES: Record<Shape, string> = { sphere: "Sphere", cylinder: "Cylinder", cone: "Cone", cube: "Cube", line: "Line", patch: "Drawn" };
+const SIZE: Record<Shape, string> = { sphere: "Radius (ft)", cylinder: "Radius (ft)", cone: "Length (ft)", cube: "Side (ft)", line: "Length (ft)", patch: "" };
+const FIRST: Record<Shape, number> = { sphere: 20, cylinder: 10, cone: 15, cube: 15, line: 100, patch: 5 };
 
-function KindFields({ kind, change }: { kind: AreaKind; change: (k: Partial<AreaKind>) => void }) {
+function KindFields({ kind, change, drawn = false }: { kind: AreaKind; /** Drawn by hand already: it can't become a circle, nor a circle that. */ drawn?: boolean; change: (k: Partial<AreaKind>) => void }) {
   const feet = (name: "size" | "width" | "tall", text: string) => <Feet key={`${name} ${kind.shape}`} text={text} value={kind[name] ?? (name === "size" || name === "width" ? 5 : kind.shape === "cube" ? kind.size : undefined)} set={(n) => change({ [name]: n })} />;
   return (
     <>
       <div className="chips" role="radiogroup" aria-label="Shape">
-        {Shape.options.map((s) => (
+        {(drawn ? (["patch"] as const) : Shape.options).map((s) => (
           <button key={s} type="button" className="chip" role="radio" aria-checked={kind.shape === s} aria-pressed={kind.shape === s} onClick={() => kind.shape !== s && change({ shape: s, size: FIRST[s], ...(s === "cylinder" ? { tall: 40 } : {}) })}>
             {NAMES[s]}
           </button>
         ))}
       </div>
       <div className="row">
-        {feet("size", SIZE[kind.shape])}
+        {kind.shape !== "patch" && feet("size", SIZE[kind.shape])}
         {kind.shape === "line" && feet("width", "Width (ft)")}
         {(kind.shape === "cylinder" || kind.shape === "cube") && feet("tall", "Height (ft)")}
         <label className="stack">
@@ -31,6 +31,10 @@ function KindFields({ kind, change }: { kind: AreaKind; change: (k: Partial<Area
           <input type="color" value={kind.color} onChange={(e) => change({ color: e.target.value.toLowerCase() })} />
         </label>
       </div>
+      <label className="row check">
+        <input type="checkbox" checked={!!kind.rough} onChange={(e) => change({ rough: e.target.checked })} />
+        <span>Difficult ground: each foot costs one more</span>
+      </label>
     </>
   );
 }
@@ -91,11 +95,11 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
   const cast = (name: string) => {
     setSpell(name);
     const s = byName.get(name.trim().toLowerCase());
-    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), color: n.color, label: s.name, self: s.self }));
+    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), ...(s.rough ? { rough: true } : {}), color: n.color, label: s.name, self: s.self }));
   };
   /** Another shape or size isn't that spell's any more; another colour is. */
   const own = (k: Partial<AreaKind>) => {
-    if ("color" in k) return setNext((n) => ({ ...n, ...k }));
+    if ("color" in k || "rough" in k) return setNext((n) => ({ ...n, ...k }));
     setSpell("");
     setNext(({ label: _, ...n }) => tidy({ ...n, ...k }));
   };
@@ -120,7 +124,7 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
       </div>
       {one ? (
         <>
-          <KindFields kind={one} change={put} />
+          <KindFields kind={one} drawn={one.shape === "patch"} change={(k) => k.shape !== "patch" && put(k)} />
           {aims(one.shape) && (
             <label className="row">
               <span className="grow">Direction {one.direction ?? 0}°</span>
@@ -221,13 +225,13 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
             </datalist>
           </label>
           <KindFields kind={next} change={own} />
-          {!aims(next.shape) && (
+          {!aims(next.shape) && next.shape !== "patch" && (
             <label className="row check">
               <input type="checkbox" checked={!!next.self} onChange={(e) => setNext((n) => ({ ...n, self: e.target.checked }))} />
               <span>An aura: goes with the creature I click</span>
             </label>
           )}
-          <p>{aims(next.shape) ? "Press on the map where it starts, and drag where it points. On a creature, it starts at its side and goes with it." : next.self ? "Click the creature it goes with, or a place." : "Click where its middle is."}</p>
+          <p>{next.shape === "patch" ? "Press on the map and draw round the place; let go, and it closes." : aims(next.shape) ? "Press on the map where it starts, and drag where it points. On a creature, it starts at its side and goes with it." : next.self ? "Click the creature it goes with, or a place." : "Click where its middle is."}</p>
           <p className="muted small">It keeps to the squares; Alt, exactly there.{all.length ? " Take one by the dot where it starts to move it." : ""}</p>
           {all.length > 0 && (
             <ul className="who-list handout-list">

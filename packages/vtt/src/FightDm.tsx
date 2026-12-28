@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { dmName, settled, type Fight, type FightDo, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
 import type { Changes } from "./useChanges";
@@ -72,7 +72,7 @@ export function useFightDo(campaign: string, heard: Fight | null, failed: (e: Ap
 export type FightHand = ReturnType<typeof useFightDo>;
 
 /** The DM's: whose turn, on to the next, and the combat's monsters onto the map. */
-export function FightDm({ fight, tokens, hand, find, place, reveal }: { fight: Fight; tokens: Shown[]; hand: FightHand; find: (token: string) => void; place: (monsters: Fighter[], hidden: boolean) => Promise<void>; reveal: (tokens: string[]) => void }) {
+export function FightDm({ fight, tokens, hand, find, place, reveal, move, counting, count }: { fight: Fight; tokens: Shown[]; hand: FightHand; find: (token: string) => void; place: (monsters: Fighter[], hidden: boolean) => Promise<void>; reveal: (tokens: string[]) => void; /** The movement of the one whose turn it is. */ move?: ReactNode; counting: boolean; count: (on: boolean) => void }) {
   const [hidden, setHidden] = useState(true);
   const [placing, setPlacing] = useState(false);
   const tokenOf = (f: Fighter) => tokens.find((t) => (f.kind === "pc" ? !!f.characterId && t.character === f.characterId : t.monster === f.key));
@@ -119,6 +119,13 @@ export function FightDm({ fight, tokens, hand, find, place, reveal }: { fight: F
             {unseen.length === 1 ? "Reveal the hidden one" : `Reveal ${unseen.length} hidden`}
           </button>
         </div>
+      )}
+      {move}
+      {fight.turn !== null && (
+        <label className="check fight-count">
+          <input type="checkbox" checked={counting} onChange={(e) => count(e.target.checked)} />
+          <span>Count movement</span>
+        </label>
       )}
       <div className="fight-do">
         {fight.turn === null ? (

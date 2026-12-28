@@ -13,17 +13,21 @@ import type { SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import type { SeenArea } from "./shared/areas";
+import { MoveBar } from "./MoveBar";
+import { useWay } from "./useWay";
+import type { Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
 
+const NONE: SeenArea[] = [];
 /** A player's table: the scene the DM shows, and their own token to move. */
 export default function PlayerScreen({ campaign, shared = false }: { campaign: string; /** The one screen the players share round a table: it only shows. */ shared?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
-  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined; areas: SeenArea[] }>();
+  const [table, setTable] = useState<{ scene: SeenScene | null; tokens: SeenToken[]; doors: SeenDoor[]; through?: string | null | undefined; picked?: boolean | undefined; party?: { token: string; name: string }[] | undefined; areas: SeenArea[]; counting: boolean; ways: Record<string, Way> }>();
   const [handouts, setHandouts] = useState<{ all: SeenHandout[]; showing: Showing | null }>({ all: [], showing: null });
   /** The handout open here, and the list of them. */
   const [reading, setReading] = useState<string>();
@@ -109,6 +113,12 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     if (table?.scene) view.current?.setGrid(table.scene.grid);
   }, [grid, map?.id]);
   const ruler = useRuler(view, table?.scene?.id, table?.scene?.grid, room.say);
+  // Their own turn: what they've walked, and what's left.
+  const now = fight?.begun && fight.turn !== null ? fight.order[fight.turn] : undefined;
+  const mover = table?.counting && !shared && now?.mine ? tokens.find((t) => t.id === now.token && t.mine) : undefined;
+  const speeds = mover && table?.tokens.find((t) => t.id === mover.id)?.vitals?.speeds;
+  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, tokens);
+  const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
   useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
@@ -238,6 +248,16 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           {...(shared ? { through: table?.through, see: (id: string) => see(id) } : {})}
         >
           {shared && all}
+          {mover && (
+            <MoveBar
+              way={table?.ways[mover.id]}
+              counted={walked}
+              speeds={speeds}
+              high={(mover.height ?? 0) > 0}
+              notes={prone ? [`Prone: standing up costs half your speed (${Math.floor((speeds?.walk ?? 0) / 2)} ft); otherwise you crawl`] : []}
+              act={(act) => void room.say({ type: "way", token: mover.id, act })}
+            />
+          )}
         </FightList>
       )}
       {shared && !fight && table?.scene && party.length > 0 && (

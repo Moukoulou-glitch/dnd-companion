@@ -70,6 +70,7 @@ export function rooms() {
           deleteHandout: async (id: string) => s.deleteHandout(id),
           putBefore: async (id: string | null) => s.putBefore(id),
           setDiagonals: async (d: Diagonals) => s.setDiagonals(d),
+          setCounting: async (on: boolean) => s.setCounting(on),
           setScreen: async (x: Screen) => s.setScreen(x),
           image: async (id: string, dm: boolean, whose: Whose) => s.image(id, dm, whose),
         });

@@ -210,6 +210,8 @@ export const TokenData = z
     senses: z.record(z.string().max(40), z.number().min(0).max(100_000)).optional(),
     /** How high over the scene's ground it is, in feet (below it: less than 0; none: on it). */
     height: Height.optional(),
+    /** Its walking speed in feet, when the DM says it: a creature's with no sheet. */
+    speed: z.number().int().min(0).max(1000).nullable().optional(),
     /** The light it carries. */
     glow: Glow.nullable().optional(),
   })

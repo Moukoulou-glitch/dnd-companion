@@ -11,6 +11,8 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
+import { z } from "zod";
+import { STOPS_MAX, Way, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight } from "@dnd/vtt-contract";
@@ -71,6 +73,7 @@ export interface RoomApi {
   deleteHandout(id: string): Promise<RoomAnswer<{ ok: true }>>;
   putBefore(id: string | null): Promise<RoomAnswer<{ ok: true }>>;
   setDiagonals(how: Diagonals): Promise<RoomAnswer<{ ok: true }>>;
+  setCounting(on: boolean): Promise<RoomAnswer<{ ok: true }>>;
   setScreen(screen: Screen): Promise<RoomAnswer<{ ok: true }>>;
   image(id: string, dm: boolean, whose: Whose): Promise<{ type: string; body: ArrayBuffer } | null>;
 }
@@ -102,6 +105,7 @@ function gridOf(text: string | null): Grid {
 const sceneOut = (r: SceneRow): Scene => ({ id: r.id, name: r.name, map: { id: r.map, width: r.width, height: r.height }, grid: gridOf(r.grid), updatedAt: r.updated_at });
 const SCENES = "SELECT s.id, s.name, s.updated_at, s.grid, m.id AS map, m.width, m.height FROM scenes s JOIN maps m ON m.num = s.map";
 
+const stopAt = (t: { x: number; y: number; height?: number | undefined }): Stop => ({ x: t.x, y: t.y, ...(t.height ? { height: t.height } : {}) });
 export class RoomStore {
   private readonly sql: Sql;
   /** What was read since the last change. Nobody else writes here, so until then it's still so; each row read counts against the day's. */
@@ -653,7 +657,7 @@ export class RoomStore {
       const real = !!look && tokenInSight(look.real, grid.size, t);
       if (!own && (t.hidden || (t.ethereal && !(look && tokenInSight(look.beyond, grid.size, t))) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t)))) return [];
       const who = t.character ? people.get(t.character) : undefined;
-      const vitals = who?.vitals ? Vitals.omit({ senses: true }).safeParse(JSON.parse(who.vitals)) : undefined;
+      const vitals = who?.vitals ? Vitals.omit({ senses: true, ...(mine ? {} : { speeds: true as const }) }).safeParse(JSON.parse(who.vitals)) : undefined;
       const monster = t.monster ? this.fight()?.order.find((e) => e.key === t.monster) : undefined;
       const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && unseen(monster));
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
@@ -689,6 +693,96 @@ export class RoomStore {
   setDiagonals(how: Diagonals): RoomAnswer<{ ok: true }> {
     this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('diagonals', ?)", how);
     return { ok: true, value: { ok: true } };
+  }
+  // ---- Movement in a turn ----
+
+  /** Whether it's counted at all: yes, until the DM turns it off. */
+  counting(): boolean {
+    return this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'counting'")[0]?.value !== "off";
+  }
+  setCounting(on: boolean): RoomAnswer<{ ok: true }> {
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('counting', ?)", on ? "on" : "off");
+    return { ok: true, value: { ok: true } };
+  }
+  /** This turn, by a name of its own (none: no combat has begun). */
+  private turnNow(): string | undefined {
+    const f = this.fight();
+    return f?.turn ? `${f.id} ${f.round} ${f.turn}` : undefined;
+  }
+  /** Only of the one whose turn it is: what others do meanwhile isn't out of their own next turn's movement. */
+  private itsTurn(t: Token): boolean {
+    const f = this.fight();
+    const e = f?.turn ? f.order.find((x) => x.key === f.turn) : undefined;
+    return !!e && (e.kind === "pc" ? !!e.characterId && t.character === e.characterId : t.monster === e.key);
+  }
+  private waysKept(): Record<string, Way> {
+    const turn = this.turnNow();
+    const text = turn && this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'ways'")[0]?.value;
+    if (!text) return {};
+    const kept = JSON.parse(text) as { turn: string; of: unknown };
+    const of = kept.turn === turn ? z.record(Way).safeParse(kept.of) : undefined;
+    return of?.success ? of.data : {};
+  }
+  private keepWay(id: string, way: Way) {
+    this.sql.exec("INSERT OR REPLACE INTO state (key, value) VALUES ('ways', ?)", JSON.stringify({ turn: this.turnNow(), of: { ...this.waysKept(), [id]: way } }));
+  }
+  /** The ways of this turn. One that stands elsewhere than its last step was put there (it grew, say): that's free. */
+  ways(): Record<string, Way> {
+    if (!this.counting()) return {};
+    return Object.fromEntries(
+      Object.entries(this.waysKept()).flatMap(([id, w]) => {
+        const t = this.token(id);
+        return t && this.itsTurn(t) ? [[id, this.upTo(w, t)]] : [];
+      }),
+    );
+  }
+  private upTo(w: Way, t: Token): Way {
+    const last = w.stops.at(-1)!;
+    if (Math.hypot(last.x - t.x, last.y - t.y) < 1 && (last.height ?? 0) === (t.height ?? 0)) return w;
+    return { ...w, stops: [...w.stops.slice(-(STOPS_MAX - 1)), { ...stopAt(t), free: true }] };
+  }
+  /** A player's: their own alone. Where a monster came from isn't theirs to know. */
+  waysOf(whose: Whose): Record<string, Way> {
+    if (whose === "screen") return {};
+    return Object.fromEntries(Object.entries(this.ways()).filter(([id]) => whose.includes(this.token(id)?.character ?? "")));
+  }
+  /** It moved, by someone's hand. */
+  private stepped(was: Token, now: Token) {
+    if (!this.counting() || !this.itsTurn(now)) return;
+    const w = this.waysKept()[now.id];
+    const way: Way = w ? this.upTo(w, was) : { stops: [stopAt(was)], dash: 0 };
+    const [before, last] = [way.stops.at(-2), way.stops.at(-1)!];
+    const step: Stop = { ...stopAt(now), ...(way.how ? { how: way.how } : {}) };
+    const same = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
+    // Higher and higher, five feet at a time: one step.
+    const rising = before && !last.free && same(before, last) && same(last, step) && last.how === step.how;
+    const stops = [...(rising ? way.stops.slice(0, -1) : way.stops), step];
+    // Past what's kept, it's counted from further on; nobody walks so many steps in a turn.
+    this.keepWay(now.id, { ...way, stops: stops.slice(-STOPS_MAX) });
+  }
+  /** What someone does about a token's movement; whether there was anything to do. */
+  way(id: string, act: WayDo): boolean {
+    const t = this.token(id);
+    if (!t || !this.counting() || !this.itsTurn(t)) return false;
+    const kept = this.waysKept()[id];
+    const w: Way = kept ? this.upTo(kept, t) : { stops: [stopAt(t)], dash: 0 };
+    const last = w.stops.at(-1)!;
+    if (act.do === "dash") this.keepWay(id, { ...w, dash: act.dash });
+    else if (act.do === "how") {
+      const { how: _, ...rest } = w;
+      this.keepWay(id, { ...rest, ...(act.how ? { how: act.how } : {}) });
+    } else if (act.do === "again") this.keepWay(id, { ...w, stops: [stopAt(t)], dash: 0 });
+    else if (w.stops.length < 2) return false;
+    else if (act.do === "free") {
+      const { free, ...step } = last;
+      this.keepWay(id, { ...w, stops: [...w.stops.slice(0, -1), free ? step : { ...step, free: true }] });
+    } else {
+      const to = w.stops.at(-2)!;
+      const { id: _, height: __, ...data } = t;
+      this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify({ ...data, x: to.x, y: to.y, ...(to.height ? { height: to.height } : {}) }), id);
+      this.keepWay(id, { ...w, stops: w.stops.slice(0, -1) });
+    }
+    return true;
   }
   /** Whether the shared screen may see through a token: a character's, or a creature's that players may know of. */
   private lends(t: Token): boolean {
@@ -802,6 +896,7 @@ export class RoomStore {
     const t = TokenData.safeParse({ ...now, ...change });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     if (!t.data.height) delete t.data.height;
+    if (t.data.speed == null) delete t.data.speed;
     // A beam that's carried turns the way its bearer goes.
     const { glow } = t.data;
     if (glow?.angle && glow.angle < 360 && !("glow" in change) && Math.hypot(t.data.x - was.x, t.data.y - was.y) > 1) t.data.glow = { ...glow, direction: towards(was, t.data) };
@@ -810,6 +905,8 @@ export class RoomStore {
     this.sql.exec("UPDATE tokens SET image = ?, data = ? WHERE id = ?", t.data.image, JSON.stringify(data), id);
     // A move says nothing new about its looks.
     if (["image", "color", "shape", "size", "fixed", "character"].some((k) => k in change)) this.remember(data);
+    // Another size moves its middle, not itself.
+    if (!("size" in change) && !("fixed" in change) && (Math.hypot(data.x - was.x, data.y - was.y) >= 1 || (data.height ?? 0) !== (was.height ?? 0))) this.stepped(was, { id, ...data });
     if ("image" in change || "truly" in change) this.dropImages();
     return { ok: true, value: { id, ...data } };
   }

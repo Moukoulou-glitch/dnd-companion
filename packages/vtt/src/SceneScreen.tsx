@@ -27,6 +27,9 @@ import { aimed, onGround, tidy, touched, type Area, type SpellArea } from "./sha
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
+import { MoveBar } from "./MoveBar";
+import { useWay } from "./useWay";
+import { heldBy, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -85,6 +88,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [snapping, setSnapping] = useState(snapKept);
   const [shown, setShown] = useState<string | null>();
   const [sight, setSight] = useState<Sight>({ on: false, shared: false, memory: false, ambient: "day" });
+  const [counting, setCounting] = useState(false);
+  const [ways, setWays] = useState<Record<string, Way>>({});
   const [here, setHere] = useState<string[]>([]);
   const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere } = useNumbers(campaign, here.length > 0);
   /** The companion's combat, while there's one. */
@@ -158,6 +163,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       setShown(m.shown);
       setHere(m.here);
       setScreen(m.screen);
+      setCounting(m.counting);
+      setWays(m.ways);
       if (m.scene !== scene.id) return;
       setSight(m.sight);
       heard(m.tokens);
@@ -173,6 +180,23 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     },
   );
   const ruler = useRuler(view, scene.id, grid, room.say);
+  // The one whose turn it is, and what it has to move by.
+  const up = fight?.order.find((f) => f.key === fight.turn);
+  const its = up ? tokens.filter((t) => (up.kind === "pc" ? !!up.characterId && t.character === up.characterId : t.monster === up.key)) : [];
+  const mover = counting ? (its.find((t) => t.id === selected) ?? its.find((t) => ways[t.id]) ?? its[0]) : undefined;
+  const [blocks, setBlocks] = useState<Record<string, Record<string, number>>>({});
+  const block = mover && !mover.character ? (mover.fighter?.creature ?? mover.creature) : undefined;
+  useEffect(() => {
+    if (!block) return;
+    let gone = false;
+    void facts([block]).then((of) => !gone && of[block] && setBlocks((was) => ({ ...was, [block]: of[block]!.speeds })));
+    return () => void (gone = true);
+  }, [block, books.files, facts]);
+  const held = mover?.fighter ? heldBy(mover.fighter.conditions) : [];
+  const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block] : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
+  const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base;
+  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, tokens);
+  const prone = (mover?.character ? mover.numbers?.conditions : mover?.fighter?.conditions)?.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   useEffect(() => tell(room.say), [numbers]);
   const chosen = tokens.find((t) => t.id === selected);
@@ -474,6 +498,24 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
             back();
           }}
           place={placeAll}
+          counting={counting}
+          count={(on) => {
+            setCounting(on);
+            api.setCounting(campaign, on).catch((e) => setError(asError(e)));
+          }}
+          move={
+            mover && (
+              <MoveBar
+                way={ways[mover.id]}
+                counted={walked}
+                speeds={speeds}
+                high={(mover.height ?? 0) > 0}
+                notes={[...(held.length ? [`Can't move: ${held.join(", ")}`] : []), ...(prone ? [`Prone: standing up costs half its speed (${Math.floor((speeds?.walk ?? 0) / 2)} ft); otherwise it crawls`] : [])]}
+                act={(act) => void room.say({ type: "way", token: mover.id, act })}
+                {...(mover.character ? {} : { speed: { value: mover.speed ?? (block ? blocks[block]?.walk : undefined), set: (n) => change(mover.id, { speed: n ?? null }) } })}
+              />
+            )
+          }
           reveal={(ids) => ids.forEach((id) => change(id, { hidden: false }))}
         />
       )}
@@ -502,8 +544,8 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}
           copy={() => {
-            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, height, senses: own, creature, label, name, x, y } = chosen;
-            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(height ? { height } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
+            const { image, color, shape, size, rotation, hidden, glow, invisible, ethereal, truly, height, senses: own, creature, speed, label, name, x, y } = chosen;
+            void place({ image, color, shape, size, rotation, hidden, ...(glow ? { glow } : {}), ...(invisible ? { invisible } : {}), ...(ethereal ? { ethereal } : {}), ...(truly ? { truly } : {}), ...(height ? { height } : {}), ...(own ? { senses: own } : {}), ...(creature ? { creature } : {}), ...(speed !== undefined ? { speed } : {}), character: null, label: nextName(label ?? name, tokens.map((t) => t.label ?? t.name)) }, { x, y }).then((t) => setSelected(t.id), () => undefined);
           }}
           remove={() => setAsking(chosen.id)}
           {...(walls.length || sight.ambient !== "day" ? { eyes, setEyes } : {})}

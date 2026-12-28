@@ -82,7 +82,9 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     return s?.success ? answer(await room.setScreen(s.data)) : fail(400, "That can't be set.", "bad-request");
   }
   if (what === "measure") {
-    const d = at === "PUT " ? Diagonals.safeParse(((await body()) as { diagonals?: unknown } | undefined)?.diagonals) : undefined;
+    const sent = at === "PUT " ? ((await body()) as { diagonals?: unknown; counting?: unknown } | undefined) : undefined;
+    if (typeof sent?.counting === "boolean") return answer(await room.setCounting(sent.counting));
+    const d = sent && Diagonals.safeParse(sent.diagonals);
     return d?.success ? answer(await room.setDiagonals(d.data)) : fail(400, "That can't be set.", "bad-request");
   }
   if (what === "handouts") {
