@@ -74,7 +74,7 @@ export function TokenLooks({ of, whens }: { /** A character's id, or a stat bloc
   return (
     <section className="token-looks">
       <h2 className="sub-head">Pictures on the tabletop</h2>
-      <p className="note">Only you see these. Links from imgur.com: the picture of the token, and others for a form or while something is on.</p>
+      <p className="note">Only you see these. Links from imgur.com: the picture of the token, and others for a form or while something is on (a condition, a spell or a feature by its name; left empty, you pick it on the map).</p>
       {kept && (
         <>
           <div className="look-row">
@@ -98,7 +98,7 @@ export function TokenLooks({ of, whens }: { /** A character's id, or a stat bloc
                 </label>
                 <label>
                   <span>By itself while on</span>
-                  <input className="text" value={r.when} maxLength={60} list={list} placeholder="Nothing: you pick it on the map" onChange={(e) => change(i, { when: e.target.value })} onBlur={() => save(main, rows)} />
+                  <input className="text" value={r.when} maxLength={60} list={list} placeholder="Type or pick: Prone, Rage…" onChange={(e) => change(i, { when: e.target.value })} onBlur={() => save(main, rows)} />
                 </label>
               </div>
               <button

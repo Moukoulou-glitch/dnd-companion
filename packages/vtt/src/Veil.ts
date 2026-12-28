@@ -1,4 +1,4 @@
-import { BlurFilter, Container, Filter, GlProgram, Graphics, Matrix, RenderTexture, Sprite, Texture, type Renderer } from "pixi.js";
+import { AlphaFilter, BlurFilter, Container, Filter, GlProgram, Graphics, Matrix, RenderTexture, Sprite, Texture, type Renderer } from "pixi.js";
 import { bytesOf } from "./shared/fog";
 import { GLOW_STEP, type Looked } from "./shared/look";
 import type { Seen } from "./shared/vision";
@@ -83,6 +83,9 @@ export class Veil {
   private readonly night = new Graphics();
   /** Where darkness is nothing to one's eyes: as if lit, to them alone. */
   private readonly truth = new Graphics();
+  /** Those that see over something low, each by themselves: what one can't see behind it, another may. */
+  private readonly over = new Container();
+  private readonly overTruth = new Container();
   private readonly lamps = new Container();
   private readonly soft = [new BlurFilter({ strength: 2.5, quality: 3 }), new BlurFilter({ strength: 3, quality: 3 })] as const;
   private readonly eyesRoot = new Container();
@@ -94,12 +97,12 @@ export class Veil {
   constructor() {
     for (const c of [this.known, this.areas, this.night, this.truth]) c.blendMode = "add";
     this.known.tint = 0x0000ff;
-    this.sight.addChild(this.known, this.areas, this.night);
+    this.sight.addChild(this.known, this.areas, this.night, this.over);
     this.sight.filters = [this.soft[0]];
     this.eyesRoot.addChild(this.sight);
     this.lamps.filters = [this.soft[1]];
     // Over the lamps: what a filter gives back covers what's under it.
-    this.litRoot.addChild(this.lamps, this.truth);
+    this.litRoot.addChild(this.lamps, this.truth, this.overTruth);
     this.filter = new Filter({
       glProgram: GlProgram.from({ vertex, fragment, name: "sight" }),
       resources: { uLit: this.lit.source, uEyes: this.eyes.source, sightUniforms: { uAmbient: { value: new Float32Array([1, 1, 1]), type: "vec3<f32>" }, uMemory: { value: 0, type: "f32" } } },
@@ -127,12 +130,45 @@ export class Veil {
       // Only as far as the disc goes: past its edge it would begin again.
       g.poly(near).fill({ texture: discTexture(), color, matrix: new Matrix(by, 0, 0, by, e.x - far, e.y - far), textureSpace: "global" });
     };
+    for (const c of [this.over, this.overTruth]) for (const g of c.removeChildren()) g.destroy({ children: true });
+    /** Drawn by itself, less what's hidden from it, and only then added to the rest. */
+    const less = (to: Container, shades: number[][], draw: (g: Container) => void) => {
+      const one = new Container();
+      draw(one);
+      const dark = new Graphics();
+      // Said outright: else it takes its group's way of mixing, and black added to anything hides nothing.
+      dark.blendMode = "normal";
+      for (const s of shades) dark.poly(s).fill(0x000000);
+      one.addChild(dark);
+      // The filter does the adding: what one can't see must not blot out what another can.
+      one.filters = [new AlphaFilter({ alpha: 1, blendMode: "add" })];
+      to.addChild(one);
+    };
+    const truly = look.ambient === "dark" ? 0xf0f0f0 : 0x888888;
     for (const e of look.eyes) {
       if (e.area.length < 6) continue;
+      if (e.shades.length) {
+        less(this.over, e.shades, (to) => {
+          const night = new Graphics();
+          night.blendMode = "add";
+          const area = new Graphics().poly(e.area).fill(0xff0000);
+          area.blendMode = "normal";
+          to.addChild(area, night);
+          about(night, e, e.dark, 0x00ff00);
+        });
+        if (look.ambient !== "day" && e.truth > 0)
+          less(this.overTruth, e.shades, (to) => {
+            const g = new Graphics();
+            g.blendMode = "normal";
+            to.addChild(g);
+            about(g, e, e.truth, truly);
+          });
+        continue;
+      }
       this.areas.poly(e.area).fill(0xff0000);
       about(this.night, e, e.dark, 0x00ff00);
       // At dusk there's some light already.
-      if (look.ambient !== "day") about(this.truth, e, e.truth, look.ambient === "dark" ? 0xf0f0f0 : 0x888888);
+      if (look.ambient !== "day") about(this.truth, e, e.truth, truly);
     }
     this.lamps.removeChildren().forEach((c) => c.destroy({ texture: true, textureSource: true }));
     this.flames = [];
@@ -165,7 +201,7 @@ export class Veil {
         const t = now + f.phase;
         f.sprite.alpha = f.effect === "flame" ? 0.92 + 0.045 * Math.sin(t * 9.1) + 0.035 * Math.sin(t * 14.7 + 1.3) + 0.03 * Math.sin(t * 5.3) : 0.8 + 0.2 * Math.sin(t * 1.6);
       }
-    for (const c of [this.sight, this.truth, this.lamps]) {
+    for (const c of [this.sight, this.truth, this.overTruth, this.lamps]) {
       c.scale.set(scale * HALF);
       c.position.set(left * HALF, top * HALF);
     }

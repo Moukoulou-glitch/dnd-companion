@@ -18,7 +18,7 @@ export interface Tool {
   key(key: string): boolean;
   draw(g: Graphics, scale: number): void;
 }
-export const WALL_COLOURS = { wall: 0xf0a04b, door: 0x55bcb1, open: 0x8fe3a5, window: 0x86b8f5, picked: 0xffffff, secret: 0xd884e8 } as const;
+export const WALL_COLOURS = { wall: 0xf0a04b, door: 0x55bcb1, open: 0x8fe3a5, window: 0x86b8f5, low: 0xf3dc8c, picked: 0xffffff, secret: 0xd884e8 } as const;
 
 /** Draws walls, doors and windows, and picks one to change. */
 export class WallTool implements Tool {
@@ -27,6 +27,8 @@ export class WallTool implements Tool {
   /** New corners go to the grid's (half squares too). Those of other walls come first, always. */
   snapping = false;
   scale = 1;
+  /** How high the next ones are, in feet (none: past everything). */
+  top: number | undefined;
   picked: ReadonlySet<string> = new Set();
   private doing: Drawing = { does: "pick" };
   private path: Corner[] = [];
@@ -48,6 +50,9 @@ export class WallTool implements Tool {
     this.on.redraw();
   }
   private id = () => crypto.randomUUID();
+  private wall(points: Corner[]): Wall {
+    return { id: this.id(), kind: "wall", points, ...(this.top === undefined ? {} : { top: this.top }) };
+  }
   private near(px: number) {
     return px / this.scale;
   }
@@ -136,12 +141,12 @@ export class WallTool implements Tool {
     } else if (this.from) {
       const [[x, y], [r, b]] = [this.from, this.place(p, how)];
       this.from = undefined;
-      if (Math.min(Math.abs(r - x), Math.abs(b - y)) * this.scale > 6) this.on.change({ remove: [], put: [{ id: this.id(), kind: "wall", points: [[x, y], [r, y], [r, b], [x, b], [x, y]] }] });
+      if (Math.min(Math.abs(r - x), Math.abs(b - y)) * this.scale > 6) this.on.change({ remove: [], put: [this.wall([[x, y], [r, y], [r, b], [x, b], [x, y]])] });
     } else if (this.path.length) {
       const all = [...this.path, this.place(p, { ...how, straight: false })];
       this.path = [];
       const points = simplify(all, this.near(2.5));
-      if (points.length > 1 && !(points.length === 2 && Math.hypot(points[0]![0] - points[1]![0], points[0]![1] - points[1]![1]) < this.near(6))) this.on.change({ remove: [], put: chains(points).map((c) => ({ id: this.id(), kind: "wall", points: c })) });
+      if (points.length > 1 && !(points.length === 2 && Math.hypot(points[0]![0] - points[1]![0], points[0]![1] - points[1]![1]) < this.near(6))) this.on.change({ remove: [], put: chains(points).map((c) => this.wall(c)) });
     }
     this.on.redraw();
   }
@@ -170,7 +175,7 @@ export class WallTool implements Tool {
     this.path = [];
     this.on.redraw();
     if (d.does !== "draw" || path.length < 2) return;
-    this.on.change(d.kind === "wall" ? { remove: [], put: chains(path).map((c) => ({ id: this.id(), kind: "wall", points: c })) } : opening(this.walls, d.kind, path[0]!, path[1]!, this.near(12), this.id));
+    this.on.change(d.kind === "wall" ? { remove: [], put: chains(path).map((c) => this.wall(c)) } : opening(this.walls, d.kind, path[0]!, path[1]!, this.near(12), this.id));
   }
   key(key: string): boolean {
     if (key === "Enter" && this.path.length) {
@@ -206,9 +211,22 @@ export class WallTool implements Tool {
     const moved = this.held ? new Map(moveCorner(this.walls, this.held.from, this.held.to).map((w) => [w.id, w])) : undefined;
     for (const was of this.walls) {
       const w = moved?.get(was.id) ?? was;
-      const color = w.kind === "door" ? (w.open ? WALL_COLOURS.open : w.secret ? WALL_COLOURS.secret : WALL_COLOURS.door) : WALL_COLOURS[w.kind];
+      const color = w.kind === "door" ? (w.open ? WALL_COLOURS.open : w.secret ? WALL_COLOURS.secret : WALL_COLOURS.door) : w.top !== undefined ? WALL_COLOURS.low : WALL_COLOURS[w.kind];
       line(w.points, 0x0c1018, w.kind === "wall" ? 6 : 9, 0.7);
-      line(w.points, color, w.kind === "wall" ? 3 : 5, w.open ? 0.55 : 1);
+      if (w.top === undefined || w.kind !== "wall") line(w.points, color, w.kind === "wall" ? 3 : 5, w.open ? 0.55 : 1);
+      else {
+        // One may see over it: in dashes, as long as they are on any map.
+        const [on, off] = [9 / scale, 6 / scale];
+        for (let i = 1; i < w.points.length; i++) {
+          const [[ax, ay], [bx, by]] = [w.points[i - 1]!, w.points[i]!];
+          const long = Math.hypot(bx - ax, by - ay) || 1;
+          for (let d = 0; d < long; d += on + off) {
+            const e = Math.min(long, d + on);
+            g.moveTo(ax + ((bx - ax) * d) / long, ay + ((by - ay) * d) / long).lineTo(ax + ((bx - ax) * e) / long, ay + ((by - ay) * e) / long);
+          }
+        }
+        g.stroke({ color, width: 3 / scale, cap: "round" });
+      }
       if (this.picked.has(w.id)) {
         line(w.points, WALL_COLOURS.picked, 1.5);
         if (this.picked.size === 1) for (const c of w.points) dot(c, 5, WALL_COLOURS.picked);
@@ -229,7 +247,7 @@ export class WallTool implements Tool {
       return;
     }
     if (d.does !== "draw") return;
-    const color = WALL_COLOURS[d.kind];
+    const color = d.kind === "wall" && this.top !== undefined ? WALL_COLOURS.low : WALL_COLOURS[d.kind];
     const p = this.pointer;
     if (this.from && p) {
       const [[x, y], [r, b]] = [this.from, this.place(p, this.how)];

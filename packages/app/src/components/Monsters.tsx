@@ -82,7 +82,7 @@ export function Monsters() {
           ‹ All monsters
         </button>
         <StatBlockView c={c} />
-        <TokenLooks key={c.id} of={c.id} whens={["Bloodied", ...CONDITIONS]} />
+        <TokenLooks key={c.id} of={c.id} whens={["Bloodied", "Down", ...CONDITIONS]} />
         <div className="admin-actions">
           {mine(c) ? (
             <>

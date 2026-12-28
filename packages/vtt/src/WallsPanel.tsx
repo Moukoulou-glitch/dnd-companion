@@ -3,6 +3,36 @@ import type { Drawing, WallTool } from "./WallTool";
 import type { Grid } from "./shared/table";
 import type { Things } from "./useThings";
 import type { Wall } from "./shared/walls";
+import { LOW_FEET } from "./shared/tall";
+
+/** Past everything; low enough to be seen over; or so many feet. `value`: null when those picked differ. */
+function Top({ value, set }: { value: number | undefined | null; set: (top: number | undefined) => void }) {
+  const [typed, setTyped] = useState(value ? String(value) : "");
+  useEffect(() => setTyped(value ? String(value) : ""), [value]);
+  const keep = () => {
+    const n = Math.round(Number(typed));
+    if (n >= 1 && n <= 200) n !== value && set(n);
+    else setTyped(value ? String(value) : "");
+  };
+  return (
+    <fieldset className="wall-top">
+      <legend>Height</legend>
+      <div className="row">
+        <button type="button" className="chip" aria-pressed={value === undefined} title="Nobody sees over it, however high they are" onClick={() => set(undefined)}>
+          Full
+        </button>
+        <button type="button" className="chip" aria-pressed={value === LOW_FEET} title={`A fence, a hedge, a low wall: ${LOW_FEET} feet`} onClick={() => set(LOW_FEET)}>
+          Low
+        </button>
+        <label className="row">
+          <input className="field short" inputMode="numeric" value={typed} placeholder="–" aria-label="Height in feet" onChange={(e) => setTyped(e.target.value)} onBlur={keep} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+          <span>ft</span>
+        </label>
+      </div>
+      {value !== undefined && <p className="muted small">Those higher than it see over it, but not right behind it. A creature behind it shows, unless it's low enough itself (prone, or Tiny).</p>}
+    </fieldset>
+  );
+}
 
 type Does = "pick" | "erase" | Wall["kind"];
 
@@ -12,6 +42,12 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
   const [how, setHow] = useState<"corners" | "room" | "hand">("corners");
   const [snapping, setSnapping] = useState(false);
   const [sure, setSure] = useState(false);
+  /** The next walls': past everything till the DM says otherwise. */
+  const [top, setTop] = useState<number>();
+  useEffect(() => {
+    tool.top = top;
+    return () => void (tool.top = undefined);
+  }, [tool, top]);
   const { all: walls, change, undo } = tools;
   const one = picked.size === 1 ? walls.find((w) => picked.has(w.id)) : undefined;
   useEffect(() => {
@@ -50,6 +86,11 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
       </div>
     </fieldset>
   );
+  const solid = walls.filter((w) => picked.has(w.id) && w.kind === "wall");
+  const topped = (w: Wall, to: number | undefined): Wall => {
+    const { top: _, ...rest } = w;
+    return to === undefined ? rest : { ...rest, top: to };
+  };
   const put = (w: Wall) => change({ remove: [], put: [w] });
   const flag = (w: Wall, what: "open" | "locked" | "secret", text: string) => (
     <label className="row check">
@@ -79,6 +120,7 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
       </div>
       {radio<Does>("Tool", does, (v) => (setDoes(v), pick([])), [["wall", "Wall (W)"], ["door", "Door (D)"], ["window", "Window (N)"], ["pick", "Select (S)"], ["erase", "Erase (E)"]])}
       {does === "wall" && radio("Draw", how, setHow, [["corners", "Corners"], ["room", "Room"], ["hand", "Freehand"]])}
+      {does === "wall" && <Top value={top} set={setTop} />}
       <p className="small">{hint}</p>
       {does !== "pick" && does !== "erase" && grid.type === "square" && (
         <label className="row check">
@@ -87,6 +129,7 @@ export function WallsPanel({ tool, tools, grid, picked, pick, close }: { tool: W
         </label>
       )}
       {does !== "pick" && does !== "erase" && <p className="muted small">Drag with the right button to move the map. Shift keeps a wall straight; Alt joins it to nothing.</p>}
+      {does === "pick" && solid.length > 0 && <Top value={solid.every((w) => w.top === solid[0]!.top) ? solid[0]!.top : null} set={(to) => change({ remove: [], put: solid.map((w) => topped(w, to)) })} />}
       {does === "pick" && one && (
         <div className="numbers">
           <label className="stack">

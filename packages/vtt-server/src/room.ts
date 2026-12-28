@@ -13,6 +13,7 @@ import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/sha
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
 import { Face } from "../../vtt/src/shared/faces";
+import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../../vtt/src/shared/tall";
 import { STOPS_MAX, Way, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
@@ -394,19 +395,23 @@ export class RoomStore {
     const eyes = this.eyes.at(scene.id, this.wallsEdition(scene.id), scene, () => {
       const w = this.walls(scene.id);
       return w.ok ? w.value.walls : [];
-    });
+    }, gridOf(scene.grid).size);
     const all = this.tokens(scene.id);
     const tokens = all.ok ? all.value.tokens : [];
     const cell = gridOf(scene.grid).size;
     // One that hides still sees, for its own player.
     const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(t.character) || (s.shared && !t.hidden)));
-    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
+    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf(this.standing(t), cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
-    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, t.size) }] : []))];
+    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell, lampSet(l.height, cell)) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, lampHeld(t, cell), t.size) }] : []))];
     const look = new Look(eyes, viewers, glows.filter((x) => !x.g.darkness).map((x) => x.at), s.ambient, glows.filter((x) => x.g.darkness).map((x) => ({ x: x.at.x, y: x.at.y, radius: x.at.bright })));
     this.looks.set(key, look);
     return look;
+  }
+  /** A token as it stands: up in the air, or flat on the ground. */
+  private standing<T extends Token>(t: T): T & { prone: boolean } {
+    return { ...t, prone: isProne(t.character ? this.vitals(t.character)?.conditions : t.monster ? this.fight()?.order.find((e) => e.key === t.monster)?.conditions : undefined) };
   }
   private vitals(character: string): Vitals | undefined {
     const text = this.rows<{ vitals: string | null }>("SELECT vitals FROM people WHERE character = ?", character)[0]?.vitals;
@@ -477,7 +482,7 @@ export class RoomStore {
     const shown = this.shown();
     const row = shown ? this.scene(shown) : undefined;
     const look = row && this.inSight(row, characters);
-    const door = look && this.eyes.doors(look.sees).find((d) => d.id === id);
+    const door = look && this.eyes.doors((p) => look.sees(p, { up: 0, top: feetToPx(DOOR_FEET, gridOf(row.grid).size) })).find((d) => d.id === id);
     if (!row || !door || !!door.open === open) return undefined;
     if (door.locked) return "locked";
     return this.changeWalls(row.id, { remove: [], put: [{ ...door, open }] }).ok ? "done" : undefined;
@@ -660,18 +665,19 @@ export class RoomStore {
       const mine = whose !== "screen" && !!t.character && whose.includes(t.character);
       // The shared screen, seeing through all of the party, has each of them, as each has their own.
       const own = mine || t.id === through || (through === null && !!t.character && !t.hidden);
-      const real = !!look && tokenInSight(look.real, grid.size, t);
-      if (!own && (t.hidden || (t.ethereal && !(look && tokenInSight(look.beyond, grid.size, t))) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, t)))) return [];
+      const it = this.standing(t);
+      const real = !!look && tokenInSight(look.real, grid.size, it);
+      if (!own && (t.hidden || (t.ethereal && !(look && tokenInSight(look.beyond, grid.size, it))) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, it)))) return [];
       const who = t.character ? people.get(t.character) : undefined;
       const vitals = who?.vitals ? Vitals.omit({ senses: true, ...(mine || whose === "screen" ? {} : { speeds: true as const }) }).safeParse(JSON.parse(who.vitals)) : undefined;
       const monster = t.monster ? this.fight()?.order.find((e) => e.key === t.monster) : undefined;
       const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && unseen(monster));
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
       const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
-      const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, t)) ? "invisible" : undefined;
+      const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, it)) ? "invisible" : undefined;
       return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}) }];
     });
-    const doors = (look ? this.eyes.doors(look.sees) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
+    const doors = (look ? this.eyes.doors((p) => look.sees(p, { up: 0, top: feetToPx(DOOR_FEET, grid.size) })) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },
       tokens,
@@ -850,7 +856,7 @@ export class RoomStore {
     const cell = gridOf(row.grid).size;
     const over = this.coveredBy(scene);
     const look = this.inSight(row, whose);
-    const there = { ...t, ...to };
+    const there = this.standing({ ...t, ...to });
     return (!over || tokenOpen(over, cell, there)) && (!look || tokenInSight(t.ethereal ? look.beyond : look.sees, cell, there));
   }
   /** The DM moves any; a player, a character of theirs that they see. */

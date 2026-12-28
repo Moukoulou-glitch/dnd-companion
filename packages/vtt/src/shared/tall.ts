@@ -1,0 +1,39 @@
+/** How high eyes, bodies, lamps and low walls are, in feet; on a map, in its pixels. */
+import { FEET_A_SQUARE } from "./lights";
+
+/** What "Low" means, when nobody says otherwise: a fence, a hedge, a parapet. */
+export const LOW_FEET = 4;
+/** A lamp set down hangs or stands about here. */
+export const LAMP_FEET = 6;
+/** One that's carried, over the ground its bearer stands on. */
+const HELD_FEET = 4;
+/** A door's frame: seen over whatever is lower. */
+export const DOOR_FEET = 7;
+/** Flat on the ground. */
+const LYING_FEET = 1.5;
+/** By squares across: Tiny, Small or Medium, Large, Huge, Gargantuan. Its eyes are at its top, or near enough. */
+const tall = (size: number) => (size < 1 ? 1.5 : size < 2 ? 5.5 : size < 3 ? 9 : size < 4 ? 15 : 25);
+export const feetToPx = (feet: number, cell: number) => (feet / FEET_A_SQUARE) * cell;
+
+export interface Standing {
+  size: number;
+  height?: number | undefined;
+  prone?: boolean | undefined;
+}
+/** A body on a map: the ground it's on (or the air it's in), and its top, where its eyes are. */
+export interface Stature {
+  up: number;
+  top: number;
+}
+export function statureOf(t: Standing, cell: number): Stature {
+  const up = t.height ?? 0;
+  const body = t.prone ? Math.min(LYING_FEET, tall(t.size)) : tall(t.size);
+  // Deep in a pit its eyes are still a little over its own ground: what's level with the scene is as it ever was.
+  return { up: feetToPx(up, cell), top: feetToPx(Math.max(0.5, up + body), cell) };
+}
+export const lampHeld = (t: Standing, cell: number) => ({ up: feetToPx(t.height ?? 0, cell), high: feetToPx(Math.max(0.5, (t.height ?? 0) + Math.min(HELD_FEET, tall(t.size))), cell) });
+/** One set down: only what's over the usual height takes from how far it reaches along the ground. */
+export const lampSet = (height: number | undefined, cell: number) => ({ up: feetToPx(Math.max(0, (height ?? LAMP_FEET) - LAMP_FEET), cell), high: feetToPx(Math.max(0.5, height ?? LAMP_FEET), cell) });
+/** How far along the ground something reaches that's so high over it. */
+export const along = (reach: number, up: number) => (!up ? reach : reach > Math.abs(up) ? Math.sqrt(reach * reach - up * up) : 0);
+export const isProne = (conditions: readonly string[] | undefined) => !!conditions?.some((c) => /^prone\b/i.test(c));

@@ -1588,3 +1588,11 @@ button.turn-chip:hover {
 .face-pick[data-worn="true"] {
   border-color: var(--line);
 }
+.wall-top .row {
+  align-items: center;
+  gap: 8px;
+}
+.wall-top .field {
+  width: 60px;
+  text-align: center;
+}

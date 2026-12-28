@@ -9,7 +9,7 @@ export const Glow = z.object({ bright: Feet, dim: Feet, color: z.string().regex(
 export type Glow = z.infer<typeof Glow>;
 /** As far as a map reaches (table.ts, MAP_SIDE), and some. */
 const At = z.number().min(-16_384).max(32_768);
-export const Light = Glow.extend({ id: z.string().uuid(), x: At, y: At, off: z.boolean().optional() }).strict();
+export const Light = Glow.extend({ id: z.string().uuid(), x: At, y: At, off: z.boolean().optional(), /** Feet over the ground (none: about a man's height). */ height: z.number().int().min(0).max(1000).optional() }).strict();
 export type Light = z.infer<typeof Light>;
 export const Lights = z.object({ edition: z.number().int(), lights: z.array(Light) });
 export type Lights = z.infer<typeof Lights>;

@@ -41,7 +41,7 @@ function numbers(c: SavedCharacter): Numbers {
   const g = glance(ch, sheet, registry);
   return {
     ...g,
-    active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max)],
+    active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     size: across(sheet.shape?.size ?? sheet.size.now),
     sizeWhy: sheet.shape ? [sheet.shape.name, ...(sheet.shape.sizeWhy ?? []).map((w) => w.split(":")[0]!)] : sheet.size.why.map((w) => w.split(":")[0]!),

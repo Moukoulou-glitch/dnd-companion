@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { MAP_SIDE } from "./table";
+import { feetToPx } from "./tall";
 import type { Wall as Side } from "./vision";
 
 export const CORNERS_MAX = 200;
@@ -19,6 +20,8 @@ export const Wall = z
     open: z.boolean().optional(),
     locked: z.boolean().optional(),
     secret: z.boolean().optional(),
+    /** A wall's height in feet, when one may see over it. None: it reaches past everything. */
+    top: z.number().int().min(1).max(200).optional(),
   })
   .strict();
 export type Wall = z.infer<typeof Wall>;
@@ -34,9 +37,9 @@ export const closed = (w: Wall) => w.points.length > 3 && same(w.points[0]!, w.p
 const same = (a: Corner, b: Corner, by = 0.5) => Math.hypot(a[0] - b[0], a[1] - b[1]) < by;
 const far = (a: Corner, b: Corner) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-/** What stops the eye, piece by piece: walls, and doors that are shut. */
-export function blocks(walls: Wall[]): Side[] {
-  return walls.flatMap((w) => (w.kind === "window" || (w.kind === "door" && w.open) ? [] : w.points.slice(1).map((b, i) => ({ ax: w.points[i]![0], ay: w.points[i]![1], bx: b[0], by: b[1] }))));
+/** What stops the eye, piece by piece: walls, and doors that are shut. `cell`: the grid's, for how high the low ones are. */
+export function blocks(walls: Wall[], cell = 100): Side[] {
+  return walls.flatMap((w) => (w.kind === "window" || (w.kind === "door" && w.open) ? [] : w.points.slice(1).map((b, i) => ({ ax: w.points[i]![0], ay: w.points[i]![1], bx: b[0], by: b[1], ...(w.kind === "wall" && w.top !== undefined ? { top: feetToPx(w.top, cell) } : {}) }))));
 }
 
 /** The nearest corner of any wall within `by` of a point: new ones join on to it. */
@@ -95,7 +98,7 @@ export function opening(walls: Wall[], kind: "door" | "window", from: Corner, to
   const around = ring && e - s > total / 2;
   const left: Corner[][] = around ? [part(wall.points, s, e)] : ring ? [[...part(wall.points, e, total), ...part(wall.points, 0, s).slice(1)]] : [part(wall.points, 0, s), part(wall.points, e, total)];
   // What's left over of a corner isn't a wall.
-  const put = left.filter((p) => p.length > 1).map((points): Wall => ({ id: id(), kind: "wall", points }));
+  const put = left.filter((p) => p.length > 1).map((points): Wall => ({ ...wall, id: id(), points }));
   return { remove: [wall.id], put: [...put, made([a.at, b.at])] };
 }
 

@@ -7,6 +7,8 @@ export interface Wall {
   ay: number;
   bx: number;
   by: number;
+  /** How high it reaches, in the map's pixels (none: past everything). */
+  top?: number | undefined;
 }
 export interface Point {
   x: number;
@@ -30,7 +32,7 @@ export function splitWalls(walls: Wall[]): Wall[] {
       if (t > 1e-6 && t < 1 - 1e-6 && u > -1e-6 && u < 1 + 1e-6) cuts.push(t);
     }
     cuts.sort((a, b) => a - b);
-    for (let k = 1; k < cuts.length; k++) if (cuts[k]! - cuts[k - 1]! > 1e-6) out.push({ ax: w.ax + dx * cuts[k - 1]!, ay: w.ay + dy * cuts[k - 1]!, bx: w.ax + dx * cuts[k]!, by: w.ay + dy * cuts[k]! });
+    for (let k = 1; k < cuts.length; k++) if (cuts[k]! - cuts[k - 1]! > 1e-6) out.push({ ax: w.ax + dx * cuts[k - 1]!, ay: w.ay + dy * cuts[k - 1]!, bx: w.ax + dx * cuts[k]!, by: w.ay + dy * cuts[k]!, ...(w.top === undefined ? {} : { top: w.top }) });
   }
   return out;
 }
@@ -202,12 +204,43 @@ export class Seen {
     return fresh;
   }
   /** Marks the squares whose middle is in an area (within a circle, if there's one), and where `only` says so. How many are new. */
-  fill(area: Polygon, circle?: Point & { radius: number }, only?: Seen): number {
+  fill(area: Polygon, circle?: Point & { radius: number }, only?: Seen, /** Parts of it that aren't in it after all. */ but: readonly Polygon[] = []): number {
     let fresh = 0;
     const { step } = this;
     let [top, bottom] = [Infinity, -Infinity];
     for (const p of area) [top, bottom] = [Math.min(top, p.y), Math.max(bottom, p.y)];
     const xs: number[] = [];
+    // Row by row, what's missing from it: put together, so that however many lie over one another it's asked once.
+    const missing = new Map<number, [number, number][]>();
+    const [first, last] = circle ? [Math.max(top, circle.y - circle.radius), Math.min(bottom, circle.y + circle.radius)] : [top, bottom];
+    for (const p of but) {
+      let [t, b] = [Infinity, -Infinity];
+      for (const q of p) [t, b] = [Math.min(t, q.y), Math.max(b, q.y)];
+      for (let j = Math.max(0, Math.ceil(Math.max(t, first) / step - 0.5)); j < this.down && (j + 0.5) * step <= Math.min(b, last); j++) {
+        const y = (j + 0.5) * step;
+        const cross: number[] = [];
+        for (let i = 0, k = p.length - 1; i < p.length; k = i++) {
+          const [a, c] = [p[i]!, p[k]!];
+          if (a.y > y !== c.y > y) cross.push(((c.x - a.x) * (y - a.y)) / (c.y - a.y) + a.x);
+        }
+        cross.sort((a, c) => a - c);
+        for (let i = 0; i + 1 < cross.length; i += 2) {
+          const gap: [number, number] = [cross[i]! / step - 0.5, cross[i + 1]! / step - 0.5];
+          const row = missing.get(j);
+          if (row) row.push(gap);
+          else missing.set(j, [gap]);
+        }
+      }
+    }
+    for (const row of missing.values()) {
+      row.sort((a, c) => a[0] - c[0]);
+      let n = 0;
+      for (const g of row) {
+        if (n && g[0] <= row[n - 1]![1]) row[n - 1]![1] = Math.max(row[n - 1]![1], g[1]);
+        else row[n++] = g;
+      }
+      row.length = n;
+    }
     for (let j = Math.max(0, Math.floor(top / step)); j < Math.min(this.down, Math.ceil(bottom / step)); j++) {
       const y = (j + 0.5) * step;
       xs.length = 0;
@@ -216,6 +249,7 @@ export class Seen {
         if (a.y > y !== b.y > y) xs.push(((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x);
       }
       xs.sort((a, b) => a - b);
+      const gaps = missing.get(j);
       let [left, right] = [-Infinity, Infinity];
       if (circle) {
         const h = circle.radius ** 2 - (y - circle.y) ** 2;
@@ -226,7 +260,17 @@ export class Seen {
         const from = Math.max(0, Math.ceil(Math.max(left, xs[i]!) / step - 0.5));
         const to = Math.min(this.across - 1, Math.floor(Math.min(right, xs[i + 1]!) / step - 0.5));
         const row = j * this.across;
-        for (let x = from; x <= to; x++) if (!this.bits[row + x] && (!only || only.bits[row + x])) fresh += this.bits[row + x] = 1;
+        let g = 0;
+        for (let x = from; x <= to; x++) {
+          if (gaps) {
+            while (g < gaps.length && gaps[g]![1] < x) g++;
+            if (g < gaps.length && gaps[g]![0] <= x) {
+              x = Math.floor(gaps[g]![1]);
+              continue;
+            }
+          }
+          if (!this.bits[row + x] && (!only || only.bits[row + x])) fresh += this.bits[row + x] = 1;
+        }
       }
     }
     return fresh;
@@ -280,4 +324,93 @@ export function bounded(area: Polygon, from: Point, radius = Infinity, holes: re
     }
   }
   return out;
+}
+
+/** An area seen from a point, and the ground in it that's behind something low: seen over, but not right behind. */
+export interface View {
+  area: Polygon;
+  shades: Polygon[];
+}
+/**
+ * The ground a low wall hides from an eye over it, as far as `reach`: from the wall on, to where the line over its
+ * top comes down. Only behind the pieces of it that are in sight (`area`): of the rest nothing is said.
+ * `eye`: how high; `past`: so much of what's right behind it still shows (the wall itself is drawn there).
+ */
+export function shade(from: Point, eye: number, w: Wall, area: Polygon, reach: number, past = 0): Polygon[] {
+  const top = w.top ?? Infinity;
+  if (top >= eye || top <= 0) return [];
+  const [ax, ay, bx, by] = [w.ax - from.x, w.ay - from.y, w.bx - from.x, w.by - from.y];
+  const [dx, dy] = [bx - ax, by - ay];
+  // Seen edge on, or stood upon.
+  if (Math.abs(ax * by - ay * bx) < 1e-6 * Math.hypot(dx, dy) + 1e-9) return [];
+  const t0 = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+  if (Math.hypot(ax + dx * t0, ay + dy * t0) > reach) return [];
+  const cuts = [0, 1];
+  for (let i = 0, j = area.length - 1; i < area.length; j = i++) {
+    const [p, q] = [area[j]!, area[i]!];
+    const [ex, ey] = [q.x - p.x, q.y - p.y];
+    const d = dx * ey - dy * ex;
+    if (Math.abs(d) < 1e-9) continue;
+    const [ox, oy] = [p.x - w.ax, p.y - w.ay];
+    const t = (ox * ey - oy * ex) / d;
+    const u = (ox * dy - oy * dx) / d;
+    if (t > 1e-9 && t < 1 - 1e-9 && u > -1e-9 && u < 1 + 1e-9) cuts.push(t);
+  }
+  cuts.sort((a, b) => a - b);
+  const k = eye / (eye - top);
+  const at = (t: number, by: number): Point => ({ x: from.x + (ax + dx * t) * by, y: from.y + (ay + dy * t) * by });
+  const out: Polygon[] = [];
+  let open: [number, number] | undefined;
+  const put = () => {
+    if (!open) return;
+    const [s, e] = open;
+    open = undefined;
+    const near = (t: number) => 1 + past / Math.max(past, Math.hypot(ax + dx * t, ay + dy * t), 1e-6);
+    if (near(s) < k || near(e) < k) out.push([at(s, Math.min(k, near(s))), at(e, Math.min(k, near(e))), at(e, k), at(s, k)]);
+  };
+  for (let i = 1; i < cuts.length; i++) {
+    const [s, e] = [cuts[i - 1]!, cuts[i]!];
+    if (e - s < 1e-7) continue;
+    const m = (s + e) / 2;
+    if (within(area, w.ax + dx * m, w.ay + dy * m)) open = [open?.[0] ?? s, e];
+    else put();
+  }
+  put();
+  return out;
+}
+function within(p: Polygon, x: number, y: number): boolean {
+  let is = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [a, b] = [p[i]!, p[j]!];
+    if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) is = !is;
+  }
+  return is;
+}
+/** Whether the line between two points in the air passes over every wall that has a top. */
+export function clears(walls: readonly Wall[], a: Point, az: number, b: Point, bz: number): boolean {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  for (const w of walls) {
+    const [ex, ey] = [w.bx - w.ax, w.by - w.ay];
+    const d = dx * ey - dy * ex;
+    if (Math.abs(d) < 1e-9) continue;
+    const [ox, oy] = [w.ax - a.x, w.ay - a.y];
+    const t = (ox * ey - oy * ex) / d;
+    if (t <= 0 || t >= 1) continue;
+    const u = (ox * dy - oy * dx) / d;
+    if (u >= 0 && u <= 1 && az + (bz - az) * t <= (w.top ?? Infinity)) return false;
+  }
+  return true;
+}
+const boxes = new WeakMap<Polygon, [number, number, number, number]>();
+/** Those of some shapes that come anywhere near a box: most lie elsewhere. */
+export function about(shapes: readonly Polygon[], left: number, top: number, right: number, bottom: number): Polygon[] {
+  return shapes.filter((s) => {
+    let b = boxes.get(s);
+    if (!b) {
+      b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of s) b = [Math.min(b[0], p.x), Math.min(b[1], p.y), Math.max(b[2], p.x), Math.max(b[3], p.y)];
+      boxes.set(s, b);
+    }
+    return b[0] <= right && b[2] >= left && b[1] <= bottom && b[3] >= top;
+  });
 }

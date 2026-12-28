@@ -17,6 +17,7 @@ import type { Seen } from "./shared/vision";
 import type { Tool } from "./WallTool";
 import { Eyes } from "./shared/eyes";
 import { reach, type Ambient, type Glow, type Light } from "./shared/lights";
+import { isProne, lampHeld, lampSet, statureOf } from "./shared/tall";
 import { sensesOf, Look, glowing, type Looked } from "./shared/look";
 import type { Wall } from "./shared/walls";
 import { COVERED, OPEN, tileIndex, type Shape } from "./shared/fog";
@@ -388,7 +389,7 @@ export class MapView {
   tryEyes(t: Trying | undefined) {
     this.eyes = t;
     this.eyesDrawn = undefined;
-    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls);
+    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls, this.grid.size);
     this.ask();
   }
   private look1() {
@@ -403,18 +404,19 @@ export class MapView {
     this.tokens.eyes = undefined;
     if (!t || !at) return this.unveil();
     const cell = this.grid.size;
-    const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1 })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size }] : []))];
-    const lit = glows.map(({ g, x, y, size }) => ({ dark: !!g.darkness, at: glowing(g, { x, y }, cell, size) }));
+    const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1, how: lampSet(l.height, cell) })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size, how: lampHeld(k, cell) }] : []))];
+    const lit = glows.map(({ g, x, y, size, how }) => ({ dark: !!g.darkness, at: glowing(g, { x, y }, cell, how, size) }));
+    const standing = (o: Drawn) => ({ ...o, prone: isProne(o.numbers?.conditions) });
     const look = new Look(
       this.theirs,
-      [{ x: at.x, y: at.y, ...sensesOf(t.senses, cell, chosen.size) }],
+      [{ x: at.x, y: at.y, ...statureOf(standing(chosen), cell), ...sensesOf(t.senses, cell, chosen.size) }],
       lit.filter((l) => !l.dark).map((l) => l.at),
       t.ambient,
       lit.filter((l) => l.dark).map((l) => ({ x: l.at.x, y: l.at.y, radius: l.at.bright })),
     );
     this.veiled().set(look.told(), undefined);
     // Those it sees through its senses: the invisible whole, an illusion for what it is.
-    this.tokens.eyes = (o) => (o.id === chosen.id || !o.faint || o.faint === "ethereal" || o.hidden ? (o.truly?.as === "illusion" && !o.faint && tokenInSight(look.real, cell, o) ? "illusion" : o.faint) : tokenInSight(look.feels, cell, o) ? undefined : o.faint);
+    this.tokens.eyes = (o) => (o.id === chosen.id || !o.faint || o.faint === "ethereal" || o.hidden ? (o.truly?.as === "illusion" && !o.faint && tokenInSight(look.real, cell, standing(o)) ? "illusion" : o.faint) : tokenInSight(look.feels, cell, standing(o)) ? undefined : o.faint);
   }
   /** Dragged by someone else. */
   dragged(id: string, x: number, y: number) {

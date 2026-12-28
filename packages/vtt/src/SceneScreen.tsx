@@ -31,6 +31,7 @@ import { EndedNote } from "./EndedNote";
 import { MoveBar } from "./MoveBar";
 import { TokenMenu, type MenuAt } from "./TokenMenu";
 import { Toolbar, type Icon, type ToolButton } from "./Toolbar";
+import { feetToPx } from "./shared/tall";
 import { useEnded } from "./useEnded";
 import { useFaces } from "./useFaces";
 import { FacePick } from "./FacePick";
@@ -251,7 +252,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     const a = areas.find((x) => x.id === area);
     if (!a || !spreading) return [];
     const seen = walls.length ? (from: { x: number; y: number }) => {
-      const open = sides.at(JSON.stringify(walls), 0, scene.map, () => walls).from(from);
+      const open = sides.at(JSON.stringify(walls), 0, scene.map, () => walls, grid.size).from(from, undefined, feetToPx(5.5, grid.size));
       return (p: { x: number; y: number }) => inside(open, p);
     } : undefined;
     return touched(a, tokens, grid.size, seen);

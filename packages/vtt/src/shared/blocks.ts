@@ -4,7 +4,8 @@
  */
 import { TILE, levelsOf, tilesAt, type TileOf } from "./table";
 import { COVERED, OPEN } from "./fog";
-import { Seen, type Point, type Polygon } from "./vision";
+import { statureOf, type Standing, type Stature } from "./tall";
+import { Seen, about, type Point, type Polygon } from "./vision";
 
 /** What's been seen is remembered in squares of this side: eight to a block. */
 export const SEEN_STEP = TILE / 8;
@@ -19,8 +20,8 @@ type Size = { width: number; height: number };
 
 export const seenOf = (map: Size) => new Seen(map.width, map.height, SEEN_STEP);
 /** Marks what an area shows, and what bounds it: a wall in sight is seen itself. How much of it is new. */
-export function note(seen: Seen, area: Polygon): number {
-  return seen.fill(area) + seen.outline(area);
+export function note(seen: Seen, area: Polygon, /** What of it something low hides. */ but: readonly Polygon[] = []): number {
+  return seen.fill(area, undefined, undefined, but) + seen.outline(area, but.length ? (p) => !about(but, p.x, p.y, p.x, p.y).some((s) => inside(s, p)) : undefined);
 }
 export function packBits(s: Seen): Uint8Array {
   const out = new Uint8Array(Math.ceil(s.bits.length / 8));
@@ -85,13 +86,14 @@ export function inside(p: Polygon, { x, y }: Point): boolean {
   return is;
 }
 /** Whether any of a token is in sight: the middle of a square it stands on, or well towards that square's corners. */
-export function tokenInSight(sees: (p: Point) => boolean, cell: number, t: { x: number; y: number; size: number }): boolean {
+export function tokenInSight(sees: (p: Point, body: Stature) => boolean, cell: number, t: { x: number; y: number } & Standing): boolean {
+  const body = statureOf(t, cell);
   const n = Math.max(1, Math.round(t.size));
   const by = cell * 0.35 * Math.min(1, t.size);
   for (let i = 0; i < n; i++)
     for (let j = 0; j < n; j++) {
       const [x, y] = [t.x + (i - (n - 1) / 2) * cell, t.y + (j - (n - 1) / 2) * cell];
-      for (const [dx, dy] of [[0, 0], [-by, -by], [by, -by], [by, by], [-by, by]] as const) if (sees({ x: x + dx, y: y + dy })) return true;
+      for (const [dx, dy] of [[0, 0], [-by, -by], [by, -by], [by, by], [-by, by]] as const) if (sees({ x: x + dx, y: y + dy }, body)) return true;
     }
   return false;
 }

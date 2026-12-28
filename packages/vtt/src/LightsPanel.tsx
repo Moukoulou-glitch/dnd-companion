@@ -3,6 +3,8 @@ import type { LightTool } from "./LightTool";
 import { KINDS, glowOf, kindOf, type Ambient, type Glow, type Light } from "./shared/lights";
 import type { Sight } from "./shared/live";
 import type { Things } from "./useThings";
+import { HeightField } from "./HeightField";
+import { LAMP_FEET } from "./shared/tall";
 
 const AMBIENTS: [Ambient, string][] = [["day", "Day"], ["dusk", "Dusk"], ["dark", "Dark"]];
 const TELLS: Record<Ambient, string> = {
@@ -120,8 +122,9 @@ export function LightsPanel({ tool, things, sight, setSight, picked, pick, close
       {!sight.on && <p className="problem">Players see light and dark only while Vision is on for this scene.</p>}
       {one ? (
         <div className="numbers">
-          <GlowFields glow={glowOf(one)} change={(g) => change({ remove: [], put: [{ id: one.id, x: one.x, y: one.y, ...(one.off ? { off: true } : {}), ...g }] })} />
+          <GlowFields glow={glowOf(one)} change={(g) => change({ remove: [], put: [{ id: one.id, x: one.x, y: one.y, ...(one.off ? { off: true } : {}), ...(one.height !== undefined ? { height: one.height } : {}), ...g }] })} />
           {one.angle !== undefined && one.angle < 360 && <p className="muted small">Or drag the white dot on the map to aim it.</p>}
+          <HeightField value={one.height ?? LAMP_FEET} set={(height) => change({ remove: [], put: [{ ...one, height: Math.max(0, Math.min(1000, height)) }] })} />
           <label className="row check">
             <input type="checkbox" checked={!one.off} onChange={(e) => change({ remove: [], put: [{ ...one, off: !e.target.checked }] })} />
             <span>Lit</span>
