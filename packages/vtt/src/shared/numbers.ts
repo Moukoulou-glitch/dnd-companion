@@ -1,4 +1,5 @@
 import type { SpellArea } from "./areas";
+import type { Aura } from "./auras";
 import type { Kind, Turn } from "./turns";
 import type { Glance } from "@dnd/engine";
 import type { CharacterOp } from "@dnd/vtt-contract";
@@ -21,6 +22,9 @@ export interface Numbers extends Glance {
   turn?: Turn;
   /** It may end its turn where others are, by its form or a feature. */
   shares?: boolean;
+  /** Its conditions as its token shows them: those a spell brings too, exhaustion with its level. */
+  signs: string[];
+  auras: Aura[];
   /** What's on it now, by name: effects, stances, how hurt it is. For the DM's page (which picture it wears), told to nobody. */
   active: string[];
   /** The stat block it has turned into. */

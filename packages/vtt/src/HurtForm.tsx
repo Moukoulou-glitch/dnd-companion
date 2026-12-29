@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { signOf } from "./shared/signs";
 
 const TYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"];
 const CONDITIONS = ["blinded", "charmed", "deafened", "frightened", "grappled", "incapacitated", "invisible", "paralyzed", "petrified", "poisoned", "prone", "restrained", "stunned", "unconscious"];
@@ -57,6 +58,9 @@ export function Conditions({ on, busy = false, set }: { on: string[]; busy?: boo
       <div className="chips">
         {CONDITIONS.map((c) => (
           <button key={c} type="button" className="chip" aria-pressed={on.includes(c)} disabled={busy} onClick={() => set(c, !on.includes(c))}>
+            <svg className="sign" viewBox="0 0 24 24" aria-hidden="true" style={{ background: `#${signOf(c).color.toString(16).padStart(6, "0")}` }}>
+              <path d={signOf(c).d} />
+            </svg>
             {c}
           </button>
         ))}

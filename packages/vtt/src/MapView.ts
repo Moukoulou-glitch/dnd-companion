@@ -440,6 +440,7 @@ export class MapView {
   }
   setTokens(tokens: Drawn[], selected: string | undefined, group?: ReadonlySet<string>) {
     this.tokens.set(tokens, selected, group);
+    this.spread.auras = tokens.flatMap((t) => (t.auras ?? []).map((is) => ({ on: t.id, is })));
     this.ask();
   }
   /** The middle of the screen, on the map. */
@@ -527,8 +528,8 @@ export class MapView {
     this.lines();
     this.drawing.clear();
     this.tool?.draw(this.drawing, this.scale);
-    const more = this.tokens.draw(this.scale, this.world.x, this.world.y);
-    this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y);
+    const moving = this.tokens.draw(this.scale, this.world.x, this.world.y);
+    const more = this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y, this.calm.matches) || moving;
     const on = this.ways.way && this.tokens.heading(this.ways.way.token);
     this.ways.draw(on && { ...on, ...(this.snapping ? snap(this.grid, on.size, on.x, on.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);

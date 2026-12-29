@@ -1596,3 +1596,28 @@ button.turn-chip:hover {
   width: 60px;
   text-align: center;
 }
+
+/* The signs of conditions, on their buttons as on the tokens. */
+.chip .sign {
+  width: 1.35em;
+  height: 1.35em;
+  margin: -0.2em 0.4em -0.2em -0.35em;
+  padding: 0.15em;
+  border-radius: 50%;
+  vertical-align: middle;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.auras {
+  display: grid;
+  gap: 0.35rem;
+}
+.aura-dot {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+}

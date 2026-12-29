@@ -15,6 +15,7 @@ import { useNumbers } from "./useNumbers";
 import { WallTool } from "./WallTool";
 import { WallsPanel } from "./WallsPanel";
 import { LightTool } from "./LightTool";
+import { aurasOfSpells, auraTo, within, type Aura, type Standing } from "./shared/auras";
 import { LightsPanel } from "./LightsPanel";
 import { useThings } from "./useThings";
 import type { Light } from "./shared/lights";
@@ -34,6 +35,7 @@ import { Toolbar, type Icon, type ToolButton } from "./Toolbar";
 import { feetToPx } from "./shared/tall";
 import { useEnded } from "./useEnded";
 import { useFaces } from "./useFaces";
+import { AuraPick } from "./AuraPick";
 import { FacePick } from "./FacePick";
 import { useToolKeys } from "./useToolKeys";
 import { useWay } from "./useWay";
@@ -215,6 +217,28 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
   );
+  /** Who carries which auras, and who stands in them. */
+  const carried = useMemo(
+    () => tokens.map((t): Standing => ({ id: t.id, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
+    [tokens],
+  );
+  const drawnAuras = useMemo(() => {
+    const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
+    return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on, grid, ruler.diagonals) };
+  }, [carried, tokens, grid, ruler.diagonals]);
+  const aurasOn = (t: (typeof tokens)[number]) => (
+    <AuraPick
+      token={t}
+      all={carried}
+      grid={grid}
+      diagonals={ruler.diagonals}
+      change={(c) => change(t.id, c)}
+      pick={(ids) => {
+        setMenu(undefined);
+        now.many(ids);
+      }}
+    />
+  );
   const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies);
   const { crowded, close: uncrowd } = useEnded(fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, grid.size);
   // What it has left, on its token and in the list; and its feet, the same on the map and on its sheet.
@@ -365,9 +389,9 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, [campaign, scene]);
   useEffect(() => {
     // A monster's bar and shield: the combat's numbers.
-    const drawn = tokens.map((t) => ({ ...t, numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
-    view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(crowded.some((c) => c.id === t.id) ? { crowded: true } : {}), ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}) })), selected, group);
-  }, [tokens, selected, group, fight, crowded.map((c) => c.id).join()]);
+    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter?.conditions ?? t.numbers?.signs ?? [], numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
+    view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(crowded.some((c) => c.id === t.id) ? { crowded: true } : {}), ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}), auras: drawnAuras.of.get(t.id) as Aura[] | undefined, within: drawnAuras.in[t.id] })), selected, group);
+  }, [drawnAuras, tokens, selected, group, fight, crowded.map((c) => c.id).join()]);
   // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
   // before tokens kept theirs only learns whose it is.
   const others = tokens.filter((t) => t.fighter?.creature && t.creature !== t.fighter.creature).map((t) => `${t.id} ${t.fighter!.creature}`).join();
@@ -456,7 +480,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           marks={menuOf.fighter ? monsterMarks(menuOf.fighter.used, true) : menuOf.numbers?.turn && { action: menuOf.numbers.turn.action > 0, bonus: menuOf.numbers.turn.bonus, reaction: menuOf.numbers.turn.reaction }}
           changes={changes}
           change={change}
-          faces={<FacePick campaign={campaign} token={menuOf} faces={faces} change={(c) => change(menuOf.id, c)} />}
+          faces={<><FacePick campaign={campaign} token={menuOf} faces={faces} change={(c) => change(menuOf.id, c)} />{aurasOn(menuOf)}</>}
           open={() => {
             setMenu(undefined);
             now.select(menuOf.id);
@@ -536,7 +560,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           characters={characters}
           fight={fight}
           changes={changes}
-          faces={<FacePick campaign={campaign} token={chosen} faces={faces} change={(c) => change(chosen.id, c)} />}
+          faces={<><FacePick campaign={campaign} token={chosen} faces={faces} change={(c) => change(chosen.id, c)} />{aurasOn(chosen)}</>}
           sharing={chosen.numbers?.shares ? "by its sheet" : blocks[blockOf(chosen) ?? ""]?.shares}
           // Another size belongs elsewhere on the grid: a Large one stands on a corner.
           change={(c) => change(chosen.id, c.fixed === false && chosen.numbers ? { ...c, ...resized(grid, chosen, chosen.numbers.size) } : c.size !== undefined && snapping ? { ...c, ...snap(grid, c.size, chosen.x, chosen.y) } : c)}

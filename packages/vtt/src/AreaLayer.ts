@@ -1,4 +1,5 @@
 import { Container, Graphics, Text } from "pixi.js";
+import type { Aura } from "./shared/auras";
 import { lying, onGround, type Bearer, type SeenArea } from "./shared/areas";
 
 const ring = (at: { x: number; y: number }, r: number) => Array.from({ length: 96 }, (_, i) => ({ x: at.x + r * Math.cos((i * Math.PI) / 48), y: at.y + r * Math.sin((i * Math.PI) / 48) }));
@@ -47,6 +48,11 @@ export class AreaLayer {
   areas: SeenArea[] = [];
   /** In hand: in place of its own, or a new one. */
   doing?: (() => SeenArea | undefined) | undefined;
+  /** Those that go with a token by themselves, by the token's id. */
+  auras: { on: string; is: Aura }[] = [];
+  /** How far out each is: it grows as it comes, and fades as it goes. */
+  private readonly out = new Map<string, { on: string; is: Aura; at: number }>();
+  private last = 0;
   touched: { id: string; how: "in" | "edge" }[] = [];
   private readonly texts: Text[] = [];
   constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined, /** Where a token is seen, for its ring. */ private readonly seen: (id: string) => Bearer | undefined) {}
@@ -62,13 +68,32 @@ export class AreaLayer {
     this.grounds.set(a.id, { key, is });
     return is;
   }
-  draw(cell: number, scale: number, left: number, top: number) {
+  /** Whether one of the auras is still on its way. */
+  draw(cell: number, scale: number, left: number, top: number, calm = true): boolean {
     const g = this.shapes.clear();
     const rings = this.rings.clear();
     const px = 1 / scale;
     const doing = this.doing?.();
     let used = 0;
-    for (const a of [...this.areas.filter((x) => x.id !== doing?.id), ...(doing ? [doing] : [])]) {
+    const now = performance.now();
+    const step = calm ? 1 : 1 - Math.exp(-Math.min(50, now - this.last) / 130);
+    this.last = now;
+    let more = false;
+    // One the DM drew by hand for the same thing stands in for it.
+    const wanted = new Map<string, { on: string; is: Aura }>(this.auras.flatMap((x) => (this.areas.some((a) => a.on === x.on && a.label === x.is.name) ? [] : [[`${x.on} ${x.is.name} ${x.is.feet}`, x] as const])));
+    for (const [k, x] of wanted) this.out.set(k, { ...x, at: this.out.get(k)?.at ?? 0 });
+    const auras: (SeenArea & { at: number; quiet: boolean })[] = [];
+    for (const [k, x] of this.out) {
+      const to = wanted.has(k) ? 1 : 0;
+      x.at = Math.abs(to - x.at) < 0.01 ? to : x.at + (to - x.at) * step;
+      if (x.at !== to) more = true;
+      if (x.at) auras.push({ id: k, shape: "sphere", size: x.is.feet, color: x.is.color, on: x.on, x: 0, y: 0, at: x.at, quiet: !!x.is.quiet, ...(x.is.quiet ? {} : { label: x.is.name }) });
+      else if (!to) this.out.delete(k);
+    }
+    const all: (SeenArea & { at?: number; quiet?: boolean })[] = [...auras, ...this.areas.filter((x) => x.id !== doing?.id), ...(doing ? [doing] : [])];
+    for (const a of all) {
+      const { at = 1, quiet = false } = a;
+      const own = a.at !== undefined;
       const who = a.on ? this.bearer(a.on) : undefined;
       if (a.on && !who) continue;
       const l = lying(a, cell, who);
@@ -77,20 +102,21 @@ export class AreaLayer {
       if (down !== "all") {
         // From above; what isn't at the ground there is only an outline.
         for (const [width, c, alpha] of [[5, 0x0c1018, 0.55], [2.5, color, 1]] as const) {
-          dashes(g, l.corners ?? ring(l.from, l.circle!), 11 * px, 8 * px);
-          g.stroke({ color: c, width: width * px, alpha });
+          dashes(g, l.corners ?? ring(l.from, l.circle! * at), 11 * px, 8 * px);
+          g.stroke({ color: c, width: width * px, alpha: alpha * at * (quiet ? 0.5 : 1) });
         }
       }
       if (down !== "none") {
         const on = down === "all" ? l : down;
-        const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle) : g.poly(on.corners!));
-        shape().fill({ color, alpha: 0.24 }).stroke({ color: 0x0c1018, width: 5 * px, alpha: 0.55, join: "round" });
-        shape().stroke({ color, width: 2.5 * px, join: "round" });
+        const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle * at) : g.poly(on.corners!));
+        shape().fill({ color, alpha: (quiet ? 0.07 : 0.24) * at }).stroke({ color: 0x0c1018, width: (quiet ? 3 : 5) * px, alpha: (quiet ? 0.3 : 0.55) * at, join: "round" });
+        shape().stroke({ color, width: (quiet ? 1.5 : 2.5) * px, alpha: (quiet ? 0.7 : 1) * at, join: "round" });
         if (a.rough) {
           hatch(g, on.corners ?? ring(l.from, on.circle!), cell / 3);
           g.stroke({ color, width: 1.5 * px, alpha: 0.75 });
         }
       }
+      if (quiet) continue;
       const words = [a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
       if (!words) continue;
       let t = this.texts[used];
@@ -103,14 +129,18 @@ export class AreaLayer {
       used++;
       if (t.text !== words) t.text = words;
       t.visible = true;
+      t.alpha = at;
       // Over its highest point.
       const [x, y] = l.circle !== undefined ? [l.from.x, l.from.y - l.circle] : [l.corners!.reduce((s, p) => s + p.x, 0) / l.corners!.length, Math.min(...l.corners!.map((p) => p.y))];
-      t.position.set(Math.round(left + x * scale), Math.round(top + y * scale - 4));
+      // One that goes with a token by itself has its name below: over it are the signs of those inside.
+      t.anchor.set(0.5, own ? 0 : 1);
+      t.position.set(Math.round(left + x * scale), Math.round(own && l.circle !== undefined ? top + (l.from.y + l.circle * at) * scale + 4 : top + y * scale - 4));
     }
     for (const t of this.texts.slice(used)) t.visible = false;
     for (const { id, how } of this.touched) {
       const t = this.seen(id);
       if (t) rings.circle(t.x, t.y, (t.size * cell) / 2 + 3 * px).stroke({ color: how === "in" ? 0xff7a59 : 0xf2d27a, width: (how === "in" ? 4 : 2.5) * px });
     }
+    return more;
   }
 }

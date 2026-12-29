@@ -86,7 +86,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => {
         const i = fight?.order.findIndex((f) => f.token === t.id) ?? -1;
         const f = fight?.order[i];
-        return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f && fight!.begun && !f.out && !f.monster && t.vitals ? { marks: marksOf(t.vitals.turn, i === fight!.turn, fight!.round) } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true } : {}) } : {}) };
+        return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals, signs: t.vitals.signs ?? t.vitals.conditions } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f && fight!.begun && !f.out && !f.monster && t.vitals ? { marks: marksOf(t.vitals.turn, i === fight!.turn, fight!.round) } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true } : {}) } : {}) };
       }),
     [table, moved, fight],
   );

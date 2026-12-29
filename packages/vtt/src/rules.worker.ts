@@ -6,6 +6,7 @@ import packs from "virtual:content-packs";
 import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
+import { aurasOf } from "./shared/auras";
 import { VEIL } from "./shared/look";
 import { sharingBy } from "./shared/movement";
 import { turnOf } from "./shared/turns";
@@ -43,6 +44,9 @@ function numbers(c: SavedCharacter): Numbers {
     ...g,
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
+    // One that brings others with it (Unconscious: prone too) is said once.
+    signs: [...new Set(sheet.effects.flatMap((e) => (e.id.startsWith("condition:") ? [e.exhaustion ? `${e.name} ${e.exhaustion}` : e.name] : e.includes.filter((i) => i.id.startsWith("condition:")).map((i) => i.name))).map((n) => n.toLowerCase().slice(0, 60)))].slice(0, 40),
+    auras: aurasOf({ concentration: ch.concentration?.spell, effects: sheet.effects, toggles: ch.toggles, features: sheet.featureTags, paladin: ch.classes.find((x) => x.class === "class:paladin")?.level ?? 0 }),
     size: across(sheet.shape?.size ?? sheet.size.now),
     sizeWhy: sheet.shape ? [sheet.shape.name, ...(sheet.shape.sizeWhy ?? []).map((w) => w.split(":")[0]!)] : sheet.size.why.map((w) => w.split(":")[0]!),
     // In another form, that form's own.

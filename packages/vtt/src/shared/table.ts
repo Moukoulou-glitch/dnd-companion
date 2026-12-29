@@ -186,6 +186,9 @@ const TokenPlace = {
 /** Feet from a scene's ground: how high, or how deep, something may be. */
 export const [HEIGHT_MIN, HEIGHT_MAX] = [-1000, 10_000];
 export const Height = z.number().int().min(HEIGHT_MIN).max(HEIGHT_MAX);
+/** Who sees a token's auras. */
+export const AuraTo = z.enum(["all", "dm", "off"]);
+export type AuraTo = z.infer<typeof AuraTo>;
 export const TokenData = z
   .object({
     ...TokenLook,
@@ -216,6 +219,8 @@ export const TokenData = z
     speed: z.number().int().min(0).max(1000).nullable().optional(),
     /** It may end its turn where others are (Incorporeal Movement, a swarm): the DM says so, when its stat block isn't here to. */
     shares: z.boolean().optional(),
+    /** Who sees its auras (none: a character's everyone, a monster's the DM). */
+    aura: AuraTo.optional(),
     /** The light it carries. */
     glow: Glow.nullable().optional(),
   })

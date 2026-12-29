@@ -10,6 +10,7 @@ import { Eyes } from "../../vtt/src/shared/eyes";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
+import { aurasOfSpells, auraTo, within, type Standing } from "../../vtt/src/shared/auras";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
 import { Face } from "../../vtt/src/shared/faces";
@@ -661,7 +662,9 @@ export class RoomStore {
     const people = new Map(this.rows<{ character: string; name: string | null; vitals: string | null }>("SELECT character, name, vitals FROM people").map((r) => [r.character, r]));
     const all = this.tokens(id);
     const through = whose === "screen" ? (this.through() ?? null) : undefined;
-    const tokens = (all.ok ? all.value.tokens : []).flatMap((t): SeenToken[] => {
+    /** Which side each is on, for whom an aura is: said to nobody. */
+    const sides = new Map<string, Pick<Standing, "side" | "down">>();
+    const seen = (all.ok ? all.value.tokens : []).flatMap((t): SeenToken[] => {
       const mine = whose !== "screen" && !!t.character && whose.includes(t.character);
       // The shared screen, seeing through all of the party, has each of them, as each has their own.
       const own = mine || t.id === through || (through === null && !!t.character && !t.hidden);
@@ -669,14 +672,18 @@ export class RoomStore {
       const real = !!look && tokenInSight(look.real, grid.size, it);
       if (!own && (t.hidden || (t.ethereal && !(look && tokenInSight(look.beyond, grid.size, it))) || (over && !tokenOpen(over, grid.size, t)) || (look && !tokenInSight(look.sees, grid.size, it)))) return [];
       const who = t.character ? people.get(t.character) : undefined;
-      const vitals = who?.vitals ? Vitals.omit({ senses: true, ...(mine || whose === "screen" ? {} : { speeds: true as const }) }).safeParse(JSON.parse(who.vitals)) : undefined;
+      const vitals = who?.vitals ? Vitals.omit({ senses: true, auras: true, ...(mine || whose === "screen" ? {} : { speeds: true as const }) }).safeParse(JSON.parse(who.vitals)) : undefined;
       const monster = t.monster ? this.fight()?.order.find((e) => e.key === t.monster) : undefined;
       const invisible = t.invisible || (vitals?.success && vitals.data.invisible) || (!t.character && unseen(monster));
       // Truesight's: the form behind the form. Said to nobody else, not even that there's one.
       const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, it)) ? "invisible" : undefined;
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}) }];
+      const auras = auraTo(t) !== "all" ? [] : t.character ? (this.vitals(t.character)?.auras ?? []) : aurasOfSpells([...(monster?.effects ?? []), monster?.concentration]);
+      sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
     });
+    const inside = seen.some((t) => t.auras) ? within(seen.map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
+    const tokens = seen.map((t) => (inside[t.id] ? { ...t, within: inside[t.id]! } : t));
     const doors = (look ? this.eyes.doors((p) => look.sees(p, { up: 0, top: feetToPx(DOOR_FEET, grid.size) })) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },

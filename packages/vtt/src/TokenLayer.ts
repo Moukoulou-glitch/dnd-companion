@@ -1,14 +1,16 @@
-import { Container, Graphics, Sprite, Text, Texture } from "pixi.js";
+import { Container, Graphics, GraphicsContext, GraphicsPath, Matrix, Sprite, Text, Texture } from "pixi.js";
 import { imageUrl } from "./api";
 import type { Faint, Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
+import type { Aura, Within } from "./shared/auras";
+import { RINGS, signOf } from "./shared/signs";
 import { peek, piles, under, type Place } from "./shared/stack";
 import type { Token } from "./shared/table";
 import { KINDS, inWords, type Kind, type Marks } from "./shared/turns";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean; /** The conditions on it, by name. */ signs?: string[]; /** What surrounds it. */ auras?: Aura[] | undefined; /** The auras it stands in. */ within?: Within[] | undefined };
 /** The DM's, with the name to show (its own label, or its character's). */
 export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
@@ -41,10 +43,26 @@ interface Made {
   fade?: { old: Container; from?: number } | undefined;
   /** How lit each of its marks is: on its way to all or nothing. */
   lit: Partial<Record<Kind, number>>;
+  /** The signs over it, by what they say: how far each has come out, or gone. */
+  pins: Map<string, { g: Graphics; at: number }>;
+  /** So many more than there's room for. */
+  rest: Text;
   looks: string;
 }
 const UNIT = 100;
 const FADE_MS = 650;
+/** Each sign is made once, for all tokens: twelve across from its middle. */
+const made = new Map<string, GraphicsContext>();
+function pin(d: string, color: number, ink: number): GraphicsContext {
+  const key = `${color} ${d}`;
+  let c = made.get(key);
+  if (!c) {
+    c = new GraphicsContext().circle(0, 0, 12).fill({ color }).stroke({ color: 0x0c1018, width: 2.5 });
+    c.path(new GraphicsPath(d).transform(new Matrix(0.72, 0, 0, 0.72, -8.64, -8.64))).stroke({ color: ink, width: 1.8, cap: "round", join: "round" });
+    made.set(key, c);
+  }
+  return c;
+}
 /** Action, bonus action, reaction: told apart by shape as by colour (TurnChips has the same). */
 const MARKS: Record<Kind, number> = { action: 0x5fd38a, bonus: 0xffa94d, reaction: 0xd79bff };
 
@@ -137,8 +155,10 @@ export class TokenLayer {
         const old = m && !this.still.matches && m.token.image !== t.image && m.token.shape === t.shape && !m.fade ? m.face : undefined;
         old?.removeFromParent();
         const was = m && { x: m.x, y: m.y, alpha: m.alpha, out: m.out, bar: m.bar, lit: m.lit };
+        const pins = m && [...m.pins].map(([k, p]) => [k, p.at] as const);
         if (m) this.drop1(t.id);
         m = Object.assign(this.make(t, looks), was);
+        for (const [k, at] of pins ?? []) this.pinned(m, k, at);
         if (old) {
           m.body.addChildAt(old, 1);
           m.fade = { old, ...(t.image ? {} : { from: performance.now() }) };
@@ -172,6 +192,8 @@ export class TokenLayer {
     m.ac.destroy();
     m.high.destroy();
     m.temp.destroy();
+    m.rest.destroy();
+    for (const p of m.pins.values()) p.g.destroy();
   }
 
   private make(t: Drawn, looks: string): Made {
@@ -182,11 +204,13 @@ export class TokenLayer {
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
     face.addChild(letters);
-    const m: Made = { token: t, lit: {}, out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    const m: Made = { token: t, lit: {}, pins: new Map(), rest: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }), out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
     m.high.anchor.set(0, 0.5);
     m.temp.anchor.set(0.5);
+    m.rest.anchor.set(0.5);
+    m.rest.visible = false;
     if (t.image)
       void this.picture(t.image).then((texture) => {
         if (this.gone || this.made.get(t.id) !== m) return;
@@ -203,7 +227,7 @@ export class TokenLayer {
         this.changed();
       });
     body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
-    this.labels.addChild(m.ac, m.high, m.temp, m.label);
+    this.labels.addChild(m.ac, m.high, m.temp, m.rest, m.label);
     return m;
   }
   /** The DM's, trying a token's eyes: how that one has another (none: as told). */
@@ -388,6 +412,7 @@ export class TokenLayer {
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
       more = this.fill(m, now - before) || more;
       if (!low && side * scale >= 34) more = this.marks(m, left + x * scale, top + y * scale, side * scale, now - before) || more;
+      more = this.signs(m, left + x * scale, top + y * scale, low ? 0 : side * scale, now - before) || more;
       this.numbers(m, left + x * scale, top + y * scale, side * scale, t.id === told, low);
       if (pile && pile.of > 1 && !low && side * scale >= 26) this.count(counted++, pile.of, left + (x + side * 0.46) * scale, top + (y + side * 0.06) * scale);
       if (t.turn) {
@@ -469,6 +494,62 @@ export class TokenLayer {
     });
     return more;
   }
+  /** One of its signs, made: a condition by its name, an aura by "~", its colour and its name. */
+  private pinned(m: Made, key: string, at = 0) {
+    const s = key.startsWith("~") ? pin(RINGS, parseInt(key.slice(2, 8), 16), 0x0c1018) : pin(signOf(key).d, signOf(key).color, 0xffffff);
+    const p = { g: new Graphics(s), at };
+    this.labels.addChildAt(p.g, 1);
+    m.pins.set(key, p);
+    return p;
+  }
+  /** Over it, clear of its picture: the conditions on it, then the auras it stands in. Each pops out as it comes. Whether one is still on its way. */
+  private signs(m: Made, x: number, y: number, side: number, ms: number): boolean {
+    const t = m.token;
+    const want = [...(t.signs ?? []), ...(t.within ?? []).map((w) => `~${w.color} ${w.name}`)];
+    for (const k of want) if (!m.pins.has(k)) this.pinned(m, k);
+    m.rest.visible = false;
+    if (!m.pins.size) return false;
+    const r = Math.max(7, Math.min(13, side * 0.13));
+    const row = Math.max(2, Math.floor((side * 1.15) / (2 * r + 2)));
+    const room = 2 * row;
+    const shown = want.length > room ? want.slice(0, room - 1) : want;
+    const of = want.length > room ? room : shown.length;
+    const up = y - side / 2 - r - Math.max(2, side * 0.1);
+    const place = (i: number) => {
+      const inRow = Math.min(row, of - Math.floor(i / row) * row);
+      return [Math.round(x + ((i % row) - (inRow - 1) / 2) * (2 * r + 2)), Math.round(up - Math.floor(i / row) * (2 * r + 2))] as const;
+    };
+    let more = false;
+    const alpha = t.hidden || this.faintOf(t) ? 0.7 : 1;
+    for (const [k, p] of m.pins) {
+      const i = shown.indexOf(k);
+      const to = i < 0 ? 0 : 1;
+      p.at = this.still.matches || Math.abs(to - p.at) < 0.02 ? to : p.at + (to - p.at) * (1 - Math.exp(-Math.min(50, ms) / 110));
+      if (p.at !== to) more = true;
+      if (!p.at && !want.includes(k)) {
+        p.g.destroy();
+        m.pins.delete(k);
+        continue;
+      }
+      p.g.visible = side >= 24 && p.at > 0;
+      if (i >= 0) p.g.position.set(...place(i));
+      // A little past its size on the way, so that a new one is noticed.
+      p.g.scale.set((r / 12) * (p.at + 1.6 * p.at * (1 - p.at)));
+      p.g.alpha = alpha * Math.min(1, p.at * 1.5);
+    }
+    if (want.length > room && side >= 24) {
+      const text = `+${want.length - shown.length}`;
+      if (m.rest.text !== text) m.rest.text = text;
+      m.rest.visible = true;
+      m.rest.position.set(...place(room - 1));
+    }
+    return more;
+  }
+  /** What the signs over it say, and what it carries round it. */
+  private wordsOf(t: Drawn): string {
+    const big = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
+    return [t.signs?.map(big).join(", "), t.auras?.length ? `Around it: ${t.auras.map((a) => `${a.name} (${a.feet} ft)`).join(", ")}` : "", t.within?.length ? `In: ${t.within.map((w) => w.name).join(", ")}` : ""].filter(Boolean).map((l) => `\n${l}`).join("");
+  }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */
   private numbers(m: Made, x: number, y: number, side: number, told: boolean, /** Under another: that one's are shown. */ low: boolean) {
     const n = m.token.numbers;
@@ -500,7 +581,8 @@ export class TokenLayer {
       const a = side * 0.26;
       this.bars.moveTo(x - a, y - a).lineTo(x + a, y + a).moveTo(x + a, y - a).lineTo(x - a, y + a).stroke({ color: 0xc23b48, width: Math.max(3, side * 0.09), cap: "round", alpha });
     }
-    if (told && !n && (m.token.health || faint)) this.tell([m.token.health, faint].filter(Boolean).join(" · "), x, bottom);
+    const words = told ? this.wordsOf(m.token) : "";
+    if (told && !n && (m.token.health || faint || words)) this.tell(([m.token.health, faint].filter(Boolean).join(" · ") + words).replace(/^\n/, ""), x, bottom);
     if (!n) return;
     if (side >= 18) {
       const w = side * 0.78;
@@ -545,7 +627,7 @@ export class TokenLayer {
     }
     if (told) {
       const left = m.token.marks ? `\n${inWords(m.token.marks)}` : "";
-      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}${left}`, x, bottom);
+      this.tell(`${n.hp}${n.temp ? ` + ${n.temp}` : ""} / ${n.max} HP · AC ${n.ac}${n.missing?.length ? " (?)" : ""}${faint ? ` · ${faint}` : ""}${left}${words}`, x, bottom);
     }
   }
   /** Words under the name of the one pointed at or selected. */
