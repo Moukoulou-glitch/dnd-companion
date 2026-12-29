@@ -31,12 +31,12 @@ describe("L3: a hill hides what's behind it", () => {
     expect([3150, 3250].map((x) => seen(e, p, 300, x, 1200))).toEqual([false, true]);
     expect([500, 1500, 3500].map((x) => seen(e, { x: 1200, y: 1200 }, 310, x, 1200))).toEqual([true, true, true]);
   });
-  it("a peak hides the far side of the hill it's on; out of a deep pit one sees no ground, into it all of it", () => {
+  it("a peak hides the far side of the hill it's on; out of a deep pit one sees only the ground about its rim, into it all of it", () => {
     const e = eyes([box(1, 10, 800, 800, 2000, 2000), box(2, 20, 1200, 1200, 1600, 1600)]);
     expect([900, 1300, 1800, 2500].map((x) => seen(e, { x: 300, y: 1400 }, EYE, x, 1400))).toEqual([true, true, false, false]);
     const pit = eyes([box(3, -10, 1000, 1000, 1600, 1600)]);
-    expect([[1100, 1100], [1700, 1300], [500, 500]].map(([x, y]) => seen(pit, { x: 1300, y: 1300 }, -90, x!, y!))).toEqual([true, false, false]);
-    expect(seen(pit, { x: 1300, y: 1300 }, 20, 1700, 1300)).toBe(true);
+    expect([[1100, 1100], [1700, 1300], [2100, 1300], [500, 500]].map(([x, y]) => seen(pit, { x: 1300, y: 1300 }, -90, x!, y!))).toEqual([true, true, false, false]);
+    expect(seen(pit, { x: 1300, y: 1300 }, 20, 2100, 1300)).toBe(true);
     expect(seen(pit, { x: 500, y: 1300 }, EYE, 1300, 1300)).toBe(true);
   });
   it("behind a wall nothing's said of a hill; of one in sight, only where it's in sight", () => {
@@ -56,6 +56,25 @@ describe("L3: a hill hides what's behind it", () => {
     expect(look({ x: 1250, y: 700 }, EYE)).toEqual([true, false, false, false, false, false, false]);
     // On the second, with the third a little over it, and the fourth over that.
     expect(look({ x: 1250, y: 1150 }, 200 + EYE)).toEqual([true, true, true, true, false, false, false]);
+  });
+  it("the top of a cliff: nothing of it from its foot, its edge from further off, all of it from as high", () => {
+    const e = eyes([box(1, 70, 1000, 1000, 1500, 2000)]);
+    const deep = (x: number, eye = EYE) => [...Array(100)].filter((_, i) => seen(e, { x, y: 1500 }, eye, 1003 + i * 5, 1500)).length * 5;
+    expect(deep(950)).toBe(5);
+    // A person there would show three feet in from 37 feet off.
+    expect(deep(250)).toBe(65);
+    expect(deep(950, 1400)).toBe(500);
+    // Nor somebody who stands on it, but at its edge.
+    const line = (ax: number, bx: number) => e.clear({ x: ax, y: 1500 }, EYE, { x: bx, y: 1500 }, 1400 + EYE);
+    expect([line(950, 1050), line(100, 1050), line(100, 1400)]).toEqual([false, true, false]);
+    expect(e.clear({ x: 1050, y: 1500 }, 1400 + EYE, { x: 950, y: 1500 }, EYE)).toBe(true);
+  });
+  it("his street of 70, 70, 80 and 90 feet: from 37 feet off the first hides the rest, from a square further back it doesn't", () => {
+    const step = (n: number, feet: number, k: number) => box(n, feet, 1000 + k * 100, 1000, 1100 + k * 100, 1400);
+    const e = eyes([step(1, 70, 0), step(2, 70, 1), step(3, 80, 2), step(4, 90, 3)]);
+    const edges = (x: number) => [1003, 1103, 1203, 1303].map((at) => seen(e, { x, y: 1200 }, EYE, at, 1200));
+    expect(edges(250)).toEqual([true, false, false, false]);
+    expect(edges(150)).toEqual([true, false, true, true]);
   });
   it("of hidden ground it isn't told how it lies, nor of what's behind a wall that there's a hill", () => {
     const hill = box(1, 20, 1000, 1000, 1400, 1100);
@@ -92,23 +111,20 @@ describe("L3: a hill hides what's behind it", () => {
       const own = at(p.x, p.y);
       const eye = (own[0]?.feet ?? 0) * 20 + 110 + r(3) * 150;
       const area = eyes([]).from(p);
-      const shades = hidden(p, eye, reliefOf(zones, CELL), area, 5000);
+      const shades = hidden(p, eye, reliefOf(zones, CELL), area, 5000, EYE);
       for (let i = 0; i < 80; i++) {
         const q = { x: r(4000) + 0.5, y: r(3000) + 0.5 };
         const d = Math.hypot(q.x - p.x, q.y - p.y);
         const on = at(q.x, q.y);
         const g = (on[0]?.feet ?? 0) * 20;
-        const line = (t: number) => eye + ((g - eye) * t) / d;
         // How near the line comes to something that decides it: such as are too close to call are passed over.
         let [should, close] = [false, false];
         for (let t = 1; t < d; t += 1.5) {
           const under = at(p.x + ((q.x - p.x) * t) / d, p.y + ((q.y - p.y) * t) / d);
           const z = under[0];
           const h = (z?.feet ?? 0) * 20;
-          const pit = !z || own.includes(z) ? h > eye : false;
-          if (z && !pit && (own.includes(z) || on.includes(z))) continue;
-          if (!z && !pit) continue;
-          const over = line(t) - h;
+          if ((!z || own.includes(z)) && h <= eye) continue;
+          const over = eye + (((g >= h ? g + EYE : g) - eye) * t) / d - h;
           if (over < -2) should = true;
           else if (over < 2) close = true;
         }

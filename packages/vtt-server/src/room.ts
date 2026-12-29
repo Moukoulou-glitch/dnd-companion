@@ -7,7 +7,7 @@ import { COVERED, OPEN, bytesOf, fromText, openAt, tileIndex, toText, tokenOpen,
 import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, SEEN_STEP, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
 import type { Seen } from "../../vtt/src/shared/vision";
 import { Eyes } from "../../vtt/src/shared/eyes";
-import { FLAT, Heights, feetOf, settled, type Feet, ZONES_MAX, Zone, type Ground, type GroundChange, type SeenZone } from "../../vtt/src/shared/ground";
+import { FLAT, Heights, feetOf, landOf, settled, type Feet, type Land, ZONES_MAX, Zone, type Ground, type GroundChange, type SeenZone } from "../../vtt/src/shared/ground";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
@@ -16,7 +16,7 @@ import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "..
 import { z } from "zod";
 import { Face } from "../../vtt/src/shared/faces";
 import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../../vtt/src/shared/tall";
-import { STOPS_MAX, Way, type Stop, type WayDo } from "../../vtt/src/shared/movement";
+import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight } from "@dnd/vtt-contract";
@@ -338,6 +338,10 @@ export class RoomStore {
   changeGround(scene: string, { remove, put }: GroundChange): RoomAnswer<{ edition: number }> {
     if (!this.scene(scene)) return { ok: false, error: "not-found" };
     const was = this.feet(scene);
+    const before = this.ground(scene);
+    const old = before.ok ? before.value.zones : [];
+    // One drawn or taken away now wasn't so when they walked there. One made a slope is only put right.
+    if (remove.length || put.some((z) => !old.some((o) => o.id === z.id))) this.walkedBefore(scene, landOf(old));
     const after = new Set(this.rows<{ id: string }>("SELECT id FROM ground WHERE scene = ?", scene).map((r) => r.id));
     for (const id of remove) after.delete(id);
     for (const z of put) after.add(z.id);
@@ -914,6 +918,11 @@ export class RoomStore {
         return !!t?.character && (whose === "screen" ? !t.hidden : whose.includes(t.character));
       }),
     );
+  }
+  /** The ways of this turn on a scene, with what they climbed by the land as it is till now. */
+  private walkedBefore(scene: string, land: Land) {
+    const { grid } = sceneOut(this.scene(scene)!);
+    for (const [id, w] of Object.entries(this.waysKept())) if (this.sceneOf(id) === scene) this.keepWay(id, { ...w, stops: settledWay(grid, this.diagonals(), w.stops, land) });
   }
   /** It moved, by someone's hand. */
   private stepped(was: Token, now: Token) {

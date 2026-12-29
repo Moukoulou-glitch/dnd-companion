@@ -156,7 +156,7 @@ export class Heights {
       let known = 0;
       for (let i = 0; i < rows.length; i += 3) known += (rows[i + 2]! - rows[i + 1]!) * step;
       const enough = known >= 6 * SEEN_STEP * SEEN_STEP;
-      return [{ feet: zone.feet, ...slope, out, lines: lines.map(flat), fill: { step, rows }, at: (enough && places.find((p) => knows(...p))) || null }];
+      return [{ feet: zone.feet, ...slope, out, lines: lines.map(flat), fill: { step, rows }, at: (enough && places.find(([x, y]) => knows(x, y) && [[SEEN_STEP, 0], [-SEEN_STEP, 0], [0, SEEN_STEP], [0, -SEEN_STEP]].every(([a, b]) => knows(x + a!, y + b!) || !holds(points, x + a!, y + b!)))) || null }];
     });
   }
 }

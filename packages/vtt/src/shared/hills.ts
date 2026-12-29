@@ -1,7 +1,6 @@
 /**
- * What the ground itself hides. A hill hides what's behind it, from eyes and lamps that don't clear its top; never
- * what's on it, whoever looks, and nothing from whoever stands on it. From deep in a pit nothing's seen of the ground
- * about it. Heights in the map's pixels, as in vision.ts.
+ * What the ground itself hides. A hill hides what's behind it, from eyes and lamps that don't clear its top, and what
+ * lies too far in on its top for them; nothing from whoever stands on it. Heights in the map's pixels, as in vision.ts.
  */
 import { areaOf, holds, type Zone } from "./ground";
 import { feetToPx } from "./tall";
@@ -62,11 +61,12 @@ interface Rim {
 }
 /**
  * The ground hidden from an eye so high, of what's in sight (`area`, seen from `p`): each place by its own height,
- * so that a ledge shows over a lower one before it. A hill hides what's past it, never what's on it; one the eye
- * stands on hides nothing; and out of a pit deeper than the eye the ground about it isn't seen. Of what's out of
+ * so that a ledge shows over a lower one before it. The top of a hill higher than the eye is seen as far in as one
+ * would see somebody standing there: nothing of it from the foot of a cliff, more from further off. One the eye stands
+ * on hides nothing. Of what's out of
  * sight anyway nothing is said, nor of how the hidden ground lies.
  */
-export function hidden(p: Point, eye: number, relief: readonly Relief[], area: Polygon, reach: number): Polygon[] {
+export function hidden(p: Point, eye: number, relief: readonly Relief[], area: Polygon, reach: number, /** How tall one is who'd stand on it. */ man: number): Polygon[] {
   const here = relief.map((z) => holds(z.points, p.x, p.y));
   const near = relief.map((z, i) => i).filter((i) => {
     const [x0, y0, x1, y1] = relief[i]!.box;
@@ -139,7 +139,7 @@ export function hidden(p: Point, eye: number, relief: readonly Relief[], area: P
         const r = along(...s.side.from, ...s.side.to, c, d);
         return r !== undefined && r > 0 && r < end ? [{ ...s, r }] : [];
       }).sort((x, y) => x.r - y.r);
-      for (const [from, to] of dark(hits, end, eye, relief, here)) {
+      for (const [from, to] of dark(hits, end, eye, relief, here, man)) {
         const key = `${from.id} ${from.by} ${to?.id} ${to?.by}`;
         const strip = open.get(key) ?? { from, to, a, b };
         open.delete(key);
@@ -164,7 +164,7 @@ function firstAt(n: number, so: (i: number) => boolean): number {
   return lo;
 }
 /** Along one line, by the sides it meets in turn: from where to where the ground is hidden (none: as far as one sees). */
-function dark(hits: readonly { zone: number; side: Border; r: number }[], end: number, eye: number, relief: readonly Relief[], here: readonly boolean[]): [Border, Border | undefined][] {
+function dark(hits: readonly { zone: number; side: Border; r: number }[], end: number, eye: number, relief: readonly Relief[], here: readonly boolean[], man: number): [Border, Border | undefined][] {
   const inside = new Set(here.flatMap((h, i) => (h ? [i] : [])));
   const lowest = () => {
     let best = -1;
@@ -188,29 +188,31 @@ function dark(hits: readonly { zone: number; side: Border; r: number }[], end: n
     const zone = lowest();
     const top = zone < 0 ? 0 : relief[zone]!.top;
     const own = zone < 0 || here[zone]!;
-    // Out of a pit, over its rim.
-    if (before && own && top > eye) rims.push({ zone: -1, top, side: before.side, r: r0 });
+    // Out of a pit, over its rim; or up a zone's nearer side, which hides what's far in on its own top too.
+    if (before && (own ? top > eye : top >= eye)) rims.push({ zone, top, side: before.side, r: r0 });
     if (before) {
-      let worst: Rim | undefined;
-      for (const f of rims) if (!(f.zone >= 0 && inside.has(f.zone)) && (!worst || (f.top - eye) / f.r > (worst.top - eye) / worst.r)) worst = f;
-      if (worst) {
-        const [up, high] = [top - eye, worst.top - eye];
-        const by = high === 0 ? (up < 0 ? Infinity : 0) : up / high;
-        const line = { ...worst.side, by };
-        const r = worst.r * by;
-        // Over the eye it's seen as far as the line over the rim goes; under it, from there on.
-        if (high >= 0 ? up <= 0 && !(high === 0 && up === 0) : false) hide(before.side, after?.side, r1, r0);
-        else if (high > 0 && r < r1 - 1e-6) r <= r0 ? hide(before.side, after?.side, r1, r0) : hide(line, after?.side, r1, r);
-        else if (high < 0 && up < 0 && r > r0 + 1e-6) r >= r1 ? hide(before.side, after?.side, r1, r0) : hide(before.side, line, r, r0);
+      /** Seen from the one on, and as far as the other. */
+      let near: { side: Border; r: number } = { side: before.side, r: r0 };
+      let far: { side: Border | undefined; r: number } = { side: after?.side, r: r1 };
+      for (const f of rims) {
+        const high = f.top - eye;
+        // Higher ground is seen where someone standing there would be: a step back from a cliff, only its edge.
+        const up = top - eye + (top >= f.top ? man : 0);
+        if (high >= 0 ? up <= 0 && !(high === 0 && up === 0) : false) far = { side: before.side, r: r0 };
+        else if (high > 0 && (f.r * up) / high < far.r - 1e-6) far = (f.r * up) / high <= r0 ? { side: before.side, r: r0 } : { side: { ...f.side, by: up / high }, r: (f.r * up) / high };
+        else if (high < 0 && up < 0 && (f.r * up) / high > near.r + 1e-6) near = (f.r * up) / high >= r1 ? { side: after?.side ?? before.side, r: r1 } : { side: { ...f.side, by: up / high }, r: (f.r * up) / high };
+      }
+      if (near.r >= far.r - 1e-6) hide(before.side, after?.side, r1, r0);
+      else {
+        if (near.r > r0 + 1e-6) hide(before.side, near.side, near.r, r0);
+        if (far.r < r1 - 1e-6) hide(far.side!, after?.side, r1, far.r);
       }
     }
-    if (own) continue;
-    if (top >= eye && before) rims.push({ zone, top, side: before.side, r: r0 });
-    else if (top < eye && after) rims.push({ zone, top, side: after.side, r: r1 });
+    if (!own && top < eye && after) rims.push({ zone, top, side: after.side, r: r1 });
   }
   return out.map(([from, to]) => [from, to]);
 }
-/** Whether the line between two points in the air passes over every hill neither of them is on, and out of a pit the first is in. */
+/** Whether the line from one point in the air to another passes over every hill the first isn't on (its own top, where the other may stand, among them), and out of a pit the first is in. */
 export function overHills(hills: readonly Hill[], a: Point, az: number, b: Point, bz: number): boolean {
   const [dx, dy] = [b.x - a.x, b.y - a.y];
   return hills.every((h) => {
@@ -218,7 +220,7 @@ export function overHills(hills: readonly Hill[], a: Point, az: number, b: Point
     if (Math.max(a.x, b.x) < x0 || Math.min(a.x, b.x) > x1 || Math.max(a.y, b.y) < y0 || Math.min(a.y, b.y) > y1) return true;
     const pit = h.top < h.base;
     const least = Math.max(h.top, h.base);
-    if (Math.min(az, bz) > least || holds(h.points, a.x, a.y) !== pit || holds(h.points, b.x, b.y)) return true;
+    if (Math.min(az, bz) > least || holds(h.points, a.x, a.y) !== pit || (pit && holds(h.points, b.x, b.y))) return true;
     return h.points.every(([ax, ay], i) => {
       const [bx, by] = h.points[(i + 1) % h.points.length]!;
       const [ex, ey] = [bx - ax, by - ay];

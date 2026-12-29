@@ -3,6 +3,7 @@ import type { Bridge, Fight } from "@dnd/vtt-contract";
 import { tableRegistry } from "../../engine/test/helpers.js";
 import { covers, lying, onGround, spellArea, tidy, touched, type Area, type AreaKind } from "../../vtt/src/shared/areas.js";
 import { STOPS_MAX, sharingBy, helplessBy, warnings, type Body, budget, count, heldBy, inFeet, roughOf, type Rough, type Stop, type Way } from "../../vtt/src/shared/movement.js";
+import { landOf, type Zone } from "../../vtt/src/shared/ground.js";
 import { ToRoom, FromRoom } from "../../vtt/src/shared/live.js";
 import { NO_GRID, packTiles, type Grid, type NewToken } from "../../vtt/src/shared/table.js";
 import { AreaTool } from "../../vtt/src/AreaTool.js";
@@ -264,6 +265,22 @@ describe("D4: what the room keeps of it, and tells", () => {
     expect(t.s.ways()[t.lyra]).toMatchObject({ dash: 0, stops: [{ x: 350 }] });
     // Not its turn: nothing to do.
     expect(t.s.way(t.goblin, { do: "dash", dash: 1 })).toBe(false);
+  });
+  it("a hill drawn after they walked there isn't climbed in hindsight; one made a slope is put right", () => {
+    const t = table();
+    const hill = { id: "00000000-0000-4000-8000-000000000001", feet: 70, points: [[100, -50], [300, -50], [300, 300], [100, 300]] as [number, number][] };
+    const spent = (zones: Zone[]) => count(GRID, "five", t.s.ways()[t.lyra]!, 1, { walk: 30 }, () => false, [], undefined, false, { land: landOf(zones) }).spent;
+    t.move(t.lyra, 450);
+    t.s.changeGround(t.scene, { remove: [], put: [hill] });
+    expect(spent([hill])).toBe(20);
+    // Back over it, now that it's there; and then it turns out to be a slope.
+    t.move(t.lyra, 50);
+    expect(spent([hill])).toBe(40 + 280);
+    t.s.changeGround(t.scene, { remove: [], put: [{ ...hill, slope: true }] });
+    expect(spent([{ ...hill, slope: true }])).toBe(40);
+    t.move(t.lyra, 450);
+    t.s.changeGround(t.scene, { remove: [hill.id], put: [] });
+    expect(spent([])).toBe(60);
   });
   it("turned off, nothing's kept or told; a turn of a great many steps still can be read", () => {
     const t = table();

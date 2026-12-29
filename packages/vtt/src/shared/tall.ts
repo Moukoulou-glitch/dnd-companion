@@ -12,7 +12,8 @@ export const DOOR_FEET = 7;
 /** Flat on the ground. */
 const LYING_FEET = 1.5;
 /** By squares across: Tiny, Small or Medium, Large, Huge, Gargantuan. Its eyes are at its top, or near enough. */
-const tall = (size: number) => (size < 1 ? 1.5 : size < 2 ? 5.5 : size < 3 ? 9 : size < 4 ? 15 : 25);
+export const MAN_FEET = 5.5;
+const tall = (size: number) => (size < 1 ? 1.5 : size < 2 ? MAN_FEET : size < 3 ? 9 : size < 4 ? 15 : 25);
 export const feetToPx = (feet: number, cell: number) => (feet / FEET_A_SQUARE) * cell;
 
 export interface Standing {

@@ -13,7 +13,7 @@ export const Mode = z.enum(["walk", "fly", "climb", "swim", "crawl", "squeeze"])
 export type Mode = z.infer<typeof Mode>;
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
 /** Where it stopped. `how` it came there (none: as it looks: up in the air, flying); `free`: it cost nothing (pushed, teleported). */
-export const Stop = z.object({ x: At, y: At, height: Height.optional(), /** How high the ground was there. */ ground: Height.optional(), how: Mode.optional(), free: z.boolean().optional() });
+export const Stop = z.object({ x: At, y: At, height: Height.optional(), /** How high the ground was there. */ ground: Height.optional(), how: Mode.optional(), free: z.boolean().optional(), /** How many feet it climbed on its way here, when the land has been drawn anew since. */ climbed: z.number().min(0).max(100_000).optional() });
 export type Stop = z.infer<typeof Stop>;
 export const STOPS_MAX = 200;
 export const DASH_MAX = 5;
@@ -113,16 +113,38 @@ const flat = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
 /** How it went, when nobody said: off the ground with a flying speed, it flew. */
 export const modeOf = (how: Mode | undefined, speeds: Speeds | undefined, high: boolean): Mode => how ?? (high && speeds?.fly ? "fly" : "walk");
 
+/** In how many bits a way is gone: its squares, or halves of one where none are counted. */
+const bitsOf = (square: boolean, dx: number, dy: number) => (square ? Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))) : Math.max(1, Math.ceil(Math.hypot(dx, dy) * 2)));
+/** A way with what was climbed on it written down, by the land as it was: a hill drawn later wasn't there to climb. */
+export function settledWay(grid: Grid, how: Diagonals, stops: readonly Stop[], land: Land): Stop[] {
+  const square = grid.type === "square" && how !== "true";
+  return stops.map((to, i) => {
+    const from = stops[i - 1];
+    if (!from || to.free || to.climbed !== undefined) return to;
+    const [dx, dy] = [(to.x - from.x) / grid.size, (to.y - from.y) / grid.size];
+    const n = bitsOf(square, dx, dy);
+    let climbed = 0;
+    let was = { x: from.x, y: from.y };
+    for (let k = 1; k <= n; k++) {
+      const [u, v] = square ? [Math.round((dx * k) / n), Math.round((dy * k) / n)] : [(dx * k) / n, (dy * k) / n];
+      const here = k === n ? { x: to.x, y: to.y } : { x: from.x + u * grid.size, y: from.y + v * grid.size };
+      climbed += land.climbs(was, here);
+      was = here;
+    }
+    return { ...to, climbed };
+  });
+}
+
 /** `size`: squares across. */
 export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size: number, speeds: Speeds | undefined, rough: Rough, others: readonly Body[] = [], side?: Body["side"], /** It may be where others are. */ shares = false, { land = LEVEL, halved }: { land?: Land; /** Whether its speed is halved there. */ halved?: ((at: { x: number; y: number; height: number }) => boolean) | undefined } = {}): Counted {
   // Up and across in two steps is one slanting line: rising goes with the bit before or after it.
-  const parts: { from: Stop; to: Stop; free: boolean; across: boolean }[] = [];
+  const parts: { from: Stop; to: Stop; free: boolean; across: boolean; climbed?: number | undefined }[] = [];
   for (let i = 1; i < way.stops.length; i++) {
     const [from, to] = [way.stops[i - 1]!, way.stops[i]!];
     const across = !flat(from, to);
     const last = parts.at(-1);
-    if (last && !last.free && !to.free && !(last.across && across)) Object.assign(last, { to, across: last.across || across });
-    else parts.push({ from, to, free: !!to.free, across });
+    if (last && !last.free && !to.free && !(last.across && across)) Object.assign(last, { to, across: last.across || across, climbed: across ? to.climbed : last.climbed });
+    else parts.push({ from, to, free: !!to.free, across, climbed: to.climbed });
   }
   const legs: Leg[] = [];
   const start = way.stops[0]!;
@@ -134,7 +156,7 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
   /** Those counted one after the other, so that every second slanting square is every second along the whole way. */
   let run: Stop[] = [];
   const square = grid.type === "square" && how !== "true";
-  for (const { from, to, free, across } of parts) {
+  for (const { from, to, free, across, climbed: then } of parts) {
     const mode = modeOf(to.how, speeds, over(from) > 0 || over(to) > 0);
     if (free) {
       run = [];
@@ -151,7 +173,7 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
     // Each square it comes into, or as many bits of a way with none.
     const onGround = mode !== "fly" && over(to) <= 0;
     const [dx, dy] = [(to.x - from.x) / grid.size, (to.y - from.y) / grid.size];
-    const n = square ? Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))) : Math.max(1, Math.ceil(Math.hypot(dx, dy) * 2));
+    const n = bitsOf(square, dx, dy);
     const bit = across1 / n;
     /** Climbing, swimming, crawling: one foot more for each, without a speed for it (PHB p. 182). */
     const heavy = mode === "crawl" || mode === "squeeze" || ((mode === "climb" || mode === "swim") && !speeds?.[mode]);
@@ -167,7 +189,7 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
         const met = about.filter((b) => !b.hidden && meets(here, b, grid.size));
         for (const b of met) through.set(b.id, { name: b.name, foe: !shares && against(b) && !b.helpless && Math.abs(rank(b.size) - rank(size)) < 2 });
         for (const b of others) if (!b.down && !b.helpless && against(b) && meets(was, b, grid.size, FEET_A_SQUARE) && !meets(here, b, grid.size, FEET_A_SQUARE)) leaves.add(b.name);
-        const climb = afoot ? land.climbs(was, here) : 0;
+        const climb = !afoot ? 0 : then === undefined ? land.climbs(was, here) : then / n;
         const bad = across && (met.length || (onGround && stands(size, grid.size, x, y, rough))) ? bit : 0;
         const hard = heavy ? bit + climb : climber ? 0 : climb;
         climbed += climb;

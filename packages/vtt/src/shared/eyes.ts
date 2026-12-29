@@ -1,6 +1,7 @@
 import { clears, shade, sight, splitWalls, type Point, type Polygon, type View, type Wall as Side } from "./vision";
 import { FLAT, feetOf, type Zone } from "./ground";
 import { hidden, hillsOf, overHills, reliefOf, type Hill, type Relief } from "./hills";
+import { MAN_FEET, feetToPx } from "./tall";
 import { blocks, type Wall } from "./walls";
 
 /** What's in sight of a point of a scene, worked out once for each place and each change of the walls. */
@@ -81,7 +82,7 @@ export class Eyes {
       if (this.views.size > 300) this.views.clear();
       const area = this.from(p, range, eye);
       const past = this.cell * 0.04;
-      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...(this.hills.length ? hidden(p, eye, this.relief, area, range * Math.SQRT2) : [])] }));
+      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...(this.hills.length ? hidden(p, eye, this.relief, area, range * Math.SQRT2, feetToPx(MAN_FEET, this.cell)) : [])] }));
     }
     return v;
   }
