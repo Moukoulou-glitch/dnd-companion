@@ -12,6 +12,8 @@ import { WayLayer, type Walked } from "./WayLayer";
 import { GroundLayer } from "./GroundLayer";
 import { FLAT, type Feet, type SeenZone, type Zone } from "./shared/ground";
 import { PingLayer } from "./PingLayer";
+import { PushLayer } from "./PushLayer";
+import type { Planned } from "./shared/pushes";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
 import type { Diagonals, Ruler, Spot } from "./shared/measure";
@@ -116,6 +118,7 @@ export class MapView {
   /** How high the ground is at a point, as far as it's known here. */
   feet: Feet = FLAT;
   private readonly hills = new GroundLayer(() => this.app.renderer.resolution);
+  private readonly pushes = new PushLayer();
   private readonly pings = new PingLayer(() => this.app.renderer.resolution);
   /** Where the pointer is over the map, on the screen. */
   private pointer?: { x: number; y: number } | undefined;
@@ -172,7 +175,7 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.hills.all, this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.above.addChild(this.hills.all, this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.pushes.shapes, this.spread.rings, this.drawing, this.rulers.lines, this.box);
     this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words, this.pings.shapes, this.pings.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
@@ -377,6 +380,11 @@ export class MapView {
   /** The way of the one whose turn it is (none: nothing's counted). */
   setWay(way: Walked | undefined) {
     this.ways.way = way;
+    this.ask();
+  }
+  /** Those offered to be pushed. */
+  setPushes(all: readonly Planned[]) {
+    this.pushes.all = all;
     this.ask();
   }
   /** A token where it's drawn now, and how big it is. */
@@ -604,6 +612,7 @@ export class MapView {
     const on = this.ways.way && this.tokens.heading(this.ways.way.token);
     this.ways.draw(on && { ...on, ...(this.snapping ? snap(this.grid, on.size, on.x, on.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
+    this.pushes.draw(this.grid.size, this.scale);
     const pinging = this.pings.draw(this.scale, this.world.x, this.world.y, this.host.clientWidth, this.host.clientHeight, this.calm.matches, (x, y) => this.panelOver(x, y));
     this.app.render();
     if (more || pinging) this.ask();

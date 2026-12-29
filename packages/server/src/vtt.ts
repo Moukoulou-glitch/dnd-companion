@@ -3,7 +3,7 @@
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, Landed, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, looksOf, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -31,14 +31,14 @@ export function savedBy(req: Request, res: Response): string | undefined {
  * Tells the tabletop that a character of a campaign was saved, so its token shows it now and not at the next round.
  * After the answer has gone; whatever happens here, the save stands.
  */
-export async function ring(env: Env, character: string, bell: "saved" | "asked" = "saved"): Promise<void> {
+export async function ring(env: Env, character: string, bell: "saved" | "asked" = "saved", landed?: Landed): Promise<void> {
   if (!env.VTT) return;
   try {
     const tags = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>();
     const name = campaignOf(tags?.tags ?? null);
     // A campaign the tabletop has never opened has no id yet, and nobody to tell.
     const c = name ? await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(name).first<{ id: string }>() : undefined;
-    if (c) await env.VTT[bell]?.(c.id);
+    if (c) await (bell === "asked" && landed ? env.VTT.asked?.(c.id, landed) : env.VTT[bell]?.(c.id));
   } catch (e) {
     console.warn("tabletop's bell", e);
   }
@@ -51,6 +51,22 @@ async function fightBy(env: Env, path: string, res: Response): Promise<string | 
   const id = said.ok && /^\/api\/combat\/([A-Za-z0-9_-]{1,100})$/.exec(path)?.[1];
   return id ? (await env.DB.prepare("SELECT campaign FROM encounters WHERE id = ?").bind(id).first<{ campaign: string }>())?.campaign : undefined;
 }
+interface Asked {
+  id?: string;
+  kind?: string;
+  fromId?: string;
+  targetId?: string;
+  body?: { what?: string; ability?: string; spell?: { id?: string } };
+  answer?: { success?: boolean; hit?: boolean; skipped?: boolean; countered?: boolean };
+}
+/** What an answer just given comes to, when it landed (a hit, a failed save): the first answer alone, so it's told once. */
+export function landedBy(said: { ask?: Asked; accepted?: boolean }): Landed | undefined {
+  const { ask: a, accepted } = said;
+  const [b, r] = [a?.body, a?.answer];
+  if (!accepted || !a || !r || r.skipped || r.countered || !(a.kind === "save" ? r.success === false : a.kind === "attack" && r.hit)) return undefined;
+  const l = Landed.safeParse({ id: a.id, from: a.fromId, to: a.targetId, kind: a.kind, what: b?.what, ...(b?.spell?.id ? { spell: b.spell.id } : {}), ...(b?.ability ? { ability: b.ability } : {}) });
+  return l.success ? l.data : undefined;
+}
 /** Rings for what a request changed, if the tabletop shows it: a character saved, a combat moved on. Nothing it does can touch the answer. */
 export function rung(env: Env, req: Request, res: Response): Promise<void> | undefined {
   const id = savedBy(req, res);
@@ -60,9 +76,10 @@ export function rung(env: Env, req: Request, res: Response): Promise<void> | und
   if (env.VTT && res.ok && req.method === "POST" && /^\/api\/asks(\/[^/]+\/(answer|move|start))?$/.test(path)) {
     const copy = res.clone();
     return (async () => {
-      const a = ((await copy.json().catch(() => ({}))) as { ask?: { fromId?: string; targetId?: string } }).ask;
+      const said = (await copy.json().catch(() => ({}))) as { ask?: Asked; accepted?: boolean };
+      const a = said.ask;
       const who = [a?.targetId, a?.fromId].find((x) => x && !x.startsWith("m:"));
-      if (who) await ring(env, who, "asked");
+      if (who) await ring(env, who, "asked", landedBy(said));
     })();
   }
   if (!env.VTT || !res.ok || req.method !== "POST" || !/^\/api\/(admin\/)?combat(\/|$)/.test(path)) return undefined;

@@ -1,5 +1,6 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import type { Landed } from "@dnd/vtt-contract";
 import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { AreasChange } from "../../vtt/src/shared/areas";
 import type { GroundChange } from "../../vtt/src/shared/ground";
@@ -21,8 +22,8 @@ export class Bell extends WorkerEntrypoint<Env> {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
   }
   /** Someone's asked something of someone, or answered: a save, a reaction. */
-  async asked(campaign: string) {
-    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).askedOf();
+  async asked(campaign: string, landed?: Landed) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).askedOf(landed);
   }
   /** How far everyone is from someone, for the companion's own pages. */
   async near(campaign: string, from: string, characters: string[] | null) {
@@ -138,8 +139,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async near(from: string, characters: string[] | null) {
     return this.store.near(from, characters);
   }
-  async askedOf() {
-    this.live.asked();
+  async askedOf(landed?: Landed) {
+    this.live.asked(landed);
   }
   async saved() {
     this.live.saved();

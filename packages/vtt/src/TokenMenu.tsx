@@ -19,7 +19,7 @@ export interface MenuAt {
  * A right click on a token: what's done most in play, by the pointer. The amount has the keyboard: a number and Enter
  * is damage. `group`: a click on one of several selected is about them all.
  */
-export function TokenMenu({ at, token, group, here, marks, changes, change, faces, sheet, open, other, close }: { /** Its sheet or stat block, in the companion's window. */ sheet?: { what: string; open: () => void } | undefined; /** The pictures it may wear, to pick from. */ faces?: ReactNode; at: MenuAt; token: Shown; group: Shown[]; /** Who else is in the same place. */ here: Shown[]; marks: Marks | undefined; changes: Changes; change: (id: string, c: TokenChange) => void; /** All there is about it, in its panel. */ open: () => void; other: (id: string) => void; close: () => void }) {
+export function TokenMenu({ at, token, group, here, marks, changes, change, faces, sheet, push, open, other, close }: { /** To push or pull it, or all of them. */ push?: ReactNode; /** Its sheet or stat block, in the companion's window. */ sheet?: { what: string; open: () => void } | undefined; /** The pictures it may wear, to pick from. */ faces?: ReactNode; at: MenuAt; token: Shown; group: Shown[]; /** Who else is in the same place. */ here: Shown[]; marks: Marks | undefined; changes: Changes; change: (id: string, c: TokenChange) => void; /** All there is about it, in its panel. */ open: () => void; other: (id: string) => void; close: () => void }) {
   const box = useRef<HTMLElement>(null);
   const [place, setPlace] = useState({ left: at.x, top: at.y });
   // By the pointer, and whole on the screen, also when it grows.
@@ -84,6 +84,7 @@ export function TokenMenu({ at, token, group, here, marks, changes, change, face
       )}
       {all.length === 1 && faces}
       {all.length === 1 && <TokenHeight token={token} set={(height) => change(token.id, { height })} />}
+      {push}
       <div className="menu-do">
         <button type="button" className="plain" onClick={() => (all.forEach((t) => change(t.id, { hidden: !unseen })), close())}>
           {unseen ? "Reveal" : "Hide"}

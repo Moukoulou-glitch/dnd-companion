@@ -1501,6 +1501,61 @@ button.turn-chip:hover {
   padding: 0 8px;
   white-space: nowrap;
 }
+.notes {
+  position: absolute;
+  z-index: 4;
+  top: 16px;
+  left: 50%;
+  display: grid;
+  gap: 8px;
+  width: min(480px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.notes > .ended {
+  position: static;
+  width: auto;
+  transform: none;
+  animation: none;
+  pointer-events: auto;
+}
+.pushes {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.pushes .btn {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+}
+.push-all {
+  justify-content: flex-end;
+}
+.push-feet {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.push-feet .plain {
+  min-width: 32px;
+}
+.push-form summary {
+  min-height: 32px;
+  cursor: pointer;
+}
+.push-form .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.push-form input {
+  width: 76px;
+}
+.push-form select {
+  flex: 1;
+  min-width: 0;
+}
 .ended {
   position: absolute;
   z-index: 4;
@@ -1547,7 +1602,8 @@ button.turn-chip:hover {
 }
 @media (max-width: 1100px) {
   /* Below what's in the two corners. */
-  .ended {
+  .ended,
+  .notes {
     top: 76px;
   }
 }

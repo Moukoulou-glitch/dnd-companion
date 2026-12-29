@@ -282,6 +282,16 @@ describe("D4: what the room keeps of it, and tells", () => {
     t.s.changeGround(t.scene, { remove: [hill.id], put: [] });
     expect(spent([])).toBe(60);
   });
+  it("E6b: pushed in its own turn, it costs nothing and isn't its step; the mark itself isn't kept", () => {
+    const t = table();
+    t.move(t.lyra, 250);
+    t.s.way(t.lyra, { do: "how", how: "climb" });
+    expect(t.s.changeToken(t.lyra, { x: 450, pushed: true })).toMatchObject({ ok: true });
+    expect(t.s.ways()[t.lyra]!.stops.map((s) => [s.x, s.free, s.how])).toEqual([[50, undefined, undefined], [250, undefined, undefined], [450, true, undefined]]);
+    const r = t.s.changeToken(t.goblin, { x: 650, pushed: true });
+    expect(r.ok && "pushed" in r.value).toBe(false);
+    expect(t.s.ways()[t.goblin]).toBeUndefined();
+  });
   it("turned off, nothing's kept or told; a turn of a great many steps still can be read", () => {
     const t = table();
     t.s.setCounting(false);

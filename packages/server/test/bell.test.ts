@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/index.js";
-import { ring, rung as rings, savedBy } from "../src/vtt.js";
+import { landedBy, ring, rung as rings, savedBy } from "../src/vtt.js";
 
 const db = (rows: Record<string, unknown>) => ({ prepare: (q: string) => ({ bind: () => ({ first: async () => rows[q.includes("character_tags") ? "tags" : "campaign"] ?? null }) }) }) as unknown as D1Database;
 const env = (rows: Record<string, unknown>, VTT?: Env["VTT"]) => ({ DB: db(rows), ...(VTT ? { VTT } : {}) }) as unknown as Env;
@@ -36,5 +36,16 @@ describe("the tabletop's bell", () => {
     // A tabletop from before this.
     await go("/api/asks", { fromId: "m:1", targetId: "lyra" }, 200, { saved: VTT.saved });
     expect(heard).toHaveLength(4);
+  });
+  it("E6b: with an answer that lands (a failed save, a hit), what it was; once, and nothing of its numbers", async () => {
+    const heard: unknown[][] = [];
+    const rows = { tags: { tags: JSON.stringify({ campaign: "Red" }) }, campaign: { id: "c1" } };
+    const VTT = { saved: async () => undefined, asked: async (...a: unknown[]) => void heard.push(a) };
+    const ask = { id: "a1", kind: "save", fromId: "lyra", targetId: "m:1", body: { kind: "save", what: "Thunderwave", ability: "con", dc: 15, spell: { id: "spell:thunderwave", name: "Thunderwave", level: 1 }, damage: [{ amount: 9 }] }, answer: { success: false } };
+    await rings(env(rows, VTT as unknown as Env["VTT"]), new Request("https://c.example/api/asks/a1/move", { method: "POST" }), new Response(JSON.stringify({ ask, accepted: true })));
+    expect(heard).toEqual([["c1", { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", ability: "con" }]]);
+    const by = (over: object, accepted = true) => landedBy({ ask: { ...ask, ...over }, accepted });
+    expect(by({ kind: "attack", body: { what: "Thorn Whip" }, answer: { hit: true } })).toEqual({ id: "a1", from: "lyra", to: "m:1", kind: "attack", what: "Thorn Whip" });
+    for (const no of [by({}, false), by({ answer: undefined }), by({ answer: { success: true } }), by({ answer: {} }), by({ answer: { success: false, countered: true } }), by({ answer: { success: false, skipped: true } }), by({ kind: "attack", answer: { hit: false } }), by({ kind: "damage", answer: { hit: true } }), by({ body: {} }), landedBy({})]) expect(no).toBeUndefined();
   });
 });

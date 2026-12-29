@@ -233,7 +233,7 @@ export const Tokens = z.object({ tokens: z.array(Token) });
 /** A new token: where, and what's known of it; the rest as that character looked last, or plain. */
 export const NewToken = TokenData.partial().required({ x: true, y: true }).strict();
 export type NewToken = z.infer<typeof NewToken>;
-export const TokenChange = TokenData.partial().extend({ face: Face.nullable().optional() }).strict().refine((c) => Object.keys(c).length > 0);
+export const TokenChange = TokenData.partial().extend({ face: Face.nullable().optional(), /** Moved against its will: it costs it nothing. */ pushed: z.literal(true).optional() }).strict().refine((c) => Object.keys(c).length > 0);
 export type TokenChange = z.infer<typeof TokenChange>;
 export const ImageKept = z.object({ image: z.string() });
 /** Pictures by link that are here: so each is fetched once, and players never ask the web for it. */

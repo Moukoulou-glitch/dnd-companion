@@ -29,6 +29,9 @@ import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
 import { EndedNote } from "./EndedNote";
+import { PushForm } from "./PushForm";
+import { PushNote } from "./PushNote";
+import { usePushes } from "./usePushes";
 import { MoveBar } from "./MoveBar";
 import { TokenMenu, type MenuAt } from "./TokenMenu";
 import { Toolbar, type Icon, type ToolButton } from "./Toolbar";
@@ -113,7 +116,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [counting, setCounting] = useState(false);
   const [ways, setWays] = useState<Record<string, Way>>({});
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere } = useNumbers(campaign, here.length > 0);
+  const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere, shoves } = useNumbers(campaign, here.length > 0);
   /** The companion's combat, while there's one. */
   const [heardFight, setFight] = useState<Fight | null>(null);
   const hand = useFightDo(campaign, heardFight, setError);
@@ -207,7 +210,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         windows.news();
         return askNow();
       }
-      if (m.type === "asked") return windows.news("asks");
+      if (m.type === "asked") {
+        if (m.landed) pushes.heard(m.landed);
+        return windows.news("asks");
+      }
       if (m.type === "use") return void changes.quietly(m.character, characters.find((c) => c.id === m.character)?.name ?? "a character", { do: "use", kind: m.kind, used: m.used });
       if (m.type === "fight") {
         windows.news();
@@ -259,6 +265,9 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
   );
+  const around = useMemo(() => ({ grid, how: ruler.diagonals, map: scene.map, walls, land, bodies }), [grid, ruler.diagonals, scene.map, walls, land, bodies]);
+  const pushes = usePushes(tokens, around, shoves, numbers, (id, to) => change(id, { ...to, pushed: true }));
+  useEffect(() => view.current?.setPushes(pushes.planned), [pushes.planned, scene]);
   // The windows show how far everyone is.
   const places = tokens.map((t) => `${t.id} ${t.x} ${t.y} ${t.height ?? 0} ${t.size}`).join();
   useEffect(() => windows.news("moved"), [places]);
@@ -535,7 +544,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         fighting={!!fight?.turn}
       />
       <CompanionWindows hand={windows} url={companion} />
-      <EndedNote crowded={crowded} close={uncrowd} />
+      <div className="notes">
+        <PushNote pushes={pushes} />
+        <EndedNote crowded={crowded} close={uncrowd} />
+      </div>
       {menu && menuOf && (
         <TokenMenu
           at={menu}
@@ -549,6 +561,21 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           sheet={(() => {
             const s = sheetOf(menuOf, fight);
             return s && { what: s.what, open: () => showSheet(menuOf) };
+          })()}
+          push={(() => {
+            const them = group.has(menuOf.id) && group.size > 1 ? [...group] : [menuOf.id];
+            const others = tokens.filter((t) => !them.includes(t.id)).map((t) => ({ id: t.id, name: t.name }));
+            return (
+              <PushForm
+                key={menuOf.id}
+                from={its.find((t) => !them.includes(t.id))?.id}
+                others={others}
+                offer={(from, shove) => {
+                  pushes.offer(them, from, shove);
+                  setMenu(undefined);
+                }}
+              />
+            );
           })()}
           open={() => {
             setMenu(undefined);

@@ -2,6 +2,7 @@
  * Who's at a campaign's table, and what each of them is told. It decides nothing about a socket but whom it belongs
  * to: that was settled when it opened, by the companion.
  */
+import type { Landed } from "@dnd/vtt-contract";
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
 import { PING_GAP_MS } from "../../vtt/src/shared/ping";
 import type { Ruler } from "../../vtt/src/shared/measure";
@@ -138,8 +139,8 @@ export class Live {
     this.dms();
   }
   /** The companion saved a character: the DM's browser asks for it now, not at its next round. */
-  asked() {
-    for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "asked" });
+  asked(landed?: Landed) {
+    for (const s of this.seats()) if (s.viewer.dm && !s.viewer.screen) this.tell(s, { type: "asked", ...(landed ? { landed } : {}) });
   }
   saved() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });

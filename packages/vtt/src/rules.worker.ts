@@ -9,6 +9,7 @@ import { spellArea } from "./shared/areas";
 import { aurasOf } from "./shared/auras";
 import { VEIL } from "./shared/look";
 import { sharingBy } from "./shared/movement";
+import { shoveIn } from "./shared/pushes";
 import { turnOf } from "./shared/turns";
 import { across, type FromRules, hurt, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
 
@@ -40,6 +41,7 @@ function numbers(c: SavedCharacter): Numbers {
   if (ops.length !== c.data.ops.length) lacks.push("some of its latest changes: reload this page");
   const speeds = sheet.shape ? { ...sheet.shape.speeds } : { walk: sheet.speed.total, ...Object.fromEntries(sheet.speeds.map((s) => [s.mode, s.total.total])) };
   const g = glance(ch, sheet, registry);
+  const blasts = sheet.features.flatMap((f) => (/repelling blast$/i.test(f.name) ? [{ what: "Repelling Blast", shove: { feet: 10, toward: false } }] : /grasp of hadar$/i.test(f.name) ? [{ what: "Grasp of Hadar", shove: { feet: 10, toward: true } }] : []));
   return {
     ...g,
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
@@ -47,6 +49,7 @@ function numbers(c: SavedCharacter): Numbers {
     // One that brings others with it (Unconscious: prone too) is said once.
     signs: [...new Set(sheet.effects.flatMap((e) => (e.id.startsWith("condition:") ? [e.exhaustion ? `${e.name} ${e.exhaustion}` : e.name] : e.includes.filter((i) => i.id.startsWith("condition:")).map((i) => i.name))).map((n) => n.toLowerCase().slice(0, 60)))].slice(0, 40),
     auras: aurasOf({ concentration: ch.concentration?.spell, effects: sheet.effects, toggles: ch.toggles, features: sheet.featureTags, paladin: ch.classes.find((x) => x.class === "class:paladin")?.level ?? 0 }),
+    ...(blasts.length ? { blasts } : {}),
     size: across(sheet.shape?.size ?? sheet.size.now),
     sizeWhy: sheet.shape ? [sheet.shape.name, ...(sheet.shape.sizeWhy ?? []).map((w) => w.split(":")[0]!)] : sheet.size.why.map((w) => w.split(":")[0]!),
     // In another form, that form's own.
@@ -85,6 +88,17 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
       console.error(err);
       return say({ is: "change" });
     }
+  }
+  if (m.do === "shove") {
+    const { landed: l, creature } = m;
+    const plain = (s: string) => s.replace(/\s*\(.*$/, "").replace(/^.*: /, "").trim().toLowerCase();
+    const name = plain(l.what);
+    const words = (d: { text?: string[] | undefined; summary?: string | undefined } | undefined) => (d?.text?.length ? d.text.join(" ") : (d?.summary ?? ""));
+    const block = creature ? registry.find(creature, "creature") : undefined;
+    const acts = block ? [...(block.actions ?? []), ...(block.traits ?? []), ...(block.reactions ?? []), ...(block.legendary?.actions ?? [])] : [];
+    const texts = l.spell ? [words(registry.find(l.spell, "spell"))] : creature ? acts.filter((a) => plain(a.name) === name).map((a) => a.text) : [...registry.list("feature"), ...registry.list("feat"), ...registry.list("spell")].filter((d) => plain(d.name) === name).map(words);
+    const shove = texts.map((t) => shoveIn(t, l.kind === "save" ? (l.ability ?? "none") : undefined)).find(Boolean);
+    return say({ is: "shove", ...(shove ? { shove } : {}) });
   }
   if (m.do === "areas") {
     const spells = registry.list("spell").flatMap((s) => spellArea(s) ?? []);

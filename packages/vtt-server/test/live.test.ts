@@ -46,6 +46,17 @@ function room(check: Check = async (v) => ({ characters: v.characters, names: {}
 }
 
 describe("3a: what each one at the table gets", () => {
+  it("E6b: what landed in the companion is for the DM's page alone", () => {
+    const r = room();
+    const [dm, p, screen] = [r.sit({ dm: true, look: r.mill.id }), r.sit({ characters: ["lyra"] }), r.sit({ screen: true })];
+    const landed = { id: "a1", from: "lyra", to: "m:1", kind: "save" as const, what: "Thunderwave", spell: "spell:thunderwave", ability: "con" };
+    const had = [p.got.length, screen.got.length];
+    r.live.asked(landed);
+    expect(r.last(dm)).toEqual({ type: "asked", landed });
+    r.live.asked();
+    expect(r.last(dm)).toEqual({ type: "asked" });
+    expect([p.got.length, screen.got.length]).toEqual(had);
+  });
   it("a player: the scene shown, without what the DM keeps", () => {
     const r = room();
     const lyra = r.add(r.mill, { character: "lyra", x: 5 });

@@ -19,7 +19,7 @@ import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../.
 import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
-import { Fight } from "@dnd/vtt-contract";
+import { Fight, type Landed } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
@@ -38,7 +38,7 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
-  askedOf(): Promise<void>;
+  askedOf(landed?: Landed): Promise<void>;
   near(from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
   /** The companion's combat changed: asked for, and told. */
   fought(campaign: string): Promise<void>;
@@ -924,16 +924,16 @@ export class RoomStore {
     const { grid } = sceneOut(this.scene(scene)!);
     for (const [id, w] of Object.entries(this.waysKept())) if (this.sceneOf(id) === scene) this.keepWay(id, { ...w, stops: settledWay(grid, this.diagonals(), w.stops, land) });
   }
-  /** It moved, by someone's hand. */
-  private stepped(was: Token, now: Token) {
+  /** It moved, by someone's hand. `free`: it was moved, against its will. */
+  private stepped(was: Token, now: Token, free = false) {
     if (!this.counting() || !this.itsTurn(now)) return;
     const w = this.waysKept()[now.id];
     const way: Way = w ? this.upTo(w, was) : { stops: [this.stop(was)], dash: 0 };
     const [before, last] = [way.stops.at(-2), way.stops.at(-1)!];
-    const step: Stop = { ...this.stop(now), ...(way.how ? { how: way.how } : {}) };
+    const step: Stop = { ...this.stop(now), ...(free ? { free: true } : way.how ? { how: way.how } : {}) };
     const same = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
     // Higher and higher, five feet at a time: one step.
-    const rising = before && !last.free && same(before, last) && same(last, step) && last.how === step.how;
+    const rising = !free && before && !last.free && same(before, last) && same(last, step) && last.how === step.how;
     const stops = [...(rising ? way.stops.slice(0, -1) : way.stops), step];
     // Past what's kept, it's counted from further on; nobody walks so many steps in a turn.
     this.keepWay(now.id, { ...way, stops: stops.slice(-STOPS_MAX) });
@@ -1081,7 +1081,7 @@ export class RoomStore {
     this.remember(made);
     return { ok: true, value: { id, ...made } };
   }
-  changeToken(id: string, { face, ...change }: TokenChange): RoomAnswer<Token> {
+  changeToken(id: string, { face, pushed, ...change }: TokenChange): RoomAnswer<Token> {
     const was = this.token(id);
     if (!was) return { ok: false, error: "not-found" };
     const { id: _, face: had, ...now } = was;
@@ -1103,7 +1103,7 @@ export class RoomStore {
     // A move says nothing new about its looks.
     if (["image", "color", "shape", "size", "fixed", "character"].some((k) => k in change)) this.remember(data);
     // Another size moves its middle, not itself.
-    if (!("size" in change) && !("fixed" in change) && (Math.hypot(data.x - was.x, data.y - was.y) >= 1 || (data.height ?? 0) !== (was.height ?? 0))) this.stepped(was, { id, ...data });
+    if (!("size" in change) && !("fixed" in change) && (Math.hypot(data.x - was.x, data.y - was.y) >= 1 || (data.height ?? 0) !== (was.height ?? 0))) this.stepped(was, { id, ...data }, !!pushed);
     if (face) this.sql.exec("INSERT OR REPLACE INTO faces (token, data) VALUES (?, ?)", id, JSON.stringify(face));
     else if (face === null) this.sql.exec("DELETE FROM faces WHERE token = ?", id);
     if ("image" in change || "truly" in change) this.dropImages();

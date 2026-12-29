@@ -177,13 +177,17 @@ export interface Bridge {
   takeBack(email: string, campaignId: string, character: string, ops: string[]): Promise<BridgeResult<{ version: number }>>;
 }
 
+/** E6b: an attack that hit, or a save that failed: enough to tell whether its target is pushed. For the DM's page alone. `from`, `to`: a character's id or a monster's key. */
+export const Landed = z.object({ id: z.string().max(100), from: z.string().max(100), to: z.string().max(100), kind: z.enum(["save", "attack"]), what: z.string().max(200), spell: z.string().max(100).optional(), ability: z.string().max(20).optional() });
+export type Landed = z.infer<typeof Landed>;
+
 /** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */
 export interface Bell {
   saved(campaignId: string): Promise<void>;
   /** 5a: its combat changed, began or ended. */
   fight(campaignId: string): Promise<void>;
-  /** An ask of a character's was made, answered or moved on (none: an older tabletop). */
-  asked?(campaignId: string): Promise<void>;
+  /** An ask of a character's was made, answered or moved on (none: an older tabletop). `landed`: with that, it hit, or its save failed. */
+  asked?(campaignId: string, landed?: Landed): Promise<void>;
   /** E6: how far everyone on the map is from someone there, by a character's id or a monster's key. `characters`: only those these see (none: the DM's, all). Null: they aren't on a map. */
   near?(campaignId: string, from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
 }

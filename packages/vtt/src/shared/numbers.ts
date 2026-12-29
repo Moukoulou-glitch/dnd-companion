@@ -1,8 +1,9 @@
 import type { SpellArea } from "./areas";
 import type { Aura } from "./auras";
+import type { Shove } from "./pushes";
 import type { Kind, Turn } from "./turns";
 import type { Glance } from "@dnd/engine";
-import type { CharacterOp } from "@dnd/vtt-contract";
+import type { CharacterOp, Landed } from "@dnd/vtt-contract";
 import { hpTier, type HpTier } from "../../../app/src/hp";
 
 /** A character's numbers as its token shows them. Worked out here from the companion's data, never kept or changed. */
@@ -25,6 +26,8 @@ export interface Numbers extends Glance {
   /** Its conditions as its token shows them: those a spell brings too, exhaustion with its level. */
   signs: string[];
   auras: Aura[];
+  /** What its eldritch blast does to those it hits. */
+  blasts?: { what: string; shove: Shove }[];
   /** What's on it now, by name: effects, stances, how hurt it is. For the DM's page (which picture it wears), told to nobody. */
   active: string[];
   /** The stat block it has turned into. */
@@ -63,8 +66,8 @@ export interface Worked {
   after: Glance & { form?: string };
   notes: string[];
 }
-export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "areas" } | { do: "change"; character: SavedCharacter; change: Change };
-export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked } | { is: "areas"; spells: SpellArea[] };
+export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "areas" } | /** Whether what landed pushes; `creature`: the stat block of the monster it came from. */ { do: "shove"; landed: Landed; creature?: string } | { do: "change"; character: SavedCharacter; change: Change };
+export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked } | { is: "areas"; spells: SpellArea[] } | { is: "shove"; shove?: Shove };
 
 /** How hurt it is, by the words a picture may wait for. */
 export const hurt = (hp: number, max: number) => (hp <= 0 ? ["Down"] : hp <= max / 2 ? ["Bloodied"] : []);
