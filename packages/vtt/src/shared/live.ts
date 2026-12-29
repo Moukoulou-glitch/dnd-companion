@@ -12,7 +12,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 19;
+export const LIVE_VERSION = 20;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -125,6 +125,8 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fight"), fight: Fight.nullable() }),
   /** The DM's: a character was saved in the companion just now. */
   z.object({ type: z.literal("saved") }),
+  /** The DM's: something was asked of someone in the companion, or answered. For its windows here. */
+  z.object({ type: z.literal("asked") }),
   z.object({ type: z.literal("drag"), token: z.string(), x: z.number(), y: z.number() }),
 ]);
 export type FromRoom = z.infer<typeof FromRoom>;

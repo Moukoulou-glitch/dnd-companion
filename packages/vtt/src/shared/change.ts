@@ -1,67 +1,11 @@
 /** Characters as the companion keeps them, opened with its own log and rules, and what the DM does to them from the map. */
-import { derive, glance, referencesOf, type ContentRegistry } from "@dnd/engine";
-import { Character, type Operation } from "@dnd/schema";
-import { applyOperation, CharacterLog, HybridClock, isUndone, parseOps, type Undone } from "@dnd/store";
+import { derive, glance } from "@dnd/engine";
+import { CharacterLog, HybridClock, OpenCharacters } from "@dnd/store";
 import { CharacterOp } from "@dnd/vtt-contract";
 import type { Change, SavedCharacter, Worked } from "./numbers";
 
-/** Given what a character refers to, before it's opened. */
-type Lend = (refs: ReturnType<typeof referencesOf>) => void;
-interface Kept {
-  snapshot: string;
-  base: Character;
-  /** Operations read before: they never change. */
-  read: Map<string, Operation>;
-  /** Those in force the last time, in order, and the character after so many of them. */
-  ids: string[];
-  states: Map<number, Character>;
-}
-/** The character after each of the last so many operations is kept, and after every so many before those. */
-const LAST = 16;
-const EVERY = 200;
-
-/**
- * Characters, opened. A campaign's log grows by the thousand, and replaying it all takes seconds: a character opened
- * before goes on from where it was, by the operations that are new. The result is the companion's own (CharacterLog's), step by step.
- */
-export class Opened {
-  private readonly kept = new Map<string, Kept>();
-  constructor(
-    private readonly registry: ContentRegistry,
-    private readonly lend: Lend = () => undefined,
-  ) {}
-
-  open(c: SavedCharacter): { ops: Operation[]; character: Character; at: string | undefined } {
-    const snapshot = JSON.stringify(c.data.snapshot);
-    let k = this.kept.get(c.id);
-    if (k?.snapshot !== snapshot) this.kept.set(c.id, (k = { snapshot, base: Character.parse(c.data.snapshot), read: new Map(), ids: [], states: new Map() }));
-    const ops = c.data.ops.flatMap((raw) => {
-      const id = (raw as { id?: unknown } | null)?.id;
-      const had = typeof id === "string" ? k.read.get(id) : undefined;
-      if (had) return [had];
-      const now = parseOps([raw]);
-      if (now[0]) k.read.set(now[0].id, now[0]);
-      return now;
-    });
-    this.lend(referencesOf(k.base, ops));
-    // What's in force, and in what order: as CharacterLog has it.
-    const undone = c.data.undone as Undone | undefined;
-    const on = ops.filter((o) => !isUndone(undone, o.id)).sort((a, b) => a.at.localeCompare(b.at));
-    let same = 0;
-    while (same < on.length && on[same]!.id === k.ids[same]) same++;
-    for (const n of k.states.keys()) if (n > same) k.states.delete(n);
-    let n = Math.max(0, ...k.states.keys());
-    let character = k.states.get(n) ?? k.base;
-    for (; n < on.length; ) {
-      character = applyOperation(character, on[n]!, this.registry).character;
-      n++;
-      if (n % EVERY === 0 || on.length - n < LAST) k.states.set(n, character);
-    }
-    for (const m of k.states.keys()) if (m % EVERY && on.length - m >= LAST) k.states.delete(m);
-    k.ids = on.map((o) => o.id);
-    return { ops, character, at: on.at(-1)?.at };
-  }
-
+/** Characters opened, and changed. */
+export class Opened extends OpenCharacters {
   /** What the DM does to a character, recorded on it as the companion's app would: what to send, and what its rules say of it. */
   work(c: SavedCharacter, what: Change): Worked {
     const { character, at } = this.open(c);

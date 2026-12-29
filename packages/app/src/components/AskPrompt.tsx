@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
-import { coverOn, HELP_SECONDS, type PartyAura, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, type CastWay, counterable, ELEMENTS, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
+import { coverOn, foretold, HELP_SECONDS, type PartyAura, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, type CastWay, counterable, ELEMENTS, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -928,6 +928,12 @@ export function HelpPrompt({
       : b.stage === "after"
         ? `${ask.fromName}'s ${b.what} hits ${b.forName}: ${b.crit ? "a critical hit" : `${b.total} against AC ${b.ac}`}.`
         : `${b.by ?? ask.fromName}'s ${b.what}: ${total} damage is about to land on ${b.forName}.`;
+  /** A foretold d20 in place of theirs. */
+  const foretell = (x: { resource: string; value: number; index: number }) => {
+    if (sent.current) return;
+    sent.current = true;
+    onUse({ id: "portent", name: "Portent", said: `the d20 is ${x.value}`, portent: x.value }, [{ type: "usePool", payload: { resource: x.resource, index: x.index }, said: `Portent: ${ask.fromName}'s d20 against ${b.forName} is ${x.value}.` }]);
+  };
   const use = (id: string) => {
     if (sent.current) return;
     const h = HELPERS[id]!;
@@ -936,6 +942,7 @@ export function HelpPrompt({
     let u: HelpUse;
     const op = (type: OperationType, payload: unknown, said: string) => ({ type, payload, said });
     let ops = [op("useAction", { action: id }, `${name} used for ${b.forName}.`)];
+    if (h.how === "portent") return;
     if (h.how === "disadvantage") u = { id, name, said: "disadvantage on the attack", disadvantage: true };
     else if (h.how === "ac-pb" || h.how === "ac-cha") {
       const v = h.how === "ac-pb" ? sheet.proficiencyBonus : Math.max(1, sheet.abilities.cha.modifier);
@@ -972,7 +979,7 @@ export function HelpPrompt({
           {hp ? ` · ${hp}` : ""}
         </p>
         <h3 className="ask-head">{head}</h3>
-        <p className="note">{rebuke ? "Your reaction, if the attacker is within 30 ft of you and you can see it: it takes psychic damage and is pushed." : "You can step in with a reaction. Everyone who can is asked; the first one counts."}</p>
+        <p className="note">{rebuke ? "Your reaction, if the attacker is within 30 ft of you and you can see it: it takes psychic damage and is pushed." : b.options.every((o) => o === "portent") ? "You can say what its d20 is before it's rolled. Everyone who can step in is asked; the first one counts." : "You can step in with a reaction. Everyone who can is asked; the first one counts."}</p>
         <Countdown deadline={ask.deadline} skew={skew} label="Time to step in" total={HELP_SECONDS} />
         {rolling && (() => {
           const dice = [...rolling.roll.dice, ...(rolling.roll.flat ? [String(rolling.roll.flat)] : [])].join(" + ");
@@ -1020,6 +1027,13 @@ export function HelpPrompt({
             const h = HELPERS[id];
             const ax = sheet.actions.find((a) => a.id === id);
             if (!h) return null;
+            if (id === "portent")
+              return foretold(sheet).map((x) => (
+                <button key={`${id} ${x.resource} ${x.index}`} className="tag use" onClick={() => foretell(x)}>
+                  Portent: {x.value}
+                  <small>its d20 is {x.value}. No reaction, only if you see {ask.fromName}</small>
+                </button>
+              ));
             return (
               <button key={id} className="tag use" onClick={() => use(id)}>
                 {ax?.name ?? id}

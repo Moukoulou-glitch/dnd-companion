@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { derive, partyTarget, type DerivedSheet, type FriendlyTarget } from "@dnd/engine";
 import { Character as CharacterSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
-import { CharacterLog, HybridClock, parseOps, type Prompt } from "@dnd/store";
+import { CharacterLog, HybridClock, OpenCharacters, parseOps, type Prompt, type Stood } from "@dnd/store";
 import { addBooks, referencesOf, registry, starterCharacters, stubMissing } from "./content";
-import { awake, FRAME } from "./frame";
+import { awake, FRAME, onNews } from "./frame";
+import { keepStood, stoodBefore } from "./stood";
 import { db, deviceId, requestPersistentStorage, type StoredCharacter } from "./db";
 import { MAX_ROLLS, type RollRecord } from "./rolls";
 import { CommitGuard } from "./commitGuard";
@@ -20,6 +21,8 @@ export interface Toast {
   canUndo: boolean;
 }
 
+/** What works characters out here (none in tests). */
+const BUILD = typeof __BUILD_ID__ === "string" ? __BUILD_ID__ : "";
 /** This device, as it signs its changes (the end of each operation's clock stamp). */
 export const THIS_DEVICE = deviceId();
 const clock = new HybridClock(THIS_DEVICE);
@@ -72,6 +75,11 @@ export function useCharacters() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [error, setError] = useState<string | null>(null);
   const cloud = useRef(new Cloud());
+  /** Others' characters, read: each goes on from where it was, by what's new in it. Before the books are in, none. */
+  const before = useRef(new Map<string, Stood>());
+  const others = useRef(new OpenCharacters(registry, (refs) => stubMissing(refs), (id) => before.current.get(id)));
+  const made = useRef(BUILD);
+  const keeping = useRef<ReturnType<typeof setTimeout>>();
   const [account, setAccount] = useState<Account>({ kind: "local" });
   const acct = useRef<Account>(account);
   acct.current = account;
@@ -91,7 +99,10 @@ export function useCharacters() {
   useEffect(() => {
     (async () => {
       try {
-        addBooks(await db.books());
+        const books = await db.books();
+        addBooks(books);
+        made.current = `${BUILD} ${books.map((b) => `${b.name}:${b.text.length}`).join(" ")}`;
+        before.current = await stoodBefore(made.current);
       } catch (e) {
         setError(`Couldn't read the book text on this device: ${(e as Error).message}`);
       }
@@ -157,6 +168,8 @@ export function useCharacters() {
     })();
   }, []);
 
+  const selected = useRef(selectedId);
+  selected.current = selectedId;
   const log = selectedId ? logs.current.get(selectedId) : undefined;
 
   const character: Character | undefined = useMemo(() => log?.character, [log, version]);
@@ -373,7 +386,23 @@ export function useCharacters() {
   // Party members as last read, by their saved version: one that hasn't changed isn't read and worked out again
   // (replaying a whole character is slow on a phone), and the party isn't redrawn when nothing changed.
   const partyCache = useRef(new Map<string, { key: string; mate: PartyMate }>());
-  const refreshParty = async () => {
+  const partyBusy = useRef(false);
+  const partyAgain = useRef(false);
+  /** One reading at a time: an older answer never lands on a newer one. */
+  const refreshParty = async (): Promise<void> => {
+    if (partyBusy.current) return void (partyAgain.current = true);
+    partyBusy.current = true;
+    try {
+      await readParty();
+    } finally {
+      partyBusy.current = false;
+    }
+    if (partyAgain.current) {
+      partyAgain.current = false;
+      await refreshParty();
+    }
+  };
+  const readParty = async () => {
     const r = await cloud.current.party([...partyCache.current].map(([id, x]) => [id, Number(x.key.split("|")[0])]));
     if (typeof r !== "object") return;
     const out: PartyMate[] = [];
@@ -389,18 +418,26 @@ export function useCharacters() {
       }
       changed = true;
       try {
-        if (m.data) stubMissing(referencesOf(m.data.snapshot, m.data.ops));
         // No data: only what's around it changed (its campaign in session, say).
-        const its = m.data ? new CharacterLog(CharacterSchema.parse(m.data.snapshot), registry, clock, "party", parseOps(m.data.ops)).character : was?.mate.character;
+        const its = m.data ? others.current.open({ id: `party:${m.id}`, data: m.data }).character : was?.mate.character;
         if (!its) continue;
         const one: PartyMate = { ...mate(m.id, m.name, m.with, its, m.active !== false, m.friendlyFire !== false), ...(m.campaign ? { campaign: m.campaign } : {}), ...(m.owner ? { owner: m.owner } : {}) };
         out.push(one);
         keep.set(m.id, { key, mate: one });
+        // A breath between two: the page goes on answering.
+        if (m.data) await new Promise((ok) => setTimeout(ok));
       } catch {
         /* a character that can't be read here is left out */
       }
     }
     partyCache.current = keep;
+    if (changed) {
+      clearTimeout(keeping.current);
+      keeping.current = setTimeout(() => void keepStood(made.current, new Map([...keep.keys()].flatMap((id) => {
+        const s = others.current.standing(`party:${id}`);
+        return s ? [[`party:${id}`, s] as const] : [];
+      }))), 5000);
+    }
     // A copy changed here meanwhile (sent to them): the next version from the server replaces it.
     if (changed) setParty(out);
   };
@@ -490,11 +527,24 @@ export function useCharacters() {
     window.addEventListener("online", wake);
     document.addEventListener("visibilitychange", visible);
     // Also while the app is open: what the DM changed (or, for the DM, what the player did) comes in.
+    // Word that something was saved elsewhere: what's open and the party, side by side, and no more than that. One of
+    // this account's own open here: all of it is asked, as each time.
+    const news = async () => {
+      const a = acct.current;
+      if (a.kind !== "cloud" || !a.online) return;
+      const open = selected.current;
+      if (open && !isPlayers(open)) return void syncAll();
+      const pulled = await Promise.all([...logs.current.keys()].filter(isPlayers).map((id) => pullPlayers(id)));
+      if (pulled.some((n) => n > 0)) setVersion((v) => v + 1);
+      await refreshParty();
+    };
+    const off = onNews("saved", () => void news());
     const every = setInterval(() => {
       const a = acct.current;
       if (a.kind === "cloud" && (!a.online || waitingCount() > 0 || awake())) void wake();
     }, 20_000);
     return () => {
+      off();
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", visible);
       clearInterval(every);
@@ -713,10 +763,11 @@ export function useCharacters() {
           failed.push(`${id}: ${typeof r === "object" ? r.error : r}`);
           continue;
         }
-        stubMissing(referencesOf(r.data.snapshot, r.data.ops));
-        const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
+        const { character: ch, at } = others.current.open({ id, data: r.data });
+        if (at) clock.observe(at);
+        const l = new CharacterLog(ch, registry, clock, "dm");
         for (const o of ops) l.record(o.type, o.payload);
-        const saved = await cloud.current.save({ ...r.data, ops: [...l.operations] }, r.name, r.version);
+        const saved = await cloud.current.save({ ...r.data, ops: [...r.data.ops, ...l.operations] }, r.name, r.version);
         if (saved.kind === "saved") sent.push(l.character.name);
         else failed.push(`${l.character.name}: ${saved.kind === "error" ? saved.message : saved.kind}`);
       } catch (e) {
@@ -732,15 +783,22 @@ export function useCharacters() {
    * C3: a player's character as it stands now, for the DM's monsters (its AC, saves, and what it could react with):
    * the one open here, or the account's copy.
    */
-  const dmSheet = useCallback(async (id: string): Promise<DerivedSheet | undefined> => {
+  const dmRead = useRef(new Map<string, { version: number; sheet: DerivedSheet }>());
+  const dmSheet = useCallback(async (id: string, version?: number): Promise<DerivedSheet | undefined> => {
     // With its temporary hit points (Armor of Agathys hits back only while there are some).
     const open = logs.current.get(id);
     if (open) return Object.assign(derive(open.character, registry), { tempHp: open.character.hp.temp, toggles: open.character.toggles ?? [] });
+    // Read already at this version: by the party's reading, or here.
+    const near = partyCache.current.get(id);
+    if (version !== undefined && near && Number(near.key.split("|")[0]) === version) return { ...near.mate.sheet, tempHp: near.mate.character.hp.temp, toggles: near.mate.character.toggles ?? [] } as unknown as DerivedSheet;
+    const had = dmRead.current.get(id);
+    if (version !== undefined && had?.version === version) return had.sheet;
     const r = await cloud.current.get(id);
     if (typeof r !== "object" || "error" in r) return undefined;
-    stubMissing(referencesOf(r.data.snapshot, r.data.ops));
-    const l = new CharacterLog(CharacterSchema.parse(r.data.snapshot), registry, clock, "dm", parseOps(r.data.ops));
-    return Object.assign(derive(l.character, registry), { tempHp: l.character.hp.temp, toggles: l.character.toggles ?? [] });
+    const { character: ch } = others.current.open({ id, data: r.data });
+    const sheet = Object.assign(derive(ch, registry), { tempHp: ch.hp.temp, toggles: ch.toggles ?? [] });
+    dmRead.current.set(id, { version: r.version, sheet });
+    return sheet;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

@@ -188,8 +188,9 @@ async function asksTable(env: Env, now: number): Promise<void> {
 const MAX_MOVES = 30;
 const ASK_SECONDS = 20;
 const HELP_SECONDS = 12;
-// How long a helper's app has to show the prompt (it fetches every 3 seconds); their 12 seconds start once it's shown.
-const HELP_REACH_SECONDS = 5;
+// How long a helper's app has to show the prompt (it fetches every 3 seconds, and a phone may be slow: 5 were often
+// too few); their 12 seconds start once it's shown.
+const HELP_REACH_SECONDS = 9;
 // A helper's answer this late after their time is still taken (it was on its way); later, it's too late.
 const HELP_GRACE_MS = 2000;
 const MAX_ASK = 8000;
@@ -670,6 +671,8 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
     if (!page.headers.get("content-type")?.includes("text/html")) return page;
     // Inside another page only on the tabletop: nobody else's can put it under someone's clicks.
     const out = new Response(page.body, page);
+    // Its own thread beside the tabletop's map, where the browser gives one: neither holds the other up.
+    out.headers.set("origin-agent-cluster", "?1");
     out.headers.set("content-security-policy", `frame-ancestors 'self'${env.TABLETOP_URL ? ` ${new URL(env.TABLETOP_URL).origin}` : ""}`);
     return out;
   }
@@ -889,13 +892,15 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
   if (path === "/api/asks" && req.method === "GET") {
     await asksTable(env, now);
     const since = now - 2 * DAY_MS;
+    await tagsTable(env);
+    // Both asked at once: an open app asks this every few seconds, and waits for it.
+    const theirs = env.DB.prepare("SELECT c.id, c.owner, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id").all<{ id: string; owner: string; version: number; tags: string | null }>();
     const rows = u.admin
       ? await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) ORDER BY created_at").bind(since).all<AskRow>()
       : await env.DB.prepare("SELECT * FROM party_asks WHERE created_at > ? AND (target_seen = 0 OR from_seen = 0) AND ((target_owner = ? AND target_seen = 0) OR (from_owner = ? AND from_seen = 0)) ORDER BY created_at").bind(since, u.email, u.email).all<AskRow>();
     // The versions of my characters and my party's (the admin: every one): a device that is behind syncs at once,
     // so a change a party member sent shows on all my devices within seconds, not at the next sync.
-    await tagsTable(env);
-    const all = (await env.DB.prepare("SELECT c.id, c.owner, c.version, t.tags FROM characters c LEFT JOIN character_tags t ON t.id = c.id").all<{ id: string; owner: string; version: number; tags: string | null }>()).results ?? [];
+    const all = (await theirs).results ?? [];
     const mine = new Set(all.filter((r) => r.owner === u.email).map((r) => campaignOf(r.tags)).filter((c): c is string => !!c));
     const versions: Record<string, number> = {};
     for (const r of all) if (u.admin || r.owner === u.email || mine.has(campaignOf(r.tags) ?? "")) versions[r.id] = r.version;

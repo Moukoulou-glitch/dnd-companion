@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { frameOf, NEWS_MS, USED_MS, Wakes } from "../../app/src/frame.js";
-import { BAR, changed, fitted, front, opened, sheetOf, WINDOWS_MAX, type Win } from "../../vtt/src/shared/windows.js";
+import { BAR, changed, fitted, front, opened as openIt, sheetOf, used, WARM, warmed, WINDOWS_MAX, type Win } from "../../vtt/src/shared/windows.js";
 
 const SCREEN = { w: 1300, h: 900 };
 const SIZE = { w: 440, h: 700 };
+let made = 0;
+const opened = (all: readonly Win[], of: string, title: string, size: typeof SIZE, room: typeof SCREEN) => openIt(all, of, title, size, room, `w${++made}`);
 
 describe("E5: the companion's windows", () => {
   it("one for each thing, in front when it's asked for again, also when it was small", () => {
@@ -27,6 +29,18 @@ describe("E5: the companion's windows", () => {
     all = opened(all, "character:new", "x", SIZE, SCREEN);
     expect(all.map((w) => w.of)).toEqual(["character:0", "character:2", "character:3", "character:4", "character:new"]);
   });
+  it("one made ready is taken by the next to open, where it stands; it's nobody's till then", () => {
+    let all = warmed(opened([], "character:a", "Lyra", SIZE, SCREEN), "ready");
+    expect(warmed(all, "again")).toEqual(all);
+    expect(used(all).map((w) => w.title)).toEqual(["Lyra"]);
+    all = opened(all, "character:b", "Borin", SIZE, SCREEN);
+    expect(all[1]).toMatchObject({ id: "ready", of: "character:b", x: 356 });
+    expect(all.some((w) => w.of === WARM)).toBe(false);
+    // It doesn't count among those that may be open, and none's made ready with no room for it.
+    for (let i = 0; i < WINDOWS_MAX; i++) all = opened(warmed(all, `r${i}`), `character:${i}`, "x", SIZE, SCREEN);
+    expect(used(all)).toHaveLength(WINDOWS_MAX);
+    expect(warmed(all, "x").some((w) => w.of === WARM)).toBe(false);
+  });
   it("always within reach: its bar stays on the screen, whatever it's dragged to or the screen becomes", () => {
     const w = opened([], "a", "x", SIZE, SCREEN)[0]!;
     expect(fitted({ ...w, x: 5000, y: -300 }, SCREEN)).toMatchObject({ x: 1220, y: 0 });
@@ -43,6 +57,7 @@ describe("E5: the companion's windows", () => {
   });
   it("the companion reads the same from its address, and nothing else", () => {
     const of = (o: string) => frameOf(`?window=${encodeURIComponent(o)}`);
+    expect(of("warm")).toEqual({ open: "warm" });
     expect(of("character:p3-0")).toEqual({ open: "character", id: "p3-0" });
     expect(of("monster:f1:m:1")).toEqual({ open: "monster", enc: "f1", key: "m:1" });
     expect(of("creature:creature:ogre")).toEqual({ open: "creature", id: "creature:ogre" });

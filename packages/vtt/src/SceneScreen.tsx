@@ -177,6 +177,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         windows.news();
         return askNow();
       }
+      if (m.type === "asked") return windows.news("asks");
       if (m.type === "use") return void changes.quietly(m.character, characters.find((c) => c.id === m.character)?.name ?? "a character", { do: "use", kind: m.kind, used: m.used });
       if (m.type === "fight") {
         windows.news();

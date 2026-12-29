@@ -1,10 +1,10 @@
-import { awake } from "../frame";
+import { awake, onNews } from "../frame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDef, type Operation } from "@dnd/schema";
 import { AdminApi, Cloud, type EncounterEntry, type Encounter, type MonsterEffect } from "../cloud";
 import { effectOnMonster, formOf } from "../monsterEffects";
 import { registry } from "../content";
-import { ASK_GRACE_MS, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
+import { ASK_GRACE_MS, beforeMoves, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
 import { SaveChange } from "./SaveChange";
 import { diceOf, multiattackCount, thrownRng } from "../monsterDice";
 import {
@@ -50,7 +50,8 @@ const api = new Cloud();
 
 /** What the DM's phone gives the combat page: a player's character as it stands, and sending changes to it. */
 export interface DmTools {
-  sheet: (id: string) => Promise<TargetSheet | undefined>;
+  /** `version`: the account's newest: one read before at that version isn't read again. */
+  sheet: (id: string, version?: number) => Promise<TargetSheet | undefined>;
   /** C5b: a character's snapshot and operations (the combat summary replays them). */
   raw?: (id: string) => Promise<{ snapshot: Character; ops: Operation[] } | undefined>;
   send: (ids: string[], ops: { type: never; payload: Record<string, unknown> }[]) => Promise<{ sent: string[]; failed: string[] }>;
@@ -106,8 +107,20 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   const [asks, setAsks] = useState<Ask[]>([]);
   const [skew, setSkew] = useState(0);
   const [kept, setKept] = useState<Record<string, Kept>>(readKept);
-  const sheets = useRef(new Map<string, TargetSheet>());
+  const sheets = useRef(new Map<string, { version: number | undefined; sheet: TargetSheet }>());
+  /** Each character's version at the account, and when that was asked. */
+  const versions = useRef<{ of: Record<string, number>; at: number; asking?: Promise<void> | undefined }>({ of: {}, at: 0 });
+  /** Asked now, unless that was a moment ago: one small question in place of reading every sheet again. */
+  const versionsNow = useCallback((): Promise<void> => {
+    const v = versions.current;
+    if (Date.now() - v.at < 500) return Promise.resolve();
+    return (v.asking ??= api.asks().then((r) => {
+      if (typeof r === "object" && r.versions) Object.assign(v, { of: r.versions, at: Date.now() });
+      v.asking = undefined;
+    }));
+  }, []);
   const busy = useRef(false);
+  const again = useRef(false);
   const moving = useRef(new Set<string>());
   /** Cleared by the DM: gone from the list (the server keeps sending one until the player's side has seen it too). */
   const cleared = useRef(new Set<string>());
@@ -122,12 +135,16 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   }, []);
   const sheetOf = useCallback(
     async (id: string, fresh = false) => {
-      if (!fresh && sheets.current.has(id)) return sheets.current.get(id);
-      const sh = await tools?.sheet(id);
-      if (sh) sheets.current.set(id, sh);
+      const had = sheets.current.get(id);
+      if (!fresh && had) return had.sheet;
+      await versionsNow();
+      const version = versions.current.of[id];
+      if (had && version !== undefined && had.version === version) return had.sheet;
+      const sh = await tools?.sheet(id, version);
+      if (sh) sheets.current.set(id, { version, sheet: sh });
       return sh;
     },
-    [tools],
+    [tools, versionsNow],
   );
   const merge = (a: Ask) => setAsks((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
   const keptRef = useRef(kept);
@@ -198,13 +215,14 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [keep, move, sheetOf, tools],
   );
-  const refresh = useCallback(async () => {
-    if (busy.current) return;
+  const refresh = useCallback(async (): Promise<void> => {
+    if (busy.current) return void (again.current = true);
     busy.current = true;
     keptRef.current = both(keptRef.current);
     try {
       const r = await api.asks();
       if (typeof r !== "object") return;
+      if (r.versions) Object.assign(versions.current, { of: r.versions, at: Date.now() });
       // C3: the monsters' own asks; C4: players' on the monsters (the DM settles those).
       // (A helper's ask, Protection for the one attacked, waits on its own: not listed.)
       const mine = (r.asks as Ask[]).filter((a) => a.kind !== "help" && (a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer)));
@@ -238,6 +256,10 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       }
     } finally {
       busy.current = false;
+      if (again.current) {
+        again.current = false;
+        void refresh();
+      }
     }
   }, [step, keep, log, tools]);
   useEffect(() => {
@@ -245,7 +267,11 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     if (!tools) return setAsks((was) => (was.length ? [] : was));
     void refresh();
     const every = setInterval(() => awake() && void refresh(), 2000);
-    return () => clearInterval(every);
+    const off = onNews("asks", () => void refresh());
+    return () => {
+      clearInterval(every);
+      off();
+    };
   }, [tools, refresh]);
   const create = useCallback(async (from: string, target: string, body: Ask["body"], moves?: Omit<Move, "side" | "at">[], turn?: "from" | "target") => {
     const r = await api.ask(from, target, body.kind, body, moves, turn);
@@ -310,25 +336,23 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       const e = encRef.current.find((x) => x.order.some((o) => o.key === monster));
       if (!e) return undefined;
       const mates = e.order.filter((o) => o.kind === "pc" && o.characterId && o.characterId !== forId);
-      const can: { id: string; name: string; options: string[] }[] = [];
-      for (const p of mates) {
-        const sh = await sheetOf(p.characterId!, true);
-        if (!sh) continue;
-        const options = helperOptions(sh as never, stage, { ...(ctx.crit ? { crit: true } : {}), toggles: sh.toggles ?? [] });
-        if (options.length) can.push({ id: p.characterId!, name: p.name, options });
-      }
+      const can = (await Promise.all(mates.map(async (p) => ({ p, sh: await sheetOf(p.characterId!, true) })))).flatMap(({ p, sh }) => {
+        const options = sh ? helperOptions(sh as never, stage, { ...(ctx.crit ? { crit: true } : {}), toggles: sh.toggles ?? [] }) : [];
+        return options.length ? [{ id: p.characterId!, name: p.name, options }] : [];
+      });
       if (!can.length) return undefined;
       const group = crypto.randomUUID();
-      const ids: string[] = [];
-      for (const h of can) {
-        const r = await api.ask(monster, h.id, "help", { kind: "help", group, stage, forId, forName, options: h.options, ...ctx }, undefined, undefined);
-        if (!("error" in r)) ids.push(r.ask.id);
-      }
+      const ids = (await Promise.all(can.map((h) => api.ask(monster, h.id, "help", { kind: "help", group, stage, forId, forName, options: h.options, ...ctx }, undefined, undefined)))).flatMap((r) => ("error" in r ? [] : [r.ask.id]));
       if (!ids.length) return undefined;
       onWait?.(`${can.map((h) => h.name).join(", ")} can step in for ${forName}: waiting for them…`);
       try {
         for (;;) {
-          await new Promise((ok) => setTimeout(ok, 1000));
+          // Every second, or as soon as there's word of an answer.
+          await new Promise<void>((ok) => {
+            const go = () => (clearTimeout(t), off(), ok());
+            const t = setTimeout(go, 1000);
+            const off = onNews("asks", go);
+          });
           const r = await api.asks();
           if (typeof r !== "object") continue;
           const now = r.now;
@@ -450,6 +474,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
   const attack = async (at: MonsterAttack) => {
     // L3: no one picked: rolled against someone not in the app (the DM reads it), and said so.
     const picked = targets.length ? targets : [OTHER];
+    setSaid(targets.length ? `${at.name}…` : "");
     const lines: string[] = targets.length ? [] : ["No one picked: rolled against someone not in the app (pick a character to ask them)."];
     for (const id of picked) {
       if (id === OTHER) {
@@ -479,8 +504,8 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
       const body = attackBody(at, sheet);
       // Before the roll: a party member nearby may step in (Protection: disadvantage).
       const hb = await ma.helpers(m.key, "before", id, name, { what: at.name, by: m.name }, (w) => setSaid(w ?? ""));
-      const first: Omit<Move, "at">[] = hb?.use.disadvantage ? [{ side: "from", kind: "before", disadvantage: `${hb.helperName}'s ${hb.use.name}`, used: [{ id: hb.use.id, name: `${hb.helperName}'s ${hb.use.name}`, said: hb.use.said }] }] : [];
-      const firstMoves = first.map(({ side: _s, ...x }) => x);
+      const firstMoves = beforeMoves(hb);
+      const first: Omit<Move, "at">[] = firstMoves.map((x) => ({ side: "from", ...x }));
       if (exchangeOptions(sheet, probe(body, first), "target").length) {
         // Something of their own for before the roll: they answer first; the roll comes once they have.
         const made = await ma.create(m.key, id, body, firstMoves.length ? firstMoves : undefined);
@@ -493,7 +518,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
       const fx = effectRoll(m, "attack");
       // The target's own doing: reckless (advantage), dodging (disadvantage).
       const md = combineModes(modeNow, ...fx.modes, ...targetModes(sheet));
-      const r = rollAttack(at.toHit, md, await thrownRng(md === "normal" ? [20] : [20, 20]), undefined, rollTerms(fx.terms));
+      const r = rollAttack(at.toHit, md, await thrownRng(hb?.use.portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), hb?.use.portent, rollTerms(fx.terms));
       // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
       const plain = rollMove(r.roll, sheet);
       const acNow = sheet.ac.total + (plain.cover ?? 0);

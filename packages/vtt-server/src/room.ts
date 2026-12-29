@@ -37,6 +37,7 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
+  askedOf(): Promise<void>;
   /** The companion's combat changed: asked for, and told. */
   fought(campaign: string): Promise<void>;
   /** Small copies of a map's blocks, made in the DM's browser: a player's sight needs them. */

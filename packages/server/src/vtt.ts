@@ -31,14 +31,14 @@ export function savedBy(req: Request, res: Response): string | undefined {
  * Tells the tabletop that a character of a campaign was saved, so its token shows it now and not at the next round.
  * After the answer has gone; whatever happens here, the save stands.
  */
-export async function ring(env: Env, character: string): Promise<void> {
+export async function ring(env: Env, character: string, bell: "saved" | "asked" = "saved"): Promise<void> {
   if (!env.VTT) return;
   try {
     const tags = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>();
     const name = campaignOf(tags?.tags ?? null);
     // A campaign the tabletop has never opened has no id yet, and nobody to tell.
     const c = name ? await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(name).first<{ id: string }>() : undefined;
-    if (c) await env.VTT.saved(c.id);
+    if (c) await env.VTT[bell]?.(c.id);
   } catch (e) {
     console.warn("tabletop's bell", e);
   }
@@ -56,6 +56,15 @@ export function rung(env: Env, req: Request, res: Response): Promise<void> | und
   const id = savedBy(req, res);
   if (id) return ring(env, id);
   const path = new URL(req.url).pathname;
+  // An ask made, answered or moved on: whoever waits for it at the tabletop hears of it now.
+  if (env.VTT && res.ok && req.method === "POST" && /^\/api\/asks(\/[^/]+\/(answer|move|start))?$/.test(path)) {
+    const copy = res.clone();
+    return (async () => {
+      const a = ((await copy.json().catch(() => ({}))) as { ask?: { fromId?: string; targetId?: string } }).ask;
+      const who = [a?.targetId, a?.fromId].find((x) => x && !x.startsWith("m:"));
+      if (who) await ring(env, who, "asked");
+    })();
+  }
   if (!env.VTT || !res.ok || req.method !== "POST" || !/^\/api\/(admin\/)?combat(\/|$)/.test(path)) return undefined;
   const copy = res.clone();
   return (async () => {

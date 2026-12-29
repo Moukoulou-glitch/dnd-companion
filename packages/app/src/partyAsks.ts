@@ -1,4 +1,4 @@
-import { awake } from "./frame";
+import { awake, onNews } from "./frame";
 import type { ShapeKind } from "@dnd/engine";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ability } from "@dnd/schema";
@@ -128,6 +128,8 @@ export interface HelpUse {
   name: string;
   said: string;
   disadvantage?: boolean;
+  /** In place of the attack's d20. */
+  portent?: number;
   acBonus?: number;
   noCrit?: boolean;
   minus?: number;
@@ -463,7 +465,8 @@ export function exchangeOptions(sheet: SheetLike, a: Ask, side: "target" | "from
   if (!st.rolled) {
     if (!moves.some((m) => m.kind === "before" && m.side === "target")) {
       for (const id of BEFORE_DISADVANTAGE) if (hasAction(sheet, id)) out.push(id);
-      if (sheet.resources.some((r) => r.pool && r.pool.values.length > 0)) out.push("portent");
+      // One foretold roll takes the d20's place: with a friend's there already, there's nothing for another to do.
+      if (st.portent === undefined && foretold(sheet).length) out.push("portent");
     }
     return out;
   }
@@ -642,8 +645,13 @@ export function usePartyAsks(on: boolean): PartyAsks {
   const [skew, setSkew] = useState(0);
   const [versions, setVersions] = useState<Record<string, number>>({});
   const busy = useRef(false);
-  const refresh = useCallback(async () => {
-    if (!on || busy.current) return;
+  /** Asked for again while it was asking: once more, for what came meanwhile. */
+  const again = useRef(false);
+  /** An exchange is open on this phone: someone's waiting for someone. */
+  const live = asks.some((a) => !a.answer && a.turn !== "done");
+  const refresh = useCallback(async (): Promise<void> => {
+    if (!on) return;
+    if (busy.current) return void (again.current = true);
     busy.current = true;
     try {
       const r = await api.asks();
@@ -658,6 +666,10 @@ export function usePartyAsks(on: boolean): PartyAsks {
       }
     } finally {
       busy.current = false;
+      if (again.current) {
+        again.current = false;
+        void refresh();
+      }
     }
   }, [on]);
   useEffect(() => {
@@ -666,14 +678,18 @@ export function usePartyAsks(on: boolean): PartyAsks {
       return;
     }
     void refresh();
-    const every = setInterval(() => awake() && void refresh(), 3000);
+    return onNews("asks", () => void refresh());
+  }, [on, refresh]);
+  useEffect(() => {
+    if (!on) return;
+    const every = setInterval(() => awake() && void refresh(), live ? 1500 : 3000);
     const visible = () => document.visibilityState === "visible" && void refresh();
     document.addEventListener("visibilitychange", visible);
     return () => {
       clearInterval(every);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [on, refresh]);
+  }, [on, refresh, live]);
   const merge = (a: Ask) => setAsks((list) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
   const create = useCallback(async (from: string, target: string, body: AskBody, moves?: Omit<Move, "side" | "at">[], turn?: "from" | "target") => {
     const r = await api.ask(from, target, body.kind, body, moves, turn);
@@ -785,8 +801,10 @@ export function passiveReturns(
 
 
 /** Reactions another party member can use for the one attacked: when, from how far, and what they do. */
-export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]; feet: number; how: "disadvantage" | "ac-pb" | "ac-cha" | "nocrit" | "minus-die" | "reduce-roll" | "absorb" | "take" | "take-half" | "rebuke"; melee?: boolean }> = {
+export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]; feet: number; how: "disadvantage" | "portent" | "ac-pb" | "ac-cha" | "nocrit" | "minus-die" | "reduce-roll" | "absorb" | "take" | "take-half" | "rebuke"; melee?: boolean }> = {
   protection: { stages: ["before"], feet: 5, how: "disadvantage" },
+  // A diviner's foretold d20, in place of any attack roll by a creature they see (PHB p. 116): no reaction, no distance.
+  portent: { stages: ["before"], feet: 0, how: "portent" },
   "glorious-defense": { stages: ["after"], feet: 10, how: "ac-cha" },
   "gift-protective-wings": { stages: ["after"], feet: 5, how: "ac-pb" },
   "sentinel-at-deaths-door": { stages: ["after"], feet: 30, how: "nocrit" },
@@ -802,11 +820,19 @@ export const HELPERS: Record<string, { stages: ("before" | "after" | "damage")[]
   "rebuke-of-the-talisman": { stages: [], feet: 30, how: "rebuke" },
 };
 
+/** Rolls kept in advance (Portent). */
+export const foretold = (sheet: SheetLike) => sheet.resources.flatMap((r) => (r.pool ? r.pool.values.map((value, index) => ({ resource: r.id, value, index })) : []));
 /** What a party member could use for someone attacked, at this stage (Sentinel at Death's Door only on a critical hit). */
+/** A helper's word from before the roll, as the attack carries it. */
+export function beforeMoves(h: { use: HelpUse; helperName: string } | undefined): Omit<Move, "side" | "at">[] {
+  if (!h || (!h.use.disadvantage && h.use.portent === undefined)) return [];
+  const name = `${h.helperName}'s ${h.use.name}`;
+  return [{ kind: "before", ...(h.use.portent !== undefined ? { portent: h.use.portent } : { disadvantage: name }), used: [{ id: h.use.id, name, said: h.use.said }] }];
+}
 export function helperOptions(sheet: SheetLike, stage: "before" | "after" | "damage", ctx: { crit?: boolean; toggles?: string[] } = {}): string[] {
   return Object.entries(HELPERS)
     // Spirit Shield only while raging (when their toggles are known).
-    .filter(([id, h]) => h.stages.includes(stage) && hasAction(sheet, id) && (id !== "sentinel-at-deaths-door" || !!ctx.crit) && (id !== "spirit-shield" || !ctx.toggles || ctx.toggles.includes("raging")))
+    .filter(([id, h]) => h.stages.includes(stage) && (id === "portent" ? foretold(sheet).length > 0 : hasAction(sheet, id)) && (id !== "sentinel-at-deaths-door" || !!ctx.crit) && (id !== "spirit-shield" || !ctx.toggles || ctx.toggles.includes("raging")))
     .map(([id]) => id);
 }
 

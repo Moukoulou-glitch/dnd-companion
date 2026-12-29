@@ -913,7 +913,7 @@ describe("29n: helpers", () => {
     const body = { kind: "help", group: "g1", stage: "damage", what: "Mace", forName: "Kostas's" };
     const made = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask;
     // Until the prompt appears, only the time for the helper's app to fetch it.
-    expect(made.deadline - made.at).toBe(5000);
+    expect(made.deadline - made.at).toBe(9000);
     const m = made.id;
     const n = (await call("POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "n1", kind: "help", body })).data.ask.id;
     expect((await call("POST", `/api/asks/${n}/answer`, "nikos@gmail.com", { side: "target", answer: { use: { id: "interception" }, used: [] } })).data).toMatchObject({ accepted: true });
@@ -939,7 +939,7 @@ describe("29q: a helper's 12 seconds (29u) start when their prompt appears", () 
     const body = { kind: "help", group: "g9", stage: "after", what: "Mace", forName: "Kostas" };
     const t0 = Date.now();
     const made = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body })).data.ask;
-    expect(made.deadline).toBe(t0 + 5000);
+    expect(made.deadline).toBe(t0 + 9000);
     // Not the attacker's to start, nor anyone else's.
     expect((await callAt(t0 + 1000, "POST", `/api/asks/${made.id}/start`, "eleni@gmail.com", { side: "from" })).status).toBe(400);
     expect((await callAt(t0 + 1000, "POST", `/api/asks/${made.id}/start`, "kostas@gmail.com", { side: "target" })).status).toBe(403);
@@ -951,8 +951,8 @@ describe("29q: a helper's 12 seconds (29u) start when their prompt appears", () 
     expect(s2.data.ask.deadline).toBe(t0 + 15000);
     // Shown after the time to show it was up: nothing starts.
     const late = (await callAt(t0, "POST", "/api/asks", "eleni@gmail.com", { from: "e1", target: "m1", kind: "help", body: { ...body, group: "g10" } })).data.ask;
-    const s3 = await callAt(t0 + 6000, "POST", `/api/asks/${late.id}/start`, "maria@gmail.com", { side: "target" });
-    expect(s3.data.ask).toMatchObject({ deadline: t0 + 5000, seq: 0 });
+    const s3 = await callAt(t0 + 10_000, "POST", `/api/asks/${late.id}/start`, "maria@gmail.com", { side: "target" });
+    expect(s3.data.ask).toMatchObject({ deadline: t0 + 9000, seq: 0 });
     // 29u: a helper's answer well after their time is too late (the attack moved on); nothing counts.
     const tooLate = await callAt(t0 + 15000 + 2500, "POST", `/api/asks/${made.id}/answer`, "maria@gmail.com", { side: "target", answer: { use: { id: "aura-of-the-guardian", name: "Aura of the Guardian", take: "all", said: "takes it" }, used: [] } });
     expect(tooLate.data).toMatchObject({ accepted: false, late: true });

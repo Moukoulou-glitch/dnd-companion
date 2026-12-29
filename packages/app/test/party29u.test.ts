@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Character } from "@dnd/schema";
 import { derive } from "@dnd/engine";
 import { tableRegistry } from "../../engine/test/helpers.js";
-import { auraSuggestions, HELP_SECONDS, helperOptions, partyAuras } from "../src/partyAsks";
+import { attackState, auraSuggestions, beforeMoves, exchangeOptions, type Ask, HELP_SECONDS, helperOptions, partyAuras } from "../src/partyAsks";
 
 const reg = tableRegistry();
 const mate = (toggles: string[]) => ({ name: "Half elf", hp: 50, paladinLevel: 0, cha: 4, features: [], effects: [], toggles });
@@ -28,6 +28,20 @@ describe("29u: what a party member switched on reaches the others", () => {
 
 describe("29u: helpers", () => {
   it("12 seconds to step in", () => expect(HELP_SECONDS).toBe(12));
+  it("Portent: a diviner may foretell the d20 of an attack on anyone, not on themselves alone", () => {
+    const wizard = (values: number[]) => derive(Character.parse({ id: "w", schemaVersion: 1, ruleset: "5e-2014", name: "W", abilities: { str: 8, dex: 14, con: 12, int: 16, wis: 12, cha: 10 }, race: "race:human", classes: [{ class: "class:wizard", level: 2, subclass: "subclass:divination" }], hp: { current: 12, temp: 0 }, pools: { portent: values } }), reg);
+    expect(helperOptions(wizard([4, 17]), "before")).toEqual(["portent"]);
+    expect(helperOptions(wizard([4, 17]), "damage")).toEqual([]);
+    expect(helperOptions(wizard([]), "before")).toEqual([]);
+    // Used: the attack's d20 is that, and the one attacked isn't asked for a foretold roll of their own.
+    const moves = beforeMoves({ use: { id: "portent", name: "Portent", said: "the d20 is 4", portent: 4 }, helperName: "Deos" });
+    const a = { body: { kind: "attack", what: "Shortbow", ac: 14 }, moves: moves.map((m) => ({ side: "from", ...m })) } as unknown as Ask;
+    expect(attackState(a)).toMatchObject({ portent: 4, rolled: false });
+    expect(attackState(a).disadvantage).toBeUndefined();
+    expect(exchangeOptions(wizard([12]), a, "target")).toEqual([]);
+    expect(beforeMoves({ use: { id: "protection", name: "Protection", said: "", disadvantage: true }, helperName: "Mauros" })[0]).toMatchObject({ disadvantage: "Mauros's Protection" });
+    expect(beforeMoves(undefined)).toEqual([]);
+  });
   it("Spirit Shield only while raging", () => {
     const c = Character.parse({ id: "b", schemaVersion: 1, ruleset: "5e-2014", name: "B", abilities: { str: 16, dex: 14, con: 16, int: 8, wis: 10, cha: 10 }, race: "race:human", classes: [{ class: "class:barbarian", subclass: "subclass:ancestral-guardian", level: 6 }], hp: { current: 60, temp: 0 } });
     const sh = derive(c, reg);

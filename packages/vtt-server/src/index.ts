@@ -247,6 +247,8 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       const res = await env.ASSETS.fetch(req);
       const out = new Response(res.body, res);
       for (const [k, v] of Object.entries(GUARD)) out.headers.set(k, v);
+      // A thread apart from the companion's in its windows (which says the same of itself).
+      out.headers.set("origin-agent-cluster", "?1");
       return out;
     }
     // A change comes from this page only: another site's can't use someone's sign-in to make one.

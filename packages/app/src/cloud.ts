@@ -1,3 +1,4 @@
+import { tellNews } from "./frame";
 import type { Ability } from "@dnd/schema";
 import type { Looks } from "@dnd/vtt-contract";
 /**
@@ -177,6 +178,7 @@ export class Cloud {
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const body = (await res.json()) as { version?: number; error?: string };
+    if (res.ok) tellNews("saved");
     return res.ok ? { version: body.version! } : { error: body.error ?? `HTTP ${res.status}` };
   }
 
@@ -194,6 +196,7 @@ export class Cloud {
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; error?: string };
+    if (res.ok) tellNews("asks");
     return res.ok && out.ask ? { ask: out.ask } : { error: out.error ?? `HTTP ${res.status}` };
   }
 
@@ -203,6 +206,7 @@ export class Cloud {
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; accepted?: boolean; error?: string };
+    if (res.ok) tellNews("asks");
     return res.ok && out.ask ? { ask: out.ask, accepted: !!out.accepted } : { error: out.error ?? `HTTP ${res.status}` };
   }
 
@@ -212,6 +216,7 @@ export class Cloud {
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; accepted?: boolean; error?: string };
+    if (res.ok) tellNews("asks");
     return res.ok && out.ask ? { ask: out.ask, accepted: !!out.accepted } : { error: out.error ?? `HTTP ${res.status}` };
   }
 
@@ -221,6 +226,7 @@ export class Cloud {
     if (res === "offline" || res === "not-cloud") return { error: "No connection." };
     if (res === "signed-out") return { error: "Sign in again." };
     const out = (await res.json()) as { ask?: PartyAsk; error?: string };
+    if (res.ok) tellNews("asks");
     return res.ok && out.ask ? { ask: out.ask } : { error: out.error ?? `HTTP ${res.status}` };
   }
 
@@ -244,7 +250,10 @@ export class Cloud {
     if (res === "offline" || res === "not-cloud") return { kind: "offline" };
     if (res === "signed-out") return { kind: "signed-out" };
     const body = (await res.json()) as { version?: number; error?: string; code?: string; limit?: number; current?: ServerCharacter };
-    if (res.ok) return { kind: "saved", version: body.version! };
+    if (res.ok) {
+      tellNews("saved");
+      return { kind: "saved", version: body.version! };
+    }
     if (res.status === 409 && body.current) return { kind: "conflict", current: body.current };
     if (res.status === 403 && body.code === "limit") return { kind: "limit", message: body.error ?? "Character limit reached.", limit: body.limit ?? 0 };
     if (res.status === 403) return { kind: "foreign" };

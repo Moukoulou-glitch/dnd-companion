@@ -182,6 +182,8 @@ export interface Bell {
   saved(campaignId: string): Promise<void>;
   /** 5a: its combat changed, began or ended. */
   fight(campaignId: string): Promise<void>;
+  /** An ask of a character's was made, answered or moved on (none: an older tabletop). */
+  asked?(campaignId: string): Promise<void>;
 }
 
 /** The tabletop's own answers to its page. */

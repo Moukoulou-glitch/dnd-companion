@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import type { Win } from "./shared/windows";
+import { WARM, type Win } from "./shared/windows";
 import type { Windows } from "./useWindows";
 
 /** Past this without a word from inside, it isn't coming: most likely nobody's signed in to the companion here. */
@@ -10,10 +10,18 @@ function One({ win: w, url, hand }: { win: Win; url: string; hand: Windows }) {
   const [state, setState] = useState<"opening" | "ready" | "late">("opening");
   const [turn, setTurn] = useState(0);
   const [held, setHeld] = useState(false);
-  const src = `${url}?window=${encodeURIComponent(w.of)}`;
+  /** What it was loaded with: told anything later, it opens that without loading again. */
+  const [first] = useState(w.of);
+  const src = `${url}?window=${encodeURIComponent(first)}`;
+  const of = useRef(w.of);
+  of.current = w.of;
+  const tell = () => of.current !== first && frame.current?.contentWindow?.postMessage({ tabletop: "open", window: of.current }, new URL(url).origin);
+  useEffect(() => {
+    if (state === "ready") tell();
+  }, [w.of, state]);
   useEffect(() => {
     const el = frame.current!;
-    hand.frames.set(w.of, el);
+    hand.frames.set(w.id, el);
     setState("opening");
     const late = setTimeout(() => setState((s) => (s === "opening" ? "late" : s)), LATE_MS);
     const said = (e: MessageEvent) => {
@@ -22,14 +30,14 @@ function One({ win: w, url, hand }: { win: Win; url: string; hand: Windows }) {
       if (m === "ready" || m === "signed-out") setState(m === "ready" ? "ready" : "late");
     };
     // A click inside it says nothing to this page, but takes the keyboard there.
-    const focus = () => document.activeElement === el && hand.raise(w.of);
+    const focus = () => document.activeElement === el && hand.raise(of.current);
     window.addEventListener("message", said);
     window.addEventListener("blur", focus);
     return () => {
       clearTimeout(late);
       window.removeEventListener("message", said);
       window.removeEventListener("blur", focus);
-      hand.frames.delete(w.of);
+      hand.frames.delete(w.id);
     };
   }, [src, turn]);
   /** Held by its bar it moves, by its corner it grows. */
@@ -56,7 +64,7 @@ function One({ win: w, url, hand }: { win: Win; url: string; hand: Windows }) {
     el.addEventListener("pointercancel", end);
   };
   return (
-    <section className={`window${held ? " held" : ""}`} hidden={!!w.small} aria-label={w.title} style={{ left: w.x, top: w.y, width: w.w, height: w.h, zIndex: 10 + w.z }}>
+    <section className={`window${held ? " held" : ""}`} hidden={!!w.small || w.of === WARM} aria-label={w.title} style={{ left: w.x, top: w.y, width: w.w, height: w.h, zIndex: 10 + w.z }}>
       <header onPointerDown={hold("move")} onDoubleClick={() => hand.change(w.of, { small: true })}>
         <strong className="grow">{w.title}</strong>
         <button type="button" aria-label="Make it small" title="Make it small" onClick={() => hand.change(w.of, { small: true })}>
@@ -96,7 +104,7 @@ export function CompanionWindows({ hand, url }: { hand: Windows; url: string }) 
   return (
     <>
       {hand.all.map((w) => (
-        <One key={w.of} win={w} url={url} hand={hand} />
+        <One key={w.id} win={w} url={url} hand={hand} />
       ))}
       {small.length > 0 && (
         <div className="window-tray" role="group" aria-label="Windows made small">

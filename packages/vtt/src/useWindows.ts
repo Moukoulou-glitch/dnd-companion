@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { changed, fitted, front, LEAST_H, LEAST_W, opened, type Win } from "./shared/windows";
+import { changed, fitted, front, LEAST_H, LEAST_W, opened, warmed, type Win } from "./shared/windows";
 
+/** After the map has come, or the last one was taken. */
+const READY_MS = 5000;
 const SIZE = "tabletop-window";
 const room = () => ({ w: window.innerWidth, h: window.innerHeight });
 /** The size the last one was given: the next opens as big. */
@@ -22,7 +24,14 @@ export function useWindows() {
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, []);
-  const open = useCallback((of: string, title: string) => setAll((a) => opened(a, of, title, size(), room())), []);
+  const open = useCallback((of: string, title: string) => setAll((a) => opened(a, of, title, size(), room(), crypto.randomUUID())), []);
+  // One's made ready while nothing's waited for: opening it is then only telling it on what.
+  const cold = !all.some((w) => w.of === "warm");
+  useEffect(() => {
+    if (!cold) return;
+    const t = setTimeout(() => setAll((a) => warmed(a, crypto.randomUUID())), READY_MS);
+    return () => clearTimeout(t);
+  }, [cold, all.length]);
   const close = useCallback((of: string) => setAll((a) => a.filter((w) => w.of !== of)), []);
   const change = useCallback((of: string, c: Partial<Win>) => {
     setAll((a) => changed(a, of, c, room()));
@@ -35,8 +44,8 @@ export function useWindows() {
   }, []);
   const raise = useCallback((of: string) => setAll((a) => front(a, of)), []);
   /** Something was saved in the companion, or the combat changed: the windows ask for it now, and otherwise only while they're used. */
-  const news = useCallback(() => {
-    for (const f of frames.current.values()) f.contentWindow?.postMessage({ tabletop: "news" }, new URL(f.src).origin);
+  const news = useCallback((what: "news" | "asks" = "news") => {
+    for (const f of frames.current.values()) f.contentWindow?.postMessage({ tabletop: what }, new URL(f.src).origin);
   }, []);
   return useMemo(() => ({ all, open, close, change, raise, news, frames: frames.current }), [all, open, close, change, raise, news]);
 }

@@ -1,4 +1,4 @@
-import { awake } from "./frame";
+import { awake, onNews } from "./frame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessagesApi, type Encounter } from "./cloud";
 
@@ -34,7 +34,9 @@ export function useEncounters(on: boolean): Encounters {
     const every = setInterval(() => awake() && void refresh(), 4000);
     const visible = () => document.visibilityState === "visible" && void refresh();
     document.addEventListener("visibilitychange", visible);
+    const off = onNews("saved", () => void refresh());
     return () => {
+      off();
       clearInterval(every);
       document.removeEventListener("visibilitychange", visible);
     };

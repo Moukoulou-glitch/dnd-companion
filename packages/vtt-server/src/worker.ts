@@ -19,6 +19,10 @@ export class Bell extends WorkerEntrypoint<Env> {
   async saved(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
   }
+  /** Someone's asked something of someone, or answered: a save, a reaction. */
+  async asked(campaign: string) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).askedOf();
+  }
   async fight(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).fought(campaign);
   }
@@ -125,6 +129,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
       }
     })();
     return this.asking;
+  }
+  async askedOf() {
+    this.live.asked();
   }
   async saved() {
     this.live.saved();

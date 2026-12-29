@@ -176,12 +176,36 @@ export class CharacterLog {
     const kept = this.ops.filter((o) => !isUndone(this.undoneIds, o.id));
     const changed = fresh.length + (this.ops.length - kept.length);
     if (!changed) return 0;
+    const was = this.ops;
     this.ops = [...kept, ...fresh].sort((a, b) => a.at.localeCompare(b.at));
     // One that's back already (redone on the other device) isn't there to redo here too.
     const now = new Set(this.ops.map((o) => o.id));
     this.redoStack = this.redoStack.filter((o) => !now.has(o.id));
-    this.invalidate();
+    this.goOn(was);
     return changed;
+  }
+
+  /**
+   * After the log changed somewhere: worked out again from the last state before that, not from the start (a long
+   * log takes seconds, and something comes in with every hit).
+   */
+  private goOn(was: readonly Operation[]) {
+    const before = this.cache;
+    if (!before || !this.checkpoints.length) return this.invalidate();
+    let same = 0;
+    while (same < was.length && same < this.ops.length && was[same] === this.ops[same]) same++;
+    this.checkpoints.length = Math.min(this.checkpoints.length, Math.floor(same / CHECKPOINT) + 1);
+    // All that was there still is, and the rest comes after it: on from where it stood.
+    const from = same === was.length ? same : (this.checkpoints.length - 1) * CHECKPOINT;
+    let character = same === was.length ? before.character : this.checkpoints.at(-1)!;
+    const history = before.history.slice(0, from);
+    for (const op of this.ops.slice(from)) {
+      const result = applyOperation(character, op, this.reg);
+      history.push(entry(op, result, character));
+      character = result.character;
+      this.keep(history.length, character);
+    }
+    this.cache = { character, history };
   }
 
   private invalidate() {

@@ -24,7 +24,7 @@ import { PartySummary, partyLines } from "./components/PartySummary";
 import type { CombatSummary as PartyFight } from "./fightSummary";
 import { INSCRIBE, InscribePanel, SYMBOLS, type Inscribed } from "./components/Inscribe";
 import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
-import { ASK_GRACE_MS, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, saveDamageRules, effectOps, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
+import { ASK_GRACE_MS, beforeMoves, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, saveDamageRules, effectOps, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
 import { DcBig, Reminders } from "./components/DcBig";
@@ -71,7 +71,7 @@ import { DamageReducePanel } from "./components/Monk";
 import { BackgroundPicker } from "./components/BackgroundPicker";
 import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./components/Extras";
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
-import { awake, FRAME, tellTable } from "./frame";
+import { awake, FRAME, onOpen, tellTable } from "./frame";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
 import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
@@ -1078,6 +1078,9 @@ export function App() {
   }, [fighting]);
   // In a window on the tabletop: opened on one character, one monster or one stat block.
   const [frame, setFrame] = useState(FRAME);
+  useEffect(() => {
+    if (FRAME) onOpen(setFrame);
+  }, []);
   const [framed, setFramed] = useState<"opening" | "open" | string>("opening");
   const online = s.account.kind === "cloud" && s.account.online;
   const openFramed = async (id: string) => {
@@ -1103,7 +1106,7 @@ export function App() {
     return (
       <main className="framed">
         <FxLayer school={() => undefined} />
-        {frame.open === "character" ? (
+        {frame.open === "warm" ? null : frame.open === "character" ? (
           <p className="note">{framed === "opening" ? "Opening…" : framed}</p>
         ) : !isDm ? (
           <p className="note">Only the DM opens these.</p>
@@ -6831,10 +6834,7 @@ export function App() {
     if (!helpers.length) return undefined;
     const group = crypto.randomUUID();
     const ids: string[] = [];
-    for (const h of helpers) {
-      const r = await asksLive.current.create(ch.id, h.p.id, { kind: "help", group, stage, forId: forMate.id, forName: forMate.character.name, options: h.options, ...ctx });
-      if (typeof r !== "string") ids.push(r.id);
-    }
+    for (const r of await Promise.all(helpers.map((h) => asksLive.current.create(ch.id, h.p.id, { kind: "help", group, stage, forId: forMate.id, forName: forMate.character.name, options: h.options, ...ctx })))) if (typeof r !== "string") ids.push(r.id);
     if (!ids.length) return undefined;
     setHelpWait(`${helpers.map((h) => h.p.character.name).join(", ")} can step in for ${forMate.character.name}: waiting for them…`);
     try {
@@ -7120,7 +7120,7 @@ export function App() {
         const body = attackBody(m.sheet.ac.total);
         // Someone nearby with Protection: disadvantage on the attack, if they use it.
         const h = await runHelpers("before", m, { what: attack.name });
-        const first: Omit<Move, "side" | "at">[] = h?.use.disadvantage ? [{ kind: "before", disadvantage: `${h.helperName}'s ${h.use.name}`, used: [{ id: h.use.id, name: `${h.helperName}'s ${h.use.name}`, said: h.use.said }] }] : [];
+        const first = beforeMoves(h);
         // Nothing they could use before the roll: no window, the roll goes ahead (with the helper's disadvantage, if any).
         if (!exchangeOptions(m.sheet, probeAsk(body, first.map((x) => ({ ...x, side: "from" as const }))), "target").length) {
           if (!first.length) return undefined;

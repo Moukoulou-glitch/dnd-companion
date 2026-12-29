@@ -126,6 +126,9 @@ export class Live {
     this.dms();
   }
   /** The companion saved a character: the DM's browser asks for it now, not at its next round. */
+  asked() {
+    for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "asked" });
+  }
   saved() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });
   }

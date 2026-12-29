@@ -2,11 +2,16 @@
  * The companion in a window on the tabletop's map (one of possibly several): it opens on one thing, and asks the
  * server only while it's used or when the tabletop says something changed. Alone, nothing here changes a thing.
  */
-export type Frame = { open: "character"; id: string } | { open: "monster"; enc: string; key: string } | { open: "creature"; id: string };
+/** `warm`: made ready before it's needed, and told later what to open. */
+export type Frame = { open: "warm" } | { open: "character"; id: string } | { open: "monster"; enc: string; key: string } | { open: "creature"; id: string };
 
-/** From "?window=character:<id>", "?window=monster:<combat>:<key>" or "?window=creature:<id>". */
+/** From "?window=warm", "?window=character:<id>", "?window=monster:<combat>:<key>" or "?window=creature:<id>". */
 export function frameOf(search: string): Frame | undefined {
-  const [, open, rest] = /^(character|monster|creature):(.+)$/.exec(new URLSearchParams(search).get("window") ?? "") ?? [];
+  return frameFrom(new URLSearchParams(search).get("window") ?? "");
+}
+export function frameFrom(text: string): Frame | undefined {
+  if (text === "warm") return { open: "warm" };
+  const [, open, rest] = /^(character|monster|creature):(.+)$/.exec(text) ?? [];
   if (!open || !rest) return undefined;
   if (open !== "monster") return { open, id: rest } as Frame;
   const cut = rest.indexOf(":");
@@ -21,8 +26,8 @@ export const NEWS_MS = 4_000;
 /** When it may ask by itself: till then. */
 export class Wakes {
   private till: number;
-  constructor(now: number) {
-    this.till = now + USED_MS;
+  constructor(now: number, ms = USED_MS) {
+    this.till = now + ms;
   }
   awake(now: number) {
     return now < this.till;
@@ -34,9 +39,40 @@ export class Wakes {
     return slept;
   }
 }
-const wakes = new Wakes(Date.now());
+const wakes = new Wakes(Date.now(), FRAME?.open === "warm" ? NEWS_MS : USED_MS);
 /** Whether what's asked every few seconds is to be asked now. */
 export const awake = () => document.visibilityState === "visible" && (!FRAME || wakes.awake(Date.now()));
+
+/**
+ * Something changed at the server, by another open copy of the app (another window or tab here) or, by the tabletop's
+ * word, by someone else: an ask made or answered, or a character or combat saved. Asked for at once, not at the next
+ * round of asking.
+ */
+export type News = "asks" | "saved";
+const listening = { asks: new Set<() => void>(), saved: new Set<() => void>() };
+export function onNews(kind: News, f: () => void): () => void {
+  listening[kind].add(f);
+  return () => void listening[kind].delete(f);
+}
+/** The first at once; those right behind it together, a moment later. */
+const SOON_MS = 250;
+const told: Record<News, { at: number; later?: ReturnType<typeof setTimeout> | undefined }> = { asks: { at: 0 }, saved: { at: 0 } };
+function heard(kind: News) {
+  if (document.visibilityState !== "visible") return;
+  const t = told[kind];
+  const go = () => {
+    t.at = Date.now();
+    t.later = undefined;
+    wakes.wake(Date.now(), NEWS_MS);
+    for (const f of [...listening[kind]]) f();
+  };
+  if (Date.now() - t.at >= SOON_MS) go();
+  else t.later ??= setTimeout(go, SOON_MS);
+}
+const others = here && "BroadcastChannel" in here ? new BroadcastChannel("dnd-companion-news") : undefined;
+if (others) others.onmessage = (e) => (e.data === "asks" || e.data === "saved") && heard(e.data);
+/** This copy changed something: the others here ask for it now. */
+export const tellNews = (kind: News) => others?.postMessage(kind);
 
 /** To the tabletop: it's here, or it can't be. Nothing about anyone. */
 export const tellTable = (companion: "ready" | "signed-out") => {
@@ -49,14 +85,18 @@ if (FRAME && here) {
     if (wakes.wake(Date.now(), USED_MS)) ask();
   };
   for (const e of ["pointerdown", "keydown", "wheel"]) here.addEventListener(e, used, { passive: true, capture: true });
-  let waiting: ReturnType<typeof setTimeout> | undefined;
   here.addEventListener("message", (e) => {
-    if (e.source !== here.parent || (e.data as { tabletop?: unknown } | null)?.tabletop !== "news") return;
-    // Several at once (a hit on six) are one question.
-    waiting ??= setTimeout(() => {
-      waiting = undefined;
-      wakes.wake(Date.now(), NEWS_MS);
-      ask();
-    }, 400);
+    if (e.source !== here.parent) return;
+    const m = e.data as { tabletop?: unknown; window?: unknown } | null;
+    if (m?.tabletop === "news") heard("saved");
+    else if (m?.tabletop === "asks") heard("asks");
+    else if (m?.tabletop === "open" && typeof m.window === "string") {
+      const f = frameFrom(m.window);
+      wakes.wake(Date.now(), USED_MS);
+      if (f) opening?.(f);
+    }
   });
 }
+let opening: ((f: Frame) => void) | undefined;
+/** Made ready before, and told now what to open. */
+export const onOpen = (f: (to: Frame) => void) => void (opening = f);
