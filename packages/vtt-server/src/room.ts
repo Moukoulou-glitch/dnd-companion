@@ -180,6 +180,14 @@ export class RoomStore {
       for (const { scene } of this.rows<{ scene: string }>("SELECT DISTINCT scene FROM ground")) this.carried(scene, FLAT);
       this.sql.exec("INSERT INTO state (key, value) VALUES ('stood', 'yes')");
     }
+    // Once more: big ones stood on what was beneath their middle.
+    if (!this.rows("SELECT value FROM state WHERE key = 'stood big'").length) {
+      for (const { scene } of this.rows<{ scene: string }>("SELECT DISTINCT scene FROM ground")) {
+        const middle = this.feet(scene);
+        this.carried(scene, (x, y) => middle(x, y));
+      }
+      this.sql.exec("INSERT INTO state (key, value) VALUES ('stood big', 'yes')");
+    }
   }
   private rows<T>(query: string, ...values: unknown[]): T[] {
     // Pictures aren't kept, only what's asked for all the time.
@@ -314,12 +322,16 @@ export class RoomStore {
     const g = this.ground(scene);
     return g.ok ? g.value.zones : [];
   }
+  private cellOf(scene: string): number {
+    const row = this.scene(scene);
+    return row ? gridOf(row.grid).size : 100;
+  }
   /** How high the ground is at any point of a scene. */
   private feet(scene: string | undefined): Feet {
     if (!scene) return FLAT;
-    const key = `${scene} ${this.groundEdition(scene)}`;
+    const key = `${scene} ${this.groundEdition(scene)} ${this.cellOf(scene)}`;
     if (this.grounds?.key !== key) {
-      this.grounds = { key, feet: feetOf(this.zones(scene)) };
+      this.grounds = { key, feet: feetOf(this.zones(scene), this.cellOf(scene)) };
     }
     return this.grounds.feet;
   }
@@ -327,7 +339,7 @@ export class RoomStore {
   private carried(scene: string, was: Feet) {
     const is = this.feet(scene);
     for (const { id, face: _, height = 0, ...t } of this.tokensOf(scene)) {
-      const to = settled(height, was(t.x, t.y), is(t.x, t.y));
+      const to = settled(height, was(t.x, t.y, t.size), is(t.x, t.y, t.size));
       if (to !== height) this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify({ ...t, ...(to ? { height: to } : {}) }), id);
     }
   }
@@ -341,7 +353,7 @@ export class RoomStore {
     const before = this.ground(scene);
     const old = before.ok ? before.value.zones : [];
     // One drawn or taken away now wasn't so when they walked there. One made a slope is only put right.
-    if (remove.length || put.some((z) => !old.some((o) => o.id === z.id))) this.walkedBefore(scene, landOf(old));
+    if (remove.length || put.some((z) => !old.some((o) => o.id === z.id))) this.walkedBefore(scene, landOf(old, this.cellOf(scene)));
     const after = new Set(this.rows<{ id: string }>("SELECT id FROM ground WHERE scene = ?", scene).map((r) => r.id));
     for (const id of remove) after.delete(id);
     for (const z of put) after.add(z.id);
@@ -509,10 +521,10 @@ export class RoomStore {
     const cell = gridOf(scene.grid).size;
     // One that hides still sees, for its own player.
     const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(t.character) || (s.shared && !t.hidden)));
-    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf({ ...this.standing(t), ground: feet(t.x, t.y) }, cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
+    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf({ ...this.standing(t), ground: feet(t.x, t.y, t.size) }, cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
-    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell, lampSet(l.height, cell, feet(l.x, l.y))) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, lampHeld({ ...t, ground: feet(t.x, t.y) }, cell), t.size) }] : []))];
+    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell, lampSet(l.height, cell, feet(l.x, l.y))) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, lampHeld({ ...t, ground: feet(t.x, t.y, t.size) }, cell), t.size) }] : []))];
     const look = new Look(eyes, viewers, glows.filter((x) => !x.g.darkness).map((x) => x.at), s.ambient, glows.filter((x) => x.g.darkness).map((x) => ({ x: x.at.x, y: x.at.y, radius: x.at.bright })));
     this.looks.set(key, look);
     return look;
@@ -793,7 +805,7 @@ export class RoomStore {
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, it)) ? "invisible" : undefined;
       const auras = auraTo(t) !== "all" ? [] : t.character ? (this.vitals(t.character)?.auras ?? []) : aurasOfSpells([...(monster?.effects ?? []), monster?.concentration]);
       sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y) ? { ground: feet(t.x, t.y) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
     });
     const inside = seen.some((t) => t.auras) ? within(seen.map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
     const tokens = seen.map((t) => (inside[t.id] ? { ...t, within: inside[t.id]! } : t));
@@ -902,7 +914,7 @@ export class RoomStore {
     );
   }
   private stop(t: Token): Stop {
-    return stopAt(t, this.feet(this.sceneOf(t.id))(t.x, t.y));
+    return stopAt(t, this.feet(this.sceneOf(t.id))(t.x, t.y, t.size));
   }
   private upTo(w: Way, t: Token): Way {
     const last = w.stops.at(-1)!;
@@ -922,7 +934,7 @@ export class RoomStore {
   /** The ways of this turn on a scene, with what they climbed by the land as it is till now. */
   private walkedBefore(scene: string, land: Land) {
     const { grid } = sceneOut(this.scene(scene)!);
-    for (const [id, w] of Object.entries(this.waysKept())) if (this.sceneOf(id) === scene) this.keepWay(id, { ...w, stops: settledWay(grid, this.diagonals(), w.stops, land) });
+    for (const [id, w] of Object.entries(this.waysKept())) if (this.sceneOf(id) === scene) this.keepWay(id, { ...w, stops: settledWay(grid, this.diagonals(), w.stops, land, this.token(id)?.size) });
   }
   /** It moved, by someone's hand. `free`: it was moved, against its will. */
   private stepped(was: Token, now: Token, free = false) {
@@ -1055,7 +1067,12 @@ export class RoomStore {
     const text = this.rows<{ vitals: string | null }>("SELECT vitals FROM people WHERE character = ?", t.character)[0]?.vitals;
     const v = text ? Vitals.safeParse(JSON.parse(text)) : undefined;
     if (!v?.success || !v.data.size || v.data.size === t.size) return t;
-    return { ...t, ...resized(gridOf(this.scene(scene)!.grid), t, v.data.size), fixed: false };
+    const now = { ...t, ...resized(gridOf(this.scene(scene)!.grid), t, v.data.size), fixed: false };
+    // Bigger, it may stand on higher ground beside it; smaller, on lower.
+    const feet = this.feet(scene);
+    const { height: had = 0, ...rest } = now;
+    const height = settled(had, feet(t.x, t.y, t.size), feet(now.x, now.y, now.size));
+    return { ...rest, ...(height ? { height } : {}) };
   }
   /** How a character's token looks now, kept for the next one. */
   private remember({ character, image, color, shape, size, fixed }: TokenData) {
@@ -1072,7 +1089,7 @@ export class RoomStore {
     // One that goes by its character's size starts from one square, the place it was given; it grows from there.
     const kept = look ? (JSON.parse(look.data) as { fixed?: boolean }) : {};
     // Set down on the ground, unless it's said to be up in the air.
-    const height = token.height ?? this.feet(scene)(token.x, token.y);
+    const height = token.height ?? this.feet(scene)(token.x, token.y, token.size);
     const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...kept, ...(kept.fixed === false ? { size: 1 } : {}), ...token, ...(height ? { height } : {}) });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     const id = crypto.randomUUID();
@@ -1090,7 +1107,7 @@ export class RoomStore {
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     const feet = this.feet(this.sceneOf(id));
     // The ground carries whoever stands on it, up a hill and down again.
-    if (!("height" in change)) t.data.height = settled(was.height ?? 0, feet(was.x, was.y), feet(t.data.x, t.data.y));
+    if (!("height" in change)) t.data.height = settled(was.height ?? 0, feet(was.x, was.y, was.size), feet(t.data.x, t.data.y, t.data.size));
     if (!t.data.height) delete t.data.height;
     if (t.data.speed == null) delete t.data.speed;
     if (!t.data.shares) delete t.data.shares;

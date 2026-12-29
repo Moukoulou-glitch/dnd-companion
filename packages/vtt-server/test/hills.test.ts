@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inside, note, seenOf } from "../../vtt/src/shared/blocks.js";
 import { Eyes } from "../../vtt/src/shared/eyes.js";
-import { areaOf, holds, type Zone } from "../../vtt/src/shared/ground.js";
+import { areaOf, feetOf, holds, type Zone } from "../../vtt/src/shared/ground.js";
 import { hidden, hillsOf, overHills, reliefOf } from "../../vtt/src/shared/hills.js";
 import type { Corner, Wall } from "../../vtt/src/shared/walls.js";
 
@@ -75,6 +75,27 @@ describe("L3: a hill hides what's behind it", () => {
     const edges = (x: number) => [1003, 1103, 1203, 1303].map((at) => seen(e, { x, y: 1200 }, EYE, at, 1200));
     expect(edges(250)).toEqual([true, false, false, false]);
     expect(edges(150)).toEqual([true, false, true, true]);
+  });
+  it("a big one between two ledges stands on the higher, and sees over what it stands on: the ground and those on it alike", () => {
+    // His Large goblin: its middle on the line of 20 feet and 10.
+    const zones = [box(1, 20, 1000, 1000, 1400, 1100), box(2, 10, 1000, 1100, 1400, 1200)];
+    const p = { x: 1200, y: 1100, size: 2 };
+    expect([feetOf(zones, CELL)(1200, 1100, 2), feetOf(zones, CELL)(1250, 1150, 1), feetOf(zones, CELL)(1200, 1200, 2), feetOf(zones, CELL)(1200, 1300, 2)]).toEqual([20, 10, 10, 0]);
+    const e = eyes(zones);
+    const eye = 400 + 180;
+    const both = (x: number, y: number) => { const v = e.view(p, eye); return [inside(v.area, { x, y }) && !v.shades.some((s) => inside(s, { x, y })), e.clear(p, eye, { x, y }, EYE)]; };
+    for (const [x, y] of [[1250, 950], [1150, 600], [1250, 1250], [500, 1100]] as const) expect(both(x, y), `${x} ${y}`).toEqual([true, true]);
+    // From the lower one alone, a small one's eyes don't clear the higher, whichever side of the line its middle is.
+    const low = e.view({ x: 1250, y: 1150 }, 200 + EYE);
+    expect(low.shades.some((s) => inside(s, { x: 1250, y: 900 }))).toBe(true);
+    expect(e.clear({ x: 1250, y: 1150 }, 200 + EYE, { x: 1250, y: 900 }, EYE)).toBe(false);
+  });
+  it("an eye on the very line where two zones meet is on one side of it", () => {
+    const v = eyes([box(1, 20, 1000, 1000, 1400, 1100), box(2, 10, 1000, 1100, 1400, 1200)]).view({ x: 1200, y: 1300 }, EYE);
+    expect(v.shades.some((s) => inside(s, { x: 1200, y: 900 }))).toBe(true);
+    const on = eyes([box(1, 20, 1000, 1000, 1400, 1100)]).view({ x: 1200, y: 1100 }, EYE);
+    expect(on.shades.some((s) => inside(s, { x: 1210, y: 900 }))).toBe(true);
+    expect(on.shades.some((s) => inside(s, { x: 1210, y: 1300 }))).toBe(false);
   });
   it("of hidden ground it isn't told how it lies, nor of what's behind a wall that there's a hill", () => {
     const hill = box(1, 20, 1000, 1000, 1400, 1100);

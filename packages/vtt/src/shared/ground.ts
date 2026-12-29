@@ -172,28 +172,40 @@ export function heightColour(feet: number): number {
 export const feetText = (feet: number) => `${feet < 0 ? "−" : ""}${Math.abs(feet)} ft`;
 
 /** How high the ground is at a point, in feet from the scene's own. */
-export type Feet = (x: number, y: number) => number;
+export type Feet = (x: number, y: number, /** Beneath a creature so many squares across: the highest it stands on. None: at the point itself. */ size?: number) => number;
 export const FLAT: Feet = () => 0;
+interface Spot { x: number; y: number; size?: number | undefined }
+/** The middles of the squares something so big covers. */
+export function covered({ x, y, size = 1 }: Spot, cell: number): { x: number; y: number }[] {
+  const n = Math.max(1, Math.round(size));
+  return n < 2 ? [{ x, y }] : Array.from({ length: n * n }, (_, i) => ({ x: x + ((i % n) - (n - 1) / 2) * cell, y: y + (Math.floor(i / n) - (n - 1) / 2) * cell }));
+}
 /** The lie of the land: how high it is at a point, and what of the way from one point to the next one must climb, up or down. */
 export interface Land {
   feet: Feet;
-  climbs(a: { x: number; y: number }, b: { x: number; y: number }): number;
+  climbs(a: Spot, b: Spot): number;
 }
 export const LEVEL: Land = { feet: FLAT, climbs: () => 0 };
-const landBy = (at: (x: number, y: number) => { feet: number; slope?: true | undefined } | undefined): Land => ({
-  feet: (x, y) => at(x, y)?.feet ?? 0,
+interface Lie { feet: number; slope?: true | undefined }
+const landBy = (one: (x: number, y: number) => Lie | undefined, cell: number): Land => {
+  // A big one stands on the highest ground beneath it: it can't sink into the rest.
+  const at = (s: Spot) => covered(s, cell).map((p) => one(p.x, p.y)).reduce((best, z) => ((z?.feet ?? 0) > (best?.feet ?? 0) ? z : best));
+  return ({
+  feet: (x, y, size) => at({ x, y, size })?.feet ?? 0,
   climbs: (a, b) => {
-    const [p, q] = [at(a.x, a.y), at(b.x, b.y)];
+    const [p, q] = [at(a), at(b)];
     const rise = (q?.feet ?? 0) - (p?.feet ?? 0);
     // Whose edge it is: the higher one's, or a pit's own.
     const [high, low] = rise > 0 ? [q, p] : [p, q];
     return (high ?? low)?.slope ? 0 : Math.abs(rise);
   },
-});
-export const landOf = (zones: readonly Zone[]): Land => (zones.length ? landBy((x, y) => zoneAt(zones, x, y)) : LEVEL);
-export const feetOf = (zones: readonly Zone[]): Feet => landOf(zones).feet;
+  });
+};
+/** `cell`: the grid's, for those bigger than a square. */
+export const landOf = (zones: readonly Zone[], cell = 100): Land => (zones.length ? landBy((x, y) => zoneAt(zones, x, y), cell) : LEVEL);
+export const feetOf = (zones: readonly Zone[], cell = 100): Feet => landOf(zones, cell).feet;
 /** The same from what a player's told: the smaller ones come after those they lie in. Where nothing's told, none's known. */
-export function landSeen(zones: readonly SeenZone[]): Land {
+export function landSeen(zones: readonly SeenZone[], cell = 100): Land {
   if (!zones.length) return LEVEL;
   const all = [...zones].reverse().map((z) => {
     const is = { feet: z.feet, slope: z.slope };
@@ -205,7 +217,7 @@ export function landSeen(zones: readonly SeenZone[]): Land {
     const points = Array.from({ length: whole.length / 2 }, (_, i): Corner => [whole[i * 2]!, whole[i * 2 + 1]!]);
     return { is, in: (x: number, y: number) => holds(points, x, y) };
   });
-  return landBy((x, y) => all.find((z) => z.in(x, y))?.is);
+  return landBy((x, y) => all.find((z) => z.in(x, y))?.is, cell);
 }
 export const feetSeen = (zones: readonly SeenZone[]): Feet => landSeen(zones).feet;
 /** How far over the ground beneath it something is (under it, as beneath a bridge: less than 0). */

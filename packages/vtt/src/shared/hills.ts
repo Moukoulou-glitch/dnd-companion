@@ -63,17 +63,20 @@ interface Rim {
  * The ground hidden from an eye so high, of what's in sight (`area`, seen from `p`): each place by its own height,
  * so that a ledge shows over a lower one before it. The top of a hill higher than the eye is seen as far in as one
  * would see somebody standing there: nothing of it from the foot of a cliff, more from further off. One the eye stands
- * on hides nothing. Of what's out of
- * sight anyway nothing is said, nor of how the hidden ground lies.
+ * on hides nothing. Of what's out of sight anyway nothing is said, nor of how the hidden ground lies.
  */
-export function hidden(p: Point, eye: number, relief: readonly Relief[], area: Polygon, reach: number, /** How tall one is who'd stand on it. */ man: number): Polygon[] {
-  const here = relief.map((z) => holds(z.points, p.x, p.y));
+export function hidden(spot: Point, eye: number, relief: readonly Relief[], area: Polygon, reach: number, /** How tall one is who'd stand on it. */ man: number, /** The middles of the squares it stands on, when it's bigger than one. */ feet: readonly Point[] = []): Polygon[] {
+  // Off the lines by a hair: a big one's middle is on the corners of squares, where the edges of zones run too.
+  const p = { x: spot.x + 0.0137, y: spot.y + 0.0071 };
+  const within = relief.map((z) => holds(z.points, p.x, p.y));
+  const here = relief.map((z, i) => within[i]! || feet.some((f) => holds(z.points, f.x, f.y)));
   const near = relief.map((z, i) => i).filter((i) => {
     const [x0, y0, x1, y1] = relief[i]!.box;
     return Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(y0 - p.y, 0, p.y - y1)) <= reach;
   });
   if (!near.length) return [];
-  const seen = area.map((s) => ({ x: s.x - p.x, y: s.y - p.y, at: Math.atan2(s.y - p.y, s.x - p.x) })).sort((a, b) => a.at - b.at);
+  // By the very place it was seen from: the two ends of a line of sight have one angle, and keep their order.
+  const seen = area.map((s) => ({ x: s.x - spot.x, y: s.y - spot.y, at: Math.atan2(s.y - spot.y, s.x - spot.x) })).sort((a, b) => a.at - b.at);
   if (seen.length < 3) return [];
   /** How far one sees that way. */
   const limit = (angle: number, c: number, d: number) => {
@@ -139,7 +142,7 @@ export function hidden(p: Point, eye: number, relief: readonly Relief[], area: P
         const r = along(...s.side.from, ...s.side.to, c, d);
         return r !== undefined && r > 0 && r < end ? [{ ...s, r }] : [];
       }).sort((x, y) => x.r - y.r);
-      for (const [from, to] of dark(hits, end, eye, relief, here, man)) {
+      for (const [from, to] of dark(hits, end, eye, relief, within, here, man)) {
         const key = `${from.id} ${from.by} ${to?.id} ${to?.by}`;
         const strip = open.get(key) ?? { from, to, a, b };
         open.delete(key);
@@ -164,8 +167,8 @@ function firstAt(n: number, so: (i: number) => boolean): number {
   return lo;
 }
 /** Along one line, by the sides it meets in turn: from where to where the ground is hidden (none: as far as one sees). */
-function dark(hits: readonly { zone: number; side: Border; r: number }[], end: number, eye: number, relief: readonly Relief[], here: readonly boolean[], man: number): [Border, Border | undefined][] {
-  const inside = new Set(here.flatMap((h, i) => (h ? [i] : [])));
+function dark(hits: readonly { zone: number; side: Border; r: number }[], end: number, eye: number, relief: readonly Relief[], within: readonly boolean[], here: readonly boolean[], man: number): [Border, Border | undefined][] {
+  const inside = new Set(within.flatMap((h, i) => (h ? [i] : [])));
   const lowest = () => {
     let best = -1;
     for (const i of inside) if (best < 0 || relief[i]!.area < relief[best]!.area) best = i;
@@ -213,14 +216,14 @@ function dark(hits: readonly { zone: number; side: Border; r: number }[], end: n
   return out.map(([from, to]) => [from, to]);
 }
 /** Whether the line from one point in the air to another passes over every hill the first isn't on (its own top, where the other may stand, among them), and out of a pit the first is in. */
-export function overHills(hills: readonly Hill[], a: Point, az: number, b: Point, bz: number): boolean {
+export function overHills(hills: readonly Hill[], a: Point, az: number, b: Point, bz: number, /** The middles of the squares the first stands on. */ feet: readonly Point[] = [a]): boolean {
   const [dx, dy] = [b.x - a.x, b.y - a.y];
   return hills.every((h) => {
     const [x0, y0, x1, y1] = h.box;
     if (Math.max(a.x, b.x) < x0 || Math.min(a.x, b.x) > x1 || Math.max(a.y, b.y) < y0 || Math.min(a.y, b.y) > y1) return true;
     const pit = h.top < h.base;
     const least = Math.max(h.top, h.base);
-    if (Math.min(az, bz) > least || holds(h.points, a.x, a.y) !== pit || (pit && holds(h.points, b.x, b.y))) return true;
+    if (Math.min(az, bz) > least || (pit ? !feet.every((f) => holds(h.points, f.x, f.y)) : feet.some((f) => holds(h.points, f.x, f.y))) || (pit && holds(h.points, b.x, b.y))) return true;
     return h.points.every(([ax, ay], i) => {
       const [bx, by] = h.points[(i + 1) % h.points.length]!;
       const [ex, ey] = [bx - ax, by - ay];

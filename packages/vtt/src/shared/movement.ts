@@ -104,8 +104,8 @@ export interface Counted {
 const up = (s: Stop) => s.height ?? 0;
 const stood = (s: Stop) => over(s) === 0;
 /** Where a stop is, on its way from the one before: the ground carries whoever stands on it up and down. */
-export function stopOn(from: Stop, to: { x: number; y: number }, ground: Feet): Stop {
-  const g = ground(to.x, to.y);
+export function stopOn(from: Stop, to: { x: number; y: number }, ground: Feet, size = 1): Stop {
+  const g = ground(to.x, to.y, size);
   const height = settled(up(from), from.ground ?? 0, g);
   return { x: to.x, y: to.y, ...(height ? { height } : {}), ...(g ? { ground: g } : {}) };
 }
@@ -116,7 +116,7 @@ export const modeOf = (how: Mode | undefined, speeds: Speeds | undefined, high: 
 /** In how many bits a way is gone: its squares, or halves of one where none are counted. */
 const bitsOf = (square: boolean, dx: number, dy: number) => (square ? Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))) : Math.max(1, Math.ceil(Math.hypot(dx, dy) * 2)));
 /** A way with what was climbed on it written down, by the land as it was: a hill drawn later wasn't there to climb. */
-export function settledWay(grid: Grid, how: Diagonals, stops: readonly Stop[], land: Land): Stop[] {
+export function settledWay(grid: Grid, how: Diagonals, stops: readonly Stop[], land: Land, size = 1): Stop[] {
   const square = grid.type === "square" && how !== "true";
   return stops.map((to, i) => {
     const from = stops[i - 1];
@@ -124,10 +124,10 @@ export function settledWay(grid: Grid, how: Diagonals, stops: readonly Stop[], l
     const [dx, dy] = [(to.x - from.x) / grid.size, (to.y - from.y) / grid.size];
     const n = bitsOf(square, dx, dy);
     let climbed = 0;
-    let was = { x: from.x, y: from.y };
+    let was = { x: from.x, y: from.y, size };
     for (let k = 1; k <= n; k++) {
       const [u, v] = square ? [Math.round((dx * k) / n), Math.round((dy * k) / n)] : [(dx * k) / n, (dy * k) / n];
-      const here = k === n ? { x: to.x, y: to.y } : { x: from.x + u * grid.size, y: from.y + v * grid.size };
+      const here = { ...(k === n ? { x: to.x, y: to.y } : { x: from.x + u * grid.size, y: from.y + v * grid.size }), size };
       climbed += land.climbs(was, here);
       was = here;
     }
@@ -184,7 +184,7 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
       for (let i = 1; i <= n; i++) {
         const [u, v] = square ? [Math.round((dx * i) / n), Math.round((dy * i) / n)] : [(dx * i) / n, (dy * i) / n];
         const [x, y] = i === n ? [to.x, to.y] : [from.x + u * grid.size, from.y + v * grid.size];
-        const height = i === n ? up(to) : afoot ? land.feet(x, y) : up(from) + ((up(to) - up(from)) * i) / n;
+        const height = i === n ? up(to) : afoot ? land.feet(x, y, size) : up(from) + ((up(to) - up(from)) * i) / n;
         const here = { x, y, height, size };
         const met = about.filter((b) => !b.hidden && meets(here, b, grid.size));
         for (const b of met) through.set(b.id, { name: b.name, foe: !shares && against(b) && !b.helpless && Math.abs(rank(b.size) - rank(size)) < 2 });

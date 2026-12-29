@@ -128,14 +128,14 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return { edition: r.edition, all: r.zones };
   }, (c) => api.changeGround(campaign, scene.id, c), scene.id, setError);
   const zones = groundTools.all;
-  const land = useMemo(() => landOf(zones), [zones]);
+  const land = useMemo(() => landOf(zones, grid.size), [zones, grid.size]);
   const { feet } = land;
-  const tokens = useMemo(() => known.map((t) => { const ground = feet(t.x, t.y); return ground ? { ...t, ground } : t; }), [known, feet]);
+  const tokens = useMemo(() => known.map((t) => { const ground = feet(t.x, t.y, t.size); return ground ? { ...t, ground } : t; }), [known, feet]);
   /** As the room will have it: whoever stands on the ground goes up and down with it. */
   const change: typeof change0 = useCallback((id, c) => {
     const t = known.find((x) => x.id === id);
     const [x, y, h] = [c.x ?? t?.x, c.y ?? t?.y, t?.height ?? 0];
-    const height = t && c.height === undefined && x !== undefined && y !== undefined ? settled(h, feet(t.x, t.y), feet(x, y)) : h;
+    const height = t && c.height === undefined && x !== undefined && y !== undefined ? settled(h, feet(t.x, t.y, t.size), feet(x, y, c.size ?? t.size)) : h;
     change0(id, height !== h ? { ...c, height } : c);
   }, [known, feet, change0]);
   const faces = useFaces(campaign, tokens, fight, tokensRead, change, setError);

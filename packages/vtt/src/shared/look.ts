@@ -52,6 +52,7 @@ interface Part extends Point {
   up: number;
   top: number;
   over: number;
+  size?: number | undefined;
   /** The ground it sees; what of that is hidden by something low; and where it sees whatever stands over the low walls. */
   area: Polygon;
   shades: Polygon[];
@@ -72,11 +73,13 @@ export interface Glowing extends Point {
   up: number;
   high: number;
   over: number;
+  /** Its bearer's squares across. */
+  size?: number | undefined;
 }
 /** A light on a map: its distances from feet, where it stands and how high (or who carries it, that many squares big). */
-export const glowing = (g: Glow, at: Point, cell: number, how: { up: number; high: number; over: number }, size = 1): Glowing => ({ ...g, ...how, x: at.x, y: at.y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size) });
+export const glowing = (g: Glow, at: Point, cell: number, how: { up: number; high: number; over: number }, size = 1): Glowing => ({ ...g, ...how, ...(size > 1 ? { size } : {}), x: at.x, y: at.y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size) });
 
-const glowKey = (g: Glowing) => `${g.x} ${g.y} ${g.bright} ${g.dim} ${g.color} ${g.effect} ${g.angle ?? 360} ${g.direction ?? 0} ${g.vivid ?? ""} ${g.up} ${g.high} ${g.over}`;
+const glowKey = (g: Glowing) => `${g.x} ${g.y} ${g.bright} ${g.dim} ${g.color} ${g.effect} ${g.angle ?? 360} ${g.direction ?? 0} ${g.vivid ?? ""} ${g.up} ${g.high} ${g.over} ${g.size ?? 1}`;
 /** From one point in the air to a body, or to the ground: taken to be as high there as beneath the one who looks. */
 const away = (a: Point & { up: number; over: number }, p: Point, body: Stature | undefined) => Math.hypot(a.x - p.x, a.y - p.y, body ? a.up - body.up : a.over);
 const shifted = (area: Polygon, x: number, y: number): Polygon => area.map((p) => ({ x: p.x - x, y: p.y - y }));
@@ -97,12 +100,12 @@ export class Look {
     holes: readonly Hole[] = [],
   ) {
     const pits = holes.map((h) => `${h.x} ${h.y} ${h.radius}`).join(";");
-    this.who = `${viewers.map((v) => `${v.x} ${v.y} ${v.dark} ${v.blind} ${v.truth} ${v.up} ${v.top} ${v.over}`).join(";")}|${pits}`;
+    this.who = `${viewers.map((v) => `${v.x} ${v.y} ${v.dark} ${v.blind} ${v.truth} ${v.up} ${v.top} ${v.over} ${v.size ?? 1}`).join(";")}|${pits}`;
     this.key = `${this.who}|${ambient}|${glows.map(glowKey).join(";")}`;
     this.parts = viewers.flatMap((v): Part[] => {
       const { area: all, shades } = eyes.view(v, v.top);
       const over = eyes.lows ? eyes.from(v) : all;
-      const its = { x: v.x, y: v.y, up: v.up, top: v.top, over: v.over, shades };
+      const its = { x: v.x, y: v.y, size: v.size, up: v.up, top: v.top, over: v.over, shades };
       if (!holes.length) return [{ ...its, dark: Math.max(v.dark, v.blind), truth: v.truth, area: all, open: over }];
       const cut = (radius: number, to: readonly Hole[]) => {
         const one = (a: Polygon, what: string) => eyes.once(`cut ${what} ${v.x} ${v.y} ${radius} ${to.length ? pits : ""}`, () => bounded(a, v, radius, to));
@@ -127,11 +130,11 @@ export class Look {
     })) : [];
   }
   /** Whether one sees a point from another: of the ground, or of a body, which may show over a low wall. */
-  private reaches(from: Point & { area: Polygon; shades: Polygon[]; open: Polygon }, high: number, p: Point, body?: Stature): boolean {
+  private reaches(from: Point & { size?: number | undefined; area: Polygon; shades: Polygon[]; open: Polygon }, high: number, p: Point, body?: Stature): boolean {
     return body ? inside(from.open, p) && this.eyes.clear(from, high, p, body.top) : inside(from.area, p) && !about(from.shades, p.x, p.y, p.x, p.y).some((s) => inside(s, p));
   }
   private isLit(p: Point, body?: Stature): boolean {
-    return this.lit.some((l) => away(l.glow, p, body) <= l.glow.dim && this.reaches({ ...l, x: l.glow.x, y: l.glow.y }, l.glow.high, p, body));
+    return this.lit.some((l) => away(l.glow, p, body) <= l.glow.dim && this.reaches({ ...l, x: l.glow.x, y: l.glow.y, size: l.glow.size }, l.glow.high, p, body));
   }
   /** Whether a point is seen: in sight, and lit or near enough for eyes that see in the dark. `body`: not of the ground there, but of what stands (or flies) on it. */
   sees = (p: Point, body?: Stature): boolean => {

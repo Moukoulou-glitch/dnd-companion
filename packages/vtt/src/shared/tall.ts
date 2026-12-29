@@ -29,12 +29,14 @@ export interface Stature {
   top: number;
   /** Over the ground beneath it: what that takes from how far it sees along it. */
   over: number;
+  /** Squares across, when it's a creature: it hides nothing of what it stands on from itself. */
+  size?: number | undefined;
 }
 export function statureOf(t: Standing, cell: number): Stature {
   const up = t.height ?? 0;
   const body = t.prone ? Math.min(LYING_FEET, tall(t.size)) : tall(t.size);
   // However low, its eyes are a little over its own ground.
-  return { over: feetToPx(up - (t.ground ?? 0), cell), up: feetToPx(up, cell), top: feetToPx(Math.max((t.ground ?? 0) + 0.5, up + body), cell) };
+  return { size: t.size, over: feetToPx(up - (t.ground ?? 0), cell), up: feetToPx(up, cell), top: feetToPx(Math.max((t.ground ?? 0) + 0.5, up + body), cell) };
 }
 export const lampHeld = (t: Standing, cell: number) => ({ over: feetToPx((t.height ?? 0) - (t.ground ?? 0), cell), up: feetToPx(t.height ?? 0, cell), high: feetToPx(Math.max((t.ground ?? 0) + 0.5, (t.height ?? 0) + Math.min(HELD_FEET, tall(t.size))), cell) });
 /** One set down (`ground`: how high it is there): only what's over the usual height takes from how far it reaches along the ground. */

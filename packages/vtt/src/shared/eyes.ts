@@ -1,5 +1,5 @@
 import { clears, shade, sight, splitWalls, type Point, type Polygon, type View, type Wall as Side } from "./vision";
-import { FLAT, feetOf, type Zone } from "./ground";
+import { FLAT, covered, feetOf, type Zone } from "./ground";
 import { hidden, hillsOf, overHills, reliefOf, type Hill, type Relief } from "./hills";
 import { MAN_FEET, feetToPx } from "./tall";
 import { blocks, type Wall } from "./walls";
@@ -74,21 +74,21 @@ export class Eyes {
     return area;
   }
   /** The ground seen by an eye so high: what the walls it can't see over leave, and what the lower ones hide of that. */
-  view(p: Point, eye: number, range = this.reach): View {
+  view(p: Point & { size?: number | undefined }, eye: number, range = this.reach): View {
     if (!this.low.length && !this.hills.length) return { area: this.from(p, range), shades: [] };
-    const key = `${p.x} ${p.y} ${eye} ${range}`;
+    const key = `${p.x} ${p.y} ${eye} ${range} ${p.size ?? 1}`;
     let v = this.views.get(key);
     if (!v) {
       if (this.views.size > 300) this.views.clear();
       const area = this.from(p, range, eye);
       const past = this.cell * 0.04;
-      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...(this.hills.length ? hidden(p, eye, this.relief, area, range * Math.SQRT2, feetToPx(MAN_FEET, this.cell)) : [])] }));
+      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...(this.hills.length ? hidden(p, eye, this.relief, area, range * Math.SQRT2, feetToPx(MAN_FEET, this.cell), covered(p, this.cell)) : [])] }));
     }
     return v;
   }
   /** Whether the line from one point in the air to another passes over the low walls and the hills between them. */
-  clear(a: Point, az: number, b: Point, bz: number): boolean {
-    return (!this.low.length || clears(this.low, a, az, b, bz)) && overHills(this.hills, a, az, b, bz);
+  clear(a: Point & { size?: number | undefined }, az: number, b: Point, bz: number): boolean {
+    return (!this.low.length || clears(this.low, a, az, b, bz)) && overHills(this.hills, a, az, b, bz, covered(a, this.cell));
   }
   /** The doors seen from either side; a secret one that's shut, never. */
   doors(sees: (p: Point) => boolean): Wall[] {

@@ -91,14 +91,15 @@ export function pushed(who: Body, from: Body | Place, shove: Pick<Shove, "feet" 
   const others = bodies.filter((b) => b.id !== who.id && !b.down && b.id !== puller?.id && !meets(who, b, cell));
   const lead = Math.max(0, who.size - 1) / 2;
   let at: Pushed = { x: who.x, y: who.y, feet: 0 };
+  const climb = (a: Place, b: Place) => land.climbs({ x: a.x, y: a.y, size: who.size }, { x: b.x, y: b.y, size: who.size });
   let height = who.height ?? 0;
   let fell = 0;
   for (let k = 1; k <= 200; k++) {
     const p = square ? { x: who.x + near(ux * k) * cell, y: who.y + near(uy * k) * cell } : grid.type === "none" ? { x: who.x + ux * k * cell, y: who.y + uy * k * cell } : snap(grid, who.size, who.x + ux * k * cell, who.y + uy * k * cell);
     const feet = measure(grid, how, [{ x: who.x, y: who.y }, p]).total;
     if (feet > shove.feet) break;
-    const low = land.feet(at.x, at.y);
-    const ground = land.feet(p.x, p.y);
+    const low = land.feet(at.x, at.y, who.size);
+    const ground = land.feet(p.x, p.y, who.size);
     const next = settled(height, low, ground);
     // Pulled as far as whoever pulls: no further.
     if (puller && meets({ ...p, size: who.size, height: next }, puller, cell)) break;
@@ -114,10 +115,10 @@ export function pushed(who: Body, from: Body | Place, shove: Pick<Shove, "feet" 
       return w.top === undefined || height - low < w.top;
     });
     if (wall) return stop(wall.kind === "door" ? "a door" : wall.kind === "window" ? "a window" : "a wall");
-    if (ground > low && height < ground && land.climbs(at, p) > 0) return stop("higher ground");
+    if (ground > low && height < ground && climb(at, p) > 0) return stop("higher ground");
     const met = others.find((b) => meets({ ...p, size: who.size, height: next }, b, cell));
     if (met) return stop(met.name);
-    if (height <= low && ground < low) fell += land.climbs(at, p);
+    if (height <= low && ground < low) fell += climb(at, p);
     height = next;
     at = { ...p, feet };
   }

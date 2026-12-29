@@ -74,6 +74,22 @@ describe("T2: who stands on the ground goes up and down with it", () => {
     expect([high(a), high(b), high(c)]).toEqual([30, 0, 50]);
     expect(JSON.stringify(value(s.tokens(scene)))).not.toContain("ground");
   });
+  it("a big one stands on the highest beneath it, once it's grown too; those that stood lower are put right, once", () => {
+    const { db, s, scene, add, high } = room(HILL, TOP);
+    const a = add(7);
+    expect(high(a)).toBe(10);
+    // On the line between the two: half of it over each.
+    s.changeToken(a, { size: 2, x: 512, y: 192 });
+    expect(high(a)).toBe(20);
+    s.changeToken(a, { size: 1, ...at(7) });
+    expect(high(a)).toBe(10);
+    // As they were kept before: by what was beneath the middle.
+    const both = [512, 896].map((x) => add(1, { size: 2, x, y: 192, height: feetOf([HILL, TOP])(x, 192) }));
+    expect(both.map(high).sort()).toEqual([10, 20]);
+    db.exec("DELETE FROM state WHERE key = 'stood big'");
+    const again = new RoomStore(db);
+    expect(both.map((id) => value(again.tokens(scene)).tokens.find((t) => t.id === id)!.height)).toEqual([20, 20]);
+  });
   it("those that stood on heights drawn before this are put on them, once", () => {
     const { db, scene, add } = room();
     const [a, c] = [add(9), add(9, { height: 40 })];

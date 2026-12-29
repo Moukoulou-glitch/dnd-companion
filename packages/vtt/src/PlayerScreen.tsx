@@ -66,7 +66,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
   const zones = ground && ground.scene === table?.scene?.id ? ground.zones : undefined;
-  const land = useMemo(() => (zones ? landSeen(zones) : LEVEL), [zones]);
+  const land = useMemo(() => (zones ? landSeen(zones, table?.scene?.grid.size) : LEVEL), [zones, table?.scene?.grid.size]);
   const { feet } = land;
   const room = useRoom(campaign, (m) => {
     ruler.heard(m);
@@ -127,7 +127,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         if (latest.current.room.say({ type: "move", token: id, x, y })) {
           const { tokens, feet } = latest.current;
           const t = tokens.find((t) => t.id === id);
-          const g = feet(x, y);
+          const g = feet(x, y, t?.size);
           setMoved((m) => ({ ...m, [id]: { ...m[id], x, y, ...(t ? { ground: g, height: settled(t.height ?? 0, t.ground ?? 0, g) } : {}) } }));
         }
       },

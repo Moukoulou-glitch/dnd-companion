@@ -32,7 +32,7 @@ export function useWay(view: RefObject<MapView | undefined>, scene: string | und
         stops,
         always,
         says: (to) => {
-          const next = stopOn({ ...who }, to ?? who, feet);
+          const next = stopOn({ ...who }, to ?? who, feet, who.size);
           const c = of(to ? [...stops, { ...next, ...(way?.how ? { how: way.how } : {}) }] : stops);
           const b = budget(way, c.spent, speeds, over(next) > 0);
           return { text: inFeet(c.spent, b), color: colourOf(b), warns: warnings(c, way?.calm).map((w) => w.short) };
