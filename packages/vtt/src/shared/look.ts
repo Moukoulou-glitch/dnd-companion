@@ -3,7 +3,7 @@
  * try a token's eyes: the same answer for both.
  */
 import { z } from "zod";
-import { inside, note } from "./blocks";
+import { clearOf, inside, note } from "./blocks";
 import type { Eyes } from "./eyes";
 import { toText } from "./fog";
 import { Ambient, reach, type Glow } from "./lights";
@@ -174,7 +174,7 @@ export class Look {
       const { area, shades } = v;
       const far = along(near(v), v.over);
       if (far > 0) fresh += seen.fill(area, { x: v.x, y: v.y, radius: far }, undefined, shades);
-      fresh += seen.fill(area, undefined, lit, shades) + seen.outline(area, (p) => Math.hypot(p.x - v.x, p.y - v.y) <= far && !about(shades, p.x, p.y, p.x, p.y).some((s) => inside(s, p)));
+      fresh += seen.fill(area, undefined, lit, shades) + seen.outline(area, (p) => Math.hypot(p.x - v.x, p.y - v.y) <= far && clearOf(shades, p));
     });
     return fresh;
   }

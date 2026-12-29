@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { inside } from "../../vtt/src/shared/blocks.js";
+import { inside, note, seenOf } from "../../vtt/src/shared/blocks.js";
 import { Eyes } from "../../vtt/src/shared/eyes.js";
-import { holds, type Zone } from "../../vtt/src/shared/ground.js";
-import { behind, hillsOf, overHills } from "../../vtt/src/shared/hills.js";
+import { areaOf, holds, type Zone } from "../../vtt/src/shared/ground.js";
+import { hidden, hillsOf, overHills, reliefOf } from "../../vtt/src/shared/hills.js";
 import type { Corner, Wall } from "../../vtt/src/shared/walls.js";
 
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -46,36 +46,83 @@ describe("L3: a hill hides what's behind it", () => {
     expect(half.shades.length).toBeGreaterThan(0);
     expect(half.shades.flat().every((q) => q.y >= 1199)).toBe(true);
   });
-  it("any shape, from anywhere, as high as you like: the same as asking ray by ray", () => {
+  it("ledge upon ledge, as he drew them: each by its own height, from the top and from below", () => {
+    // 20, 10, 15 and 20 feet, one beside the other.
+    const e = eyes([box(1, 20, 1000, 1000, 1400, 1100), box(2, 10, 1000, 1100, 1400, 1200), box(3, 15, 1000, 1200, 1400, 1300), box(4, 20, 1000, 1300, 1400, 1400)]);
+    const look = (p: { x: number; y: number }, eye: number) => [1050, 1150, 1250, 1350, 1450, 2000, 2900].map((y) => seen(e, p, eye, p.x, y));
+    // Standing on the first: all of them; the street past the last only from far off.
+    expect(look({ x: 1250, y: 1050 }, 400 + EYE)).toEqual([true, true, true, true, false, false, true]);
+    // From the street before them: the first alone.
+    expect(look({ x: 1250, y: 700 }, EYE)).toEqual([true, false, false, false, false, false, false]);
+    // On the second, with the third a little over it, and the fourth over that.
+    expect(look({ x: 1250, y: 1150 }, 200 + EYE)).toEqual([true, true, true, true, false, false, false]);
+  });
+  it("of hidden ground it isn't told how it lies, nor of what's behind a wall that there's a hill", () => {
+    const hill = box(1, 20, 1000, 1000, 1400, 1100);
+    const at = { x: 1250, y: 700 };
+    const text = (zones: Zone[], walls: Wall[] = []) => JSON.stringify(eyes(zones, walls).view(at, EYE).shades);
+    expect(text([hill, box(2, 10, 1100, 1500, 1300, 1700)]).split("},{").length).toBe(text([hill]).split("},{").length);
+    const wall: Wall = { id: uid(9), kind: "wall", points: [[0, 1200], [4000, 1200]] };
+    expect(text([hill, box(2, 40, 200, 1500, 3000, 1700)], [wall])).toBe(text([hill], [wall]));
+  });
+  it("a sliver along the edge of sight isn't taken for seen", () => {
+    const wall: Wall = { id: uid(9), kind: "wall", points: [[1300, 900], [1300, 960]] };
+    const e = eyes([box(1, 20, 1000, 1000, 1400, 1100), box(2, 20, 900, 1100, 1700, 2000)], [wall]);
+    const v = e.view({ x: 1213, y: 607 }, EYE);
+    const s = seenOf(MAP);
+    note(s, v.area, v.shades);
+    const told = [];
+    for (let y = 1200; y < 2000; y += 32) for (let x = 1100; x < 1400; x += 32) if (s.bits[Math.floor(y / 32) * s.across + Math.floor(x / 32)]) told.push([x, y]);
+    expect(told).toEqual([]);
+  });
+  it("any land, from anywhere, as high as you like: the same as walking each line step by step", () => {
     let seed = 5;
     const r = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
-    let hidden = 0;
-    for (let round = 0; round < 60; round++) {
-      const n = 3 + r(14);
-      const [cx, cy, big] = [1200 + r(1500), 1000 + r(1000), 200 + r(600)];
-      const z = zone(1, 5 + r(20), ...Array.from({ length: n }, (_, i): Corner => { const d = big * (0.35 + r(100) / 150); const a = (i * 2 * Math.PI) / n; return [Math.round(cx + d * Math.cos(a)), Math.round(cy + d * Math.sin(a))]; }));
+    const count = { hid: 0, shown: 0, wrong: 0 };
+    for (let round = 0; round < 150; round++) {
+      const zones = Array.from({ length: 1 + r(6) }, (_, k) => {
+        if (r(3) === 0) { const [x, y] = [600 + r(20) * 100, 600 + r(15) * 100]; return box(k + 1, r(9) * 5 - 10, x, y, x + 100 + r(6) * 100, y + 100 + r(4) * 100); }
+        const n = 3 + r(12);
+        const [cx, cy, big] = [1000 + r(2000), 800 + r(1400), 150 + r(600)];
+        return zone(k + 1, r(9) * 5 - 10, ...Array.from({ length: n }, (_, i): Corner => { const d = big * (0.35 + r(100) / 150); const a = (i * 2 * Math.PI) / n; return [Math.round(cx + d * Math.cos(a)), Math.round(cy + d * Math.sin(a))]; }));
+      });
+      const land = [...zones].sort((a, b) => areaOf(a) - areaOf(b));
+      const at = (x: number, y: number) => land.filter((z) => holds(z.points, x, y));
       const p = { x: 50 + r(3900) + 0.3, y: 50 + r(2900) + 0.7 };
-      const eye = 110 + r(4) * 150;
-      if (holds(z.points, p.x, p.y)) continue;
+      const own = at(p.x, p.y);
+      const eye = (own[0]?.feet ?? 0) * 20 + 110 + r(3) * 150;
       const area = eyes([]).from(p);
-      const [hill] = hillsOf([z], CELL);
-      const shades = behind(p, eye, hill!, area, 5000, 0);
-      const k = eye > hill!.top ? eye / (eye - hill!.top) : Infinity;
-      for (let i = 0; i < 120; i++) {
+      const shades = hidden(p, eye, reliefOf(zones, CELL), area, 5000);
+      for (let i = 0; i < 80; i++) {
         const q = { x: r(4000) + 0.5, y: r(3000) + 0.5 };
         const d = Math.hypot(q.x - p.x, q.y - p.y);
-        const [c, s] = [(q.x - p.x) / d, (q.y - p.y) / d];
-        let last = 0;
-        for (let t = 0; t < 5200; t += 2) if (holds(z.points, p.x + c * t, p.y + s * t)) last = t;
-        if (!last ? false : Math.abs(d - last) < 5 || Math.abs(d - last * k) < 6 * k) continue;
-        const should = last > 0 && d > last && d < last * k;
-        // A ray that only grazes a corner may miss it here.
-        const near = z.points.some(([x, y]) => Math.abs((x - p.x) * s - (y - p.y) * c) < 5);
-        if (!near) expect(shades.some((h) => inside(h, q)), `${round} ${i}`).toBe(should);
-        if (should) hidden++;
+        const on = at(q.x, q.y);
+        const g = (on[0]?.feet ?? 0) * 20;
+        const line = (t: number) => eye + ((g - eye) * t) / d;
+        // How near the line comes to something that decides it: such as are too close to call are passed over.
+        let [should, close] = [false, false];
+        for (let t = 1; t < d; t += 1.5) {
+          const under = at(p.x + ((q.x - p.x) * t) / d, p.y + ((q.y - p.y) * t) / d);
+          const z = under[0];
+          const h = (z?.feet ?? 0) * 20;
+          const pit = !z || own.includes(z) ? h > eye : false;
+          if (z && !pit && (own.includes(z) || on.includes(z))) continue;
+          if (!z && !pit) continue;
+          const over = line(t) - h;
+          if (over < -2) should = true;
+          else if (over < 2) close = true;
+        }
+        const edge = zones.some((z) => z.points.some(([ax, ay], k) => { const [bx, by] = z.points[(k + 1) % z.points.length]!; const u = Math.max(0, Math.min(1, ((q.x - ax) * (bx - ax) + (q.y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2))); return Math.hypot(q.x - ax - u * (bx - ax), q.y - ay - u * (by - ay)) < 6; }) || z.points.some(([x, y]) => Math.abs((x - p.x) * (q.y - p.y) - (y - p.y) * (q.x - p.x)) / d < 6));
+        if (edge || (close && !should)) continue;
+        const is = shades.some((h) => inside(h, q));
+        should ? count.hid++ : count.shown++;
+        if (is !== should) count.wrong++;
       }
     }
-    expect(hidden).toBeGreaterThan(400);
+    // Where the shadow's own edge falls within a step.
+    expect(count.hid).toBeGreaterThan(1500);
+    expect(count.shown).toBeGreaterThan(3000);
+    expect(count.wrong / (count.hid + count.shown)).toBeLessThan(0.004);
   });
   it("a body shows over it when the line to its head does, and always when it's on it", () => {
     const hills = hillsOf([HILL], CELL);

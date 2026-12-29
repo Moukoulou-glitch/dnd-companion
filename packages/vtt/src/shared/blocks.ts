@@ -19,9 +19,14 @@ export const MINIS_AT_ONCE = 150;
 type Size = { width: number; height: number };
 
 export const seenOf = (map: Size) => new Seen(map.width, map.height, SEEN_STEP);
+/** Whether a point on the edge of an area isn't hidden: nor is what's just beside it, since what's hidden ends on that very edge. */
+export function clearOf(shades: readonly Polygon[], p: Point): boolean {
+  const near = about(shades, p.x - 2, p.y - 2, p.x + 2, p.y + 2);
+  return !near.length || ![[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]].some(([x, y]) => near.some((s) => inside(s, { x: p.x + x!, y: p.y + y! })));
+}
 /** Marks what an area shows, and what bounds it: a wall in sight is seen itself. How much of it is new. */
 export function note(seen: Seen, area: Polygon, /** What of it something low hides. */ but: readonly Polygon[] = []): number {
-  return seen.fill(area, undefined, undefined, but) + seen.outline(area, but.length ? (p) => !about(but, p.x, p.y, p.x, p.y).some((s) => inside(s, p)) : undefined);
+  return seen.fill(area, undefined, undefined, but) + seen.outline(area, but.length ? (p) => clearOf(but, p) : undefined);
 }
 export function packBits(s: Seen): Uint8Array {
   const out = new Uint8Array(Math.ceil(s.bits.length / 8));

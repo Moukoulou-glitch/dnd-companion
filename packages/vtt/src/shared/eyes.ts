@@ -1,6 +1,6 @@
 import { clears, shade, sight, splitWalls, type Point, type Polygon, type View, type Wall as Side } from "./vision";
 import { FLAT, feetOf, type Zone } from "./ground";
-import { behind, hillsOf, overHills, type Hill } from "./hills";
+import { hidden, hillsOf, overHills, reliefOf, type Hill, type Relief } from "./hills";
 import { blocks, type Wall } from "./walls";
 
 /** What's in sight of a point of a scene, worked out once for each place and each change of the walls. */
@@ -13,6 +13,7 @@ export class Eyes {
   private tops: number[] = [];
   private cell = 100;
   private hills: Hill[] = [];
+  private relief: Relief[] = [];
   private readonly areas = new Map<string, Polygon>();
   private readonly views = new Map<string, View>();
 
@@ -31,6 +32,7 @@ export class Eyes {
     // Nothing's seen past the map's own edge.
     const all = blocks(this.walls, cell, zones.length ? feetOf(zones) : FLAT);
     this.hills = hillsOf(zones, cell);
+    this.relief = reliefOf(zones, cell);
     this.low = all.filter((s) => s.top !== undefined);
     this.tops = [...new Set(this.low.map((s) => s.top!))].sort((a, b) => a - b);
     this.sides = splitWalls([...all, { ax: 0, ay: 0, bx: w, by: 0 }, { ax: w, ay: 0, bx: w, by: h }, { ax: w, ay: h, bx: 0, by: h }, { ax: 0, ay: h, bx: 0, by: 0 }]);
@@ -79,7 +81,7 @@ export class Eyes {
       if (this.views.size > 300) this.views.clear();
       const area = this.from(p, range, eye);
       const past = this.cell * 0.04;
-      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...this.hills.flatMap((h) => behind(p, eye, h, area, range * Math.SQRT2, this.cell * 0.15))] }));
+      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...(this.hills.length ? hidden(p, eye, this.relief, area, range * Math.SQRT2) : [])] }));
     }
     return v;
   }

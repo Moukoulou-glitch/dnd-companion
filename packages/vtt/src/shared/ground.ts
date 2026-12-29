@@ -152,7 +152,11 @@ export class Heights {
       }
       if (!missing) return [all];
       if (!rows.length && !lines.length) return [];
-      return [{ feet: zone.feet, ...slope, out, lines: lines.map(flat), fill: { step, rows }, at: places.find((p) => knows(...p)) ?? null }];
+      // A crumb of it at the edge of what they know has no number: it would only float there.
+      let known = 0;
+      for (let i = 0; i < rows.length; i += 3) known += (rows[i + 2]! - rows[i + 1]!) * step;
+      const enough = known >= 6 * SEEN_STEP * SEEN_STEP;
+      return [{ feet: zone.feet, ...slope, out, lines: lines.map(flat), fill: { step, rows }, at: (enough && places.find((p) => knows(...p))) || null }];
     });
   }
 }
