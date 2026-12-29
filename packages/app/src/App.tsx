@@ -72,6 +72,7 @@ import { BackgroundPicker } from "./components/BackgroundPicker";
 import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./components/Extras";
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
 import { awake, FRAME, onOpen, tellTable } from "./frame";
+import { reachIn } from "./near";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
 import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
@@ -5601,7 +5602,8 @@ export function App() {
             ...localDamage,
             askSave: {
               targets: asked,
-              ...(targetMax(sp, castAt) !== undefined ? { max: targetMax(sp, castAt)! } : {}),
+              ...(targetMax(sp, castAt) !== undefined ? { max: targetMax(sp, castAt)!, reach: reachIn(sp.range, true) } : {}),
+              ...(ch ? { from: ch.id } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
                 void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...withCaster(SAVE_DAMAGE_RULES[sp.id], ch?.name), ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
@@ -6144,6 +6146,7 @@ export function App() {
             .filter((t) => t.kind !== "party" || !(sp.save || sp.attack) || harmable().some((p) => `party:${p.id}` === t.id))
             .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
           targetCount={(level) => spellTargetCount(sp, level)}
+          nearFrom={live.current.character?.id}
           // Twinned Spell known, with points for it: a second creature can be picked for a spell of one.
           twin={!!live.current.sheet?.metamagic?.options.some((o) => o.id === "twinned") && (live.current.sheet?.metamagic?.pools.reduce((n, p) => n + p.remaining, 0) ?? 0) > 0 && !/^self\b/i.test(sp.range.trim())}
           onCast={(level, using, selfEffect, castingTime, onCompanions, chargeOption) => {
@@ -6408,6 +6411,7 @@ export function App() {
             askSave: {
               targets: asked,
               label,
+              ...(live.current.character ? { from: live.current.character.id } : {}),
               onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
                 void askSaves(ids, { what: as.what, ability: as.ability, dc: as.dc, damage: parts, onSuccess: as.half ? ("half" as const) : ("none" as const), ...(as.magical ? { magical: true } : {}), ...(as.spell ? { spell: as.spell } : {}) }, `${as.what}: the saves`),
             },
@@ -7048,6 +7052,9 @@ export function App() {
         ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
       ],
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
+      // A creature of yours that attacks isn't where you are.
+      ...(by ? {} : { from: ch.id }),
+      reach: spell ? reachIn(spell.range, attack.mode !== "melee") : attack.range ? { feet: attack.range[0], long: attack.range[1], ranged: true } : { feet: attack.properties.includes("reach") ? 10 : 5 },
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
         if (id.startsWith("m:")) {
           // C4: on a monster: the DM applies it (its resistances and immunities are theirs).

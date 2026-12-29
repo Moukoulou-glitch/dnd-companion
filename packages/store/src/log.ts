@@ -186,6 +186,19 @@ export class CharacterLog {
   }
 
   /**
+   * This copy takes another's place (the account's newer one, in place of the one here): what that one has already
+   * worked out of the same changes isn't worked out again.
+   */
+  after(was: CharacterLog): this {
+    if (was.cache && JSON.stringify(was.snapshot) === JSON.stringify(this.snapshot)) {
+      this.cache = was.cache;
+      this.checkpoints = [...was.checkpoints];
+      this.goOn(was.ops);
+    }
+    return this;
+  }
+
+  /**
    * After the log changed somewhere: worked out again from the last state before that, not from the start (a long
    * log takes seconds, and something comes in with every hit).
    */
@@ -193,7 +206,7 @@ export class CharacterLog {
     const before = this.cache;
     if (!before || !this.checkpoints.length) return this.invalidate();
     let same = 0;
-    while (same < was.length && same < this.ops.length && was[same] === this.ops[same]) same++;
+    while (same < was.length && same < this.ops.length && was[same]!.id === this.ops[same]!.id) same++;
     this.checkpoints.length = Math.min(this.checkpoints.length, Math.floor(same / CHECKPOINT) + 1);
     // All that was there still is, and the rest comes after it: on from where it stood.
     const from = same === was.length ? same : (this.checkpoints.length - 1) * CHECKPOINT;

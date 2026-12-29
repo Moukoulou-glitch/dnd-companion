@@ -6390,6 +6390,12 @@ html.dice-throwing .combat-bubble, html.dice-throwing .combat-bubble-icon { anim
 .act-count b { color: var(--text); }
 .act-count.full { color: var(--gold); }
 .act-btn.over { opacity: 0.75; }
+/* E6: how far someone is on the map. */
+.away { display: block; font-size: 0.78rem; font-weight: 500; color: var(--muted); }
+.chip .away, .tag .away { display: inline; margin-left: 6px; }
+.away.far { color: var(--warn, #e0a030); }
+.monster-acts .act-btn { flex-wrap: wrap; }
+.monster-acts .act-btn .act-far { flex-basis: 100%; color: var(--warn, #e0a030); }
 /* L4: Set hit points: a fourth button (the pad's row wraps it to a full line); the monster's quick row gets a fifth. */
 .pad-actions .set-hp { grid-column: 1 / -1; }
 .hp-quick { grid-template-columns: 1.2fr 1fr 1fr 1fr 1fr; }

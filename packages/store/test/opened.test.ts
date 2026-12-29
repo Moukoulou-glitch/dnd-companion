@@ -44,6 +44,33 @@ describe("a long log takes in what's new without starting over", () => {
       }
     }
   });
+  it("the account's newer copy, in this one's place: the same as opened from its start, and only what's new is worked out", () => {
+    const { a, b } = two();
+    let now = 1_900_000_000_000;
+    const read = (l: CharacterLog, from = base) => new CharacterLog(from, reg, new HybridClock("d", () => (now += 7)), "player", JSON.parse(JSON.stringify(l.operations)), l.undone);
+    for (let i = 0; i < 90; i++) a.record(i % 2 ? "heal" : "damage", { amount: 1 });
+    let here = read(a).after(read(a));
+    same(here, read(a));
+    b.merge([...a.operations]);
+    for (let i = 0; i < 40; i++) {
+      if (i % 7 === 3) b.undo();
+      else if (i % 7 === 5) a.record("heal", { amount: 2 });
+      else b.record("damage", { amount: 1 + (i % 3) });
+      b.merge([...a.operations], a.undone);
+      here = read(b).after(here);
+      same(here, read(b));
+      // It can be gone on with, and undone.
+      if (i % 5 === 0) {
+        const more = read(b).after(here);
+        more.record("damage", { amount: 1 });
+        more.undo();
+        expect(more.character).toEqual(here.character);
+      }
+    }
+    // Another start: nothing of the old one holds.
+    const other = { ...base, name: "Other" };
+    same(read(b, other).after(here), read(b, other));
+  });
   it("one more change to 600 is one more step, not 600", () => {
     const { a, b } = two();
     for (let i = 0; i < 600; i++) a.record(i % 2 ? "heal" : "damage", { amount: 1 });

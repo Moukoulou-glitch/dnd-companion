@@ -1,4 +1,5 @@
 import { ABILITIES, type Ability } from "@dnd/schema";
+import type { Reach } from "./near";
 import type { EffectMods, MonsterEffect } from "./cloud";
 import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions, effectOps, exchangeOptions, hasEvasion, passiveReturns, saveDamage, saveDamageRules, withMove, type Ask, type AskAttack, type AskBody, type AskSave, type Move, type SheetLike } from "./partyAsks";
 
@@ -28,6 +29,8 @@ export interface MonsterAttack {
   type?: string;
   /** More damage of its own type ("plus 7 (2d6) poison damage"). */
   extra?: { dice: string; bonus: number; type: string }[];
+  /** E6: how far it goes, by its text. */
+  reach?: Reach;
 }
 
 /** The sheet bits the DM's side needs: what the exchange reads, the AC and the saves. */

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { changed, fitted, front, LEAST_H, LEAST_W, opened, warmed, type Win } from "./shared/windows";
 
 /** After the map has come, or the last one was taken. */
-const READY_MS = 5000;
+const READY_MS = 2500;
 const SIZE = "tabletop-window";
 const room = () => ({ w: window.innerWidth, h: window.innerHeight });
 /** The size the last one was given: the next opens as big. */
@@ -44,7 +44,7 @@ export function useWindows() {
   }, []);
   const raise = useCallback((of: string) => setAll((a) => front(a, of)), []);
   /** Something was saved in the companion, or the combat changed: the windows ask for it now, and otherwise only while they're used. */
-  const news = useCallback((what: "news" | "asks" = "news") => {
+  const news = useCallback((what: "news" | "asks" | "moved" = "news") => {
     for (const f of frames.current.values()) f.contentWindow?.postMessage({ tabletop: what }, new URL(f.src).origin);
   }, []);
   return useMemo(() => ({ all, open, close, change, raise, news, frames: frames.current }), [all, open, close, change, raise, news]);

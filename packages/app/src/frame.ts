@@ -48,22 +48,24 @@ export const awake = () => document.visibilityState === "visible" && (!FRAME || 
  * word, by someone else: an ask made or answered, or a character or combat saved. Asked for at once, not at the next
  * round of asking.
  */
-export type News = "asks" | "saved";
-const listening = { asks: new Set<() => void>(), saved: new Set<() => void>() };
+export type News = "asks" | "saved" | "moved";
+const listening = { asks: new Set<() => void>(), saved: new Set<() => void>(), moved: new Set<() => void>() };
 export function onNews(kind: News, f: () => void): () => void {
   listening[kind].add(f);
   return () => void listening[kind].delete(f);
 }
 /** The first at once; those right behind it together, a moment later. */
 const SOON_MS = 250;
-const told: Record<News, { at: number; later?: ReturnType<typeof setTimeout> | undefined }> = { asks: { at: 0 }, saved: { at: 0 } };
+const told: Record<News, { at: number; later?: ReturnType<typeof setTimeout> | undefined }> = { asks: { at: 0 }, saved: { at: 0 }, moved: { at: 0 } };
 function heard(kind: News) {
   if (document.visibilityState !== "visible") return;
+  // Where everyone stands is only for one that's in use.
+  if (kind === "moved" && !awake()) return;
   const t = told[kind];
   const go = () => {
     t.at = Date.now();
     t.later = undefined;
-    wakes.wake(Date.now(), NEWS_MS);
+    if (kind !== "moved") wakes.wake(Date.now(), NEWS_MS);
     for (const f of [...listening[kind]]) f();
   };
   if (Date.now() - t.at >= SOON_MS) go();
@@ -89,7 +91,7 @@ if (FRAME && here) {
     if (e.source !== here.parent) return;
     const m = e.data as { tabletop?: unknown; window?: unknown } | null;
     if (m?.tabletop === "news") heard("saved");
-    else if (m?.tabletop === "asks") heard("asks");
+    else if (m?.tabletop === "asks" || m?.tabletop === "moved") heard(m.tabletop);
     else if (m?.tabletop === "open" && typeof m.window === "string") {
       const f = frameFrom(m.window);
       wakes.wake(Date.now(), USED_MS);

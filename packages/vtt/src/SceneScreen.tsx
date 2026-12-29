@@ -228,6 +228,9 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
   );
+  // The windows show how far everyone is.
+  const places = tokens.map((t) => `${t.id} ${t.x} ${t.y} ${t.height ?? 0} ${t.size}`).join();
+  useEffect(() => windows.news("moved"), [places]);
   /** Who carries which auras, and who stands in them. */
   const carried = useMemo(
     () => tokens.map((t): Standing => ({ id: t.id, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),

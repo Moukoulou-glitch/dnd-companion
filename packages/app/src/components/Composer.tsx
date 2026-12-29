@@ -1,5 +1,7 @@
 import { RichText } from "./Conditions";
 import { HealTargets, type HealTarget } from "./HealTargets";
+import { beside, farther, useNear, type Reach } from "../near";
+import { Distance } from "./Distance";
 import { pickHint, togglePick } from "./Party";
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AttackResumeContext } from "../attackResume";
@@ -124,6 +126,9 @@ interface Props {
      */
     targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string; /** C4: a DM's monster: its AC is the DM's (shown as ?), and the DM says hit or miss. */ foe?: boolean }[];
     range?: string;
+    /** E6: whose attack it is on the tabletop's map (their character), and how far it goes: each one's distance is shown. */
+    from?: string;
+    reach?: Reach;
     onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
     /** The target is locked: an exchange opens before the roll when they have something for it (Warding Flare, Portent, Counterspell). */
     lock?: (id: string) => Promise<string | undefined>;
@@ -140,7 +145,7 @@ interface Props {
    * save is yours to roll; tap how it went and the damage (half on a success, when `half`) goes on their sheet.
    */
   localDamage?: { targets: { id: string; name: string }[]; label: string; half: boolean; onApply: (id: string, parts: { amount: number; type?: string }[], saved: boolean) => void };
-  askSave?: { targets: { id: string; name: string }[]; label: string; /** How many it can take (Toll the Dead: 1). */ max?: number; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
+  askSave?: { targets: { id: string; name: string }[]; label: string; /** How many it can take (Toll the Dead: 1). */ max?: number; /** E6: whose it is on the map, and how far it goes (none for an area: only the distances). */ from?: string; reach?: Reach; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
 }
 
 /**
@@ -631,6 +636,11 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(resumeIn?.vsAsk ?? null);
   const [askPick, setAskPick] = useState<string[]>([]);
   const [askSent, setAskSent] = useState<string | null>(null);
+  /** How far everyone is, by the tabletop's map (nothing with no map). */
+  const near = useNear(vsTargets?.from ?? askSave?.from);
+  const away = vs !== null ? near[vs] : undefined;
+  const tooFar = away ? farther(away.feet, vsTargets?.reach) : undefined;
+  const inTheWay = beside(near, (vsTargets?.targets ?? []).filter((t) => t.foe), vsTargets?.reach);
   // Local targets already given this roll's damage: their id, with the roll's id and how the save went.
   const [localSent, setLocalSent] = useState<Record<string, { rec: string; saved: boolean }>>({});
   const [dartsTo, setDartsTo] = useState<Record<string, number>>({});
@@ -692,6 +702,24 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   };
   const warningsFor = (enabled: string[]) =>
     enabled.flatMap((l) => (optionInfo?.[l]?.warning ? [{ label: l, warning: optionInfo[l]!.warning! }] : []));
+  /** Who a save is asked of: picked before the damage is rolled, or after it. */
+  const savePicks = askSave && askSave.targets.length > 0 && (
+    <>
+<div className="choice-grid">
+              {askSave.targets.map((t) => (
+                <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} disabled={!askPick.includes(t.id) && askSave.max !== undefined && askSave.max > 1 && askPick.length >= askSave.max} onClick={() => setAskPick((p) => togglePick(p, t.id, askSave.max))}>
+                  {t.name}
+                  <Distance of={near[t.id]} reach={askSave.reach} />
+                </button>
+              ))}
+            </div>
+      {askSave.targets.filter((t) => askPick.includes(t.id) && near[t.id] && farther(near[t.id]!.feet, askSave.reach)).map((t) => (
+        <p className="warn" role="alert" key={t.id}>
+          {t.name} is {near[t.id]!.feet} ft away on the map: {farther(near[t.id]!.feet, askSave.reach)}. You can still pick them.
+        </p>
+      ))}
+    </>
+  );
   const nextButton =
     repeat && nth < repeat.count ? (
       <button
@@ -1078,7 +1106,10 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                     void vsTargets.lock(t.id).then((askId) => setLock((l) => (l?.target === t.id ? { target: t.id, ...(askId ? { askId } : {}), pending: false } : l)));
                   }}
                 >
-                  <span className="vs-name">{t.name}</span>
+                  <span className="vs-name">
+                    {t.name}
+                    <Distance of={near[t.id]} reach={vsTargets.reach} />
+                  </span>
                   {t.foe ? (
                     <span className="vs-sub">{t.sub ?? "the DM's"}</span>
                   ) : (
@@ -1092,12 +1123,19 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             </div>
             {vsTarget && (
               <>
+                {away && vsTargets.reach ? (
+                  <p className={tooFar ? "warn" : "note"} role={tooFar ? "alert" : undefined}>
+                    {vsTarget.name} is {away.feet} ft away on the map: {tooFar ? `${tooFar}. You can still roll it.` : `within ${vsTargets.range ?? "reach"}.`}
+                  </p>
+                ) : (
                 <label className="row check">
                   <input type="checkbox" checked={vsOk.reach} onChange={() => setVsOk({ ...vsOk, reach: !vsOk.reach })} />
                   <div className="row-main">
                     <div className="row-title">{vsTarget.name} is within {vsTargets.range ?? "reach"}</div>
                   </div>
                 </label>
+                )}
+                {inTheWay && <p className="warn">{inTheWay.name} is beside you: a ranged attack has disadvantage, unless it can't see you or can't act.</p>}
                 <label className="row check">
                   <input type="checkbox" checked={vsOk.see} onChange={() => setVsOk({ ...vsOk, see: !vsOk.see })} />
                   <div className="row-main">
@@ -1106,7 +1144,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   </div>
                 </label>
                 {vsTargetRaw?.note && <p className="note">{vsTargetRaw.note}</p>}
-                {(!vsOk.reach || !vsOk.see) && <p className="warn">Not confirmed: the attack may not reach or may have disadvantage. Your DM decides.</p>}
+                {((!vsOk.reach && !(away && vsTargets.reach)) || !vsOk.see) && <p className="warn">Not confirmed: the attack may not reach or may have disadvantage. Your DM decides.</p>}
                 <p className="sub-head small">Cover{vsTargetRaw?.cover ? ` (their sheet: ${vsTargetRaw.cover === 5 ? "three-quarters" : "half"}, in AC ${vsTargetRaw.ac})` : ""}</p>
                 <div className="segmented" role="radiogroup" aria-label="Cover">
                   {([
@@ -1389,6 +1427,12 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
     return (
       <>
         {which}
+        {damageOnly && !healing && askSave && savePicks && (
+          <div className="vs-targets">
+            <p className="sub-head small">Against ({askSave.label}){askSave.max !== undefined ? ` · ${pickHint(askSave.max)}` : ""}</p>
+            {savePicks}
+          </div>
+        )}
         {diceSwitch}
         {handsSwitch}
         {/* Hit or critical hit, changeable here too (after "Skip to damage", or a crit the d20 didn't show: a paralysed target). */}
@@ -1687,13 +1731,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
         {!healing && askSave && askSave.targets.length > 0 && (
           <div className="vs-targets">
             <p className="sub-head small">Ask for the save ({askSave.label}){askSave.max !== undefined ? ` · ${pickHint(askSave.max)}` : ""}</p>
-            <div className="choice-grid">
-              {askSave.targets.map((t) => (
-                <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} disabled={!askPick.includes(t.id) && askSave.max !== undefined && askSave.max > 1 && askPick.length >= askSave.max} onClick={() => setAskPick((p) => togglePick(p, t.id, askSave.max))}>
-                  {t.name}
-                </button>
-              ))}
-            </div>
+            {savePicks}
             {askPick.length > 0 && (
               <button
                 className="big damage wide"

@@ -450,6 +450,8 @@ export class MessagesApi {
   sessionsSince = (v?: string) => this.call<{ v: string; same?: true; campaigns?: SessionCampaign[] }>(`/api/sessions${v ? `?v=${encodeURIComponent(v)}` : ""}`);
   /** C1: my characters' combats, and which of my characters are in a campaign in session. */
   combats = () => this.call<{ encounters: Encounter[]; session: string[] }>("/api/combat");
+  /** E6: how far everyone they see is from a character or a monster, on the tabletop's map (none: no map shows them). */
+  near = (from: string) => this.call<{ near: Record<string, { feet: number; up?: number }> | null }>(`/api/combat/near?from=${encodeURIComponent(from)}`);
   combatInit = (id: string, characterId: string, init: number, dex: number) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "init", characterId, init, dex }) });
   /** C5b: a combat's log (players: the public lines; the DM: theirs and what the summary counts). */
   combatLog = (id: string) => this.call<{ log: CombatLogLine[] }>(`/api/combat/${id}/log`);

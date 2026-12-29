@@ -1,4 +1,6 @@
 import { awake, onNews } from "../frame";
+import { beside, farther, reachIn, useNear } from "../near";
+import { Distance } from "./Distance";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDef, type Operation } from "@dnd/schema";
 import { AdminApi, Cloud, type EncounterEntry, type Encounter, type MonsterEffect } from "../cloud";
@@ -396,6 +398,8 @@ const OTHER = "__someone-else";
 const attacksMade = new Map<string, number>();
 
 /** The monster's attacks from its stat block (structured), or none for the DM's own (typed below). */
+/** "reach 10 ft.", "range 80/320 ft."; of one that can be either, the farther. */
+const reachOfText = (text: string, kind: "melee" | "ranged") => reachIn(/\brange (\d+(?:\/\d+)? ?(?:ft|feet))/i.exec(text)?.[1], true) ?? reachIn(/\breach (\d+ ?(?:ft|feet))/i.exec(text)?.[1]) ?? (kind === "melee" ? { feet: 5 } : undefined);
 function attacksOf(def: CreatureDef | undefined): MonsterAttack[] {
   return (def?.actions ?? [])
     .filter((x) => x.attack)
@@ -403,7 +407,7 @@ function attacksOf(def: CreatureDef | undefined): MonsterAttack[] {
       const a = x.attack!;
       // Extra damage in its text ("plus 7 (2d6) poison damage") comes along: the first part is the attack's own.
       const extra = damageInText(x.text).slice(1);
-      return { name: x.name, kind: a.kind, toHit: a.toHit, dice: a.damage, bonus: a.damageBonus, type: a.damageType, ...(extra.length ? { extra } : {}) };
+      return { name: x.name, kind: a.kind, toHit: a.toHit, dice: a.damage, bonus: a.damageBonus, type: a.damageType, ...(reachOfText(x.text, a.kind) ? { reach: reachOfText(x.text, a.kind) } : {}), ...(extra.length ? { extra } : {}) };
     });
 }
 
@@ -444,6 +448,20 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
   const [own, setOwn] = useState<{ name: string; toHit: string; dice: string; bonus: string; type: string; kind: "melee" | "ranged" }>({ name: "Attack", toHit: "4", dice: "1d6", bonus: "2", type: "slashing", kind: "melee" });
   const [save, setSave] = useState<SaveForm | null>(null);
   const attacks = attacksOf(def);
+  /** E6: how far each is from it, on the map. */
+  const near = useNear(only ? undefined : m.key);
+  /** What the distances say of an attack on those picked. */
+  const farOf = (at: MonsterAttack): string[] => {
+    const close = beside(near, pcs.map((p) => ({ id: p.characterId!, name: p.name })), at.reach);
+    return [
+      ...targets.flatMap((id) => {
+        const d = near[id];
+        const far = d && farther(d.feet, at.reach);
+        return far ? [`${pcs.find((p) => p.characterId === id)?.name ?? "They"}: ${d.feet} ft, ${far}`] : [];
+      }),
+      ...(close && targets.length ? [`${close.name} is beside it: disadvantage`] : []),
+    ];
+  };
   const saves = savesOf(def);
   const mine = ma.asks.filter((a) => a.fromId === m.key);
   const now = Date.now() + ma.skew;
@@ -715,6 +733,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
           return (
             <button key={p.key} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => setTargets(on ? targets.filter((x) => x !== p.characterId) : [...targets, p.characterId!])}>
               {p.name}
+              <Distance of={near[p.characterId!]} />
             </button>
           );
         })}
@@ -761,6 +780,9 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
       {attacks.map((at) => (
         <button key={at.name} className={`big wide act-btn${made >= allowed ? " over" : ""}`} onClick={() => tryAttack(at)}>
           ⚔ {at.name} <small>{at.toHit >= 0 ? "+" : ""}{at.toHit} · {at.dice}{at.bonus ? `${at.bonus > 0 ? "+" : "−"}${Math.abs(at.bonus)}` : ""} {at.type}</small>
+          {farOf(at).map((x) => (
+            <small className="act-far" key={x}>⚠ {x}</small>
+          ))}
         </button>
       ))}
       {!def && (

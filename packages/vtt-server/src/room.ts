@@ -16,7 +16,7 @@ import { z } from "zod";
 import { Face } from "../../vtt/src/shared/faces";
 import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../../vtt/src/shared/tall";
 import { STOPS_MAX, Way, type Stop, type WayDo } from "../../vtt/src/shared/movement";
-import { Diagonals } from "../../vtt/src/shared/measure";
+import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
@@ -38,6 +38,7 @@ export interface RoomApi {
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
   askedOf(): Promise<void>;
+  near(from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
   /** The companion's combat changed: asked for, and told. */
   fought(campaign: string): Promise<void>;
   /** Small copies of a map's blocks, made in the DM's browser: a player's sight needs them. */
@@ -693,6 +694,39 @@ export class RoomStore {
       areas: this.seenAreas(id, tokens),
       ...(through === undefined ? {} : { through, picked: this.picked() !== undefined, party: (all.ok ? all.value.tokens : []).flatMap((t) => (t.character ? [{ token: t.id, name: t.label || people.get(t.character)?.name || "Creature" }] : [])) }),
     };
+  }
+  /**
+   * How far everyone is from a character or a monster, on the scene the players see; for the DM, on whichever scene
+   * they stand. `characters`: whose eyes (none: the DM's). One they don't see isn't told, nor is anything from one.
+   */
+  near(from: string, characters: string[] | null): Record<string, { feet: number; up?: number }> | null {
+    const who = (t: Token) => t.character ?? t.monster ?? undefined;
+    const on = (scene: string | null): Token[] => {
+      const all = scene ? this.tokens(scene) : undefined;
+      return all?.ok ? all.value.tokens : [];
+    };
+    const shown = this.shown();
+    let scene = shown;
+    if (characters === null && !on(shown).some((t) => who(t) === from)) scene = this.rows<{ scene: string; data: string; id: string }>("SELECT id, scene, data FROM tokens").find((r) => this.readToken(r).some((t) => who(t) === from))?.scene ?? null;
+    const row = scene ? this.scene(scene) : undefined;
+    if (!scene || !row) return null;
+    const seen = characters === null ? undefined : new Set(this.table(characters).tokens.map((t) => t.id));
+    const here = on(scene).filter((t) => who(t) && (!seen || seen.has(t.id)));
+    const starts = here.filter((t) => who(t) === from);
+    if (!starts.length) return null;
+    const { grid } = sceneOut(row);
+    const spot = (t: Token) => ({ x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) });
+    const out: Record<string, { feet: number; up?: number }> = {};
+    for (const t of here) {
+      const id = who(t)!;
+      if (id === from) continue;
+      for (const s of starts) {
+        const m = measure(grid, this.diagonals(), [spot(s), spot(t)]);
+        if (out[id] && out[id].feet <= m.whole) continue;
+        out[id] = { feet: m.whole, ...(m.up ? { up: m.up } : {}) };
+      }
+    }
+    return out;
   }
   /** How the players' shared screen sees. */
   screen(): Screen {

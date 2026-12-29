@@ -1112,6 +1112,20 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     const rows = ((await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? []).filter((r) => u.admin || camps.has(r.campaign));
     return json({ encounters: rows.map((r) => encounterOut(r, u.email)), session: mine.filter((m) => m.camp && active.has(m.camp)).map((m) => m.id) });
   }
+  // E6: how far everyone is from someone, as the tabletop's map has it. A player is told only of those they see there.
+  if (path === "/api/combat/near" && req.method === "GET") {
+    const from = url.searchParams.get("from") ?? "";
+    if (!/^(m:)?[A-Za-z0-9_-]{1,100}$/.test(from)) return fail(400, "From whom?");
+    if (!env.VTT?.near) return json({ near: null });
+    await tagsTable(env);
+    const mine = u.admin ? [] : ((await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; tags: string }>()).results ?? []);
+    const camp = from.startsWith("m:") ? (await monsterInCombat(env, from))?.campaign : campaignOf((await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(from).first<{ tags: string }>())?.tags ?? null);
+    const theirs = mine.filter((c) => campaignOf(c.tags) === camp).map((c) => c.id);
+    if (!camp || (!u.admin && !theirs.length)) return fail(403, "Not in your campaign.");
+    const c = await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(camp).first<{ id: string }>().catch(() => null);
+    const near = c ? await env.VTT.near(c.id, from, u.admin ? null : theirs).catch(() => null) : null;
+    return json({ near });
+  }
   // C5b: a combat's log: players in it see the public lines; the DM sees theirs too.
   const cl = /^\/api\/combat\/([A-Za-z0-9_-]{1,100})\/log$/.exec(path);
   if (cl && req.method === "GET") {

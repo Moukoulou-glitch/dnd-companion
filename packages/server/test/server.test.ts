@@ -1,3 +1,4 @@
+import { asParty } from "../../store/src/opened.js";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generateKeyPairSync, createSign } from "node:crypto";
 import { handle, type Env } from "../src/index.js";
@@ -1055,6 +1056,52 @@ describe("29aj: a message's language", () => {
     expect((await call("POST", "/api/messages", "eleni@gmail.com", { body: "Drow words", language: "Undercommon" })).status).toBe(201);
     const ms = (await call("GET", "/api/messages", "eleni@gmail.com")).data.messages;
     expect(ms.map((m: { body: string; language?: string }) => [m.body, m.language])).toEqual([["The dragon wakes", "Draconic"], ["Plain", undefined], ["Drow words", "Undercommon"]]);
+  });
+});
+
+describe("the party's copy of a character", () => {
+  it("is to the letter what the app makes of the whole one, so the DM's page opens it once", async () => {
+    const data = { ...char("k9"), snapshot: { ...char("k9").snapshot, name: "Kira", notes: [{ id: "n", text: "secret" }], story: { bonds: "secret", calendar: "x" } }, ops: [{ id: "1", type: "addNote" }, { id: "2", type: "damage" }, { id: "3", type: "setStory" }] };
+    await call("PUT", "/api/admin/players/kostas@gmail.com", ADMIN, {});
+    await call("PUT", "/api/characters/k9", "kostas@gmail.com", { data, name: "Kira" });
+    await call("PUT", "/api/admin/characters/k9/tags", ADMIN, { campaign: "Έρω" });
+    const whole = (await call("GET", "/api/characters/k9", ADMIN)).data.data;
+    const theirs = (await call("GET", "/api/party", ADMIN)).data.party.find((x: { id: string }) => x.id === "k9").data;
+    const mine = asParty(whole);
+    expect(JSON.stringify(mine.snapshot)).toBe(JSON.stringify(theirs.snapshot));
+    expect(mine.ops).toEqual(theirs.ops);
+    expect(mine.ops.map((o) => (o as { id: string }).id)).toEqual(["2"]);
+    expect(JSON.stringify(mine)).not.toContain("secret");
+  });
+});
+describe("E6: how far everyone is, asked of the tabletop", () => {
+  it("each player's question goes with their own characters of that campaign; nobody else's campaign, and no map is no trouble", async () => {
+    for (const [who, id, campaign] of [["eleni", "e1", "Έρω"], ["eleni", "e2", "Άλλη"], ["kostas", "k1", "Άλλη"]] as const) {
+      await call("PUT", `/api/admin/players/${who}@gmail.com`, ADMIN, {});
+      await save(`${who}@gmail.com`, id);
+      await call("PUT", `/api/admin/characters/${id}/tags`, ADMIN, { campaign });
+      await call("PUT", `/api/admin/campaigns/${encodeURIComponent(campaign)}/active`, ADMIN, { active: true });
+    }
+    const near = (from: string, as: string) => call("GET", `/api/combat/near?from=${encodeURIComponent(from)}`, as);
+    expect((await near("e1", "eleni@gmail.com")).data).toEqual({ near: null });
+    const asked: unknown[][] = [];
+    env.VTT = { saved: async () => {}, near: async (...a: unknown[]) => (asked.push(a.slice(1)), { x: { feet: 5 } }) } as unknown as Env["VTT"];
+    const c = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id;
+    const g = (await call("POST", `/api/admin/combat/${c}`, ADMIN, { action: "add", monsters: [{ name: "Goblin", ac: 15, hp: 7, dex: 2, init: 15 }] })).data.order.find((x: { kind: string }) => x.kind === "monster").key;
+    // A campaign no tabletop has opened yet has no map.
+    expect((await near("e1", "eleni@gmail.com")).data).toEqual({ near: null });
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)").run();
+    await env.DB.prepare("INSERT OR IGNORE INTO campaigns (id, name, created_at) VALUES (?, ?, ?)").bind("c1", "Έρω", 1).run();
+    expect((await near("e1", "eleni@gmail.com")).data).toEqual({ near: { x: { feet: 5 } } });
+    await near(g, "eleni@gmail.com");
+    await near(g, ADMIN);
+    expect(asked).toEqual([["e1", ["e1"]], [g, ["e1"]], [g, null]]);
+    expect((await near("e1", "kostas@gmail.com")).status).toBe(403);
+    expect((await near(g, "kostas@gmail.com")).status).toBe(403);
+    expect((await near("a b", ADMIN)).status).toBe(400);
+    expect(asked).toHaveLength(3);
+    env.VTT = { near: async () => { throw new Error("down"); } } as unknown as Env["VTT"];
+    expect((await near("e1", "eleni@gmail.com")).data).toEqual({ near: null });
   });
 });
 

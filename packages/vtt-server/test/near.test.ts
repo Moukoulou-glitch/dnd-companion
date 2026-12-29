@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { packTiles, type NewToken } from "../../vtt/src/shared/table.js";
+import { RoomStore } from "../src/room.js";
+import { sql } from "./fakes.js";
+
+const pic = new Uint8Array([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80, 0, 0, 0, 1]);
+const value = <T,>(r: { ok: true; value: T } | { ok: false; error: string }): T => {
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+};
+const M = (n: number) => `m:00000000-0000-4000-8000-00000000000${n}`;
+const room = () => {
+  const s = new RoomStore(sql());
+  const scene = () => {
+    const { map } = s.startMap({ name: "Hall", width: 512, height: 512 });
+    value(s.addTiles(map, packTiles([[0, 0, 0], [0, 1, 0], [0, 0, 1], [0, 1, 1], [1, 0, 0]].map(([z, x, y]) => ({ z: z!, x: x!, y: y!, body: pic })))));
+    const id = value(s.finishMap(map)).id;
+    value(s.changeScene(id, { grid: { type: "square", size: 64, x: 0, y: 0, color: "#ffffff", opacity: 0.3, line: 1 } }));
+    return id;
+  };
+  const add = (on: string, c: number, r: number, more: Partial<NewToken>) => value(s.addToken(on, { x: c * 64 + 32, y: r * 64 + 32, ...more })).id;
+  return { s, scene, add };
+};
+
+describe("E6: how far everyone is, for the companion", () => {
+  it("by the campaign's own counting, with the height; the nearest of two tokens of one", () => {
+    const { s, scene, add } = room();
+    const hall = scene();
+    s.show(hall);
+    add(hall, 0, 0, { character: "lyra" });
+    add(hall, 3, 3, { character: "borin" });
+    add(hall, 6, 0, { character: "borin" });
+    add(hall, 4, 0, { monster: M(1), height: 15 });
+    add(hall, 1, 1, {});
+    expect(s.near("lyra", null)).toEqual({ borin: { feet: 15 }, [M(1)]: { feet: 25, up: 15 } });
+    expect(s.near(M(1), null)).toMatchObject({ lyra: { feet: 25, up: -15 } });
+    s.setDiagonals("alternate");
+    expect(s.near("lyra", null)!.borin).toEqual({ feet: 20 });
+    expect(s.near("nobody", null)).toBeNull();
+  });
+  it("a player is told only of those they see, and nothing from one they don't", () => {
+    const { s, scene, add } = room();
+    const hall = scene();
+    s.show(hall);
+    add(hall, 0, 0, { character: "lyra" });
+    add(hall, 2, 0, { monster: M(1) });
+    add(hall, 3, 0, { monster: M(2), hidden: true });
+    expect(s.near("lyra", ["lyra"])).toEqual({ [M(1)]: { feet: 10 } });
+    expect(s.near(M(2), ["lyra"])).toBeNull();
+    expect(Object.keys(s.near("lyra", null)!)).toHaveLength(2);
+  });
+  it("where the players aren't shown is the DM's alone", () => {
+    const { s, scene, add } = room();
+    const [hall, crypt] = [scene(), scene()];
+    add(crypt, 0, 0, { character: "lyra" });
+    add(crypt, 1, 0, { monster: M(1) });
+    for (const shown of [null, hall]) {
+      if (shown) s.show(shown);
+      expect(s.near("lyra", ["lyra"])).toBeNull();
+      expect(s.near(M(1), null)).toEqual({ lyra: { feet: 5 } });
+    }
+  });
+});

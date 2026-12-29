@@ -23,6 +23,10 @@ export class Bell extends WorkerEntrypoint<Env> {
   async asked(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).askedOf();
   }
+  /** How far everyone is from someone, for the companion's own pages. */
+  async near(campaign: string, from: string, characters: string[] | null) {
+    return this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).near(from, characters);
+  }
   async fight(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).fought(campaign);
   }
@@ -129,6 +133,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
       }
     })();
     return this.asking;
+  }
+  async near(from: string, characters: string[] | null) {
+    return this.store.near(from, characters);
   }
   async askedOf() {
     this.live.asked();

@@ -184,6 +184,8 @@ export interface Bell {
   fight(campaignId: string): Promise<void>;
   /** An ask of a character's was made, answered or moved on (none: an older tabletop). */
   asked?(campaignId: string): Promise<void>;
+  /** E6: how far everyone on the map is from someone there, by a character's id or a monster's key. `characters`: only those these see (none: the DM's, all). Null: they aren't on a map. */
+  near?(campaignId: string, from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
 }
 
 /** The tabletop's own answers to its page. */

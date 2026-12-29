@@ -88,3 +88,18 @@ export class OpenCharacters {
     return k && character ? { snapshot: k.snapshot, ids: k.ids, character } : undefined;
   }
 }
+
+/** Changes to a player's private writing: the rest of the party's copy is without them. */
+const PRIVATE = new Set(["addNote", "updateNote", "removeNote", "setStory"]);
+export const isPrivate = (type: unknown) => PRIVATE.has(String(type));
+/**
+ * A whole copy as the party's reading has it (the server's forParty), to the letter: the DM's is then the same
+ * character already opened, not another to be worked out from its start.
+ */
+export function asParty(data: Saved["data"]): Saved["data"] {
+  const snapshot = { ...((data.snapshot ?? {}) as Record<string, unknown>) };
+  snapshot.notes = [];
+  const story = (snapshot.story ?? {}) as Record<string, unknown>;
+  snapshot.story = story.calendar ? { calendar: story.calendar } : {};
+  return { ...data, snapshot, ops: data.ops.filter((o) => !isPrivate((o as { type?: unknown } | null)?.type)) };
+}

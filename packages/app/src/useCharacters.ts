@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { derive, partyTarget, type DerivedSheet, type FriendlyTarget } from "@dnd/engine";
 import { Character as CharacterSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
-import { CharacterLog, HybridClock, OpenCharacters, parseOps, type Prompt, type Stood } from "@dnd/store";
+import { asParty, isPrivate, CharacterLog, HybridClock, OpenCharacters, parseOps, type Prompt, type Stood } from "@dnd/store";
 import { addBooks, referencesOf, registry, starterCharacters, stubMissing } from "./content";
 import { awake, FRAME, onNews } from "./frame";
 import { keepStood, stoodBefore } from "./stood";
@@ -77,7 +77,13 @@ export function useCharacters() {
   const cloud = useRef(new Cloud());
   /** Others' characters, read: each goes on from where it was, by what's new in it. Before the books are in, none. */
   const before = useRef(new Map<string, Stood>());
-  const others = useRef(new OpenCharacters(registry, (refs) => stubMissing(refs), (id) => before.current.get(id)));
+  const others = useRef(new OpenCharacters(registry, (refs) => stubMissing(refs), (id) => {
+    // One of this account's own, open here: it's worked out already.
+    const own = logs.current.get(id.replace(/^party:/, ""));
+    if (!own) return before.current.get(id);
+    const as = asParty({ snapshot: own.base, ops: [...own.operations] });
+    return { snapshot: JSON.stringify(as.snapshot), ids: (as.ops as Operation[]).map((o) => o.id), character: own.character };
+  }));
   const made = useRef(BUILD);
   const keeping = useRef<ReturnType<typeof setTimeout>>();
   const [account, setAccount] = useState<Account>({ kind: "local" });
@@ -223,7 +229,9 @@ export function useCharacters() {
     if (a.kind !== "cloud") return;
     stubMissing(referencesOf(data.snapshot, data.ops));
     const l = new CharacterLog(CharacterSchema.parse(data.snapshot), registry, clock, "player", parseOps(data.ops), data.undone);
-    logs.current.set(data.id, l);
+    // What a hit or the DM's change adds is gone on with: a long log worked out from its start holds everything up.
+    const had = logs.current.get(data.id);
+    logs.current.set(data.id, had ? l.after(had) : l);
     rolls.current.set(data.id, data.rolls ?? []);
     if (data.fixtureHash) fixtureHashes.current.set(data.id, data.fixtureHash);
     const m = meta.current.get(data.id) ?? { rev: 0 };
@@ -763,8 +771,9 @@ export function useCharacters() {
           failed.push(`${id}: ${typeof r === "object" ? r.error : r}`);
           continue;
         }
-        const { character: ch, at } = others.current.open({ id, data: r.data });
-        if (at) clock.observe(at);
+        // As the party's reading has it opened already, unless it's their writing that's changed.
+        const { character: ch } = others.current.open(ops.some((o) => isPrivate(o.type)) ? { id, data: r.data } : { id: `party:${id}`, data: asParty(r.data) });
+        for (const o of r.data.ops as { at?: unknown }[]) if (typeof o?.at === "string" && /^\d+-\d+-/.test(o.at)) clock.observe(o.at);
         const l = new CharacterLog(ch, registry, clock, "dm");
         for (const o of ops) l.record(o.type, o.payload);
         const saved = await cloud.current.save({ ...r.data, ops: [...r.data.ops, ...l.operations] }, r.name, r.version);
@@ -795,7 +804,7 @@ export function useCharacters() {
     if (version !== undefined && had?.version === version) return had.sheet;
     const r = await cloud.current.get(id);
     if (typeof r !== "object" || "error" in r) return undefined;
-    const { character: ch } = others.current.open({ id, data: r.data });
+    const { character: ch } = others.current.open({ id: `party:${id}`, data: asParty(r.data) });
     const sheet = Object.assign(derive(ch, registry), { tempHp: ch.hp.temp, toggles: ch.toggles ?? [] });
     dmRead.current.set(id, { version: r.version, sheet });
     return sheet;
