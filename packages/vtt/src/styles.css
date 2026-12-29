@@ -1754,3 +1754,9 @@ button.turn-chip:hover {
 .window-tray button + button {
   padding: 0 14px 0 6px;
 }
+kbd {
+  margin-left: 4px;
+  font: inherit;
+  font-size: 0.78em;
+  opacity: 0.65;
+}

@@ -22,6 +22,7 @@ import { marksOf } from "./shared/turns";
 import { warnings, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
+import { pinger, useMapKeys } from "./useMapKeys";
 import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
 
@@ -76,6 +77,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     } else if (m.type === "locked") setLocked((n) => n + 1);
     else if (m.type === "alone") setAlone((n) => n + 1);
     else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
+    else if (m.type === "ping") view.current?.ping(m.by, m.x, m.y, !!m.focus);
   });
   // Nothing of theirs is lost by it: a page from before a new version takes it by itself (once; then it's said).
   useEffect(() => {
@@ -99,8 +101,9 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     if (own) fly(Math.max(HEIGHT_MIN, Math.min(HEIGHT_MAX, (own.height ?? 0) + by)));
     return !!own;
   };
-  const latest = useRef({ tokens, room, raise });
-  latest.current = { tokens, room, raise };
+  const ping = pinger(view, room.say, false);
+  const latest = useRef({ tokens, room, raise, ping });
+  latest.current = { tokens, room, raise, ping };
   const map = table?.scene?.map;
   useEffect(() => {
     if (!map) return;
@@ -116,6 +119,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       },
       raise: (by) => latest.current.raise(by),
       remove: () => undefined,
+      ...(shared ? {} : { ping: (x: number, y: number) => latest.current.ping(x, y, false) }),
       door: (d) => void (shared || latest.current.room.say({ type: "door", door: d.id, open: !d.open })),
     }));
     v.start().then(
@@ -146,6 +150,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     [tokens, fight],
   );
   const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, true);
+  useMapKeys(view, shared || !map ? undefined : ping, !shared && mover && (table?.ways[mover.id]?.stops.length ?? 0) > 1 ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
   const { crowded, close: uncrowd } = useEnded(fight?.begun ? `${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, table?.scene?.grid.size ?? 100);
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));

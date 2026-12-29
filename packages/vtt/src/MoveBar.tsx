@@ -60,8 +60,8 @@ export function MoveBar({ way, counted, speeds, high, notes = [], act, speed }: 
       </div>
       {last && (
         <div className="move-do">
-          <button type="button" className="plain" title="Back to where it was before its last move; its feet come back too" onClick={() => act({ do: "back" })}>
-            Take back
+          <button type="button" className="plain" title="Back to where it was before its last move; its feet come back too (Ctrl+Z)" aria-keyshortcuts="Control+Z" onClick={() => act({ do: "back" })}>
+            Take back <kbd>Ctrl Z</kbd>
           </button>
           <button type="button" className="plain" title="Pushed, teleported, or just put there: the last move costs nothing" aria-pressed={!!last.free} onClick={() => act({ do: "free" })}>
             {last.free ? "Count it" : "It was free"}

@@ -9,6 +9,7 @@ import { Veil } from "./Veil";
 import { AreaLayer } from "./AreaLayer";
 import type { Bearer, SeenArea } from "./shared/areas";
 import { WayLayer, type Walked } from "./WayLayer";
+import { PingLayer } from "./PingLayer";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
 import type { Diagonals, Ruler, Spot } from "./shared/measure";
@@ -63,6 +64,8 @@ export interface TokenEvents {
   moveAll?(to: { id: string; x: number; y: number }[]): void;
   /** A right click on a token, at a point of the window (or the menu key, with one selected). */
   menu?(id: string, x: number, y: number): void;
+  /** Held still on the map for a moment; `focus`: with Shift. */
+  ping?(x: number, y: number, focus: boolean): void;
   /** A door clicked. */
   door?(d: SeenDoor): void;
 }
@@ -79,6 +82,8 @@ const KEEP = 400;
 /** Packs of tiles on their way at once. */
 const AT_ONCE = 6;
 const MAX_ZOOM = 4;
+/** Held still so long: a ping. */
+const HOLD_MS = 500;
 
 /**
  * The map on the screen: drawn by the graphics card, tile by tile, at the level that fits the zoom. Coordinates are
@@ -104,6 +109,10 @@ export class MapView {
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
   private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
+  private readonly pings = new PingLayer(() => this.app.renderer.resolution);
+  /** Where the pointer is over the map, on the screen. */
+  private pointer?: { x: number; y: number } | undefined;
+  private gliding = 0;
   private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id), (id) => this.tokens.seenAt(id));
   private readonly ways = new WayLayer(() => this.app.renderer.resolution);
   private doors: SeenDoor[] = [];
@@ -157,7 +166,7 @@ export class MapView {
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
     this.above.addChild(this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
-    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words, this.pings.shapes, this.pings.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -179,6 +188,7 @@ export class MapView {
     this.off.abort();
     this.sizes?.disconnect();
     cancelAnimationFrame(this.asked);
+    cancelAnimationFrame(this.gliding);
     clearTimeout(this.flame);
     for (const t of this.tiles.values()) this.forget(t);
     this.tiles.clear();
@@ -433,6 +443,50 @@ export class MapView {
     this.top = this.host.clientHeight / 2 - y * this.scale;
     this.move();
   }
+  /** Someone points here; one's own: "". `focus`: the map goes there too. */
+  ping(by: string, x: number, y: number, focus: boolean) {
+    this.pings.add({ by, x, y, focus });
+    if (focus) this.glide(x, y);
+    this.ask();
+  }
+  private panelOver(x: number, y: number) {
+    const r = this.host.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + x, r.top + y);
+    if (!el || this.host.contains(el)) return undefined;
+    const p = (el.closest("section, .bar, .panel, .window, .fight") ?? el).getBoundingClientRect();
+    return { left: p.left - r.left, right: p.right - r.left };
+  }
+  /** The point the pointer is over; with none (a finger, or it's elsewhere), the middle of the screen. */
+  pointed() {
+    if (!this.pointer) return this.middle();
+    const inside = (v: number, side: number) => Math.max(0, Math.min(side, v / this.scale));
+    return { x: inside(this.pointer.x - this.left, this.map.width), y: inside(this.pointer.y - this.top, this.map.height) };
+  }
+  /** There as `look` goes, but one sees which way: unless one moves the map meanwhile, or wants no motion. */
+  private glide(x: number, y: number) {
+    cancelAnimationFrame(this.gliding);
+    if (!this.ready) return this.look(x, y);
+    const was = { scale: this.scale, left: this.left, top: this.top };
+    this.look(x, y);
+    if (this.calm.matches) return;
+    const to = { scale: this.scale, left: this.left, top: this.top };
+    const began = performance.now();
+    let last = was;
+    Object.assign(this, was);
+    const step = () => {
+      if (this.scale !== last.scale || this.left !== last.left || this.top !== last.top) return;
+      const t = Math.min(1, (performance.now() - began) / 450);
+      const e = 1 - (1 - t) ** 3;
+      const scale = was.scale + (to.scale - was.scale) * e;
+      this.scale = scale;
+      this.left = was.left + (to.left - was.left) * e;
+      this.top = was.top + (to.top - was.top) * e;
+      this.move();
+      last = { scale: this.scale, left: this.left, top: this.top };
+      if (t < 1) this.gliding = requestAnimationFrame(step);
+    };
+    step();
+  }
   /** The same for a screen nobody sits at: not when it shows all of the map, and at the zoom it's at. `other`: someone else; else, only when they've gone out of it. */
   follow(x: number, y: number, other: boolean) {
     if (this.ready && this.fitted) return;
@@ -535,8 +589,9 @@ export class MapView {
     const on = this.ways.way && this.tokens.heading(this.ways.way.token);
     this.ways.draw(on && { ...on, ...(this.snapping ? snap(this.grid, on.size, on.x, on.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
+    const pinging = this.pings.draw(this.scale, this.world.x, this.world.y, this.host.clientWidth, this.host.clientHeight, this.calm.matches, (x, y) => this.panelOver(x, y));
     this.app.render();
-    if (more) this.ask();
+    if (more || pinging) this.ask();
   }
 
   /** The grid's lines in sight; drawn again only when the view or the grid changed. */
@@ -675,7 +730,41 @@ export class MapView {
     /** The right button: it moves the map, whatever's in hand; a click with it ends what's being drawn. */
     let right: { x: number; y: number } | undefined;
     /** A box being drawn over tokens with the left one. */
-    let lasso: { x: number; y: number; id: number; screen: { x: number; y: number } } | undefined;
+    let lasso: { x: number; y: number; id: number; screen: { x: number; y: number }; held?: boolean } | undefined;
+    /** Held still, with nothing in hand: a ping, once. */
+    let hold: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
+    const unhold = () => {
+      clearTimeout(hold?.timer);
+      hold = undefined;
+    };
+    this.off.signal.addEventListener("abort", unhold);
+    const holding = (e: PointerEvent) => {
+      if (hold) return unhold(); // a second finger
+      if (!this.on.ping || e.button || this.tool || this.boxing || this.pathing || down.size) return;
+      const p = at(e);
+      const m = { x: (p.x - this.left) / this.scale, y: (p.y - this.top) / this.scale };
+      // One they'd move is often held a while before it goes: Q pings there.
+      const hit = this.tokens.at(m.x, m.y);
+      if (hit && (this.on.mayMove?.(hit.id) ?? true)) return;
+      const focus = e.shiftKey;
+      hold = { id: e.pointerId, ...p, timer: setTimeout(() => {
+        hold = undefined;
+        // Let go now, it isn't a click.
+        knock = undefined;
+        beside = undefined;
+        next = undefined;
+        if (lasso) lasso.held = true;
+        const to = onMap(p);
+        this.on.ping!(to.x, to.y, focus);
+      }, HOLD_MS) };
+    };
+    host.addEventListener("pointerdown", holding, on);
+    host.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "touch") this.pointer = at(e);
+      if (hold?.id === e.pointerId && Math.hypot(at(e).x - hold.x, at(e).y - hold.y) > 5) unhold();
+    }, on);
+    for (const e of ["pointerup", "pointercancel"] as const) host.addEventListener(e, unhold, on);
+    host.addEventListener("pointerleave", () => (this.pointer = undefined), on);
     host.addEventListener("contextmenu", (e) => e.preventDefault(), on);
     // Its two presses each did what Shift and a click does: in and out of those selected, so nothing's changed by them.
     host.addEventListener("dblclick", (e) => {
@@ -809,7 +898,7 @@ export class MapView {
         lasso = undefined;
         this.box.clear();
         if (e.type === "pointerup") {
-          if (Math.hypot(s.x - l.screen.x, s.y - l.screen.y) < 4) this.on.select(undefined);
+          if (Math.hypot(s.x - l.screen.x, s.y - l.screen.y) < 4) l.held || this.on.select(undefined);
           else this.on.many?.(this.tokens.within({ x: Math.min(p.x, l.x), y: Math.min(p.y, l.y), width: Math.abs(p.x - l.x), height: Math.abs(p.y - l.y) }));
         }
         return this.ask();

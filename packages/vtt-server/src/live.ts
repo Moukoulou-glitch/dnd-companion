@@ -3,6 +3,7 @@
  * to: that was settled when it opened, by the companion.
  */
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
+import { PING_GAP_MS } from "../../vtt/src/shared/ping";
 import type { Ruler } from "../../vtt/src/shared/measure";
 import type { RoomStore, Whose } from "./room";
 
@@ -143,11 +144,17 @@ export class Live {
   }
   /** What someone measures, to the others with the same scene before them. */
   private ruler(s: Seat, ruler: Ruler | null) {
-    const v = s.viewer;
-    const by = v.dm ? "DM" : this.store.namesOf(v.characters).join(", ") || "A player";
-    const scene = (x: Viewer) => (x.dm ? x.look : this.store.shown());
-    for (const o of this.seats()) if (o !== s && !this.same(o, s) && (!ruler || (scene(o.viewer) && scene(o.viewer) === scene(v)))) this.tell(o, { type: "ruler", by, ruler });
+    for (const o of this.seats()) if (o !== s && !this.same(o, s) && (!ruler || this.together(o.viewer, s.viewer))) this.tell(o, { type: "ruler", by: this.nameOf(s.viewer), ruler });
   }
+  private nameOf(v: Viewer) {
+    return v.dm ? "DM" : this.store.namesOf(v.characters).join(", ") || "A player";
+  }
+  /** The same scene before both. */
+  private together(a: Viewer, b: Viewer) {
+    const scene = (x: Viewer) => (x.dm ? x.look : this.store.shown());
+    return !!scene(a) && scene(a) === scene(b);
+  }
+  private readonly pinged = new WeakMap<object, number>();
   private dms() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, this.view(s.viewer));
   }
@@ -199,6 +206,13 @@ export class Live {
       }
       case "ruler":
         return v.screen ? undefined : this.ruler(s, m.ruler);
+      case "ping": {
+        if (v.screen || t - (this.pinged.get(key) ?? -Infinity) < PING_GAP_MS) return;
+        this.pinged.set(key, t);
+        const ping: FromRoom = { type: "ping", by: this.nameOf(v), x: m.x, y: m.y, ...(m.focus && v.dm ? { focus: true } : {}) };
+        for (const o of this.seats()) if (o !== s && !this.same(o, s) && this.together(o.viewer, v)) this.tell(o, ping);
+        return;
+      }
       case "eyes":
         if (!v.screen) return;
         this.store.pick(m.of);

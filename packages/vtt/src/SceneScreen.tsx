@@ -37,6 +37,7 @@ import { useEnded } from "./useEnded";
 import { useFaces } from "./useFaces";
 import { AuraPick } from "./AuraPick";
 import { FacePick } from "./FacePick";
+import { pinger, useMapKeys } from "./useMapKeys";
 import { useToolKeys } from "./useToolKeys";
 import { CompanionWindows } from "./CompanionWindows";
 import { sheetOf } from "./shared/windows";
@@ -173,6 +174,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     campaign,
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
+      if (m.type === "ping") return view.current?.ping(m.by, m.x, m.y, !!m.focus);
       if (m.type === "saved") {
         windows.news();
         return askNow();
@@ -326,6 +328,9 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const forPlayers = [button("handouts", "handouts", "Handouts", "H", "Pictures and words to show them"), button("screen", "screen", "Screen", "P", "Players' screen: a second one for those round the table")];
   // With the walls in hand, W is the wall itself (WallsPanel).
   useToolKeys([...play, ...prepare, ...forPlayers], (letter) => letter === "W" && walling);
+  const ping = pinger(view, room.say, true);
+  // With walls, lights or areas in hand, Ctrl+Z is theirs.
+  useMapKeys(view, ping, mover && (ways[mover.id]?.stops.length ?? 0) > 1 && !walling && !lighting && !spreading ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
   const showSheet = (t: (typeof tokens)[number]) => {
     const s = sheetOf(t, fight);
     if (s) windows.open(s.of, t.name);
@@ -380,8 +385,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     const t = tokens.find((x) => x.id === id);
     if (t) showSheet(t);
   } };
-  const on = useRef(now);
-  on.current = now;
+  const on = useRef({ ...now, ping });
+  on.current = { ...now, ping };
   useEffect(() => {
     document.title = `${scene.name} · Tabletop`;
     const v = (view.current = new MapView(host.current!, campaign, scene.map, setZoom, setMissing, {
@@ -396,6 +401,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       door: (d) => on.current.door(d.id),
       menu: (id, x, y) => on.current.menu(id, x, y),
       twice: (id) => on.current.twice(id),
+      ping: (x, y, focus) => on.current.ping(x, y, focus),
     }));
     v.setGrid(scene.grid);
     v.start().then(
