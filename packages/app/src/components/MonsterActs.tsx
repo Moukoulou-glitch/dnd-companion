@@ -1,3 +1,4 @@
+import { awake } from "../frame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDef, type Operation } from "@dnd/schema";
 import { AdminApi, Cloud, type EncounterEntry, type Encounter, type MonsterEffect } from "../cloud";
@@ -89,6 +90,13 @@ function writeKept(k: Record<string, Kept>) {
   }
 }
 
+/** What's kept here with what another open copy of the app has kept since. */
+function both(here: Record<string, Kept>): Record<string, Kept> {
+  const all = readKept();
+  for (const [id, k] of Object.entries(here)) all[id] = { ...all[id], ...k };
+  return all;
+}
+
 /**
  * C3: the asks from the DM's monsters, polled every 2 seconds while the combat page is open. A player's turn whose
  * time is up: the DM's app moves for them (rolls the save from their sheet, or no reaction) and puts what it comes to
@@ -105,7 +113,9 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   const cleared = useRef(new Set<string>());
   const keep = useCallback((id: string, k: Kept) => {
     setKept((was) => {
-      const next = { ...was, [id]: { ...was[id], ...k } };
+      // Another copy of the app (a window on the tabletop) may have kept some meanwhile.
+      const next = both(was);
+      next[id] = { ...next[id], ...k };
       writeKept(next);
       return next;
     });
@@ -191,6 +201,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   const refresh = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
+    keptRef.current = both(keptRef.current);
     try {
       const r = await api.asks();
       if (typeof r !== "object") return;
@@ -233,7 +244,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     // No combat left: nothing waits.
     if (!tools) return setAsks((was) => (was.length ? [] : was));
     void refresh();
-    const every = setInterval(() => document.visibilityState === "visible" && void refresh(), 2000);
+    const every = setInterval(() => awake() && void refresh(), 2000);
     return () => clearInterval(every);
   }, [tools, refresh]);
   const create = useCallback(async (from: string, target: string, body: Ask["body"], moves?: Omit<Move, "side" | "at">[], turn?: "from" | "target") => {

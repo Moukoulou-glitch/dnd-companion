@@ -1,3 +1,4 @@
+import { awake } from "../frame";
 import { useCallback, useEffect, useState } from "react";
 import { AdminApi, type Encounter } from "../cloud";
 import { attackOutcome, trueName } from "../monsterAsks";
@@ -35,7 +36,7 @@ export function DmAlerts({ ma, onCombat, onMonster }: { ma: MonsterAsks; onComba
   useEffect(() => {
     if (!any) return;
     void load();
-    const every = setInterval(() => document.visibilityState === "visible" && void load(), 3000);
+    const every = setInterval(() => awake() && void load(), 3000);
     return () => clearInterval(every);
   }, [any, waits, load]);
   // A turn that ended with no legendary creature to ask: nothing to say.

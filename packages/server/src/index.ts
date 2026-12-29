@@ -16,6 +16,8 @@ export interface Env extends AuthEnv {
   ASSETS?: Fetcher;
   ADMIN_EMAIL: string;
   DEFAULT_LIMIT?: string;
+  /** The tabletop's address: the one page that may show this app in a window of its own. */
+  TABLETOP_URL?: string;
   /** The tabletop's bell (vtt.ts, ring). Without it nothing here changes. */
   VTT?: Bell;
 }
@@ -663,7 +665,13 @@ export async function handle(req: Request, env: Env, fetcher?: (u: string) => Pr
         { status: 403, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
       );
     }
-    return env.ASSETS ? env.ASSETS.fetch(req) : new Response("Not found", { status: 404 });
+    if (!env.ASSETS) return new Response("Not found", { status: 404 });
+    const page = await env.ASSETS.fetch(req);
+    if (!page.headers.get("content-type")?.includes("text/html")) return page;
+    // Inside another page only on the tabletop: nobody else's can put it under someone's clicks.
+    const out = new Response(page.body, page);
+    out.headers.set("content-security-policy", `frame-ancestors 'self'${env.TABLETOP_URL ? ` ${new URL(env.TABLETOP_URL).origin}` : ""}`);
+    return out;
   }
   if (u instanceof Response) return u;
   return answer(req, env, u, now);

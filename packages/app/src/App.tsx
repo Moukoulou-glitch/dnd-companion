@@ -71,6 +71,7 @@ import { DamageReducePanel } from "./components/Monk";
 import { BackgroundPicker } from "./components/BackgroundPicker";
 import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./components/Extras";
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
+import { awake, FRAME, tellTable } from "./frame";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
 import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
@@ -1072,14 +1073,47 @@ export function App() {
   useEffect(() => {
     if (!fighting) return;
     freshParty.current();
-    const t = setInterval(() => document.visibilityState === "visible" && freshParty.current(), 5000);
+    const t = setInterval(() => awake() && freshParty.current(), 5000);
     return () => clearInterval(t);
   }, [fighting]);
+  // In a window on the tabletop: opened on one character, one monster or one stat block.
+  const [frame, setFrame] = useState(FRAME);
+  const [framed, setFramed] = useState<"opening" | "open" | string>("opening");
+  const online = s.account.kind === "cloud" && s.account.online;
+  const openFramed = async (id: string) => {
+    const err = await s.openPlayers(id);
+    if (!err) {
+      setFrame({ open: "character", id });
+      setFramed("open");
+    }
+    return err;
+  };
+  useEffect(() => {
+    if (!frame || !s.ready) return;
+    if (s.account.kind !== "cloud" || s.account.signedOut) return tellTable("signed-out");
+    tellTable("ready");
+    if (frame.open === "character" && framed !== "open") void openFramed(frame.id).then((err) => err && setFramed(err));
+  }, [frame, s.ready, s.account.kind, online]);
   if (!s.ready) return null;
 
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
   if (s.account.kind === "no-access") return <AccountGate title="No access yet" text={`${s.account.message} Then come back here.`} action="Use another account" onAction={signOut} />;
   if (s.moveOver && s.account.kind === "cloud") return <MoveOverScreen move={s.moveOver} online={s.account.online} email={s.account.me.email} onMove={s.doMoveOver} />;
+  if (frame && (frame.open !== "character" || framed !== "open"))
+    return (
+      <main className="framed">
+        <FxLayer school={() => undefined} />
+        {frame.open === "character" ? (
+          <p className="note">{framed === "opening" ? "Opening…" : framed}</p>
+        ) : !isDm ? (
+          <p className="note">Only the DM opens these.</p>
+        ) : frame.open === "creature" ? (
+          <Monsters start={frame.id} />
+        ) : (
+          <DmCombat start={frame} tools={dmTools} ma={ma} openSheet={openFramed} send={s.dmSend} pc={(id) => dmPcs().find((p) => p.id === id)} />
+        )}
+      </main>
+    );
   if (s.error && !s.character) return <p style={{ padding: 16 }}>{s.error}</p>;
   if (!s.character || !s.sheet) return <Welcome create={s.create} readImport={s.readImport} deleted={s.deleted} restore={s.restore} purge={s.purge} account={s.account} sync={s.syncNow} openCharacter={s.openPlayers} dmPcs={dmPcs} dmFights={dmFights} inbox={inbox} dmSend={s.dmSend} dmTools={dmTools} readers={liveReaders(s.roster, s.sheetOf)} encounters={isDm ? encs.encounters : []} ma={ma} />;
 
@@ -7432,7 +7466,7 @@ export function App() {
         );
       })()}
       {helpWait && <div className="message-banner ask-banner">⚔ {helpWait}</div>}
-      {playerOwner && (
+      {playerOwner && !FRAME && (
         <div className="dm-banner">
           <span className="dm-banner-who">
             DM · <b>{playerOwner}</b>
@@ -7450,7 +7484,7 @@ export function App() {
       {grey > 0 && <div className="grey-veil" aria-hidden="true" style={{ backdropFilter: `grayscale(${grey})`, WebkitBackdropFilter: `grayscale(${grey})` }} />}
       {/* A glimpse doesn't make room above the name: the page doesn't jump for a moment's crest. */}
       <header className={`strip${crest && !glimpse ? " has-crest" : ""}${crest && glimpse ? " crest-glimpse" : ""}`}>
-        {isDm && <DmBar list={dmPcs()} currentId={s.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} onAll={openDmCharacters} />}
+        {isDm && !FRAME && <DmBar list={dmPcs()} currentId={s.selectedId} fights={dmFights()} onPick={(id) => void pickDm(id)} onAll={openDmCharacters} />}
         <button className={`who${crest ? " has-crest" : ""}`} onClick={openRoster} aria-label={isDm ? `${c.name}. Menu` : `${c.name}. Switch character`}>
           <NameFx name={c.name} sheet={sheet} />
           {crest && !glimpse && <CrestSigil key={crestKey} spec={crest} />}
@@ -7731,9 +7765,9 @@ export function App() {
           ))}
         </div>
       )}
-      {s.account.kind === "cloud" && <MessageBubble unread={inbox.unread} {...newestLine(inbox, deviceReaders(), isDm)} onOpen={openMessages} />}
-      {isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} />}
-      {isDm && panel?.title !== "Combat" && <DmAlerts ma={ma} onCombat={openCombat} onMonster={openMonster} />}
+      {!FRAME && s.account.kind === "cloud" && <MessageBubble unread={inbox.unread} {...newestLine(inbox, deviceReaders(), isDm)} onOpen={openMessages} />}
+      {!FRAME && isDm && panel?.title !== "Combat" && <CombatBubble encounters={encs.encounters} onOpen={openCombat} />}
+      {!FRAME && isDm && panel?.title !== "Combat" && <DmAlerts ma={ma} onCombat={openCombat} onMonster={openMonster} />}
 
       {panel && (
         <BottomSheet title={panel.title} onClose={back} {...(panels.length > 1 ? { onBack: back } : {})}>

@@ -33,8 +33,8 @@ type View = { kind: "list" } | { kind: "block"; id: string } | { kind: "edit"; s
 
 let kept: { tab: "bestiary" | "yours"; q: string; crs: string[]; types: string[]; sizes: string[]; tags: string[]; sort: "name" | "cr" } = { tab: "bestiary", q: "", crs: [], types: [], sizes: [], tags: [], sort: "name" };
 
-export function Monsters() {
-  const [view, setView] = useState<View>({ kind: "list" });
+export function Monsters({ start }: { /** Opened on this stat block. */ start?: string } = {}) {
+  const [view, setView] = useState<View>(start ? { kind: "block", id: start } : { kind: "list" });
   const [n, setN] = useState(0);
   const [err, setErr] = useState("");
   // Your stat blocks: from the account, added to this device's content.

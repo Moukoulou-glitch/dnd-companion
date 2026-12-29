@@ -6660,3 +6660,8 @@ html.dice-throwing .dm-alerts { animation: none; }
   object-fit: cover;
   object-position: top;
 }
+
+/* In a window on the tabletop. */
+.framed {
+  padding: 12px;
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Character } from "@dnd/schema";
 import { derive } from "@dnd/engine";
 import { tableRegistry } from "../../engine/test/helpers.js";
-import { aurasOf, aurasOfSpells, auraTo, inAura, within, type Aura, type Standing } from "../../vtt/src/shared/auras.js";
+import { aurasOf, aurasOfSpells, auraTo, inAura, pastAura, within, type Aura, type Standing } from "../../vtt/src/shared/auras.js";
 import { NO_GRID, packTiles, type Grid } from "../../vtt/src/shared/table.js";
 import { RoomStore } from "../src/room.js";
 import { sql } from "./fakes.js";
@@ -54,6 +54,8 @@ describe("E4: who stands in them", () => {
   });
   it("by height too: one flying over it isn't in it", () => {
     expect(inAura(protection, paladin, [paladin, at("up", 1, 0, { height: 30 }), at("low", 1, 0, { height: 5 })], GRID, "five")).toEqual(["low"]);
+    // And it's said why: Never, 20 ft up, two squares away.
+    expect(pastAura(protection, paladin, [paladin, at("never", 0, 2, { height: 20 }), at("low", 1, 0), at("far", 9, 0, { height: 20 }), at("foe", 1, 1, { height: 20, side: "foe" })], 100)).toEqual([{ id: "never", up: 20 }]);
   });
   it("foes, but for the dead", () => {
     const guardians = aurasOfSpells(["Spirit Guardians"])[0]!;

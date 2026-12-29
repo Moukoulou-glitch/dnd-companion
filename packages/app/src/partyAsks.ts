@@ -1,3 +1,4 @@
+import { awake } from "./frame";
 import type { ShapeKind } from "@dnd/engine";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ability } from "@dnd/schema";
@@ -665,7 +666,7 @@ export function usePartyAsks(on: boolean): PartyAsks {
       return;
     }
     void refresh();
-    const every = setInterval(() => document.visibilityState === "visible" && void refresh(), 3000);
+    const every = setInterval(() => awake() && void refresh(), 3000);
     const visible = () => document.visibilityState === "visible" && void refresh();
     document.addEventListener("visibilitychange", visible);
     return () => {

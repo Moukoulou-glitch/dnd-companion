@@ -102,7 +102,7 @@ export function App() {
   if (id && scene && me.is === "ready" && me.value.dm)
     return (
       <Suspense fallback={<p className="page muted">Opening the scene…</p>}>
-        <SceneScreen campaign={id} id={scene} />
+        <SceneScreen campaign={id} id={scene} companion={me.value.companion} />
       </Suspense>
     );
   if (id && table && me.is === "ready" && !me.value.dm)

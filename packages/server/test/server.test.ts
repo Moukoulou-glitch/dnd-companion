@@ -66,6 +66,12 @@ describe("21a: who is signed in", () => {
     expect(String(page.data)).toMatch(/isn't on the list/);
     expect((await call("GET", "/api/characters", "stranger@gmail.com")).status).toBe(403);
     expect((await call("GET", "/", ADMIN)).data).toBe("<app>");
+    // Shown inside the tabletop's page, and nobody else's.
+    const html = { ...env, ASSETS: { fetch: async () => new Response("<app>", { headers: { "content-type": "text/html", etag: "x" } }) } as unknown as Fetcher };
+    const framed = async (e: Env) => (await handle(new Request("https://c.example/?window=character:a", { headers: { "cf-access-jwt-assertion": await token(ADMIN) } }), e)).headers;
+    expect((await framed({ ...html, TABLETOP_URL: "https://vtt.example/" })).get("content-security-policy")).toBe("frame-ancestors 'self' https://vtt.example");
+    expect((await framed(html)).get("content-security-policy")).toBe("frame-ancestors 'self'");
+    expect((await framed(html)).get("etag")).toBe("x");
   });
 });
 

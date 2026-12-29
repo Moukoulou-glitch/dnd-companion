@@ -1,4 +1,4 @@
-import { auraTo, inAura, type Standing } from "./shared/auras";
+import { auraTo, inAura, pastAura, type Standing } from "./shared/auras";
 import type { Diagonals } from "./shared/measure";
 import type { AuraTo, Grid, TokenChange } from "./shared/table";
 import type { Shown } from "./TokenLayer";
@@ -9,7 +9,7 @@ const WHO: [AuraTo, string, string][] = [
   ["off", "Off", "Its auras aren't drawn"],
 ];
 /** A token's auras: who sees them, and those standing in each, picked with one click. */
-export function AuraPick({ token, all, grid, diagonals, change, pick }: { token: Shown; all: Standing[]; grid: Grid; diagonals: Diagonals; change: (c: TokenChange) => void; pick: (ids: string[]) => void }) {
+export function AuraPick({ token, nameOf, all, grid, diagonals, change, pick }: { token: Shown; nameOf: (id: string) => string; all: Standing[]; grid: Grid; diagonals: Diagonals; change: (c: TokenChange) => void; pick: (ids: string[]) => void }) {
   const me = all.find((s) => s.id === token.id);
   if (!me?.auras?.length) return null;
   const to = auraTo(token);
@@ -18,14 +18,22 @@ export function AuraPick({ token, all, grid, diagonals, change, pick }: { token:
       {to !== "off" &&
         me.auras.map((a) => {
           const ids = inAura(a, me, all, grid, diagonals);
+          const past = pastAura(a, me, all, grid.size);
           return (
-            <div key={a.name} className="row">
-              <span className="grow">
-                <i className="aura-dot" style={{ background: a.color }} /> {a.name}, {a.feet} ft
-              </span>
-              <button type="button" className="plain" disabled={!ids.length} title={a.for === "foes" ? "The enemies in it" : a.for === "allies" ? "The allies in it" : "Everyone in it"} onClick={() => pick(ids)}>
-                {ids.length ? `Select ${ids.length} in it` : "Nobody in it"}
-              </button>
+            <div key={a.name}>
+              <div className="row">
+                <span className="grow">
+                  <i className="aura-dot" style={{ background: a.color }} /> {a.name}, {a.feet} ft
+                </span>
+                <button type="button" className="plain" disabled={!ids.length} title={a.for === "foes" ? "The enemies in it" : a.for === "allies" ? "The allies in it" : "Everyone in it"} onClick={() => pick(ids)}>
+                  {ids.length ? `Damage or conditions for ${ids.length}` : "Nobody in it"}
+                </button>
+              </div>
+              {past.map((p) => (
+                <p key={p.id} className="muted small">
+                  {nameOf(p.id)} is {Math.abs(p.up)} ft {p.up > 0 ? "higher" : "lower"}: out of it
+                </p>
+              ))}
             </div>
           );
         })}

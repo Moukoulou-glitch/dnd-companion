@@ -20,6 +20,7 @@ ADMIN_EMAIL = "micyemail@gmail.com"
 TEAM_DOMAIN = "floral-sun-7dbe.cloudflareaccess.com"
 ACCESS_AUD = "b760348153d48603d3347a3f924355499e1507e0e752326e1affa3d829386808"
 DEFAULT_LIMIT = "6"
+TABLETOP_URL = "https://dnd-vtt.micyemail.workers.dev/"
 
 [[d1_databases]]
 binding = "DB"

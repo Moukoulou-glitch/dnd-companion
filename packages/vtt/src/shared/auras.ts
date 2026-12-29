@@ -97,6 +97,11 @@ export function inAura(a: Aura, bearer: Standing, all: readonly Standing[], grid
   const spot = ({ x, y, size, height }: Standing) => ({ x, y, size, ...(height ? { height } : {}) });
   return touched({ shape: "sphere", size: a.feet, x: bearer.x, y: bearer.y, on: bearer.id }, near, grid.size).flatMap((t) => (!t.own && (t.how === "in" || (t.how === "edge" && grid.type !== "none" && measure(grid, how, [spot(bearer), spot(near.find((n) => n.id === t.id)!)]).whole <= a.feet)) ? [t.id] : []));
 }
+/** Those it's for who'd be in it if they weren't so high above or so far below: how many feet from its bearer. */
+export function pastAura(a: Aura, bearer: Standing, all: readonly Standing[], cell: number): { id: string; up: number }[] {
+  const near = all.filter((t) => t.id === bearer.id || concerns(a, bearer, t));
+  return touched({ shape: "sphere", size: a.feet, x: bearer.x, y: bearer.y, on: bearer.id }, near, cell).flatMap((t) => (!t.own && t.how === "past" ? [{ id: t.id, up: (near.find((n) => n.id === t.id)!.height ?? 0) - (bearer.height ?? 0) }] : []));
+}
 /** By token: the auras it stands in that are for it, once each by name. */
 export function within(all: readonly Standing[], grid: Grid, how: Diagonals): Record<string, Within[]> {
   const out: Record<string, Within[]> = {};

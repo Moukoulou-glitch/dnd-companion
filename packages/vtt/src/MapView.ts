@@ -57,6 +57,8 @@ export interface TokenEvents {
   many?(ids: string[]): void;
   /** One more with those selected, or one less (Shift and a click). */
   toggle?(id: string): void;
+  /** Shift and a double click on one. */
+  twice?(id: string): void;
   /** Several moved as one. */
   moveAll?(to: { id: string; x: number; y: number }[]): void;
   /** A right click on a token, at a point of the window (or the menu key, with one selected). */
@@ -675,6 +677,13 @@ export class MapView {
     /** A box being drawn over tokens with the left one. */
     let lasso: { x: number; y: number; id: number; screen: { x: number; y: number } } | undefined;
     host.addEventListener("contextmenu", (e) => e.preventDefault(), on);
+    // Its two presses each did what Shift and a click does: in and out of those selected, so nothing's changed by them.
+    host.addEventListener("dblclick", (e) => {
+      if (!e.shiftKey || this.tool || !this.on.twice) return;
+      const p = at(e);
+      const hit = this.tokens.at((p.x - this.left) / this.scale, (p.y - this.top) / this.scale);
+      if (hit) this.on.twice(hit.id);
+    }, on);
     const exact = (e: PointerEvent): [number, number] => {
       const p = at(e);
       return [(p.x - this.left) / this.scale, (p.y - this.top) / this.scale];

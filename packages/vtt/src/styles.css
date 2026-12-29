@@ -1456,7 +1456,8 @@ button.turn-chip:hover {
 }
 .menu {
   position: fixed;
-  z-index: 6;
+  /* Over the companion's windows too. */
+  z-index: 100000;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1496,7 +1497,9 @@ button.turn-chip:hover {
   padding-top: 6px;
 }
 .menu-do .plain {
-  flex: 1;
+  flex: 1 0 auto;
+  padding: 0 8px;
+  white-space: nowrap;
 }
 .ended {
   position: absolute;
@@ -1620,4 +1623,134 @@ button.turn-chip:hover {
   width: 0.7em;
   height: 0.7em;
   border-radius: 50%;
+}
+
+/* The companion in windows over the map. */
+.window {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.55);
+}
+.window[hidden] {
+  display: none;
+}
+.window header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  height: 44px;
+  margin: 0;
+  padding: 0 6px 0 14px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.window.held header {
+  cursor: grabbing;
+}
+.window header strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.window header button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.window header button:hover {
+  background: var(--bg);
+}
+.window header svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.window-in {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+.window iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* While one's held, or something on the map is, the pointer stays this page's. */
+.window.held iframe,
+.map.moving ~ .window iframe {
+  pointer-events: none;
+}
+.window-in > .muted,
+.window-late {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 20px;
+  background: var(--bg);
+}
+.window-late {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+.window-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--teal) 50% 58%, transparent 58% 70%, var(--teal) 70% 78%, transparent 78%);
+}
+.window-tray {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 9;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 45vw;
+  transform: translateX(-50%);
+}
+.window-tray span {
+  display: flex;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--teal);
+  border-radius: 18px;
+}
+.window-tray button {
+  min-height: 36px;
+  padding: 0 10px 0 14px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.window-tray button + button {
+  padding: 0 14px 0 6px;
 }

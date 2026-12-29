@@ -3,6 +3,7 @@ import { derive, partyTarget, type DerivedSheet, type FriendlyTarget } from "@dn
 import { Character as CharacterSchema, type Character, type Operation, type OperationType } from "@dnd/schema";
 import { CharacterLog, HybridClock, parseOps, type Prompt } from "@dnd/store";
 import { addBooks, referencesOf, registry, starterCharacters, stubMissing } from "./content";
+import { awake, FRAME } from "./frame";
 import { db, deviceId, requestPersistentStorage, type StoredCharacter } from "./db";
 import { MAX_ROLLS, type RollRecord } from "./rolls";
 import { CommitGuard } from "./commitGuard";
@@ -491,7 +492,7 @@ export function useCharacters() {
     // Also while the app is open: what the DM changed (or, for the DM, what the player did) comes in.
     const every = setInterval(() => {
       const a = acct.current;
-      if (a.kind === "cloud" && (!a.online || waitingCount() > 0 || document.visibilityState === "visible")) void wake();
+      if (a.kind === "cloud" && (!a.online || waitingCount() > 0 || awake())) void wake();
     }, 20_000);
     return () => {
       window.removeEventListener("online", wake);
@@ -679,7 +680,7 @@ export function useCharacters() {
     select(id);
     setVersion((v) => v + 1);
     // Said for the first one opened; going from one to the next, the banner says whose each is.
-    if (first) setToast({ id: Date.now(), text: `${l.character.name} (${r.owner}) open: your changes go to their account.`, canUndo: false });
+    if (first && !FRAME) setToast({ id: Date.now(), text: `${l.character.name} (${r.owner}) open: your changes go to their account.`, canUndo: false });
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -777,6 +778,8 @@ export function useCharacters() {
 
   const select = useCallback((id: string) => {
     setSelectedId(id);
+    // In a window on the tabletop: the app itself stays with the one it had.
+    if (FRAME) return;
     try {
       localStorage.setItem("selected-character", id);
     } catch {

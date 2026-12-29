@@ -1,3 +1,4 @@
+import { awake } from "../frame";
 import { useEffect, useRef, useState } from "react";
 import { MessagesApi, type CombatLogLine } from "../cloud";
 import type { CombatSummary as PartyFight } from "../fightSummary";
@@ -106,7 +107,7 @@ export function CombatLogView({ id, dm }: { id: string; dm?: boolean }) {
       if (!("error" in r)) setLines(r.log);
     };
     void load();
-    const every = setInterval(() => document.visibilityState === "visible" && void load(), 4000);
+    const every = setInterval(() => awake() && void load(), 4000);
     return () => clearInterval(every);
   }, [open, id]);
   return (

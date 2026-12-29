@@ -1,3 +1,4 @@
+import { awake, FRAME } from "../frame";
 import { pcLine, type DmPc } from "./DmCharacters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type CreatureDef, type Skill } from "@dnd/schema";
@@ -82,8 +83,14 @@ export function DmCombat({ tools, ma, start, openSheet, send, pc }: { tools?: Dm
   };
   useEffect(() => {
     void load();
-    const every = setInterval(() => document.visibilityState === "visible" && void load(), 3000);
-    return () => clearInterval(every);
+    const every = setInterval(() => awake() && void load(), 3000);
+    // In a window on the tabletop: told that something changed.
+    const news = () => FRAME && awake() && void load();
+    document.addEventListener("visibilitychange", news);
+    return () => {
+      clearInterval(every);
+      document.removeEventListener("visibilitychange", news);
+    };
   }, []);
   const run = async (p: Promise<unknown>) => {
     const r = (await p) as { error?: string };

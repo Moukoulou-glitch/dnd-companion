@@ -1,3 +1,4 @@
+import { awake } from "./frame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Note } from "@dnd/schema";
 import { NOTE_MAX } from "@dnd/schema";
@@ -117,7 +118,7 @@ export function useRecaps(on: boolean, account: string | undefined, dm: boolean,
   useEffect(() => {
     if (!on) return;
     void refresh();
-    const every = setInterval(() => document.visibilityState === "visible" && void refresh(), 30_000);
+    const every = setInterval(() => awake() && void refresh(), 30_000);
     const visible = () => document.visibilityState === "visible" && void refresh();
     const changed = () => void refresh();
     document.addEventListener("visibilitychange", visible);

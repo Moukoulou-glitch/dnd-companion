@@ -38,6 +38,9 @@ import { useFaces } from "./useFaces";
 import { AuraPick } from "./AuraPick";
 import { FacePick } from "./FacePick";
 import { useToolKeys } from "./useToolKeys";
+import { CompanionWindows } from "./CompanionWindows";
+import { sheetOf } from "./shared/windows";
+import { useWindows } from "./useWindows";
 import { useWay } from "./useWay";
 import { useTurn } from "./useTurn";
 import { TurnChips } from "./TurnChips";
@@ -66,14 +69,14 @@ const snapKept = () => {
 };
 
 /** A scene, over the whole window. */
-export default function SceneScreen({ campaign, id }: { campaign: string; id: string }) {
+export default function SceneScreen({ campaign, id, companion }: { campaign: string; id: string; /** The companion's address, for its windows. */ companion: string }) {
   const [state, again] = useLoaded(async (s) => {
     const [{ scenes }, { characters }] = await Promise.all([api.scenes(campaign, s), api.campaign(campaign, s)]);
     const scene = scenes.find((x) => x.id === id);
     if (!scene) throw new ApiError("This scene isn't here any more.", "not-found");
     return { scene, characters };
   }, `${campaign}/${id}`);
-  if (state.is === "ready") return <Table key={id} campaign={campaign} {...state.value} />;
+  if (state.is === "ready") return <Table key={id} campaign={campaign} companion={companion} {...state.value} />;
   return (
     <div className="page">
       <a className="back" href={`#/c/${campaign}`}>
@@ -84,7 +87,7 @@ export default function SceneScreen({ campaign, id }: { campaign: string; id: st
   );
 }
 
-function Table({ campaign, scene, characters }: { campaign: string; scene: Scene; characters: BridgeCharacter[] }) {
+function Table({ campaign, companion, scene, characters }: { campaign: string; companion: string; scene: Scene; characters: BridgeCharacter[] }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
@@ -94,6 +97,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
   const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts" | "ruler" | "areas">();
+  const windows = useWindows();
   const [handouts, setHandouts] = useState<{ all: Handout[]; showing: Showing | null }>({ all: [], showing: null });
   const [screen, setScreen] = useState<Screen>();
   const [selected, setSelected] = useState<string>();
@@ -169,9 +173,15 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     campaign,
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
-      if (m.type === "saved") return askNow();
+      if (m.type === "saved") {
+        windows.news();
+        return askNow();
+      }
       if (m.type === "use") return void changes.quietly(m.character, characters.find((c) => c.id === m.character)?.name ?? "a character", { do: "use", kind: m.kind, used: m.used });
-      if (m.type === "fight") return setFight(m.fight);
+      if (m.type === "fight") {
+        windows.news();
+        return setFight(m.fight);
+      }
       ruler.heard(m);
       if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), showing: m.showing });
       if (m.type !== "dm") return;
@@ -230,6 +240,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
     <AuraPick
       token={t}
       all={carried}
+      nameOf={(id) => tokens.find((x) => x.id === id)?.name ?? ""}
       grid={grid}
       diagonals={ruler.diagonals}
       change={(c) => change(t.id, c)}
@@ -311,6 +322,10 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   const forPlayers = [button("handouts", "handouts", "Handouts", "H", "Pictures and words to show them"), button("screen", "screen", "Screen", "P", "Players' screen: a second one for those round the table")];
   // With the walls in hand, W is the wall itself (WallsPanel).
   useToolKeys([...play, ...prepare, ...forPlayers], (letter) => letter === "W" && walling);
+  const showSheet = (t: (typeof tokens)[number]) => {
+    const s = sheetOf(t, fight);
+    if (s) windows.open(s.of, t.name);
+  };
   const [menu, setMenu] = useState<MenuAt>();
   const menuOf = menu && tokens.find((t) => t.id === menu.id);
   useEffect(() => {
@@ -357,7 +372,10 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
   }, door: (id: string) => {
     const w = walls.find((x) => x.id === id);
     if (w) wallTools.change({ remove: [], put: [{ ...w, open: !w.open }] });
-  }, menu: (id: string, x: number, y: number) => setMenu({ id, x, y }) };
+  }, menu: (id: string, x: number, y: number) => setMenu({ id, x, y }), twice: (id: string) => {
+    const t = tokens.find((x) => x.id === id);
+    if (t) showSheet(t);
+  } };
   const on = useRef(now);
   on.current = now;
   useEffect(() => {
@@ -373,6 +391,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
       raise: (by) => on.current.raise(by),
       door: (d) => on.current.door(d.id),
       menu: (id, x, y) => on.current.menu(id, x, y),
+      twice: (id) => on.current.twice(id),
     }));
     v.setGrid(scene.grid);
     v.start().then(
@@ -470,6 +489,7 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
         fullscreen={() => void fullscreen()}
         fighting={!!fight?.turn}
       />
+      <CompanionWindows hand={windows} url={companion} />
       <EndedNote crowded={crowded} close={uncrowd} />
       {menu && menuOf && (
         <TokenMenu
@@ -481,6 +501,10 @@ function Table({ campaign, scene, characters }: { campaign: string; scene: Scene
           changes={changes}
           change={change}
           faces={<><FacePick campaign={campaign} token={menuOf} faces={faces} change={(c) => change(menuOf.id, c)} />{aurasOn(menuOf)}</>}
+          sheet={(() => {
+            const s = sheetOf(menuOf, fight);
+            return s && { what: s.what, open: () => showSheet(menuOf) };
+          })()}
           open={() => {
             setMenu(undefined);
             now.select(menuOf.id);

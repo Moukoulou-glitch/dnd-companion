@@ -1,3 +1,4 @@
+import { awake } from "./frame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AdminApi, MessagesApi, type DmSending, type Message, type Thread } from "./cloud";
 
@@ -47,7 +48,7 @@ export function useInbox(on: boolean, dm: boolean): Inbox {
   useEffect(() => {
     if (!on) return;
     void refresh();
-    const every = setInterval(() => document.visibilityState === "visible" && void refresh(), 20_000);
+    const every = setInterval(() => awake() && void refresh(), 20_000);
     const visible = () => document.visibilityState === "visible" && void refresh();
     document.addEventListener("visibilitychange", visible);
     return () => {
