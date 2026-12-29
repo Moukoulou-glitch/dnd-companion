@@ -37,6 +37,10 @@ import { useEnded } from "./useEnded";
 import { useFaces } from "./useFaces";
 import { AuraPick } from "./AuraPick";
 import { FacePick } from "./FacePick";
+import { GroundPanel } from "./GroundPanel";
+import { GroundTool } from "./GroundTool";
+import { Heights, type Zone } from "./shared/ground";
+import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useToolKeys } from "./useToolKeys";
 import { CompanionWindows } from "./CompanionWindows";
@@ -97,7 +101,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [error, setError] = useState<ApiError>();
   const [full, setFull] = useState(false);
   const [grid, setGrid] = useState<Grid>(scene.grid);
-  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts" | "ruler" | "areas">();
+  const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts" | "ruler" | "areas" | "heights">();
   const windows = useWindows();
   const [handouts, setHandouts] = useState<{ all: Handout[]; showing: Showing | null }>({ all: [], showing: null });
   const [screen, setScreen] = useState<Screen>();
@@ -128,6 +132,20 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return { edition: r.edition, all: r.lights };
   }, (c) => api.changeLights(campaign, scene.id, c), scene.id, setError);
   const lights = lightTools.all;
+  const groundTools = useThings<Zone>(async () => {
+    const r = await api.ground(campaign, scene.id);
+    return { edition: r.edition, all: r.zones };
+  }, (c) => api.changeGround(campaign, scene.id, c), scene.id, setError);
+  const zones = groundTools.all;
+  const [zone, setZone] = useState<string>();
+  const [hills, setHills] = useGroundShown();
+  const changeGround = useRef(groundTools.change);
+  changeGround.current = groundTools.change;
+  const [digger] = useState(() => new GroundTool({ change: (c) => changeGround.current(c), pick: setZone, redraw: () => view.current?.redraw() }));
+  useEffect(() => {
+    Object.assign(digger, { zones, grid, picked: zone });
+    view.current?.redraw();
+  }, [digger, zones, grid, zone]);
   const areaTools = useThings<Area>(async () => {
     const r = await api.areas(campaign, scene.id);
     return { edition: r.edition, all: r.areas };
@@ -200,6 +218,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       wallTools.heard(m.walls);
       lightTools.heard(m.lights);
       areaTools.heard(m.areas);
+      groundTools.heard(m.ground);
     },
     (say) => {
       say({ type: "look", scene: scene.id });
@@ -278,6 +297,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
   const lighting = panel === "lights" && !chosen;
+  const digging = panel === "heights" && !chosen;
   const measuring = panel === "ruler" && !chosen;
   useEffect(() => ruler.setOn(measuring), [measuring]);
   const spreading = panel === "areas" && !chosen && group.size < 2;
@@ -324,13 +344,13 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     };
   };
   const play = [button("ruler", "ruler", "Ruler", "M", "Measure"), button("areas", "areas", "Areas", "A", "Areas of effect"), button("tokens", "tokens", "Tokens", "T", "Tokens: who's here, and who may come")];
-  const prepare = [button("cover", "cover", "Cover", "C", "Cover what players haven't found"), button("walls", "walls", "Walls", "W", "Walls, doors, windows"), button("vision", "vision", "Vision", "V", "What players see"), button("lights", "lights", "Lights", "L", "Lights, and how dark it is"), button("grid", "grid", "Grid", "G", "The grid on the map")];
+  const prepare = [button("cover", "cover", "Cover", "C", "Cover what players haven't found"), button("walls", "walls", "Walls", "W", "Walls, doors, windows"), button("vision", "vision", "Vision", "V", "What players see"), button("heights", "heights", "Heights", "E", "Heights of the ground, for the players to see"), button("lights", "lights", "Lights", "L", "Lights, and how dark it is"), button("grid", "grid", "Grid", "G", "The grid on the map")];
   const forPlayers = [button("handouts", "handouts", "Handouts", "H", "Pictures and words to show them"), button("screen", "screen", "Screen", "P", "Players' screen: a second one for those round the table")];
   // With the walls in hand, W is the wall itself (WallsPanel).
-  useToolKeys([...play, ...prepare, ...forPlayers], (letter) => letter === "W" && walling);
+  useToolKeys([...play, ...prepare, ...forPlayers], (letter) => (letter === "W" || letter === "E") && walling);
   const ping = pinger(view, room.say, true);
   // With walls, lights or areas in hand, Ctrl+Z is theirs.
-  useMapKeys(view, ping, mover && (ways[mover.id]?.stops.length ?? 0) > 1 && !walling && !lighting && !spreading ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
+  useMapKeys(view, ping, mover && (ways[mover.id]?.stops.length ?? 0) > 1 && !walling && !lighting && !spreading && !digging ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
   const showSheet = (t: (typeof tokens)[number]) => {
     const s = sheetOf(t, fight);
     if (s) windows.open(s.of, t.name);
@@ -338,10 +358,13 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [menu, setMenu] = useState<MenuAt>();
   const menuOf = menu && tokens.find((t) => t.id === menu.id);
   useEffect(() => {
-    view.current?.setTool(walling ? tool : lighting ? lamp : measuring ? ruler.tool : spreading ? spread : undefined);
+    view.current?.setTool(walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? spread : undefined);
     if (!lighting) setLight(undefined);
+    if (!digging) setZone(undefined);
     if (!walling) pickWalls([]);
-  }, [walling, lighting, measuring, spreading, tool, lamp, spread, scene]);
+  }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene]);
+  const drawnZones = useMemo(() => new Heights(zones, scene.map).told(), [zones, scene]);
+  useEffect(() => view.current?.setGround(drawnZones, hills || digging), [drawnZones, hills, digging, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
   const senses = JSON.stringify(chosen?.numbers?.senses ?? chosen?.senses ?? {});
@@ -649,6 +672,21 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           grid={grid}
           picked={picked}
           pick={pickWalls}
+          close={() => {
+            setPanel(undefined);
+            back();
+          }}
+        />
+      )}
+      {digging && (
+        <GroundPanel
+          tool={digger}
+          things={groundTools}
+          picked={zone}
+          pick={setZone}
+          snapping={snapping}
+          shown={hills}
+          show={setHills}
           close={() => {
             setPanel(undefined);
             back();

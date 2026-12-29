@@ -8,6 +8,7 @@ const ICONS = {
   cover: <path d="M4 4h16v16H4ZM4 14 14 4M4 20 20 4M10 20 20 10" />,
   walls: <path d="M3 5h18v14H3ZM3 9.700h18M3 14.300h18M9 5v4.700M15 9.700v4.600M9 14.300V19" />,
   vision: <path d="M2 12s3.600-6.500 10-6.500S22 12 22 12s-3.600 6.500-10 6.500S2 12 2 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" />,
+  heights: <path d="M2.500 19.500c3-1 4-12 9.500-12s6.500 11 9.500 12ZM7.500 19.500c1.500-1 2-6 4.500-6s3 5 4.500 6" />,
   lights: <path d="M12 2.500c1 3.500 5 5.500 5 10.500a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 2.500 1.500 2.500C11.500 8 10.500 5 12 2.500ZM9 21.500h6" />,
   grid: <path d="M4 4h16v16H4ZM9.300 4v16M14.700 4v16M4 9.300h16M4 14.700h16" />,
   handouts: <path d="M6 3h9l4 4v14H6ZM15 3v4h4M9.500 11.500h6M9.500 15.500h6" />,
@@ -89,7 +90,7 @@ export function Toolbar({ zoom, by, fit, show, play, prepare, players, full, ful
         )
       ) : (
         <div className="tools" role="group" aria-label="Prepare the scene">
-          <Tool icon="prepare" text="Prepare" title="Cover, walls, vision, lights, grid" open={false} act={() => fold(true)} />
+          <Tool icon="prepare" text="Prepare" title="Cover, walls, vision, heights, lights, grid" open={false} act={() => fold(true)} />
         </div>
       )}
       {group("For the players", players, show && <Tool icon="show" text={show.on ? "On show" : "Show"} title={show.on ? "Players see this scene. Click to take it off their table." : "Put this scene on the players' table"} on={show.on} act={show.act} />)}

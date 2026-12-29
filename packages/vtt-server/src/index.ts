@@ -9,6 +9,7 @@ import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/aut
 import { imageType, type RoomAnswer, type RoomApi } from "./room";
 import type { Viewer } from "./live";
 import { AreasChange } from "../../vtt/src/shared/areas";
+import { GroundChange } from "../../vtt/src/shared/ground";
 import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
@@ -136,6 +137,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     if (areas && req.method === "PATCH") {
       const change = AreasChange.safeParse(await body());
       return change.success ? answer(await room.changeAreas(areas, change.data)) : fail(400, "Those areas can't be kept.", "bad-request");
+    }
+    const ground = /^\/([0-9a-f-]{36})\/ground$/.exec(rest)?.[1];
+    if (ground && req.method === "GET") return answer(await room.ground(ground));
+    if (ground && req.method === "PATCH") {
+      const change = GroundChange.safeParse(await body());
+      return change.success ? answer(await room.changeGround(ground, change.data)) : fail(400, "Those heights can't be kept.", "bad-request");
     }
     const lights = /^\/([0-9a-f-]{36})\/lights$/.exec(rest)?.[1];
     if (lights && req.method === "GET") return answer(await room.lights(lights));

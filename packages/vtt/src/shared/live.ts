@@ -5,6 +5,7 @@ import { Ambient } from "./lights";
 import { SeenHandout, Handout, Showing } from "./handouts";
 import { Looked } from "./look";
 import { SeenArea } from "./areas";
+import { SeenZone } from "./ground";
 import { Aura, Within } from "./auras";
 import { Diagonals, Ruler } from "./measure";
 import { Way, WayDo } from "./movement";
@@ -12,7 +13,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 21;
+export const LIVE_VERSION = 22;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -117,12 +118,14 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("seen"), scene: z.string(), bits: z.string() }),
   /** The DM's: what a player has marked of their turn, to be written on the sheet. Told to one page of the DM's alone. */
   z.object({ type: z.literal("use"), character: z.string(), kind: Kind, used: z.boolean() }),
+  /** A player's: how high the ground lies, where they know it; told when that changes. */
+  z.object({ type: z.literal("ground"), scene: z.string(), zones: z.array(SeenZone) }),
   /** Nobody's there to write it: the DM has no scene open. */
   z.object({ type: z.literal("alone") }),
   /** The door they tried is locked. */
   z.object({ type: z.literal("locked") }),
   /** The DM's: the open scene's tokens, which scene the players see, who's at the table. */
-  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }), diagonals: Diagonals.default("five"), /** Its areas of effect, by their edition. */ areas: z.number().default(0), /** Whether movement is counted, and the ways this turn, by token. */ counting: z.boolean().default(false), ways: z.record(Way).default({}) }),
+  z.object({ type: z.literal("dm"), scene: z.string().nullable(), tokens: z.array(Token), shown: z.string().nullable(), here: z.array(z.string()), /** The open scene's cover, by its edition. */ cover: z.number(), /** Its walls, by theirs. */ walls: z.number().default(0), sight: Sight.default({ on: false, shared: false, memory: false, ambient: "day" }), /** Its lights, by their edition. */ lights: z.number().default(0), screen: Screen.default({ turn: true, who: "all", monsters: "last" }), diagonals: Diagonals.default("five"), /** Its areas of effect, by their edition. */ areas: z.number().default(0), /** Its heights of the ground, by theirs. */ ground: z.number().default(0), /** Whether movement is counted, and the ways this turn, by token. */ counting: z.boolean().default(false), ways: z.record(Way).default({}) }),
   /** A player's: the combat (none: no combat), told when it changes. */
   z.object({ type: z.literal("order"), fight: SeenFight.nullable() }),
   /** The DM's: the same, all of it. */

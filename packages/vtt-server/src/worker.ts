@@ -2,6 +2,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { AreasChange } from "../../vtt/src/shared/areas";
+import type { GroundChange } from "../../vtt/src/shared/ground";
 import type { LightsChange } from "../../vtt/src/shared/lights";
 import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts";
 import type { Diagonals } from "../../vtt/src/shared/measure";
@@ -163,6 +164,12 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async changeAreas(scene: string, change: AreasChange) {
     return this.whole(() => this.store.changeAreas(scene, change));
+  }
+  async ground(scene: string) {
+    return this.store.ground(scene);
+  }
+  async changeGround(scene: string, change: GroundChange) {
+    return this.whole(() => this.store.changeGround(scene, change));
   }
   async lights(scene: string) {
     return this.store.lights(scene);

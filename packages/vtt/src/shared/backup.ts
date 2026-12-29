@@ -1,6 +1,7 @@
 /** What a backup of a scene holds, beside its pictures. */
 import { z } from "zod";
 import { SHAPES_MAX, Shape } from "./fog";
+import { ZONES_MAX, Zone } from "./ground";
 import { LIGHTS_MAX, Light } from "./lights";
 import { Sight } from "./live";
 import { Grid, Name, NewMap, TOKENS_MAX, TokenData, levelsOf, tilesAt, type TileOf } from "./table";
@@ -18,6 +19,8 @@ export const Backup = z.object({
   tokens: z.array(TokenData.extend({ who: z.string().max(200) })).max(TOKENS_MAX),
   walls: z.array(Wall).max(WALLS_MAX),
   lights: z.array(Light).max(LIGHTS_MAX),
+  /** Older ones have none. */
+  ground: z.array(Zone).max(ZONES_MAX).default([]),
   cover: z.object({ on: z.boolean(), shapes: z.array(Shape).max(SHAPES_MAX) }),
 });
 export type Backup = z.infer<typeof Backup>;

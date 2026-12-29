@@ -22,6 +22,8 @@ import { marksOf } from "./shared/turns";
 import { warnings, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
+import type { SeenZone } from "./shared/ground";
+import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
@@ -50,6 +52,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [choosing, setChoosing] = useState(true);
   const before = useRef<Showing | null>(null);
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
+  const [ground, setGround] = useState<{ scene: string; zones: SeenZone[] }>();
+  const [hills, setHills] = useGroundShown();
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
   const [alone, setAlone] = useState(0);
@@ -66,6 +70,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       setTable(m);
       setMoved({});
     } else if (m.type === "seen") setSeen(m);
+    else if (m.type === "ground") setGround(m);
     else if (m.type === "order") setFight(m.fight);
     else if (m.type === "handouts") {
       setHandouts(m);
@@ -154,6 +159,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const { crowded, close: uncrowd } = useEnded(fight?.begun ? `${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, table?.scene?.grid.size ?? 100);
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
+  const zones = ground && ground.scene === table?.scene?.id ? ground.zones : undefined;
+  useEffect(() => view.current?.setGround(zones ?? [], shared || hills), [zones, hills, shared, map?.id]);
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
   useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
@@ -260,6 +267,11 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         <button title="Show the whole map (0)" onClick={() => view.current?.fit()}>
           Whole map
         </button>
+        {!shared && !!zones?.length && (
+          <button aria-pressed={hills} title="How high the ground lies, on the map" onClick={() => setHills(!hills)}>
+            Heights
+          </button>
+        )}
         {!shared && map && (
           <button
             aria-expanded={ruler.on}

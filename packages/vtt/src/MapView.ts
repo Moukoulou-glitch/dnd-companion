@@ -9,6 +9,8 @@ import { Veil } from "./Veil";
 import { AreaLayer } from "./AreaLayer";
 import type { Bearer, SeenArea } from "./shared/areas";
 import { WayLayer, type Walked } from "./WayLayer";
+import { GroundLayer } from "./GroundLayer";
+import type { SeenZone } from "./shared/ground";
 import { PingLayer } from "./PingLayer";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
@@ -109,6 +111,7 @@ export class MapView {
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
   private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
+  private readonly hills = new GroundLayer(() => this.app.renderer.resolution);
   private readonly pings = new PingLayer(() => this.app.renderer.resolution);
   /** Where the pointer is over the map, on the screen. */
   private pointer?: { x: number; y: number } | undefined;
@@ -165,7 +168,7 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.above.addChild(this.hills.all, this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.spread.rings, this.drawing, this.rulers.lines, this.box);
     this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words, this.pings.shapes, this.pings.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
@@ -358,6 +361,12 @@ export class MapView {
   /** Areas of effect; `doing`: the one in hand; `touched`: ringed. */
   setAreas(areas: SeenArea[], doing?: () => SeenArea | undefined, touched: { id: string; how: "in" | "edge" }[] = []) {
     Object.assign(this.spread, { areas, doing, touched });
+    this.ask();
+  }
+  /** How high the ground lies; `shown`: whether it's drawn. */
+  setGround(zones: readonly SeenZone[], shown: boolean) {
+    this.hills.set(zones);
+    this.hills.all.visible = shown;
     this.ask();
   }
   /** The way of the one whose turn it is (none: nothing's counted). */
@@ -579,6 +588,7 @@ export class MapView {
         this.flame = undefined;
         this.ask();
       }, 66);
+    this.hills.draw(this.grid.size, this.scale);
     this.drawDoors();
     this.want();
     this.lines();

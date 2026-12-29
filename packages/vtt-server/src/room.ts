@@ -3,10 +3,11 @@
  * character is kept here. The tiles are here too: one place to keep, count and delete.
  */
 import { LABEL_MAX, PACK, packTiles, type TileOf, Grid, IMAGE_BYTES, NO_GRID, PLAIN_TOKEN, TILE_BYTES, TOKENS_MAX, TokenData, followsSize, levelsOf, resized, tileCount, tilesAt, unpackTiles, type NewLink, type NewMap, type NewToken, type Scene, type SceneChange, type Scenes, type Token, type TokenChange } from "../../vtt/src/shared/table";
-import { COVERED, OPEN, fromText, openAt, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
-import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
+import { COVERED, OPEN, bytesOf, fromText, openAt, tileIndex, toText, tokenOpen, type Fog, type FogChange, type Shape } from "../../vtt/src/shared/fog";
+import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, SEEN_STEP, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
 import type { Seen } from "../../vtt/src/shared/vision";
 import { Eyes } from "../../vtt/src/shared/eyes";
+import { Heights, ZONES_MAX, Zone, type Ground, type GroundChange, type SeenZone } from "../../vtt/src/shared/ground";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
@@ -48,6 +49,8 @@ export interface RoomApi {
   forget(scene: string): Promise<RoomAnswer<{ ok: true }>>;
   /** Blocks of the map in play that this player has seen something of. */
   blocks(map: string, small: boolean, at: { x: number; y: number }[], email: string): Promise<ArrayBuffer | null>;
+  ground(scene: string): Promise<RoomAnswer<Ground>>;
+  changeGround(scene: string, change: GroundChange): Promise<RoomAnswer<{ edition: number }>>;
   lights(scene: string): Promise<RoomAnswer<Lights>>;
   changeLights(scene: string, change: LightsChange): Promise<RoomAnswer<{ edition: number }>>;
   areas(scene: string): Promise<RoomAnswer<Areas>>;
@@ -162,6 +165,9 @@ export class RoomStore {
     if (!this.rows<{ name: string }>("PRAGMA table_info(sights)").some((c) => c.name === "ambient")) this.sql.exec("ALTER TABLE sights ADD COLUMN ambient TEXT NOT NULL DEFAULT 'day'");
     sql.exec("CREATE TABLE IF NOT EXISTS lights (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
     sql.exec("CREATE TABLE IF NOT EXISTS light_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
+    // T1: heights of the ground.
+    sql.exec("CREATE TABLE IF NOT EXISTS ground (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
+    sql.exec("CREATE TABLE IF NOT EXISTS ground_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
     // 4c: walls, doors and windows, and how many times a scene's have changed.
     sql.exec("CREATE TABLE IF NOT EXISTS walls (scene TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (scene, id))");
     sql.exec("CREATE TABLE IF NOT EXISTS wall_editions (scene TEXT PRIMARY KEY, edition INTEGER NOT NULL)");
@@ -253,7 +259,7 @@ export class RoomStore {
     this.sql.exec("DELETE FROM scenes WHERE id = ?", id);
     this.sql.exec("DELETE FROM faces WHERE token IN (SELECT id FROM tokens WHERE scene = ?)", id);
     this.sql.exec("DELETE FROM tokens WHERE scene = ?", id);
-    for (const t of ["covers", "walls", "wall_editions", "sights", "seen", "lights", "light_editions", "areas", "area_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
+    for (const t of ["covers", "walls", "wall_editions", "sights", "seen", "lights", "light_editions", "areas", "area_editions", "ground", "ground_editions"]) this.sql.exec(`DELETE FROM ${t} WHERE scene = ?`, id);
     this.sql.exec("DELETE FROM cut_tiles WHERE scene = ?", id);
     this.dropImages();
     if (!this.rows("SELECT id FROM scenes WHERE map = ? LIMIT 1", s.map).length) this.dropMap(s.map);
@@ -283,6 +289,68 @@ export class RoomStore {
     const edition = this.wallsEdition(scene) + 1;
     this.sql.exec("INSERT OR REPLACE INTO wall_editions (scene, edition) VALUES (?, ?)", scene, edition);
     return { ok: true, value: { edition } };
+  }
+
+  // ---- Heights of the ground ----
+
+  groundEdition(scene: string): number {
+    return this.rows<{ edition: number }>("SELECT edition FROM ground_editions WHERE scene = ?", scene)[0]?.edition ?? 0;
+  }
+  ground(scene: string): RoomAnswer<Ground> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    const zones = this.rows<{ data: string }>("SELECT data FROM ground WHERE scene = ?", scene).flatMap((r) => {
+      const z = Zone.safeParse(JSON.parse(r.data));
+      return z.success ? [z.data] : [];
+    });
+    return { ok: true, value: { edition: this.groundEdition(scene), zones } };
+  }
+  changeGround(scene: string, { remove, put }: GroundChange): RoomAnswer<{ edition: number }> {
+    if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    const after = new Set(this.rows<{ id: string }>("SELECT id FROM ground WHERE scene = ?", scene).map((r) => r.id));
+    for (const id of remove) after.delete(id);
+    for (const z of put) after.add(z.id);
+    if (after.size > ZONES_MAX) return { ok: false, error: "too-many" };
+    for (const id of remove) this.sql.exec("DELETE FROM ground WHERE scene = ? AND id = ?", scene, id);
+    for (const z of put) this.sql.exec("INSERT OR REPLACE INTO ground (scene, id, data) VALUES (?, ?, ?)", scene, z.id, JSON.stringify(z));
+    const edition = this.groundEdition(scene) + 1;
+    this.sql.exec("INSERT OR REPLACE INTO ground_editions (scene, edition) VALUES (?, ?)", scene, edition);
+    return { ok: true, value: { edition } };
+  }
+  private heights?: { key: string; of: Heights } | undefined;
+  /**
+   * What a player knows of the shown scene's heights. `bits`: what they see and remember of the map (none: it takes
+   * no eyes). `was`: the state they were told of last; nothing's worked out when it's the same.
+   */
+  seenGround(bits: string | undefined, was: string | undefined): { key: string; scene: string; zones: SeenZone[] } | undefined {
+    const id = this.shown();
+    const row = id ? this.scene(id) : undefined;
+    if (!row) return undefined;
+    const key = `${row.id} ${this.groundEdition(row.id)} ${this.coverEdition(row.id)} ${bits ?? ""}`;
+    if (key === was) return undefined;
+    const g = this.ground(row.id);
+    const zones = g.ok ? g.value.zones : [];
+    if (!zones.length) return { key, scene: row.id, zones: [] };
+    const made = `${row.id} ${this.groundEdition(row.id)}`;
+    if (this.heights?.key !== made) this.heights = { key: made, of: new Heights(zones, row) };
+    const seen = bits === undefined ? undefined : unpackBits(row, bytesOf(bits));
+    const over = this.coveredBy(row.id);
+    if (!seen && !over) return { key, scene: row.id, zones: this.heights.of.told() };
+    // By the squares sight is kept in. One the cover touches isn't told of.
+    const known = new Map<number, boolean>();
+    const across = Math.ceil(row.width / SEEN_STEP);
+    const knows = (x: number, y: number) => {
+      const [i, j] = [Math.floor(x / SEEN_STEP), Math.floor(y / SEEN_STEP)];
+      if (i < 0 || j < 0 || x >= row.width || y >= row.height) return false;
+      const n = j * across + i;
+      let is = known.get(n);
+      if (is === undefined) {
+        is = !seen || !!seen.bits[j * seen.across + i];
+        if (is && over) is = [[0.5, 0.5], [0, 0], [1, 0], [1, 1], [0, 1]].every(([a, b]) => openAt(over, (i + a!) * SEEN_STEP, (j + b!) * SEEN_STEP));
+        known.set(n, is);
+      }
+      return is;
+    };
+    return { key, scene: row.id, zones: this.heights.of.told(knows) };
   }
 
   // ---- Lights ----

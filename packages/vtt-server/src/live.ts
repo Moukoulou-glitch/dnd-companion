@@ -51,7 +51,7 @@ export class Live {
   private view(v: Viewer): FromRoom {
     if (!v.dm) return { type: "table", ...this.store.table(whose(v)), diagonals: this.store.diagonals(), counting: this.store.counting(), ways: this.store.waysOf(whose(v)) };
     const tokens = v.look ? this.store.tokens(v.look) : undefined;
-    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen(), diagonals: this.store.diagonals(), areas: v.look ? this.store.areasEdition(v.look) : 0, counting: this.store.counting(), ways: this.store.ways() };
+    return { type: "dm", scene: tokens?.ok ? v.look : null, tokens: tokens?.ok ? tokens.value.tokens : [], shown: this.store.shown(), here: this.here(), cover: v.look ? this.store.coverEdition(v.look) : 0, walls: v.look ? this.store.wallsEdition(v.look) : 0, sight: v.look ? this.store.sight(v.look) : { on: false, shared: false, memory: false, ambient: "day" as const }, lights: v.look ? this.store.lightsEdition(v.look) : 0, screen: this.store.screen(), diagonals: this.store.diagonals(), areas: v.look ? this.store.areasEdition(v.look) : 0, ground: v.look ? this.store.groundEdition(v.look) : 0, counting: this.store.counting(), ways: this.store.ways() };
   }
   /** The players here, by their characters' names (one at two screens, once). */
   private here(): string[] {
@@ -62,12 +62,23 @@ export class Live {
   private seen(s: Seat, always = false) {
     if (s.viewer.dm) return;
     const r = this.store.lookAround(s.viewer.screen ? "the screen" : s.viewer.email, whose(s.viewer));
+    this.ground(s, r?.bits, always);
     if (!r) return;
     // Another of the same memory's may have been the one to add to it: each is told what's new to them.
     const key = this.keyOf(s);
     if (!always && this.known.get(key) === r.bits) return;
     this.known.set(key, r.bits);
     this.tell(s, { type: "seen", scene: r.scene, bits: r.bits });
+  }
+  private readonly grounds = new WeakMap<object, { key: string; any: boolean }>();
+  /** How high the ground lies where they know it, when that's news. */
+  private ground(s: Seat, bits: string | undefined, always: boolean) {
+    const was = always ? undefined : this.grounds.get(this.keyOf(s));
+    const g = this.store.seenGround(bits, was?.key);
+    if (!g) return;
+    this.grounds.set(this.keyOf(s), { key: g.key, any: g.zones.length > 0 });
+    // Most scenes have none: then there's nothing to say.
+    if (g.zones.length || was?.any) this.tell(s, { type: "ground", scene: g.scene, zones: g.zones });
   }
   /** The combat, when it's news to them. Before the view, so that a token and its turn come together. */
   private fight(s: Seat, view: FromRoom, always = false) {
