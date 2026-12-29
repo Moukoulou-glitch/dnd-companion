@@ -21,12 +21,6 @@ export class GroundLayer {
       if ("whole" in z.fill) g.poly(z.fill.whole);
       else for (let i = 0; i < z.fill.rows.length; i += 3) g.rect(z.fill.rows[i + 1]!, z.fill.rows[i]!, z.fill.rows[i + 2]! - z.fill.rows[i + 1]!, z.fill.step);
       g.fill({ color: heightColour(z.feet), alpha: 0.13 });
-      if (!z.at) continue;
-      const t = new Text({ text: feetText(z.feet), style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 17, fill: "#ffffff", stroke: { color: "#0c1018", width: 5, join: "round" } }, resolution: this.resolution() });
-      t.anchor.set(0.5);
-      t.tint = heightColour(z.feet);
-      t.position.set(...z.at);
-      this.words.addChild(t);
     }
   }
   /** Lines as thick at any zoom; made again only when it changes. */
@@ -66,6 +60,16 @@ export class GroundLayer {
       if (any) g.stroke({ color, width: 2 * px, alpha: 0.85, cap: "round" });
       way(2.5, color, 0.95);
     }
+    // Not before there's a screen to draw on: what's told may be here first.
+    if (!this.words.children.length)
+      for (const z of this.zones) {
+        if (!z.at) continue;
+        const t = new Text({ text: feetText(z.feet), style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 17, fill: "#ffffff", stroke: { color: "#0c1018", width: 5, join: "round" } }, resolution: this.resolution() });
+        t.anchor.set(0.5);
+        t.tint = heightColour(z.feet);
+        t.position.set(...z.at);
+        this.words.addChild(t);
+      }
     let i = 0;
     for (const z of this.zones) {
       if (!z.at) continue;
