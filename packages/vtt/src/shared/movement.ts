@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { FEET_A_SQUARE } from "./lights";
 import { covers, lying, type Bearer, type SeenArea } from "./areas";
-import { FLAT, over, settled, type Feet } from "./ground";
+import { FLAT, LEVEL, over, settled, type Feet, type Land } from "./ground";
 import { measure, type Diagonals } from "./measure";
 import { Height, MAP_SIDE, type Grid } from "./table";
 
@@ -82,6 +82,8 @@ export interface Leg {
   /** What it costs beside that, and what for. */
   rough: number;
   slow: number;
+  /** What a halved speed makes of it all. */
+  halved: number;
 }
 export interface Counted {
   legs: Leg[];
@@ -96,6 +98,7 @@ export interface Counted {
   /** Of that, for difficult ground, creatures in the way among it; and for climbing, swimming, crawling or squeezing. */
   rough: number;
   slow: number;
+  halved: number;
 }
 
 const up = (s: Stop) => s.height ?? 0;
@@ -111,7 +114,7 @@ const flat = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
 export const modeOf = (how: Mode | undefined, speeds: Speeds | undefined, high: boolean): Mode => how ?? (high && speeds?.fly ? "fly" : "walk");
 
 /** `size`: squares across. */
-export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size: number, speeds: Speeds | undefined, rough: Rough, others: readonly Body[] = [], side?: Body["side"], /** It may be where others are. */ shares = false): Counted {
+export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size: number, speeds: Speeds | undefined, rough: Rough, others: readonly Body[] = [], side?: Body["side"], /** It may be where others are. */ shares = false, { land = LEVEL, halved }: { land?: Land; /** Whether its speed is halved there. */ halved?: ((at: { x: number; y: number; height: number }) => boolean) | undefined } = {}): Counted {
   // Up and across in two steps is one slanting line: rising goes with the bit before or after it.
   const parts: { from: Stop; to: Stop; free: boolean; across: boolean }[] = [];
   for (let i = 1; i < way.stops.length; i++) {
@@ -135,40 +138,51 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
     const mode = modeOf(to.how, speeds, over(from) > 0 || over(to) > 0);
     if (free) {
       run = [];
-      legs.push({ from, to, mode, free, feet: 0, rough: 0, slow: 0 });
+      legs.push({ from, to, mode, free, feet: 0, rough: 0, slow: 0, halved: 0 });
       continue;
     }
     if (!run.length) run = [from];
     const before = run.length > 1 ? measure(grid, how, bare(run)).total : 0;
     if (across) run.push(to);
     const far = (run.length > 1 ? measure(grid, how, bare(run)).total : 0) - before;
-    // Walking up a slope or down it, only the way along the ground counts (PHB p. 190); climbing, what's climbed too.
-    const rise = stood(from) && stood(to) && mode !== "climb" && mode !== "fly" ? 0 : up(to) - up(from);
-    const feet = rise ? Math.round(Math.hypot(far, rise)) : far;
+    // On foot the ground carries it up and down; in the air, up and across is one slanting line.
+    const afoot = stood(from) && stood(to) && mode !== "fly";
+    const across1 = afoot || up(to) === up(from) ? far : Math.round(Math.hypot(far, up(to) - up(from)));
     // Each square it comes into, or as many bits of a way with none.
     const onGround = mode !== "fly" && over(to) <= 0;
     const [dx, dy] = [(to.x - from.x) / grid.size, (to.y - from.y) / grid.size];
     const n = square ? Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))) : Math.max(1, Math.ceil(Math.hypot(dx, dy) * 2));
-    let bad = 0;
+    const bit = across1 / n;
+    /** Climbing, swimming, crawling: one foot more for each, without a speed for it (PHB p. 182). */
+    const heavy = mode === "crawl" || mode === "squeeze" || ((mode === "climb" || mode === "swim") && !speeds?.[mode]);
+    const climber = !!(speeds?.climb || speeds?.fly);
+    let [climbed, more, slow, half] = [0, 0, 0, 0];
     let was = { ...from, size };
     if (across || up(to) !== up(from))
       for (let i = 1; i <= n; i++) {
         const [u, v] = square ? [Math.round((dx * i) / n), Math.round((dy * i) / n)] : [(dx * i) / n, (dy * i) / n];
-        const here = { x: from.x + u * grid.size, y: from.y + v * grid.size, height: up(from) + ((up(to) - up(from)) * i) / n, size };
+        const [x, y] = i === n ? [to.x, to.y] : [from.x + u * grid.size, from.y + v * grid.size];
+        const height = i === n ? up(to) : afoot ? land.feet(x, y) : up(from) + ((up(to) - up(from)) * i) / n;
+        const here = { x, y, height, size };
         const met = about.filter((b) => !b.hidden && meets(here, b, grid.size));
         for (const b of met) through.set(b.id, { name: b.name, foe: !shares && against(b) && !b.helpless && Math.abs(rank(b.size) - rank(size)) < 2 });
         for (const b of others) if (!b.down && !b.helpless && against(b) && meets(was, b, grid.size, FEET_A_SQUARE) && !meets(here, b, grid.size, FEET_A_SQUARE)) leaves.add(b.name);
+        const climb = afoot ? land.climbs(was, here) : 0;
+        const bad = across && (met.length || (onGround && stands(size, grid.size, x, y, rough))) ? bit : 0;
+        const hard = heavy ? bit + climb : climber ? 0 : climb;
+        climbed += climb;
+        more += bad;
+        slow += hard;
+        if (halved?.(here)) half += bit + climb + bad + hard;
         was = here;
-        if (across && (met.length || (onGround && stands(size, grid.size, here.x, here.y, rough)))) bad++;
       }
-    const more = (feet * bad) / n;
-    const slow = mode === "crawl" || mode === "squeeze" || ((mode === "climb" || mode === "swim") && !speeds?.[mode]) ? feet : 0;
-    legs.push({ from, to, mode, free, feet, rough: square ? Math.round(more / FEET_A_SQUARE) * FEET_A_SQUARE : Math.round(more), slow });
+    const whole = (v: number) => (square ? Math.round(v / FEET_A_SQUARE) * FEET_A_SQUARE : Math.round(v));
+    legs.push({ from, to, mode, free, feet: across1 + climbed, rough: whole(more), slow: Math.round(slow), halved: whole(half) });
   }
   const sum = (of: (l: Leg) => number) => legs.reduce((s, l) => s + of(l), 0);
   const last = way.stops.at(-1)!;
   const ends = way.stops.length > 1 && !shares ? about.filter((b) => !b.hidden && !b.shares && meets({ ...last, size }, b, grid.size)).map(({ id, name }) => ({ id, name })) : [];
-  return { legs, through: [...through.values()], ends, leaves: [...leaves], spent: sum((l) => l.feet + l.rough + l.slow), rough: sum((l) => l.rough), slow: sum((l) => l.slow) };
+  return { legs, through: [...through.values()], ends, leaves: [...leaves], spent: sum((l) => l.feet + l.rough + l.slow + l.halved), rough: sum((l) => l.rough), slow: sum((l) => l.slow), halved: sum((l) => l.halved) };
 }
 const bare = (stops: Stop[]) => stops.map(({ x, y }) => ({ x, y }));
 /** Whether any square it fills is difficult. */

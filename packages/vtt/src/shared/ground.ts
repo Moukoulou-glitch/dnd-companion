@@ -11,7 +11,7 @@ import type { Corner } from "./walls";
 export const ZONES_MAX = 100;
 export const ZONE_POINTS = 120;
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
-export const Zone = z.object({ id: z.string().uuid(), feet: z.number().int().min(HEIGHT_MIN).max(HEIGHT_MAX), points: z.array(z.tuple([At, At])).min(3).max(ZONE_POINTS) }).strict();
+export const Zone = z.object({ id: z.string().uuid(), feet: z.number().int().min(HEIGHT_MIN).max(HEIGHT_MAX), /** Walked up; without it, its edge is climbed. */ slope: z.literal(true).optional(), points: z.array(z.tuple([At, At])).min(3).max(ZONE_POINTS) }).strict();
 export type Zone = z.infer<typeof Zone>;
 export const Ground = z.object({ edition: z.number().int(), zones: z.array(Zone) });
 export type Ground = z.infer<typeof Ground>;
@@ -21,6 +21,7 @@ export type GroundChange = z.infer<typeof GroundChange>;
 /** A zone as it's drawn. */
 export const SeenZone = z.object({
   feet: z.number(),
+  slope: z.literal(true).optional(),
   /** Which way it goes down over its edge: outwards from a hill, inwards into a pit. */
   out: z.boolean(),
   /** The pieces of its edge, x and y in turn; the zone is on their right hand. */
@@ -98,7 +99,8 @@ export class Heights {
   told(knows?: (x: number, y: number) => boolean): SeenZone[] {
     return this.made.flatMap(({ zone, points, out, places }) => {
       const flat = (all: readonly Corner[]) => all.flatMap(([x, y]) => [Math.round(x), Math.round(y)]);
-      const all: SeenZone = { feet: zone.feet, out, lines: [flat([...points, points[0]!])], fill: { whole: flat(points) }, at: places[0] ?? null };
+      const slope = zone.slope ? { slope: true as const } : {};
+      const all: SeenZone = { feet: zone.feet, ...slope, out, lines: [flat([...points, points[0]!])], fill: { whole: flat(points) }, at: places[0] ?? null };
       if (!knows) return [all];
       let missing = false;
       const lines: Corner[][] = [];
@@ -150,7 +152,7 @@ export class Heights {
       }
       if (!missing) return [all];
       if (!rows.length && !lines.length) return [];
-      return [{ feet: zone.feet, out, lines: lines.map(flat), fill: { step, rows }, at: places.find((p) => knows(...p)) ?? null }];
+      return [{ feet: zone.feet, ...slope, out, lines: lines.map(flat), fill: { step, rows }, at: places.find((p) => knows(...p)) ?? null }];
     });
   }
 }
@@ -168,21 +170,40 @@ export const feetText = (feet: number) => `${feet < 0 ? "−" : ""}${Math.abs(fe
 /** How high the ground is at a point, in feet from the scene's own. */
 export type Feet = (x: number, y: number) => number;
 export const FLAT: Feet = () => 0;
-export const feetOf = (zones: readonly Zone[]): Feet => (zones.length ? (x, y) => zoneAt(zones, x, y)?.feet ?? 0 : FLAT);
+/** The lie of the land: how high it is at a point, and what of the way from one point to the next one must climb, up or down. */
+export interface Land {
+  feet: Feet;
+  climbs(a: { x: number; y: number }, b: { x: number; y: number }): number;
+}
+export const LEVEL: Land = { feet: FLAT, climbs: () => 0 };
+const landBy = (at: (x: number, y: number) => { feet: number; slope?: true | undefined } | undefined): Land => ({
+  feet: (x, y) => at(x, y)?.feet ?? 0,
+  climbs: (a, b) => {
+    const [p, q] = [at(a.x, a.y), at(b.x, b.y)];
+    const rise = (q?.feet ?? 0) - (p?.feet ?? 0);
+    // Whose edge it is: the higher one's, or a pit's own.
+    const [high, low] = rise > 0 ? [q, p] : [p, q];
+    return (high ?? low)?.slope ? 0 : Math.abs(rise);
+  },
+});
+export const landOf = (zones: readonly Zone[]): Land => (zones.length ? landBy((x, y) => zoneAt(zones, x, y)) : LEVEL);
+export const feetOf = (zones: readonly Zone[]): Feet => landOf(zones).feet;
 /** The same from what a player's told: the smaller ones come after those they lie in. Where nothing's told, none's known. */
-export function feetSeen(zones: readonly SeenZone[]): Feet {
-  if (!zones.length) return FLAT;
+export function landSeen(zones: readonly SeenZone[]): Land {
+  if (!zones.length) return LEVEL;
   const all = [...zones].reverse().map((z) => {
+    const is = { feet: z.feet, slope: z.slope };
     if ("rows" in z.fill) {
       const { step, rows } = z.fill;
-      return { feet: z.feet, in: (x: number, y: number) => { for (let i = 0; i < rows.length; i += 3) if (y >= rows[i]! && y < rows[i]! + step && x >= rows[i + 1]! && x < rows[i + 2]!) return true; return false; } };
+      return { is, in: (x: number, y: number) => { for (let i = 0; i < rows.length; i += 3) if (y >= rows[i]! && y < rows[i]! + step && x >= rows[i + 1]! && x < rows[i + 2]!) return true; return false; } };
     }
     const { whole } = z.fill;
     const points = Array.from({ length: whole.length / 2 }, (_, i): Corner => [whole[i * 2]!, whole[i * 2 + 1]!]);
-    return { feet: z.feet, in: (x: number, y: number) => holds(points, x, y) };
+    return { is, in: (x: number, y: number) => holds(points, x, y) };
   });
-  return (x, y) => all.find((z) => z.in(x, y))?.feet ?? 0;
+  return landBy((x, y) => all.find((z) => z.in(x, y))?.is);
 }
+export const feetSeen = (zones: readonly SeenZone[]): Feet => landSeen(zones).feet;
 /** How far over the ground beneath it something is (under it, as beneath a bridge: less than 0). */
 export const over = (t: { height?: number | undefined; ground?: number | undefined }) => (t.height ?? 0) - (t.ground ?? 0);
 /**

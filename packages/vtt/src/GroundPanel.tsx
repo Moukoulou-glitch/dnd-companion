@@ -18,6 +18,7 @@ const FEET = [-10, 5, 10, 15, 20, 30, 40];
 export function GroundPanel({ tool, things, picked, pick, snapping, shown, show, close }: { tool: GroundTool; things: Things<Zone>; picked: string | undefined; pick: (id: string | undefined) => void; snapping: boolean; /** On the DM's own map. */ shown: boolean; show: (on: boolean) => void; close: () => void }) {
   const [does, setDoes] = useState<GroundDoes>("hand");
   const [next, setNext] = useState(10);
+  const [gentle, setGentle] = useState(false);
   const { all, change, undo } = things;
   const one = does === "pick" ? all.find((z) => z.id === picked) : undefined;
   useEffect(() => {
@@ -25,7 +26,7 @@ export function GroundPanel({ tool, things, picked, pick, snapping, shown, show,
     if (does !== "pick") pick(undefined);
     return () => tool.drop();
   }, [tool, does]);
-  useEffect(() => void Object.assign(tool, { feet: next, snapping }), [tool, next, snapping]);
+  useEffect(() => void Object.assign(tool, { feet: next, slope: gentle, snapping }), [tool, next, gentle, snapping]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.code !== "KeyZ" || e.shiftKey || !undo || (e.target as HTMLElement).matches("input, textarea")) return;
@@ -63,6 +64,18 @@ export function GroundPanel({ tool, things, picked, pick, snapping, shown, show,
             ))}
           </div>
           <HeightField value={feet} set={set} label="Or type it (ft)" />
+          <label className="row check">
+            <input
+              type="checkbox"
+              checked={one ? !!one.slope : gentle}
+              onChange={(e) => {
+                if (!one) return setGentle(e.target.checked);
+                const { slope: _, ...z } = one;
+                change({ remove: [], put: [e.target.checked ? { ...z, slope: true } : z] });
+              }}
+            />
+            <span>A slope: walked up, with no climbing</span>
+          </label>
         </>
       )}
       {one && (
@@ -81,7 +94,7 @@ export function GroundPanel({ tool, things, picked, pick, snapping, shown, show,
           </button>
         </div>
       )}
-      <p className="muted small">Feet from the scene's ground. Draw one within another for a higher part: the smaller one counts. Players see them only where they've been able to look.</p>
+      <p className="muted small">Without that, its edge is climbed: 2 feet of movement for each, up or down. It hides what's behind it, while Vision is on. Feet are from the scene's ground. Draw one within another for a higher part: the smaller one counts. Players see them only where they've been able to look.</p>
       <label className="row check">
         <input type="checkbox" checked={shown} onChange={(e) => show(e.target.checked)} />
         <span>Keep them on my map when this is closed</span>

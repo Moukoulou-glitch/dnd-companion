@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { onGround, toGround, touched } from "../../vtt/src/shared/areas.js";
-import { Heights, feetOf, feetSeen, over, settled, type Zone } from "../../vtt/src/shared/ground.js";
+import { Heights, feetOf, feetSeen, landOf, landSeen, over, settled, type Zone } from "../../vtt/src/shared/ground.js";
+import { aurasOfSpells, halvedBy } from "../../vtt/src/shared/auras.js";
 import { measure } from "../../vtt/src/shared/measure.js";
 import { budget, count, roughOf, stopOn, type Stop } from "../../vtt/src/shared/movement.js";
 import { NO_GRID, packTiles, type Grid, type NewToken } from "../../vtt/src/shared/table.js";
@@ -90,16 +91,42 @@ describe("T2: what it costs, and how far things are", () => {
   const feet = feetOf([HILL, TOP]);
   const walk = (cols: number[], first: Partial<Stop> = {}, more: Partial<Stop> = {}) => cols.slice(1).reduce<Stop[]>((all, c) => [...all, { ...stopOn(all.at(-1)!, at(c), feet), ...more }], [{ ...at(cols[0]!), ...first }]);
   const cost = (stops: Stop[], speeds: Record<string, number> = { walk: 30, fly: 60 }, rough = () => false) => count(GRID, "five", { stops }, 1, speeds, rough);
-  it("up a hill on foot costs the way along the ground; climbing it, the climb too; it isn't flying", () => {
-    const c = cost(walk([2, 5, 9]));
-    expect([c.spent, c.legs.map((l) => l.mode)]).toEqual([35, ["walk", "walk"]]);
-    expect(cost(walk([2, 9])).spent).toBe(35);
-    // Two squares and 10 feet up: 14, twice.
-    expect(cost(walk([3, 5], {}, { how: "climb" }), { walk: 30 }).spent).toBe(28);
-    // Over it in the air: by its wings, level.
-    const f = cost(walk([2, 9], { height: 30 }));
-    expect([f.spent, f.legs[0]!.mode]).toEqual([35, "fly"]);
+  it("an edge is climbed: two feet for each, up or down, one with a speed for it; a slope is walked", () => {
+    const land = landOf([HILL, TOP]);
+    const gentle = landOf([{ ...HILL, slope: true }, TOP]);
+    const go = (stops: Stop[], speeds: Record<string, number> = { walk: 30 }, how = land) => count(GRID, "five", { stops }, 1, speeds, () => false, [], undefined, false, { land: how });
+    // Seven squares, 10 feet up, and 10 more.
+    expect(go(walk([2, 9]))).toMatchObject({ spent: 35 + 40, slow: 20 });
+    expect(go(walk([2, 5, 9])).spent).toBe(75);
+    expect(go(walk([9, 2], { height: 20, ground: 20 })).spent).toBe(75);
+    // All the way over: the hill's there, though it ends as low as it began.
+    expect(go(walk([5, 15], { height: 10, ground: 10 })).spent).toBe(50 + 40);
+    expect(go(walk([2, 9]), { walk: 30, climb: 30 }).spent).toBe(55);
+    expect(go(walk([2, 9]), { walk: 30 }, gentle).spent).toBe(35 + 20);
+    expect(go(walk([2, 9]), { walk: 30 }, landOf([{ ...HILL, slope: true }, { ...TOP, slope: true }])).spent).toBe(35);
+    // Climbing all of it.
+    expect(go(walk([3, 5], {}, { how: "climb" })).spent).toBe(40);
+    // Over it in the air, and crawling: as ever.
+    expect(go(walk([2, 9], { height: 30 }), { walk: 30, fly: 60 })).toMatchObject({ spent: 35, slow: 0 });
+    expect(go(walk([5, 7]).map((s, i) => (i ? { ...s, how: "crawl" as const } : s))).spent).toBe(20);
     expect(budget({ dash: 0 }, 0, { walk: 30, fly: 60 }, false).all).toBe(30);
+  });
+  it("a player's page counts the same, as far as they know the land", () => {
+    const land = landSeen(new Heights([HILL, { ...TOP, slope: true }], MAP).told((x) => x < 900));
+    expect([land.climbs(at(3), at(4)), land.climbs(at(7), at(8)), land.climbs(at(5), at(6))]).toEqual([10, 0, 0]);
+  });
+  it("Spirit Guardians halve the speed of foes: each foot in them costs two, with all it costs already", () => {
+    const [guard] = aurasOfSpells(["Spirit Guardians"]);
+    const cleric = { id: "c", ...at(1), size: 1, side: "hero" as const, auras: [guard!] };
+    const all = (side: "hero" | "foe") => [cleric, { id: "g", ...at(8), size: 1, side }];
+    const go = (cols: number[], side: "hero" | "foe" = "foe", rough = () => false, how = "five" as const) => count(GRID, how, { stops: cols.map((c) => at(c)) }, 1, { walk: 30 }, rough, [], undefined, false, { halved: halvedBy(all(side), "g", GRID, how) });
+    // 15 feet out from the first column: the fourth is in, the fifth isn't.
+    expect(go([8, 5])).toMatchObject({ spent: 15, halved: 0 });
+    expect(go([8, 3])).toMatchObject({ spent: 35, halved: 10 });
+    expect(go([3, 8])).toMatchObject({ spent: 30, halved: 5 });
+    expect(go([8, 3], "hero").spent).toBe(25);
+    expect(go([4, 3], "foe", () => true)).toMatchObject({ spent: 20, rough: 5, halved: 10 });
+    expect(halvedBy(all("foe"), "nobody", GRID, "five")(at(1))).toBe(false);
   });
   it("difficult ground on the hill is difficult to who walks there, not to who flies over", () => {
     const mud = [{ id: uid(5), shape: "cylinder" as const, size: 20, color: "#aa7744", rough: true, ...at(10), height: 20 }];

@@ -32,15 +32,15 @@ export interface Stature {
 export function statureOf(t: Standing, cell: number): Stature {
   const up = t.height ?? 0;
   const body = t.prone ? Math.min(LYING_FEET, tall(t.size)) : tall(t.size);
-  // Deep in a pit its eyes are still a little over its own ground: what's level with the scene is as it ever was.
-  return { over: feetToPx(up - (t.ground ?? 0), cell), up: feetToPx(up, cell), top: feetToPx(Math.max(0.5, up + body), cell) };
+  // However low, its eyes are a little over its own ground.
+  return { over: feetToPx(up - (t.ground ?? 0), cell), up: feetToPx(up, cell), top: feetToPx(Math.max((t.ground ?? 0) + 0.5, up + body), cell) };
 }
-export const lampHeld = (t: Standing, cell: number) => ({ over: feetToPx((t.height ?? 0) - (t.ground ?? 0), cell), up: feetToPx(t.height ?? 0, cell), high: feetToPx(Math.max(0.5, (t.height ?? 0) + Math.min(HELD_FEET, tall(t.size))), cell) });
+export const lampHeld = (t: Standing, cell: number) => ({ over: feetToPx((t.height ?? 0) - (t.ground ?? 0), cell), up: feetToPx(t.height ?? 0, cell), high: feetToPx(Math.max((t.ground ?? 0) + 0.5, (t.height ?? 0) + Math.min(HELD_FEET, tall(t.size))), cell) });
 /** One set down (`ground`: how high it is there): only what's over the usual height takes from how far it reaches along the ground. */
 export const lampSet = (height: number | undefined, cell: number, ground = 0) => {
   const high = height ?? ground + LAMP_FEET;
   const over = Math.max(0, high - ground - LAMP_FEET);
-  return { over: feetToPx(over, cell), up: feetToPx(ground + over, cell), high: feetToPx(Math.max(0.5, high), cell) };
+  return { over: feetToPx(over, cell), up: feetToPx(ground + over, cell), high: feetToPx(Math.max(ground + 0.5, high), cell) };
 };
 /** How far along the ground something reaches that's so high over it. */
 export const along = (reach: number, up: number) => (!up ? reach : reach > Math.abs(up) ? Math.sqrt(reach * reach - up * up) : 0);

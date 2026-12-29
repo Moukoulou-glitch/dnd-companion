@@ -39,7 +39,7 @@ import { AuraPick } from "./AuraPick";
 import { FacePick } from "./FacePick";
 import { GroundPanel } from "./GroundPanel";
 import { GroundTool } from "./GroundTool";
-import { Heights, feetOf, over, settled, type Zone } from "./shared/ground";
+import { Heights, landOf, over, settled, type Zone } from "./shared/ground";
 import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useToolKeys } from "./useToolKeys";
@@ -125,7 +125,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return { edition: r.edition, all: r.zones };
   }, (c) => api.changeGround(campaign, scene.id, c), scene.id, setError);
   const zones = groundTools.all;
-  const feet = useMemo(() => feetOf(zones), [zones]);
+  const land = useMemo(() => landOf(zones), [zones]);
+  const { feet } = land;
   const tokens = useMemo(() => known.map((t) => { const ground = feet(t.x, t.y); return ground ? { ...t, ground } : t; }), [known, feet]);
   /** As the room will have it: whoever stands on the ground goes up and down with it. */
   const change: typeof change0 = useCallback((id, c) => {
@@ -284,7 +285,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       }}
     />
   );
-  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies, feet);
+  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies, land, carried);
   const { crowded, close: uncrowd } = useEnded(fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, grid.size);
   // What it has left, on its token and in the list; and its feet, the same on the map and on its sheet.
   const upNumbers = up?.characterId ? numbers.get(up.characterId) : undefined;
@@ -379,7 +380,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
   const senses = JSON.stringify(chosen?.numbers?.senses ?? chosen?.senses ?? {});
-  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, senses: JSON.parse(senses) as Record<string, number>, feet } : undefined), [feet, eyes, !!chosen, walls, lights, sight.ambient, tokens, senses, scene]);
+  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, senses: JSON.parse(senses) as Record<string, number>, feet, zones } : undefined), [zones, feet, eyes, !!chosen, walls, lights, sight.ambient, tokens, senses, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
   const place = async (t: Omit<NewToken, "x" | "y">, near = view.current!.middle(), others = tokens) => {

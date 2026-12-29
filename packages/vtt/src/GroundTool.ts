@@ -12,6 +12,7 @@ export class GroundTool implements Tool {
   /** Boxes line up with the grid. */
   snapping = true;
   feet = 10;
+  slope = false;
   picked: string | undefined;
   private doing: GroundDoes = "hand";
   private scale = 1;
@@ -53,7 +54,7 @@ export class GroundTool implements Tool {
     const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
     // A click, or a slip: not a zone.
     if (points.length < 3 || Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * this.scale < 8) return;
-    this.on.change({ remove: [], put: [{ id: crypto.randomUUID(), feet: this.feet, points: points.map(([x, y]): Corner => [Math.round(x), Math.round(y)]) }] });
+    this.on.change({ remove: [], put: [{ id: crypto.randomUUID(), feet: this.feet, ...(this.slope ? { slope: true as const } : {}), points: points.map(([x, y]): Corner => [Math.round(x), Math.round(y)]) }] });
   }
   private one() {
     return this.zones.find((z) => z.id === this.picked);

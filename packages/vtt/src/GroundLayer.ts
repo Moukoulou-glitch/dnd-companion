@@ -79,7 +79,7 @@ export class GroundLayer {
     if (!this.words.children.length)
       for (const z of this.zones) {
         if (!z.at) continue;
-        const t = new Text({ text: feetText(z.feet), style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 17, fill: "#ffffff", stroke: { color: "#0c1018", width: 5, join: "round" } }, resolution: this.resolution() });
+        const t = new Text({ text: `${feetText(z.feet)}${z.slope ? " slope" : ""}`, style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 17, fill: "#ffffff", stroke: { color: "#0c1018", width: 5, join: "round" } }, resolution: this.resolution() });
         t.anchor.set(0.5);
         t.tint = heightColour(z.feet);
         t.position.set(...z.at);

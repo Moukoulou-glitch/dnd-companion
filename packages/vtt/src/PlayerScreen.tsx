@@ -17,12 +17,13 @@ import { EndedNote } from "./EndedNote";
 import { MoveBar } from "./MoveBar";
 import { useEnded } from "./useEnded";
 import { useWay } from "./useWay";
+import type { Standing } from "./shared/auras";
 import { TurnChips } from "./TurnChips";
 import { marksOf } from "./shared/turns";
 import { warnings, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
-import { FLAT, feetSeen, over, settled, type SeenZone } from "./shared/ground";
+import { LEVEL, landSeen, over, settled, type SeenZone } from "./shared/ground";
 import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -65,7 +66,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
   const zones = ground && ground.scene === table?.scene?.id ? ground.zones : undefined;
-  const feet = useMemo(() => (zones ? feetSeen(zones) : FLAT), [zones]);
+  const land = useMemo(() => (zones ? landSeen(zones) : LEVEL), [zones]);
+  const { feet } = land;
   const room = useRoom(campaign, (m) => {
     ruler.heard(m);
     if (m.type === "table") {
@@ -161,7 +163,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down, shares: !!(t.shares || t.numbers?.shares) })),
     [tokens, fight],
   );
-  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, feet, true);
+  const carried = useMemo(() => bodies.map((b, i): Standing => ({ ...b, auras: tokens[i]!.auras })), [bodies, tokens]);
+  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, land, carried, true);
   useMapKeys(view, shared || !map ? undefined : ping, !shared && mover && (table?.ways[mover.id]?.stops.length ?? 0) > 1 ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
   const { crowded, close: uncrowd } = useEnded(fight?.begun ? `${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, table?.scene?.grid.size ?? 100);
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);

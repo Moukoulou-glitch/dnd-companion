@@ -10,7 +10,7 @@ import { AreaLayer } from "./AreaLayer";
 import type { Bearer, SeenArea } from "./shared/areas";
 import { WayLayer, type Walked } from "./WayLayer";
 import { GroundLayer } from "./GroundLayer";
-import { FLAT, type Feet, type SeenZone } from "./shared/ground";
+import { FLAT, type Feet, type SeenZone, type Zone } from "./shared/ground";
 import { PingLayer } from "./PingLayer";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
@@ -80,6 +80,7 @@ export interface Trying {
   tokens: (Drawn & { glow?: Glow | null | undefined })[];
   senses: Record<string, number> | undefined;
   feet: Feet;
+  zones: readonly Zone[];
 }
 const KEEP = 400;
 /** Packs of tiles on their way at once. */
@@ -414,7 +415,7 @@ export class MapView {
   tryEyes(t: Trying | undefined) {
     this.eyes = t;
     this.eyesDrawn = undefined;
-    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls, this.grid.size, t.feet);
+    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls, this.grid.size, t.zones);
     this.ask();
   }
   private look1() {

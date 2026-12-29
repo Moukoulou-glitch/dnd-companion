@@ -1,5 +1,6 @@
 import { clears, shade, sight, splitWalls, type Point, type Polygon, type View, type Wall as Side } from "./vision";
-import { FLAT, type Feet } from "./ground";
+import { FLAT, feetOf, type Zone } from "./ground";
+import { behind, hillsOf, overHills, type Hill } from "./hills";
 import { blocks, type Wall } from "./walls";
 
 /** What's in sight of a point of a scene, worked out once for each place and each change of the walls. */
@@ -11,11 +12,12 @@ export class Eyes {
   private low: Side[] = [];
   private tops: number[] = [];
   private cell = 100;
+  private hills: Hill[] = [];
   private readonly areas = new Map<string, Polygon>();
   private readonly views = new Map<string, View>();
 
   /** Which scene, and its walls when they aren't the ones already here. */
-  at(scene: string, edition: number | string, map: { width: number; height: number }, read: () => Wall[], /** The grid's: heights are in feet. */ cell = 100, ground: Feet = FLAT): this {
+  at(scene: string, edition: number | string, map: { width: number; height: number }, read: () => Wall[], /** The grid's: heights are in feet. */ cell = 100, zones: readonly Zone[] = []): this {
     const key = `${scene} ${edition} ${cell}`;
     if (key === this.key) return this;
     this.key = key;
@@ -27,7 +29,8 @@ export class Eyes {
     this.big.clear();
     const { width: w, height: h } = map;
     // Nothing's seen past the map's own edge.
-    const all = blocks(this.walls, cell, ground);
+    const all = blocks(this.walls, cell, zones.length ? feetOf(zones) : FLAT);
+    this.hills = hillsOf(zones, cell);
     this.low = all.filter((s) => s.top !== undefined);
     this.tops = [...new Set(this.low.map((s) => s.top!))].sort((a, b) => a - b);
     this.sides = splitWalls([...all, { ax: 0, ay: 0, bx: w, by: 0 }, { ax: w, ay: 0, bx: w, by: h }, { ax: w, ay: h, bx: 0, by: h }, { ax: 0, ay: h, bx: 0, by: 0 }]);
@@ -69,20 +72,20 @@ export class Eyes {
   }
   /** The ground seen by an eye so high: what the walls it can't see over leave, and what the lower ones hide of that. */
   view(p: Point, eye: number, range = this.reach): View {
-    if (!this.low.length) return { area: this.from(p, range), shades: [] };
+    if (!this.low.length && !this.hills.length) return { area: this.from(p, range), shades: [] };
     const key = `${p.x} ${p.y} ${eye} ${range}`;
     let v = this.views.get(key);
     if (!v) {
       if (this.views.size > 300) this.views.clear();
       const area = this.from(p, range, eye);
       const past = this.cell * 0.04;
-      this.views.set(key, (v = { area, shades: this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)) }));
+      this.views.set(key, (v = { area, shades: [...this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)), ...this.hills.flatMap((h) => behind(p, eye, h, area, range * Math.SQRT2, this.cell * 0.15))] }));
     }
     return v;
   }
-  /** Whether the line from one point in the air to another passes over the low walls between them. */
+  /** Whether the line from one point in the air to another passes over the low walls and the hills between them. */
   clear(a: Point, az: number, b: Point, bz: number): boolean {
-    return !this.low.length || clears(this.low, a, az, b, bz);
+    return (!this.low.length || clears(this.low, a, az, b, bz)) && overHills(this.hills, a, az, b, bz);
   }
   /** The doors seen from either side; a secret one that's shut, never. */
   doors(sees: (p: Point) => boolean): Wall[] {

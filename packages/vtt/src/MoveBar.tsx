@@ -13,7 +13,7 @@ const MODES: [Mode, string][] = [["walk", "Walk"], ["fly", "Fly"], ["climb", "Cl
 export function MoveBar({ way, counted, speeds, high, notes = [], act, speed }: { way: Way | undefined; counted: Counted; speeds: Record<string, number> | undefined; /** Off the ground now. */ high: boolean; notes?: string[]; act: (what: WayDo) => void; /** The DM's, for a creature: its walking speed, typed. */ speed?: { value: number | undefined; set: (n: number | undefined) => void } | undefined }) {
   const b = budget(way, counted.spent, speeds, high);
   const last = way?.stops.length && way.stops.length > 1 ? way.stops.at(-1) : undefined;
-  const why = [counted.rough ? `${counted.rough} for difficult ground or creatures in the way` : "", counted.slow ? `${counted.slow} for climbing, swimming, crawling or squeezing` : ""].filter(Boolean);
+  const why = [counted.rough ? `${counted.rough} for difficult ground or creatures in the way` : "", counted.slow ? `${counted.slow} for climbing, swimming, crawling or squeezing` : "", counted.halved ? `${counted.halved} for a halved speed (Spirit Guardians)` : ""].filter(Boolean);
   const warns = warnings(counted, way?.calm);
   const colour = `#${colourOf(b).toString(16).padStart(6, "0")}`;
   return (

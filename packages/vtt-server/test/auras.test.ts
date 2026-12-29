@@ -16,7 +16,7 @@ const protection: Aura = { name: "Aura of Protection", feet: 10, for: "allies", 
 
 describe("E4: which auras there are", () => {
   it("a spell's, by what's concentrated on; not one a friend cast on you", () => {
-    expect(aurasOf({ ...sheetless, concentration: "spell:spirit-guardians" })).toEqual([{ name: "Spirit Guardians", feet: 15, for: "foes", color: "#ffd873" }]);
+    expect(aurasOf({ ...sheetless, concentration: "spell:spirit-guardians" })).toEqual([{ name: "Spirit Guardians", feet: 15, for: "foes", color: "#ffd873", halves: true }]);
     // The effect and the concentration are one aura.
     expect(aurasOf({ ...sheetless, concentration: "spell:holy-aura", effects: [{ id: "effect:holy-aura", concentration: true }] }).map((a) => a.name)).toEqual(["Holy Aura"]);
     expect(aurasOf({ ...sheetless, effects: [{ id: "effect:holy-aura", concentration: true }, { id: "other:aura-of-protection", concentration: false }] })).toEqual([]);

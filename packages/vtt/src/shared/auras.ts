@@ -10,7 +10,7 @@ import type { AuraTo, Grid } from "./table";
 /** Whom it's for: those on its bearer's side, the others, or anyone. */
 const For = z.enum(["allies", "foes", "all"]);
 const Colour = z.string().regex(/^#[0-9a-f]{6}$/);
-export const Aura = z.object({ name: z.string().max(200), feet: z.number().int().min(5).max(500), for: For, color: Colour, /** Always there (a paladin's): drawn so that it's no trouble. */ quiet: z.boolean().optional() });
+export const Aura = z.object({ name: z.string().max(200), feet: z.number().int().min(5).max(500), for: For, color: Colour, /** Always there (a paladin's): drawn so that it's no trouble. */ quiet: z.boolean().optional(), /** Its foes' speed is halved in it. */ halves: z.boolean().optional() });
 export type Aura = z.infer<typeof Aura>;
 export const Within = z.object({ name: z.string().max(200), color: Colour });
 export type Within = z.infer<typeof Within>;
@@ -56,7 +56,9 @@ const FEATURES: Record<string, [whom: Aura["for"], color: string, feet?: number]
   "feature:path-of-the-totem-warrior-attunement-bear": ["foes", "#c9b48f", 5],
 };
 const slug = (s: string) => s.replace(/^(spell|effect):/, "").toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const made = ([name, feet, whom, color]: Kind): Aura => ({ name, feet, for: whom, color });
+/** "An affected creature's speed is halved in the area." */
+const HALVES = new Set(["Spirit Guardians"]);
+const made = ([name, feet, whom, color]: Kind): Aura => ({ name, feet, for: whom, color, ...(HALVES.has(name) ? { halves: true } : {}) });
 
 /** By the names (or ids) of the spells on it that are its own: a monster's effects, what it concentrates on. */
 export function aurasOfSpells(spells: readonly (string | undefined)[]): Aura[] {
@@ -109,4 +111,11 @@ export function within(all: readonly Standing[], grid: Grid, how: Diagonals): Re
     for (const a of bearer.auras ?? [])
       for (const id of inAura(a, bearer, all, grid, how)) if (!out[id]?.some((w) => w.name === a.name)) (out[id] ??= []).push({ name: a.name, color: a.color });
   return out;
+}
+
+/** The aura that halves a creature's speed at a place, by its name (none: it goes there as it would). */
+export function halvedBy(all: readonly Standing[], who: string, grid: Grid, how: Diagonals): (at: { x: number; y: number; height?: number | undefined }) => boolean {
+  const own = all.find((t) => t.id === who);
+  const by = own ? all.flatMap((t) => (t.auras ?? []).flatMap((a) => (a.halves && concerns(a, t, own) ? [{ a, t }] : []))) : [];
+  return ({ x, y, height }) => by.some(({ a, t }) => inAura(a, t, [t, { ...own!, x, y, height }], grid, how).length > 0);
 }

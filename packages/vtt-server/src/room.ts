@@ -310,13 +310,16 @@ export class RoomStore {
     return { ok: true, value: { edition: this.groundEdition(scene), zones } };
   }
   private grounds?: { key: string; feet: Feet } | undefined;
+  private zones(scene: string): Zone[] {
+    const g = this.ground(scene);
+    return g.ok ? g.value.zones : [];
+  }
   /** How high the ground is at any point of a scene. */
   private feet(scene: string | undefined): Feet {
     if (!scene) return FLAT;
     const key = `${scene} ${this.groundEdition(scene)}`;
     if (this.grounds?.key !== key) {
-      const g = this.ground(scene);
-      this.grounds = { key, feet: feetOf(g.ok ? g.value.zones : []) };
+      this.grounds = { key, feet: feetOf(this.zones(scene)) };
     }
     return this.grounds.feet;
   }
@@ -496,7 +499,7 @@ export class RoomStore {
     const eyes = this.eyes.at(scene.id, `${this.wallsEdition(scene.id)} ${this.groundEdition(scene.id)}`, scene, () => {
       const w = this.walls(scene.id);
       return w.ok ? w.value.walls : [];
-    }, gridOf(scene.grid).size, this.feet(scene.id));
+    }, gridOf(scene.grid).size, this.zones(scene.id));
     const feet = this.feet(scene.id);
     const tokens = this.tokensOf(scene.id);
     const cell = gridOf(scene.grid).size;
