@@ -49,7 +49,7 @@ interface Point {
   y: number;
 }
 /** Who carries one: their place, and how many squares across they are. */
-export type Bearer = Point & { size: number; height?: number | undefined };
+export type Bearer = Point & { size: number; height?: number | undefined; /** How high the ground is beneath them. */ ground?: number | undefined };
 /** How tall a creature is taken to be, in feet: as it's wide. */
 const tallOf = (t: Bearer) => Math.max(0.5, t.size) * FEET_A_SQUARE;
 /** An area as it lies on the map, in its pixels. */
@@ -330,3 +330,9 @@ export function spellArea(s: { name: string; area?: string | undefined; range?: 
 }
 /** "20-foot sphere", "100 × 5-foot line". */
 export const wordsOf = (a: Pick<AreaKind, "shape" | "size" | "width">) => a.shape === "patch" ? "drawn" : `${a.size}${a.shape === "line" ? ` × ${a.width ?? 5}` : ""} ft ${a.shape}`;
+
+/** An area (and who carries it) as it lies to the ground beneath it: what's drawn there, and how far over it, goes by that. */
+export function toGround<A extends Pick<Area, "height">, B extends Bearer>(a: A, who: B | undefined, ground: number): [A, B | undefined] {
+  if (!ground) return [a, who];
+  return [{ ...a, height: (a.height ?? 0) - ground }, who && { ...who, height: (who.height ?? 0) - ground }];
+}

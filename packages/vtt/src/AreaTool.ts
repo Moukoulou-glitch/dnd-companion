@@ -1,3 +1,4 @@
+import { settled } from "./shared/ground";
 import type { Graphics } from "pixi.js";
 import { PATCH_MAX, aimed, aims, lying, tidy, placeFor, type Area, type AreaKind, type Bearer } from "./shared/areas";
 import { NO_GRID, type Grid } from "./shared/table";
@@ -15,7 +16,7 @@ export class AreaTool implements Tool {
   /** A shape being drawn by hand, corner after corner. */
   private lasso?: Corner[] | undefined;
   private held?: { area: Area; from: Corner; moved: boolean; aim: boolean; fresh?: boolean } | undefined;
-  constructor(private readonly on: { token(x: number, y: number): (Bearer & { id: string }) | undefined; bearer(id: string): Bearer | undefined; change(c: Change<Area>): void; pick(id: string | undefined): void; /** Pointed at a place: who else may be meant there. */ aimed?(area: string, x: number, y: number): void; redraw(): void }) {}
+  constructor(private readonly on: { /** How high the ground is at a point. */ feet(x: number, y: number): number; token(x: number, y: number): (Bearer & { id: string }) | undefined; bearer(id: string): Bearer | undefined; change(c: Change<Area>): void; pick(id: string | undefined): void; /** Pointed at a place: who else may be meant there. */ aimed?(area: string, x: number, y: number): void; redraw(): void }) {}
 
   /** The one in hand, as it is meanwhile: drawn in place of its own, or before it's there. */
   get doing(): Area | undefined {
@@ -33,7 +34,7 @@ export class AreaTool implements Tool {
     if (Math.min(box[1] - box[0], box[3] - box[2]) * this.scale < 8) return undefined;
     const [x, y] = [Math.round((box[0] + box[1]) / 2), Math.round((box[2] + box[3]) / 2)];
     const { self: _, ...kind } = this.next;
-    return tidy({ ...kind, size: 5, id: this.drawing, x, y, points: points.map((p): [number, number] => [Math.round(p[0] - x), Math.round(p[1] - y)]) });
+    return tidy({ ...kind, size: 5, id: this.drawing, x, y, height: this.on.feet(x, y), points: points.map((p): [number, number] => [Math.round(p[0] - x), Math.round(p[1] - y)]) });
   }
   private drawing = "";
   private from(a: Area) {
@@ -59,8 +60,9 @@ export class AreaTool implements Tool {
     const direction = aims(kind.shape) ? { direction: 90 } : {};
     if (who && (self || aims(kind.shape))) return { ...kind, id, x: who.x, y: who.y, on: who.id, ...direction };
     const at = how.free ? { x: p[0], y: p[1] } : placeFor(this.grid, kind, p[0], p[1]);
-    // On someone who isn't on the ground: up there.
-    return { ...kind, id, ...at, ...(who?.height ? { height: who.height } : {}), ...(kind.shape === "cube" ? { direction: 0 } : direction) };
+    // On someone who isn't on the ground: up there. Else on the ground, however high that is.
+    const height = who ? who.height : this.on.feet(at.x, at.y);
+    return { ...kind, id, ...at, ...(height ? { height } : {}), ...(kind.shape === "cube" ? { direction: 0 } : direction) };
   }
   down(p: Corner, how: How, mouse: boolean): boolean {
     const one = this.areas.find((a) => a.id === this.picked);
@@ -103,11 +105,12 @@ export class AreaTool implements Tool {
       const b = h.area.on ? this.on.bearer(h.area.on) : undefined;
       // Over someone: at them, as high as they are. By fives; to the degree with Alt.
       const who = this.on.token(p[0], p[1]);
-      const { direction, tilt } = aimed(h.area, this.grid.size, b, { x: p[0], y: p[1], height: who && who.id !== h.area.on ? who.height : 0 }, how.free);
+      const { direction, tilt } = aimed(h.area, this.grid.size, b, { x: p[0], y: p[1], height: who && who.id !== h.area.on ? who.height : this.on.feet(p[0], p[1]) }, how.free);
       h.area = tidy({ ...h.area, direction, tilt });
     } else if (!h.area.on) {
       const to = how.free ? { x: p[0], y: p[1] } : placeFor(this.grid, h.area, p[0], p[1]);
-      h.area = { ...h.area, ...to };
+      const height = settled(h.area.height ?? 0, this.on.feet(h.area.x, h.area.y), this.on.feet(to.x, to.y));
+      h.area = tidy({ ...h.area, ...to, height });
     }
     this.on.redraw();
   }

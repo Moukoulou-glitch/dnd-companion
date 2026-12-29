@@ -23,9 +23,24 @@ export class GroundLayer {
       g.fill({ color: heightColour(z.feet), alpha: 0.13 });
     }
   }
-  /** Lines as thick at any zoom; made again only when it changes. */
-  draw(cell: number, scale: number) {
-    if (!this.all.visible || this.drawn === scale) return;
+  /** Out from under whoever stands on it: its number goes to another place, on its line if need be, and stays there while that's free. */
+  private clear(scale: number, taken: (x: number, y: number) => boolean) {
+    const [w, h] = [18 / scale, 8 / scale];
+    const free = (x: number, y: number) => ![[0, 0], [-w, 0], [w, 0], [0, -h], [0, h]].some(([a, b]) => taken(x + a!, y + b!));
+    this.zones.filter((z) => z.at).forEach((z, i) => {
+      const t = this.words.children[i]!;
+      if (free(t.position.x, t.position.y)) return;
+      const line = z.lines.flatMap((l) => Array.from({ length: l.length / 2 - 1 }, (_, k): [number, number] => [(l[k * 2]! + l[k * 2 + 2]!) / 2, (l[k * 2 + 1]! + l[k * 2 + 3]!) / 2]));
+      t.position.set(...([z.at!, ...line].find((p) => free(...p)) ?? z.at!));
+    });
+  }
+  /** Lines as thick at any zoom; made again only when it changes. `taken`: whether a token covers a point. */
+  draw(cell: number, scale: number, taken: (x: number, y: number) => boolean) {
+    if (!this.all.visible) return;
+    if (this.drawn !== scale) this.make(cell, scale);
+    this.clear(scale, taken);
+  }
+  private make(cell: number, scale: number) {
     this.drawn = scale;
     const px = 1 / scale;
     const g = this.lines.clear();

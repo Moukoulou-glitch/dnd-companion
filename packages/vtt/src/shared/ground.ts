@@ -164,3 +164,31 @@ export function heightColour(feet: number): number {
   return t < 0.5 ? mix(0xf0dc82, 0xf09a45, t * 2) : mix(0xf09a45, 0xe05a4a, t * 2 - 1);
 }
 export const feetText = (feet: number) => `${feet < 0 ? "−" : ""}${Math.abs(feet)} ft`;
+
+/** How high the ground is at a point, in feet from the scene's own. */
+export type Feet = (x: number, y: number) => number;
+export const FLAT: Feet = () => 0;
+export const feetOf = (zones: readonly Zone[]): Feet => (zones.length ? (x, y) => zoneAt(zones, x, y)?.feet ?? 0 : FLAT);
+/** The same from what a player's told: the smaller ones come after those they lie in. Where nothing's told, none's known. */
+export function feetSeen(zones: readonly SeenZone[]): Feet {
+  if (!zones.length) return FLAT;
+  const all = [...zones].reverse().map((z) => {
+    if ("rows" in z.fill) {
+      const { step, rows } = z.fill;
+      return { feet: z.feet, in: (x: number, y: number) => { for (let i = 0; i < rows.length; i += 3) if (y >= rows[i]! && y < rows[i]! + step && x >= rows[i + 1]! && x < rows[i + 2]!) return true; return false; } };
+    }
+    const { whole } = z.fill;
+    const points = Array.from({ length: whole.length / 2 }, (_, i): Corner => [whole[i * 2]!, whole[i * 2 + 1]!]);
+    return { feet: z.feet, in: (x: number, y: number) => holds(points, x, y) };
+  });
+  return (x, y) => all.find((z) => z.in(x, y))?.feet ?? 0;
+}
+/** How far over the ground beneath it something is (under it, as beneath a bridge: less than 0). */
+export const over = (t: { height?: number | undefined; ground?: number | undefined }) => (t.height ?? 0) - (t.ground ?? 0);
+/**
+ * How high one is that was so high over ground of `was` feet, and is now over ground of `is`: who stood still stands;
+ * who flew flies on as high, unless the ground comes up to them; who was beneath (a bridge) stays there, unless it's lower still.
+ */
+export function settled(height: number, was: number, is: number): number {
+  return height === was ? is : height > was ? Math.max(height, is) : Math.min(height, is);
+}

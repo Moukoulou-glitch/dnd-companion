@@ -24,7 +24,7 @@ import { HandoutsPanel } from "./HandoutsPanel";
 import type { Handout, Showing } from "./shared/handouts";
 import { AreaTool } from "./AreaTool";
 import { AreasPanel } from "./AreasPanel";
-import { aimed, onGround, tidy, touched, type Area, type SpellArea } from "./shared/areas";
+import { aimed, onGround, tidy, toGround, touched, type Area, type SpellArea } from "./shared/areas";
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
@@ -39,7 +39,7 @@ import { AuraPick } from "./AuraPick";
 import { FacePick } from "./FacePick";
 import { GroundPanel } from "./GroundPanel";
 import { GroundTool } from "./GroundTool";
-import { Heights, type Zone } from "./shared/ground";
+import { Heights, feetOf, over, settled, type Zone } from "./shared/ground";
 import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useToolKeys } from "./useToolKeys";
@@ -119,7 +119,21 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const hand = useFightDo(campaign, heardFight, setError);
   const fight = hand.fight;
   const changes = useChanges(campaign, people, hand, setError);
-  const { tokens, ready: tokensRead, change, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
+  const { tokens: known, ready: tokensRead, change: change0, add, remove, heard } = useTokens(campaign, scene.id, characters, numbers, fight, setError);
+  const groundTools = useThings<Zone>(async () => {
+    const r = await api.ground(campaign, scene.id);
+    return { edition: r.edition, all: r.zones };
+  }, (c) => api.changeGround(campaign, scene.id, c), scene.id, setError);
+  const zones = groundTools.all;
+  const feet = useMemo(() => feetOf(zones), [zones]);
+  const tokens = useMemo(() => known.map((t) => { const ground = feet(t.x, t.y); return ground ? { ...t, ground } : t; }), [known, feet]);
+  /** As the room will have it: whoever stands on the ground goes up and down with it. */
+  const change: typeof change0 = useCallback((id, c) => {
+    const t = known.find((x) => x.id === id);
+    const [x, y, h] = [c.x ?? t?.x, c.y ?? t?.y, t?.height ?? 0];
+    const height = t && c.height === undefined && x !== undefined && y !== undefined ? settled(h, feet(t.x, t.y), feet(x, y)) : h;
+    change0(id, height !== h ? { ...c, height } : c);
+  }, [known, feet, change0]);
   const faces = useFaces(campaign, tokens, fight, tokensRead, change, setError);
   const fog = useFog(campaign, scene.id, scene.map, setError);
   const wallTools = useThings<Wall>(async () => {
@@ -132,11 +146,6 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return { edition: r.edition, all: r.lights };
   }, (c) => api.changeLights(campaign, scene.id, c), scene.id, setError);
   const lights = lightTools.all;
-  const groundTools = useThings<Zone>(async () => {
-    const r = await api.ground(campaign, scene.id);
-    return { edition: r.edition, all: r.zones };
-  }, (c) => api.changeGround(campaign, scene.id, c), scene.id, setError);
-  const zones = groundTools.all;
   const [zone, setZone] = useState<string>();
   const [hills, setHills] = useGroundShown();
   const changeGround = useRef(groundTools.change);
@@ -157,7 +166,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [pointed, setPointed] = useState<{ area: string; x: number; y: number; of: string | undefined }>();
   const changeArea = useRef(areaTools.change);
   changeArea.current = areaTools.change;
-  const [spread] = useState(() => new AreaTool({ token: (x, y) => view.current?.tokenAt(x, y), bearer: (id) => view.current?.bearer(id), change: (c) => changeArea.current(c), pick: setArea, aimed: (area, x, y) => setPointed({ area, x, y, of: view.current?.tokenAt(x, y)?.id }), redraw: () => view.current?.redraw() }));
+  const [spread] = useState(() => new AreaTool({ feet: (x, y) => view.current?.feet(x, y) ?? 0, token: (x, y) => view.current?.tokenAt(x, y), bearer: (id) => view.current?.bearer(id), change: (c) => changeArea.current(c), pick: setArea, aimed: (area, x, y) => setPointed({ area, x, y, of: view.current?.tokenAt(x, y)?.id }), redraw: () => view.current?.redraw() }));
   const [light, setLight] = useState<string>();
   const changeLight = useRef(lightTools.change);
   changeLight.current = lightTools.change;
@@ -275,7 +284,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       }}
     />
   );
-  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies);
+  const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies, feet);
   const { crowded, close: uncrowd } = useEnded(fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, grid.size);
   // What it has left, on its token and in the list; and its feet, the same on the map and on its sheet.
   const upNumbers = up?.characterId ? numbers.get(up.characterId) : undefined;
@@ -321,8 +330,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const grounded = useMemo(() => {
     const a = spreading ? areas.find((x) => x.id === area) : undefined;
     const bearer = a?.on ? tokens.find((t) => t.id === a.on) : undefined;
-    return a && (!a.on || bearer) ? onGround(a, grid.size, bearer) : undefined;
-  }, [areas, area, spreading, tokens, grid.size]);
+    if (!a || (a.on && !bearer)) return undefined;
+    const [low, who] = toGround(a, bearer, bearer ? (bearer.ground ?? 0) : feet(a.x, a.y));
+    return onGround(low, grid.size, who);
+  }, [feet, areas, area, spreading, tokens, grid.size]);
   useEffect(() => {
     Object.assign(spread, { areas, grid, picked: area });
     view.current?.setAreas(areas, () => spread.doing, touching.flatMap((t) => (t.own || t.how === "past" ? [] : [{ id: t.id, how: t.how }])));
@@ -364,11 +375,11 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     if (!walling) pickWalls([]);
   }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene]);
   const drawnZones = useMemo(() => new Heights(zones, scene.map).told(), [zones, scene]);
-  useEffect(() => view.current?.setGround(drawnZones, hills || digging), [drawnZones, hills, digging, scene]);
+  useEffect(() => view.current?.setGround(drawnZones, hills || digging, feet), [drawnZones, feet, hills, digging, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
   const senses = JSON.stringify(chosen?.numbers?.senses ?? chosen?.senses ?? {});
-  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, senses: JSON.parse(senses) as Record<string, number> } : undefined), [eyes, !!chosen, walls, lights, sight.ambient, tokens, senses, scene]);
+  useEffect(() => view.current?.tryEyes(eyes && chosen ? { walls, lights, ambient: sight.ambient, tokens, senses: JSON.parse(senses) as Record<string, number>, feet } : undefined), [feet, eyes, !!chosen, walls, lights, sight.ambient, tokens, senses, scene]);
   const back = () => host.current?.focus({ preventScroll: true });
   /** In the middle of what's on the screen, or beside those standing there. */
   const place = async (t: Omit<NewToken, "x" | "y">, near = view.current!.middle(), others = tokens) => {
@@ -585,7 +596,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
                 way={ways[mover.id]}
                 counted={walked}
                 speeds={speeds}
-                high={(mover.height ?? 0) > 0}
+                high={over(mover) > 0}
                 notes={[...(held.length ? [`Can't move: ${held.join(", ")}`] : []), ...(prone ? [`Prone: standing up costs half its speed (${Math.floor((speeds?.walk ?? 0) / 2)} ft); otherwise it crawls`] : [])]}
                 act={(act) => void room.say({ type: "way", token: mover.id, act })}
                 {...(mover.character ? {} : { speed: { value: mover.speed ?? (block ? blocks[block]?.speeds.walk : undefined), set: (n) => change(mover.id, { speed: n ?? null }) } })}

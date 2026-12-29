@@ -1,6 +1,7 @@
 import { Container, Graphics, Text } from "pixi.js";
 import type { Aura } from "./shared/auras";
-import { lying, onGround, type Bearer, type SeenArea } from "./shared/areas";
+import { FLAT, type Feet } from "./shared/ground";
+import { lying, onGround, toGround, type Bearer, type SeenArea } from "./shared/areas";
 
 const ring = (at: { x: number; y: number }, r: number) => Array.from({ length: 96 }, (_, i) => ({ x: at.x + r * Math.cos((i * Math.PI) / 48), y: at.y + r * Math.sin((i * Math.PI) / 48) }));
 /** So long a stroke, so long a gap, round a shape. */
@@ -46,6 +47,7 @@ export class AreaLayer {
   readonly rings = new Graphics();
   readonly words = new Container();
   areas: SeenArea[] = [];
+  feet: Feet = FLAT;
   /** In hand: in place of its own, or a new one. */
   doing?: (() => SeenArea | undefined) | undefined;
   /** Those that go with a token by themselves, by the token's id. */
@@ -96,9 +98,10 @@ export class AreaLayer {
       const own = a.at !== undefined;
       const who = a.on ? this.bearer(a.on) : undefined;
       if (a.on && !who) continue;
-      const l = lying(a, cell, who);
+      const [low, on1] = toGround(a, who, who ? (who.ground ?? 0) : this.feet(a.x, a.y));
+      const l = lying(low, cell, on1);
       const color = parseInt(a.color.slice(1), 16);
-      const down = this.ground(a, cell, who);
+      const down = this.ground(low, cell, on1);
       if (down !== "all") {
         // From above; what isn't at the ground there is only an outline.
         for (const [width, c, alpha] of [[5, 0x0c1018, 0.55], [2.5, color, 1]] as const) {

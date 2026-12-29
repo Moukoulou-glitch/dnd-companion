@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { FEET_A_SQUARE } from "./lights";
 import { covers, lying, type Bearer, type SeenArea } from "./areas";
+import { FLAT, over, settled, type Feet } from "./ground";
 import { measure, type Diagonals } from "./measure";
 import { Height, MAP_SIDE, type Grid } from "./table";
 
@@ -12,7 +13,7 @@ export const Mode = z.enum(["walk", "fly", "climb", "swim", "crawl", "squeeze"])
 export type Mode = z.infer<typeof Mode>;
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
 /** Where it stopped. `how` it came there (none: as it looks: up in the air, flying); `free`: it cost nothing (pushed, teleported). */
-export const Stop = z.object({ x: At, y: At, height: Height.optional(), how: Mode.optional(), free: z.boolean().optional() });
+export const Stop = z.object({ x: At, y: At, height: Height.optional(), /** How high the ground was there. */ ground: Height.optional(), how: Mode.optional(), free: z.boolean().optional() });
 export type Stop = z.infer<typeof Stop>;
 export const STOPS_MAX = 200;
 export const DASH_MAX = 5;
@@ -28,12 +29,12 @@ type Speeds = Readonly<Record<string, number>>;
 export type Rough = (x: number, y: number) => boolean;
 
 /** The difficult ground among some areas, down on the ground itself. */
-export function roughOf(areas: readonly SeenArea[], cell: number, bearer: (id: string) => Bearer | undefined): Rough {
+export function roughOf(areas: readonly SeenArea[], cell: number, bearer: (id: string) => Bearer | undefined, ground: Feet = FLAT): Rough {
   const all = areas.flatMap((a) => {
     const who = a.on ? bearer(a.on) : undefined;
     if (!a.rough || (a.on && !who)) return [];
     const l = lying(a, cell, who);
-    return l.up > 0 ? [] : [l];
+    return l.up > ground(l.from.x, l.from.y) ? [] : [l];
   });
   // Two in one place don't add up.
   return (x, y) => all.some((l) => covers(l, { x, y }));
@@ -98,6 +99,13 @@ export interface Counted {
 }
 
 const up = (s: Stop) => s.height ?? 0;
+const stood = (s: Stop) => over(s) === 0;
+/** Where a stop is, on its way from the one before: the ground carries whoever stands on it up and down. */
+export function stopOn(from: Stop, to: { x: number; y: number }, ground: Feet): Stop {
+  const g = ground(to.x, to.y);
+  const height = settled(up(from), from.ground ?? 0, g);
+  return { x: to.x, y: to.y, ...(height ? { height } : {}), ...(g ? { ground: g } : {}) };
+}
 const flat = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
 /** How it went, when nobody said: off the ground with a flying speed, it flew. */
 export const modeOf = (how: Mode | undefined, speeds: Speeds | undefined, high: boolean): Mode => how ?? (high && speeds?.fly ? "fly" : "walk");
@@ -124,7 +132,7 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
   let run: Stop[] = [];
   const square = grid.type === "square" && how !== "true";
   for (const { from, to, free, across } of parts) {
-    const mode = modeOf(to.how, speeds, up(from) > 0 || up(to) > 0);
+    const mode = modeOf(to.how, speeds, over(from) > 0 || over(to) > 0);
     if (free) {
       run = [];
       legs.push({ from, to, mode, free, feet: 0, rough: 0, slow: 0 });
@@ -134,9 +142,11 @@ export function count(grid: Grid, how: Diagonals, way: Pick<Way, "stops">, size:
     const before = run.length > 1 ? measure(grid, how, bare(run)).total : 0;
     if (across) run.push(to);
     const far = (run.length > 1 ? measure(grid, how, bare(run)).total : 0) - before;
-    const feet = up(to) === up(from) ? far : Math.round(Math.hypot(far, up(to) - up(from)));
+    // Walking up a slope or down it, only the way along the ground counts (PHB p. 190); climbing, what's climbed too.
+    const rise = stood(from) && stood(to) && mode !== "climb" && mode !== "fly" ? 0 : up(to) - up(from);
+    const feet = rise ? Math.round(Math.hypot(far, rise)) : far;
     // Each square it comes into, or as many bits of a way with none.
-    const onGround = mode !== "fly" && up(to) <= 0;
+    const onGround = mode !== "fly" && over(to) <= 0;
     const [dx, dy] = [(to.x - from.x) / grid.size, (to.y - from.y) / grid.size];
     const n = square ? Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))) : Math.max(1, Math.ceil(Math.hypot(dx, dy) * 2));
     let bad = 0;

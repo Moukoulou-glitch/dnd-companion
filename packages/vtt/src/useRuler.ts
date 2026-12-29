@@ -16,6 +16,7 @@ export function useRuler(view: RefObject<MapView | undefined>, scene: string | u
     () =>
       new RulerTool({
         token: (x, y) => view.current?.standing(x, y),
+        feet: (x, y) => view.current?.feet(x, y) ?? 0,
         changed: (r) => {
           view.current?.setRuler("", r);
           setRuler(r);

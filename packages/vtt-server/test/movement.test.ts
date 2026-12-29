@@ -158,7 +158,7 @@ describe("D4: difficult ground", () => {
     expect(tidy({ shape: "cube", size: 5, points: L, rough: false })).toEqual({ shape: "cube", size: 5 });
   });
   it("drawn round by hand, moved by its middle; a slip is nothing", () => {
-    const t: AreaTool = new AreaTool({ token: () => undefined, bearer: () => undefined, change: (c) => (t.areas = [...t.areas.filter((a) => !c.remove.includes(a.id) && !c.put.some((p) => p.id === a.id)), ...c.put]), pick: (id) => (t.picked = id), redraw: () => undefined });
+    const t: AreaTool = new AreaTool({ feet: () => 0, token: () => undefined, bearer: () => undefined, change: (c) => (t.areas = [...t.areas.filter((a) => !c.remove.includes(a.id) && !c.put.some((p) => p.id === a.id)), ...c.put]), pick: (id) => (t.picked = id), redraw: () => undefined });
     const next: AreaKind = { shape: "patch", size: 5, color: "#aa8844", rough: true };
     Object.assign(t, { grid: GRID, next });
     const HOW = { free: true, straight: false };

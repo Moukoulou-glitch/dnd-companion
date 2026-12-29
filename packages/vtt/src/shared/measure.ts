@@ -66,6 +66,8 @@ export function rise(a: Spot, b: Spot): number {
   return q > p ? Math.max(0, q - p - tall(a)) : -Math.max(0, p - q - tall(b));
 }
 
+/** Across and up together: a step of five feet, as from square to square, takes nobody out of reach of those beside them. */
+const together = (total: number, up: number) => (Math.abs(up) <= FEET_A_SQUARE ? Math.max(total, Math.abs(up)) : Math.round(Math.hypot(total, up)));
 export interface Measured {
   /** Feet from the first place to each of the others, along the way. */
   feet: number[];
@@ -101,7 +103,7 @@ export function measure(grid: Grid, how: Diagonals, spots: readonly Spot[]): Mea
   }
   const total = feet.at(-1) ?? 0;
   const up = spots.length > 1 ? rise(spots[0]!, spots.at(-1)!) : 0;
-  return { feet, total, up, whole: up ? Math.round(Math.hypot(total, up)) : total, ...(counts(grid, how) ? { squares } : {}) };
+  return { feet, total, up, whole: together(total, up), ...(counts(grid, how) ? { squares } : {}) };
 }
 /** "36 ft (30 across, 20 up)". */
 export const inWords = (m: Measured) => (m.up ? `${m.whole} ft (${m.total} across, ${Math.abs(m.up)} ${m.up > 0 ? "up" : "down"})` : `${m.total} ft`);

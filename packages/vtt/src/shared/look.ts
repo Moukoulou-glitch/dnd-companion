@@ -51,6 +51,7 @@ interface Part extends Point {
   truth: number;
   up: number;
   top: number;
+  over: number;
   /** The ground it sees; what of that is hidden by something low; and where it sees whatever stands over the low walls. */
   area: Polygon;
   shades: Polygon[];
@@ -70,13 +71,14 @@ export interface Glowing extends Point {
   /** How high it is over the ground, as far as that takes from its reach; and how high it shines from. */
   up: number;
   high: number;
+  over: number;
 }
 /** A light on a map: its distances from feet, where it stands and how high (or who carries it, that many squares big). */
-export const glowing = (g: Glow, at: Point, cell: number, how: { up: number; high: number }, size = 1): Glowing => ({ ...g, ...how, x: at.x, y: at.y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size) });
+export const glowing = (g: Glow, at: Point, cell: number, how: { up: number; high: number; over: number }, size = 1): Glowing => ({ ...g, ...how, x: at.x, y: at.y, bright: reach(g.bright, cell, size), dim: reach(g.bright + g.dim, cell, size) });
 
-const glowKey = (g: Glowing) => `${g.x} ${g.y} ${g.bright} ${g.dim} ${g.color} ${g.effect} ${g.angle ?? 360} ${g.direction ?? 0} ${g.vivid ?? ""} ${g.up} ${g.high}`;
-/** From one point in the air to another; a ground's is at 0. */
-const away = (a: Point & { up: number }, p: Point, z: number) => Math.hypot(a.x - p.x, a.y - p.y, a.up - z);
+const glowKey = (g: Glowing) => `${g.x} ${g.y} ${g.bright} ${g.dim} ${g.color} ${g.effect} ${g.angle ?? 360} ${g.direction ?? 0} ${g.vivid ?? ""} ${g.up} ${g.high} ${g.over}`;
+/** From one point in the air to a body, or to the ground: taken to be as high there as beneath the one who looks. */
+const away = (a: Point & { up: number; over: number }, p: Point, body: Stature | undefined) => Math.hypot(a.x - p.x, a.y - p.y, body ? a.up - body.up : a.over);
 const shifted = (area: Polygon, x: number, y: number): Polygon => area.map((p) => ({ x: p.x - x, y: p.y - y }));
 
 const flat = (area: Polygon) => area.flatMap((p) => [Math.round(p.x), Math.round(p.y)]);
@@ -95,12 +97,12 @@ export class Look {
     holes: readonly Hole[] = [],
   ) {
     const pits = holes.map((h) => `${h.x} ${h.y} ${h.radius}`).join(";");
-    this.who = `${viewers.map((v) => `${v.x} ${v.y} ${v.dark} ${v.blind} ${v.truth} ${v.up} ${v.top}`).join(";")}|${pits}`;
+    this.who = `${viewers.map((v) => `${v.x} ${v.y} ${v.dark} ${v.blind} ${v.truth} ${v.up} ${v.top} ${v.over}`).join(";")}|${pits}`;
     this.key = `${this.who}|${ambient}|${glows.map(glowKey).join(";")}`;
     this.parts = viewers.flatMap((v): Part[] => {
       const { area: all, shades } = eyes.view(v, v.top);
       const over = eyes.lows ? eyes.from(v) : all;
-      const its = { x: v.x, y: v.y, up: v.up, top: v.top, shades };
+      const its = { x: v.x, y: v.y, up: v.up, top: v.top, over: v.over, shades };
       if (!holes.length) return [{ ...its, dark: Math.max(v.dark, v.blind), truth: v.truth, area: all, open: over }];
       const cut = (radius: number, to: readonly Hole[]) => {
         const one = (a: Polygon, what: string) => eyes.once(`cut ${what} ${v.x} ${v.y} ${radius} ${to.length ? pits : ""}`, () => bounded(a, v, radius, to));
@@ -129,15 +131,15 @@ export class Look {
     return body ? inside(from.open, p) && this.eyes.clear(from, high, p, body.top) : inside(from.area, p) && !about(from.shades, p.x, p.y, p.x, p.y).some((s) => inside(s, p));
   }
   private isLit(p: Point, body?: Stature): boolean {
-    return this.lit.some((l) => away(l.glow, p, body?.up ?? 0) <= l.glow.dim && this.reaches({ ...l, x: l.glow.x, y: l.glow.y }, l.glow.high, p, body));
+    return this.lit.some((l) => away(l.glow, p, body) <= l.glow.dim && this.reaches({ ...l, x: l.glow.x, y: l.glow.y }, l.glow.high, p, body));
   }
   /** Whether a point is seen: in sight, and lit or near enough for eyes that see in the dark. `body`: not of the ground there, but of what stands (or flies) on it. */
   sees = (p: Point, body?: Stature): boolean => {
     let light: boolean | undefined = this.ambient !== "dark" || undefined;
-    return this.parts.some((v) => this.reaches(v, v.top, p, body) && (away(v, p, body?.up ?? 0) <= near(v) || (light ??= this.isLit(p, body))));
+    return this.parts.some((v) => this.reaches(v, v.top, p, body) && (away(v, p, body) <= near(v) || (light ??= this.isLit(p, body))));
   };
   private within(p: Point, body: Stature | undefined, how: (v: Viewer) => number): boolean {
-    return this.viewers.some((v) => how(v) > 0 && away(v, p, body?.up ?? 0) <= how(v) && this.reaches({ ...v, ...this.eyes.view(v, v.top), open: this.eyes.from(v) }, v.top, p, body));
+    return this.viewers.some((v) => how(v) > 0 && away(v, p, body) <= how(v) && this.reaches({ ...v, ...this.eyes.view(v, v.top), open: this.eyes.from(v) }, v.top, p, body));
   }
   /** Whether truesight falls on a point: what's there is seen as it is. */
   real = (p: Point, body?: Stature): boolean => this.within(p, body, (v) => v.real);
@@ -165,12 +167,12 @@ export class Look {
     // By the middle of each square, for light and eye alike: the two sides of a wall never meet in one.
     const lit = this.eyes.once(`lit ${this.lit.map((l) => glowKey(l.glow)).join(";")}`, () => {
       const s = new Seen(seen.width, seen.height, seen.step);
-      for (const { glow, area, shades } of this.lit) s.fill(area, { x: glow.x, y: glow.y, radius: along(glow.dim, glow.up) }, undefined, shades);
+      for (const { glow, area, shades } of this.lit) s.fill(area, { x: glow.x, y: glow.y, radius: along(glow.dim, glow.over) }, undefined, shades);
       return s;
     }, true);
     this.parts.forEach((v) => {
       const { area, shades } = v;
-      const far = along(near(v), v.up);
+      const far = along(near(v), v.over);
       if (far > 0) fresh += seen.fill(area, { x: v.x, y: v.y, radius: far }, undefined, shades);
       fresh += seen.fill(area, undefined, lit, shades) + seen.outline(area, (p) => Math.hypot(p.x - v.x, p.y - v.y) <= far && !about(shades, p.x, p.y, p.x, p.y).some((s) => inside(s, p)));
     });
@@ -180,14 +182,14 @@ export class Look {
   told(): Looked {
     return this.eyes.once(`told ${this.key}`, () => ({
       ambient: this.ambient,
-      eyes: this.parts.map((v) => ({ x: Math.round(v.x), y: Math.round(v.y), dark: Math.round(along(v.dark, v.up)), truth: Math.round(along(v.truth, v.up)), area: flat(v.area), shades: v.shades.map(flat) })),
+      eyes: this.parts.map((v) => ({ x: Math.round(v.x), y: Math.round(v.y), dark: Math.round(along(v.dark, v.over)), truth: Math.round(along(v.truth, v.over)), area: flat(v.area), shades: v.shades.map(flat) })),
       // Each light by itself: when one moves, the others are as they were.
       glows: this.lit.flatMap((l) => this.eyes.once(`glow ${glowKey(l.glow)}|${this.who}`, () => this.inSight(l)) ?? []),
     }));
   }
   private inSight({ glow, area, shades }: { glow: Glowing; area: Polygon; shades: Polygon[] }): Looked["glows"][number] | undefined {
     // As far as it goes along the ground, from however high.
-    const g = { ...glow, bright: along(glow.bright, glow.up), dim: along(glow.dim, glow.up) };
+    const g = { ...glow, bright: along(glow.bright, glow.over), dim: along(glow.dim, glow.over) };
     if (!g.dim) return undefined;
     const S = GLOW_STEP;
     const [x0, y0] = [Math.floor((g.x - g.dim) / S), Math.floor((g.y - g.dim) / S)];

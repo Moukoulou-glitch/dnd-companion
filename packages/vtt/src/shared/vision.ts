@@ -9,6 +9,8 @@ export interface Wall {
   by: number;
   /** How high it reaches, in the map's pixels (none: past everything). */
   top?: number | undefined;
+  /** The ground it stands on, when that isn't the scene's own. */
+  base?: number | undefined;
 }
 export interface Point {
   x: number;

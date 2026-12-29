@@ -1,3 +1,4 @@
+import { over } from "./shared/ground";
 import { Container, Graphics, GraphicsContext, GraphicsPath, Matrix, Sprite, Text, Texture } from "pixi.js";
 import { imageUrl } from "./api";
 import type { Faint, Vitals } from "./shared/live";
@@ -10,9 +11,9 @@ import { KINDS, inWords, type Kind, type Marks } from "./shared/turns";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean; /** The conditions on it, by name. */ signs?: string[]; /** What surrounds it. */ auras?: Aura[] | undefined; /** The auras it stands in. */ within?: Within[] | undefined };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; /** How high the ground is beneath it. */ ground?: number | undefined; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean; /** The conditions on it, by name. */ signs?: string[]; /** What surrounds it. */ auras?: Aura[] | undefined; /** The auras it stands in. */ within?: Within[] | undefined };
 /** The DM's, with the name to show (its own label, or its character's). */
-export type Shown = Token & { name: string; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
+export type Shown = Token & { name: string; /** How high the ground is beneath it. */ ground?: number | undefined; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
 /** How much of one that's not quite there is seen, and how much that comes and goes; and what's said of it. */
 const FAINT: Record<Faint, { alpha: number; by: number; text: string }> = {
@@ -296,9 +297,9 @@ export class TokenLayer {
     const m = this.made.get(id);
     return m && { x: m.x + m.out * m.token.size * this.cell, y: m.y, size: m.token.size };
   }
-  standing(id: string): { x: number; y: number; size: number; height?: number } | undefined {
+  standing(id: string): { x: number; y: number; size: number; height?: number; ground?: number } | undefined {
     const m = this.made.get(id);
-    return m && { x: m.x, y: m.y, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}) };
+    return m && { x: m.x, y: m.y, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}), ...(m.token.ground ? { ground: m.token.ground } : {}) };
   }
   /** Where it's going: where a hand has it now, or where it stands. */
   heading(id: string): { x: number; y: number; size: number } | undefined {
@@ -556,7 +557,8 @@ export class TokenLayer {
     // Too small for any of it.
     const bottom = y + side / 2;
     if (low) side = Math.min(side, 17);
-    const high = m.token.height ?? 0;
+    // Who stands on a hill isn't up in the air.
+    const high = over(m.token);
     m.high.visible = !!high && side >= 26;
     if (m.high.visible) {
       // At its upper left: which way, and how many feet.

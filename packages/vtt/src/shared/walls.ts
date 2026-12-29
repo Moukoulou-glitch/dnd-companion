@@ -3,6 +3,7 @@
  * a player is never sent one. A wall is a chain of corners; one whose ends meet is closed.
  */
 import { z } from "zod";
+import { FLAT, type Feet } from "./ground";
 import { MAP_SIDE } from "./table";
 import { feetToPx } from "./tall";
 import type { Wall as Side } from "./vision";
@@ -38,8 +39,13 @@ const same = (a: Corner, b: Corner, by = 0.5) => Math.hypot(a[0] - b[0], a[1] - 
 const far = (a: Corner, b: Corner) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** What stops the eye, piece by piece: walls, and doors that are shut. `cell`: the grid's, for how high the low ones are. */
-export function blocks(walls: Wall[], cell = 100): Side[] {
-  return walls.flatMap((w) => (w.kind === "window" || (w.kind === "door" && w.open) ? [] : w.points.slice(1).map((b, i) => ({ ax: w.points[i]![0], ay: w.points[i]![1], bx: b[0], by: b[1], ...(w.kind === "wall" && w.top !== undefined ? { top: feetToPx(w.top, cell) } : {}) }))));
+/** `ground`: a low wall stands on it, so high over it as it's said to be. */
+export function blocks(walls: Wall[], cell = 100, ground: Feet = FLAT): Side[] {
+  const low = (top: number, a: Corner, b: Corner) => {
+    const base = ground((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    return { top: feetToPx(base + top, cell), ...(base ? { base: feetToPx(base, cell) } : {}) };
+  };
+  return walls.flatMap((w) => (w.kind === "window" || (w.kind === "door" && w.open) ? [] : w.points.slice(1).map((b, i) => ({ ax: w.points[i]![0], ay: w.points[i]![1], bx: b[0], by: b[1], ...(w.kind === "wall" && w.top !== undefined ? low(w.top, w.points[i]!, b) : {}) }))));
 }
 
 /** The nearest corner of any wall within `by` of a point: new ones join on to it. */

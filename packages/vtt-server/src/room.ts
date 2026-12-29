@@ -7,7 +7,7 @@ import { COVERED, OPEN, bytesOf, fromText, openAt, tileIndex, toText, tokenOpen,
 import { FULL_AT_ONCE, MINIS_AT_ONCE, MINI_Z, SEEN_STEP, blockSeen, packBits, seenOf, tokenInSight, unpackBits } from "../../vtt/src/shared/blocks";
 import type { Seen } from "../../vtt/src/shared/vision";
 import { Eyes } from "../../vtt/src/shared/eyes";
-import { Heights, ZONES_MAX, Zone, type Ground, type GroundChange, type SeenZone } from "../../vtt/src/shared/ground";
+import { FLAT, Heights, feetOf, settled, type Feet, ZONES_MAX, Zone, type Ground, type GroundChange, type SeenZone } from "../../vtt/src/shared/ground";
 import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsChange } from "../../vtt/src/shared/lights";
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
@@ -115,7 +115,7 @@ function gridOf(text: string | null): Grid {
 const sceneOut = (r: SceneRow): Scene => ({ id: r.id, name: r.name, map: { id: r.map, width: r.width, height: r.height }, grid: gridOf(r.grid), updatedAt: r.updated_at });
 const SCENES = "SELECT s.id, s.name, s.updated_at, s.grid, m.id AS map, m.width, m.height FROM scenes s JOIN maps m ON m.num = s.map";
 
-const stopAt = (t: { x: number; y: number; height?: number | undefined }): Stop => ({ x: t.x, y: t.y, ...(t.height ? { height: t.height } : {}) });
+const stopAt = (t: { x: number; y: number; height?: number | undefined }, ground: number): Stop => ({ x: t.x, y: t.y, ...(t.height ? { height: t.height } : {}), ...(ground ? { ground } : {}) });
 export class RoomStore {
   private readonly sql: Sql;
   /** What was read since the last change. Nobody else writes here, so until then it's still so; each row read counts against the day's. */
@@ -175,6 +175,11 @@ export class RoomStore {
     sql.exec("CREATE TABLE IF NOT EXISTS covers (scene TEXT PRIMARY KEY, is_on INTEGER NOT NULL, edition INTEGER NOT NULL, shapes TEXT NOT NULL, states TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS cut_tiles (scene TEXT NOT NULL, tile INTEGER NOT NULL, edition INTEGER NOT NULL, type TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY (scene, tile, edition))");
     sql.exec("CREATE TABLE IF NOT EXISTS tiles (key INTEGER PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL)");
+    // Once: heights were first only drawn, and tokens stood on them as if they weren't there.
+    if (!this.rows("SELECT value FROM state WHERE key = 'stood'").length) {
+      for (const { scene } of this.rows<{ scene: string }>("SELECT DISTINCT scene FROM ground")) this.carried(scene, FLAT);
+      this.sql.exec("INSERT INTO state (key, value) VALUES ('stood', 'yes')");
+    }
   }
   private rows<T>(query: string, ...values: unknown[]): T[] {
     // Pictures aren't kept, only what's asked for all the time.
@@ -304,8 +309,32 @@ export class RoomStore {
     });
     return { ok: true, value: { edition: this.groundEdition(scene), zones } };
   }
+  private grounds?: { key: string; feet: Feet } | undefined;
+  /** How high the ground is at any point of a scene. */
+  private feet(scene: string | undefined): Feet {
+    if (!scene) return FLAT;
+    const key = `${scene} ${this.groundEdition(scene)}`;
+    if (this.grounds?.key !== key) {
+      const g = this.ground(scene);
+      this.grounds = { key, feet: feetOf(g.ok ? g.value.zones : []) };
+    }
+    return this.grounds.feet;
+  }
+  /** The ground has changed under a scene's tokens: who stood on it stands on it still. */
+  private carried(scene: string, was: Feet) {
+    const is = this.feet(scene);
+    for (const { id, face: _, height = 0, ...t } of this.tokensOf(scene)) {
+      const to = settled(height, was(t.x, t.y), is(t.x, t.y));
+      if (to !== height) this.sql.exec("UPDATE tokens SET data = ? WHERE id = ?", JSON.stringify({ ...t, ...(to ? { height: to } : {}) }), id);
+    }
+  }
+  private tokensOf(scene: string): Token[] {
+    const all = this.tokens(scene);
+    return all.ok ? all.value.tokens : [];
+  }
   changeGround(scene: string, { remove, put }: GroundChange): RoomAnswer<{ edition: number }> {
     if (!this.scene(scene)) return { ok: false, error: "not-found" };
+    const was = this.feet(scene);
     const after = new Set(this.rows<{ id: string }>("SELECT id FROM ground WHERE scene = ?", scene).map((r) => r.id));
     for (const id of remove) after.delete(id);
     for (const z of put) after.add(z.id);
@@ -314,6 +343,7 @@ export class RoomStore {
     for (const z of put) this.sql.exec("INSERT OR REPLACE INTO ground (scene, id, data) VALUES (?, ?, ?)", scene, z.id, JSON.stringify(z));
     const edition = this.groundEdition(scene) + 1;
     this.sql.exec("INSERT OR REPLACE INTO ground_editions (scene, edition) VALUES (?, ?)", scene, edition);
+    this.carried(scene, was);
     return { ok: true, value: { edition } };
   }
   private heights?: { key: string; of: Heights } | undefined;
@@ -463,19 +493,19 @@ export class RoomStore {
     const key = `${scene.id} ${whose === "screen" ? `screen ${one ?? ""}` : s.shared ? `shared ${whose.join()}` : whose.join()}`;
     const had = this.looks.get(key);
     if (had) return had;
-    const eyes = this.eyes.at(scene.id, this.wallsEdition(scene.id), scene, () => {
+    const eyes = this.eyes.at(scene.id, `${this.wallsEdition(scene.id)} ${this.groundEdition(scene.id)}`, scene, () => {
       const w = this.walls(scene.id);
       return w.ok ? w.value.walls : [];
-    }, gridOf(scene.grid).size);
-    const all = this.tokens(scene.id);
-    const tokens = all.ok ? all.value.tokens : [];
+    }, gridOf(scene.grid).size, this.feet(scene.id));
+    const feet = this.feet(scene.id);
+    const tokens = this.tokensOf(scene.id);
     const cell = gridOf(scene.grid).size;
     // One that hides still sees, for its own player.
     const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(t.character) || (s.shared && !t.hidden)));
-    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf(this.standing(t), cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
+    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf({ ...this.standing(t), ground: feet(t.x, t.y) }, cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
-    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell, lampSet(l.height, cell)) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, lampHeld(t, cell), t.size) }] : []))];
+    const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell, lampSet(l.height, cell, feet(l.x, l.y))) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, lampHeld({ ...t, ground: feet(t.x, t.y) }, cell), t.size) }] : []))];
     const look = new Look(eyes, viewers, glows.filter((x) => !x.g.darkness).map((x) => x.at), s.ambient, glows.filter((x) => x.g.darkness).map((x) => ({ x: x.at.x, y: x.at.y, radius: x.at.bright })));
     this.looks.set(key, look);
     return look;
@@ -548,12 +578,17 @@ export class RoomStore {
   private cutTile(scene: string, tile: number, edition: number) {
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM cut_tiles WHERE scene = ? AND tile = ? AND edition <= ? ORDER BY edition DESC LIMIT 1", scene, tile, edition)[0];
   }
+  /** A door as a body to be seen: standing on whatever ground is there. */
+  private doorway(scene: SceneRow, p: { x: number; y: number }) {
+    const [cell, g] = [gridOf(scene.grid).size, this.feet(scene.id)(p.x, p.y)];
+    return { over: 0, up: feetToPx(g, cell), top: feetToPx(g + DOOR_FEET, cell) };
+  }
   /** A door tried by a player. Not one they see: nothing happens, and nothing is said. */
   tryDoor(characters: string[], id: string, open: boolean): "done" | "locked" | undefined {
     const shown = this.shown();
     const row = shown ? this.scene(shown) : undefined;
     const look = row && this.inSight(row, characters);
-    const door = look && this.eyes.doors((p) => look.sees(p, { up: 0, top: feetToPx(DOOR_FEET, gridOf(row.grid).size) })).find((d) => d.id === id);
+    const door = look && this.eyes.doors((p) => look.sees(p, this.doorway(row, p))).find((d) => d.id === id);
     if (!row || !door || !!door.open === open) return undefined;
     if (door.locked) return "locked";
     return this.changeWalls(row.id, { remove: [], put: [{ ...door, open }] }).ok ? "done" : undefined;
@@ -731,6 +766,7 @@ export class RoomStore {
     const over = this.coveredBy(id);
     const people = new Map(this.rows<{ character: string; name: string | null; vitals: string | null }>("SELECT character, name, vitals FROM people").map((r) => [r.character, r]));
     const all = this.tokens(id);
+    const feet = this.feet(id);
     const through = whose === "screen" ? (this.through() ?? null) : undefined;
     /** Which side each is on, for whom an aura is: said to nobody. */
     const sides = new Map<string, Pick<Standing, "side" | "down">>();
@@ -750,11 +786,11 @@ export class RoomStore {
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, it)) ? "invisible" : undefined;
       const auras = auraTo(t) !== "all" ? [] : t.character ? (this.vitals(t.character)?.auras ?? []) : aurasOfSpells([...(monster?.effects ?? []), monster?.concentration]);
       sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
+      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y) ? { ground: feet(t.x, t.y) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
     });
     const inside = seen.some((t) => t.auras) ? within(seen.map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
     const tokens = seen.map((t) => (inside[t.id] ? { ...t, within: inside[t.id]! } : t));
-    const doors = (look ? this.eyes.doors((p) => look.sees(p, { up: 0, top: feetToPx(DOOR_FEET, grid.size) })) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
+    const doors = (look ? this.eyes.doors((p) => look.sees(p, this.doorway(row, p))) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },
       tokens,
@@ -858,10 +894,13 @@ export class RoomStore {
       }),
     );
   }
+  private stop(t: Token): Stop {
+    return stopAt(t, this.feet(this.sceneOf(t.id))(t.x, t.y));
+  }
   private upTo(w: Way, t: Token): Way {
     const last = w.stops.at(-1)!;
     if (Math.hypot(last.x - t.x, last.y - t.y) < 1 && (last.height ?? 0) === (t.height ?? 0)) return w;
-    return { ...w, stops: [...w.stops.slice(-(STOPS_MAX - 1)), { ...stopAt(t), free: true }] };
+    return { ...w, stops: [...w.stops.slice(-(STOPS_MAX - 1)), { ...this.stop(t), free: true }] };
   }
   /** A player's: their own alone. Where a monster came from isn't theirs to know. */
   waysOf(whose: Whose): Record<string, Way> {
@@ -877,9 +916,9 @@ export class RoomStore {
   private stepped(was: Token, now: Token) {
     if (!this.counting() || !this.itsTurn(now)) return;
     const w = this.waysKept()[now.id];
-    const way: Way = w ? this.upTo(w, was) : { stops: [stopAt(was)], dash: 0 };
+    const way: Way = w ? this.upTo(w, was) : { stops: [this.stop(was)], dash: 0 };
     const [before, last] = [way.stops.at(-2), way.stops.at(-1)!];
-    const step: Stop = { ...stopAt(now), ...(way.how ? { how: way.how } : {}) };
+    const step: Stop = { ...this.stop(now), ...(way.how ? { how: way.how } : {}) };
     const same = (a: Stop, b: Stop) => Math.hypot(a.x - b.x, a.y - b.y) < 1;
     // Higher and higher, five feet at a time: one step.
     const rising = before && !last.free && same(before, last) && same(last, step) && last.how === step.how;
@@ -892,7 +931,7 @@ export class RoomStore {
     const t = this.token(id);
     if (!t || !this.counting() || !this.itsTurn(t)) return false;
     const kept = this.waysKept()[id];
-    const w: Way = kept ? this.upTo(kept, t) : { stops: [stopAt(t)], dash: 0 };
+    const w: Way = kept ? this.upTo(kept, t) : { stops: [this.stop(t)], dash: 0 };
     const last = w.stops.at(-1)!;
     if (act.do === "dash") this.keepWay(id, { ...w, dash: act.dash });
     else if (act.do === "how") {
@@ -901,7 +940,7 @@ export class RoomStore {
     } else if (act.do === "calm") {
       const { calm: _, ...rest } = w;
       this.keepWay(id, { ...rest, ...(act.calm ? { calm: true } : {}) });
-    } else if (act.do === "again") this.keepWay(id, { ...w, stops: [stopAt(t)], dash: 0 });
+    } else if (act.do === "again") this.keepWay(id, { ...w, stops: [this.stop(t)], dash: 0 });
     else if (w.stops.length < 2) return false;
     else if (act.do === "free") {
       const { free, ...step } = last;
@@ -1020,7 +1059,9 @@ export class RoomStore {
     const look = token.character ? this.rows<{ data: string }>("SELECT data FROM looks WHERE character = ?", token.character)[0] : undefined;
     // One that goes by its character's size starts from one square, the place it was given; it grows from there.
     const kept = look ? (JSON.parse(look.data) as { fixed?: boolean }) : {};
-    const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...kept, ...(kept.fixed === false ? { size: 1 } : {}), ...token });
+    // Set down on the ground, unless it's said to be up in the air.
+    const height = token.height ?? this.feet(scene)(token.x, token.y);
+    const t = TokenData.safeParse({ ...PLAIN_TOKEN, ...kept, ...(kept.fixed === false ? { size: 1 } : {}), ...token, ...(height ? { height } : {}) });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
     const id = crypto.randomUUID();
     const made = this.named(this.asBig(t.data, scene));
@@ -1035,6 +1076,9 @@ export class RoomStore {
     if (face?.base && !this.hasImage(face.base)) return { ok: false, error: "bad-request" };
     const t = TokenData.safeParse({ ...now, ...change });
     if (!t.success || !this.hasImage(t.data.image) || !this.hasImage(t.data.truly?.image ?? null)) return { ok: false, error: "bad-request" };
+    const feet = this.feet(this.sceneOf(id));
+    // The ground carries whoever stands on it, up a hill and down again.
+    if (!("height" in change)) t.data.height = settled(was.height ?? 0, feet(was.x, was.y), feet(t.data.x, t.data.y));
     if (!t.data.height) delete t.data.height;
     if (t.data.speed == null) delete t.data.speed;
     if (!t.data.shares) delete t.data.shares;

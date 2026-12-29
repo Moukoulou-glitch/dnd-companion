@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { dmName } from "@dnd/vtt-contract";
-import { HeightField } from "./HeightField";
+import { TokenHeight } from "./TokenHeight";
 import { Conditions, HurtForm, type Hurt } from "./HurtForm";
 import { named } from "./RulerPanel";
 import { SentNote } from "./SentNote";
@@ -83,7 +83,7 @@ export function TokenMenu({ at, token, group, here, marks, changes, change, face
         </>
       )}
       {all.length === 1 && faces}
-      {all.length === 1 && <HeightField value={token.height ?? 0} set={(height) => change(token.id, { height })} label="Height (ft)" />}
+      {all.length === 1 && <TokenHeight token={token} set={(height) => change(token.id, { height })} />}
       <div className="menu-do">
         <button type="button" className="plain" onClick={() => (all.forEach((t) => change(t.id, { hidden: !unseen })), close())}>
           {unseen ? "Reveal" : "Hide"}

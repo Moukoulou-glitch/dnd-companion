@@ -89,7 +89,7 @@ describe("E9: over a low wall", () => {
     expect([above.sees({ x: 1200, y: 1000 }), above.sees({ x: 1520, y: 1000 })]).toEqual([true, false]);
     const told = above.told();
     expect(told.glows[0]!.dim).toBe(Math.round(along(850, 600)));
-    expect(lampSet(undefined, CELL)).toEqual({ up: 0, high: 120 });
+    expect(lampSet(undefined, CELL)).toEqual({ over: 0, up: 0, high: 120 });
     // Darkvision too.
     const bat = new Look(eyes, [viewer(500, 500, { height: 50 }, { darkvision: 60 })], [], "dark");
     expect([bat.sees({ x: 800, y: 500 }), bat.sees({ x: 1300, y: 500 }), tokenInSight(bat.sees, CELL, body(950, 500, { height: 50 }))]).toEqual([true, false, true]);

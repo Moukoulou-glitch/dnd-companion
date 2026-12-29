@@ -29,8 +29,8 @@ describe("D2: how far, by height too", () => {
   it("a creature is as tall as it's wide: from its nearest level", () => {
     const giant = who("g", 0, 0, 0, 3);
     expect(far(giant, who("b", 3, 0, 10))).toBe("5 ft");
-    expect(far(giant, who("b", 3, 0, 15))).toBe("7 ft (5 across, 5 up)");
-    expect(far(who("b", 3, 0, 15), giant)).toBe("7 ft (5 across, 5 down)");
+    expect(far(giant, who("b", 3, 0, 15))).toBe("5 ft (5 across, 5 up)");
+    expect(far(who("b", 3, 0, 15), giant)).toBe("5 ft (5 across, 5 down)");
   });
   it("a place on the map is on the ground", () => {
     const { id: _, ...flyer } = who("f", 0, 0, 30);

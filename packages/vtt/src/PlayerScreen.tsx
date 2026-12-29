@@ -5,7 +5,7 @@ import { bytesOf, fromText } from "./shared/fog";
 import { unpackBits } from "./shared/blocks";
 import { Eye } from "./Eye";
 import { FightList } from "./FightList";
-import { HeightField } from "./HeightField";
+import { TokenHeight } from "./TokenHeight";
 import { HEIGHT_MAX, HEIGHT_MIN } from "./shared/table";
 import { HandoutView } from "./HandoutView";
 import { Thumb } from "./HandoutsPanel";
@@ -22,7 +22,7 @@ import { marksOf } from "./shared/turns";
 import { warnings, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
-import type { SeenZone } from "./shared/ground";
+import { FLAT, feetSeen, over, settled, type SeenZone } from "./shared/ground";
 import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -58,12 +58,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [locked, setLocked] = useState(0);
   const [alone, setAlone] = useState(0);
   /** Moved here, not yet heard back. */
-  const [moved, setMoved] = useState<Record<string, { x?: number; y?: number; height?: number }>>({});
+  const [moved, setMoved] = useState<Record<string, { x?: number; y?: number; height?: number; ground?: number }>>({});
   const [selected, setSelected] = useState<string>();
   const [zoom, setZoom] = useState(100);
   const [missing, setMissing] = useState(false);
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
+  const zones = ground && ground.scene === table?.scene?.id ? ground.zones : undefined;
+  const feet = useMemo(() => (zones ? feetSeen(zones) : FLAT), [zones]);
   const room = useRoom(campaign, (m) => {
     ruler.heard(m);
     if (m.type === "table") {
@@ -107,8 +109,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     return !!own;
   };
   const ping = pinger(view, room.say, false);
-  const latest = useRef({ tokens, room, raise, ping });
-  latest.current = { tokens, room, raise, ping };
+  const latest = useRef({ tokens, room, raise, ping, feet });
+  latest.current = { tokens, room, raise, ping, feet };
   const map = table?.scene?.map;
   useEffect(() => {
     if (!map) return;
@@ -120,7 +122,12 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       mayMove: (id) => latest.current.room.live && !!latest.current.tokens.find((t) => t.id === id)?.mine,
       drag: (id, x, y) => void latest.current.room.say({ type: "drag", token: id, x, y }),
       move: (id, x, y) => {
-        if (latest.current.room.say({ type: "move", token: id, x, y })) setMoved((m) => ({ ...m, [id]: { ...m[id], x, y } }));
+        if (latest.current.room.say({ type: "move", token: id, x, y })) {
+          const { tokens, feet } = latest.current;
+          const t = tokens.find((t) => t.id === id);
+          const g = feet(x, y);
+          setMoved((m) => ({ ...m, [id]: { ...m[id], x, y, ...(t ? { ground: g, height: settled(t.height ?? 0, t.ground ?? 0, g) } : {}) } }));
+        }
       },
       raise: (by) => latest.current.raise(by),
       remove: () => undefined,
@@ -154,13 +161,12 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down, shares: !!(t.shares || t.numbers?.shares) })),
     [tokens, fight],
   );
-  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, true);
+  const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, feet, true);
   useMapKeys(view, shared || !map ? undefined : ping, !shared && mover && (table?.ways[mover.id]?.stops.length ?? 0) > 1 ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
   const { crowded, close: uncrowd } = useEnded(fight?.begun ? `${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, table?.scene?.grid.size ?? 100);
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
-  const zones = ground && ground.scene === table?.scene?.id ? ground.zones : undefined;
-  useEffect(() => view.current?.setGround(zones ?? [], shared || hills), [zones, hills, shared, map?.id]);
+  useEffect(() => view.current?.setGround(zones ?? [], shared || hills, feet), [zones, hills, shared, map?.id]);
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
   useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
@@ -314,7 +320,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
               way={table?.ways[mover.id]}
               counted={walked}
               speeds={speeds}
-              high={(mover.height ?? 0) > 0}
+              high={over(mover) > 0}
               notes={prone ? [`Prone: standing up costs half your speed (${Math.floor((speeds?.walk ?? 0) / 2)} ft); otherwise you crawl`] : []}
               act={(act) => void room.say({ type: "way", token: mover.id, act })}
             />
@@ -360,7 +366,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       )}
       {own && !ruler.on && !listed && !shared && (
         <section className="panel slim" aria-label={`Your token: ${own.name}`}>
-          <HeightField value={own.height ?? 0} set={fly} label="Your height (ft)" />
+          <TokenHeight token={own} set={fly} label="You, over the ground (ft)" />
         </section>
       )}
       {listed && handouts.all.length > 0 && (

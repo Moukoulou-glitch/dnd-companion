@@ -10,7 +10,7 @@ import { AreaLayer } from "./AreaLayer";
 import type { Bearer, SeenArea } from "./shared/areas";
 import { WayLayer, type Walked } from "./WayLayer";
 import { GroundLayer } from "./GroundLayer";
-import type { SeenZone } from "./shared/ground";
+import { FLAT, type Feet, type SeenZone } from "./shared/ground";
 import { PingLayer } from "./PingLayer";
 import { RulerLayer } from "./RulerLayer";
 import { blockStates, tokenInSight } from "./shared/blocks";
@@ -79,6 +79,7 @@ export interface Trying {
   /** Those that carry a light, and the senses of the one selected, in feet. */
   tokens: (Drawn & { glow?: Glow | null | undefined })[];
   senses: Record<string, number> | undefined;
+  feet: Feet;
 }
 const KEEP = 400;
 /** Packs of tiles on their way at once. */
@@ -111,6 +112,8 @@ export class MapView {
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
   private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
+  /** How high the ground is at a point, as far as it's known here. */
+  feet: Feet = FLAT;
   private readonly hills = new GroundLayer(() => this.app.renderer.resolution);
   private readonly pings = new PingLayer(() => this.app.renderer.resolution);
   /** Where the pointer is over the map, on the screen. */
@@ -364,7 +367,8 @@ export class MapView {
     this.ask();
   }
   /** How high the ground lies; `shown`: whether it's drawn. */
-  setGround(zones: readonly SeenZone[], shown: boolean) {
+  setGround(zones: readonly SeenZone[], shown: boolean, feet: Feet) {
+    this.feet = this.spread.feet = feet;
     this.hills.set(zones);
     this.hills.all.visible = shown;
     this.ask();
@@ -395,7 +399,7 @@ export class MapView {
   }
   /** All who stand at a point, to pick one of. */
   allAt(x: number, y: number): (Bearer & { id: string; name: string })[] {
-    return this.tokens.all(x, y).map((t) => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) }));
+    return this.tokens.all(x, y).map((t) => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}), ...(t.ground ? { ground: t.ground } : {}) }));
   }
   tokenAt(x: number, y: number): (Bearer & { id: string }) | undefined {
     const t = this.tokens.at(x, y);
@@ -410,7 +414,7 @@ export class MapView {
   tryEyes(t: Trying | undefined) {
     this.eyes = t;
     this.eyesDrawn = undefined;
-    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls, this.grid.size);
+    if (t) this.theirs.at("tried", ++this.tries, this.map, () => t.walls, this.grid.size, t.feet);
     this.ask();
   }
   private look1() {
@@ -425,7 +429,7 @@ export class MapView {
     this.tokens.eyes = undefined;
     if (!t || !at) return this.unveil();
     const cell = this.grid.size;
-    const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1, how: lampSet(l.height, cell) })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size, how: lampHeld(k, cell) }] : []))];
+    const glows = [...t.lights.filter((l) => !l.off).map((l) => ({ g: l, x: l.x, y: l.y, size: 1, how: lampSet(l.height, cell, t.feet(l.x, l.y)) })), ...t.tokens.flatMap((k) => (k.glow && !k.hidden ? [{ g: k.glow, ...(this.tokens.shownAt(k.id) ?? k), size: k.size, how: lampHeld(k, cell) }] : []))];
     const lit = glows.map(({ g, x, y, size, how }) => ({ dark: !!g.darkness, at: glowing(g, { x, y }, cell, how, size) }));
     const standing = (o: Drawn) => ({ ...o, prone: isProne(o.numbers?.conditions) });
     const look = new Look(
@@ -588,7 +592,7 @@ export class MapView {
         this.flame = undefined;
         this.ask();
       }, 66);
-    this.hills.draw(this.grid.size, this.scale);
+    this.hills.draw(this.grid.size, this.scale, (x, y) => !!this.tokens.at(x, y));
     this.drawDoors();
     this.want();
     this.lines();

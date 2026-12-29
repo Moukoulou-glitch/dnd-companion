@@ -7,7 +7,7 @@ import type { Changes } from "./useChanges";
 import { FighterPart } from "./FightDm";
 import { SentNote } from "./SentNote";
 import { TurnChips } from "./TurnChips";
-import { HeightField } from "./HeightField";
+import { TokenHeight } from "./TokenHeight";
 import { named } from "./RulerPanel";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
@@ -354,7 +354,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
           ))}
         </select>
       </label>
-      <HeightField value={token.height ?? 0} set={(height) => change({ height })} />
+      <TokenHeight token={token} set={(height) => change({ height })} />
       <div className="row">
         <label className="stack grow">
           <span>Shape</span>

@@ -19,7 +19,7 @@ export class RulerTool implements Tool {
   private press?: { p: Corner; dragging: boolean } | undefined;
   private scale = 1;
   /** `token`: who stands at a point: measured from the side of them that's nearest. */
-  constructor(private readonly on: { token(x: number, y: number): Spot | undefined; changed(r: Ruler | undefined): void }) {}
+  constructor(private readonly on: { token(x: number, y: number): Spot | undefined; /** How high the ground is there. */ feet?(x: number, y: number): number; changed(r: Ruler | undefined): void }) {}
 
   /** What's measured now. */
   get ruler(): Ruler | undefined {
@@ -37,7 +37,11 @@ export class RulerTool implements Tool {
   }
   private spot(p: Corner, how: How): Spot {
     const [x, y] = p;
-    return (how.free ? undefined : this.on.token(x, y)) ?? (how.free ? { x, y } : spotAt(this.grid, this.diagonals, x, y));
+    const who = how.free ? undefined : this.on.token(x, y);
+    if (who) return who;
+    const at = how.free ? { x, y } : spotAt(this.grid, this.diagonals, x, y);
+    const height = this.on.feet?.(at.x, at.y);
+    return { ...at, ...(height ? { height } : {}) };
   }
   /** Another of those standing where it starts, or where it ends. */
   swap(end: "first" | "last", s: Spot) {

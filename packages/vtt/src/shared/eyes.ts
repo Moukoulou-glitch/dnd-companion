@@ -1,4 +1,5 @@
 import { clears, shade, sight, splitWalls, type Point, type Polygon, type View, type Wall as Side } from "./vision";
+import { FLAT, type Feet } from "./ground";
 import { blocks, type Wall } from "./walls";
 
 /** What's in sight of a point of a scene, worked out once for each place and each change of the walls. */
@@ -14,7 +15,7 @@ export class Eyes {
   private readonly views = new Map<string, View>();
 
   /** Which scene, and its walls when they aren't the ones already here. */
-  at(scene: string, edition: number, map: { width: number; height: number }, read: () => Wall[], /** The grid's: heights are in feet. */ cell = 100): this {
+  at(scene: string, edition: number | string, map: { width: number; height: number }, read: () => Wall[], /** The grid's: heights are in feet. */ cell = 100, ground: Feet = FLAT): this {
     const key = `${scene} ${edition} ${cell}`;
     if (key === this.key) return this;
     this.key = key;
@@ -26,7 +27,7 @@ export class Eyes {
     this.big.clear();
     const { width: w, height: h } = map;
     // Nothing's seen past the map's own edge.
-    const all = blocks(this.walls, cell);
+    const all = blocks(this.walls, cell, ground);
     this.low = all.filter((s) => s.top !== undefined);
     this.tops = [...new Set(this.low.map((s) => s.top!))].sort((a, b) => a - b);
     this.sides = splitWalls([...all, { ax: 0, ay: 0, bx: w, by: 0 }, { ax: w, ay: 0, bx: w, by: h }, { ax: w, ay: h, bx: 0, by: h }, { ax: 0, ay: h, bx: 0, by: 0 }]);
@@ -75,7 +76,7 @@ export class Eyes {
       if (this.views.size > 300) this.views.clear();
       const area = this.from(p, range, eye);
       const past = this.cell * 0.04;
-      this.views.set(key, (v = { area, shades: this.low.flatMap((w) => shade(p, eye, w, area, range * Math.SQRT2, past)) }));
+      this.views.set(key, (v = { area, shades: this.low.flatMap((w) => shade(p, eye - (w.base ?? 0), w.base ? { ...w, top: w.top! - w.base } : w, area, range * Math.SQRT2, past)) }));
     }
     return v;
   }

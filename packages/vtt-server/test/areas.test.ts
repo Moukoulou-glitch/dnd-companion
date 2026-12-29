@@ -104,7 +104,7 @@ describe("D3: the tool", () => {
   function hand(next: AreaKind & { self?: boolean }) {
     const mage = who("mage", 2, 2);
     let picked: string | undefined;
-    const t: AreaTool = new AreaTool({ token: (x, y) => (Math.hypot(x - mage.x, y - mage.y) < 50 ? mage : undefined), bearer: () => mage, change: (c) => (t.areas = [...t.areas.filter((a) => !c.remove.includes(a.id) && !c.put.some((p) => p.id === a.id)), ...c.put]), pick: (id) => (t.picked = picked = id), redraw: () => undefined });
+    const t: AreaTool = new AreaTool({ feet: () => 0, token: (x, y) => (Math.hypot(x - mage.x, y - mage.y) < 50 ? mage : undefined), bearer: () => mage, change: (c) => (t.areas = [...t.areas.filter((a) => !c.remove.includes(a.id) && !c.put.some((p) => p.id === a.id)), ...c.put]), pick: (id) => (t.picked = picked = id), redraw: () => undefined });
     Object.assign(t, { grid: GRID, next });
     const go = (...ps: [number, number][]) => {
       t.down(ps[0]!, FREE, true);
