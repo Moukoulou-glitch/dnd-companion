@@ -1,5 +1,6 @@
 /** What a backup of a scene holds, beside its pictures. */
 import { z } from "zod";
+import { AREAS_MAX, Area } from "./areas";
 import { SHAPES_MAX, Shape } from "./fog";
 import { ZONES_MAX, Zone } from "./ground";
 import { LIGHTS_MAX, Light } from "./lights";
@@ -21,6 +22,8 @@ export const Backup = z.object({
   lights: z.array(Light).max(LIGHTS_MAX),
   /** Older ones have none. */
   ground: z.array(Zone).max(ZONES_MAX).default([]),
+  /** E7: areas that stay where they are (a hazard, a trap: set again, noticed by nobody). Older ones have none. */
+  areas: z.array(Area).max(AREAS_MAX).default([]),
   cover: z.object({ on: z.boolean(), shapes: z.array(Shape).max(SHAPES_MAX) }),
 });
 export type Backup = z.infer<typeof Backup>;

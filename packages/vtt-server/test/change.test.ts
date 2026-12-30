@@ -183,3 +183,45 @@ describe("5b: what the DM does to a character from the map", () => {
     same();
   }, 30_000);
 });
+
+describe("E7: an area on the map asks a player for a save", () => {
+  const area = "11111111-1111-4111-8111-111111111111";
+  const cloud = { do: "ask" as const, area, name: "Stinking Cloud", character: "beren", ability: "con" as const, dc: 15, damage: { amount: 9, type: "poison" }, half: true, magical: true, condition: "poisoned" };
+  const on = () => phone(DM, "PUT", "/api/admin/campaigns/Red/active", { active: true });
+  const ask = async (more: object = {}, as = DM) => tabletop.hazard!(as, red, { ...cloud, ...more } as never);
+  const answered = async (id: string, success: boolean) => phone(ELENI, "POST", `/api/asks/${id}/move`, { side: "target", seq: 0, move: { kind: "save" }, next: "done", answer: { used: [], success } });
+  it("their phone gets it as a save to make, and the map hears how it went", async () => {
+    await on();
+    const r = await ask();
+    if (!r.ok) throw new Error(r.error);
+    expect(r.value.asks).toMatchObject([{ over: false }]);
+    const id = r.value.asks[0]!.id;
+    const theirs = (await phone(ELENI, "GET", "/api/asks")).data.asks;
+    expect(theirs).toMatchObject([{ id, fromId: `m:hz-${area}`, fromName: "Stinking Cloud", targetId: "beren", kind: "save", body: { what: "Stinking Cloud", ability: "con", dc: 15, damage: [{ amount: 9, type: "poison" }], onSuccess: "half", magical: true, effect: { effect: "condition:poisoned", name: "Poisoned" } } }]);
+    expect((await answered(id, false)).data.accepted).toBe(true);
+    expect(await tabletop.hazard!(DM, red, { do: "look", ids: [id] })).toMatchObject({ ok: true, value: { asks: [{ id, over: true, success: false }] } });
+    // Their answer stands, though the DM would have closed it.
+    expect(await tabletop.hazard!(DM, red, { do: "stop", id })).toMatchObject({ value: { asks: [{ over: true, success: false }] } });
+  });
+  it("closed by the DM, it isn't theirs to answer any more", async () => {
+    await on();
+    const r = await ask();
+    const id = r.ok ? r.value.asks[0]!.id : "";
+    const shut = await tabletop.hazard!(DM, red, { do: "stop", id });
+    expect(shut).toMatchObject({ value: { asks: [{ id, over: true }] } });
+    expect(shut.ok && shut.value.asks[0]).not.toHaveProperty("success");
+    expect((await answered(id, false)).data.accepted).toBe(false);
+    expect((await phone(ELENI, "GET", "/api/asks")).data.asks).toEqual([]);
+  });
+  it("only the DM's, only in session, only of this campaign's; no other ask is touched", async () => {
+    expect(await ask()).toMatchObject({ ok: true, value: { asks: [], why: expect.stringMatching(/session/i) } });
+    await on();
+    expect(await ask({}, ELENI)).toEqual({ ok: false, error: "denied" });
+    expect(await ask({ character: "nobody" })).toMatchObject({ ok: true, value: { asks: [] } });
+    for (const bad of [{ dc: 99 }, { damage: { amount: -1 } }, { ability: "luck" }, { condition: "effect:x" }]) expect(await ask(bad)).toEqual({ ok: false, error: "refused" });
+    const direct = (as: string, body: object) => phone(as, "POST", "/api/asks", { from: `m:hz-${area}`, target: "beren", campaign: "Red", name: "x", kind: "save", body: { kind: "save" }, ...body });
+    expect((await direct(ELENI, {})).status).toBe(403);
+    expect((await direct(DM, { campaign: "Blue" })).status).toBe(403);
+    expect((await direct(DM, { kind: "attack" })).status).toBe(400);
+  });
+});

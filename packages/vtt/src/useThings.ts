@@ -5,7 +5,7 @@ import { asError } from "./useLoaded";
 
 export interface Things<T> {
   all: T[];
-  change(c: Change<T>): void;
+  change(c: Change<T>, quiet?: boolean): void;
   undo?: (() => void) | undefined;
 }
 
@@ -56,9 +56,9 @@ export function useThings<T extends { id: string }>(get: () => Promise<{ edition
     [read],
   );
   const change = useCallback(
-    (c: Change<T>) => {
+    (c: Change<T>, /** By itself, not the DM's hand: not theirs to undo. */ quiet = false) => {
       const undo = send(c);
-      if (undo) setBack((b) => [...b.slice(-99), undo]);
+      if (undo && !quiet) setBack((b) => [...b.slice(-99), undo]);
     },
     [send],
   );

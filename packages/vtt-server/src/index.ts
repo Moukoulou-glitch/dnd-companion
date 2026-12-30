@@ -3,7 +3,7 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, PictureLink, ownerOf, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, HazardAsk, PictureLink, ownerOf, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import { imageType, type RoomAnswer, type RoomApi } from "./room";
@@ -308,6 +308,14 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       if (!r.ok) return fail(409, "The Companion didn't do it: that combat is over, or has changed. Try again.", "refused");
       await env.ROOMS.get(env.ROOMS.idFromName(fight[1]!) as never).fought(fight[1]!);
       return json(r.value);
+    }
+    const hazard = /^\/api\/campaigns\/([0-9a-f-]{36})\/hazard$/.exec(path);
+    if (hazard && req.method === "POST") {
+      if (!me.admin) return fail(404, "That campaign isn't one of yours.", "not-found");
+      const what = HazardAsk.safeParse(await req.json().catch(() => undefined));
+      if (!what.success) return fail(400, "That can't be asked of a player.", "bad-request");
+      const r = await env.COMPANION.hazard?.(email, hazard[1]!, what.data);
+      return r?.ok ? json(r.value) : fail(409, "The Companion can't ask for it now.", "refused");
     }
     const change = /^\/api\/campaigns\/([0-9a-f-]{36})\/characters\/([A-Za-z0-9_-]{1,100})\/changes$/.exec(path);
     if (change && (req.method === "POST" || req.method === "DELETE")) {

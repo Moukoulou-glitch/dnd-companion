@@ -91,7 +91,7 @@ function senderOf(op: Operation, n: Named): { who: string; key: string } | undef
     return by ? { who: by, key: `src:${by}` } : { who: sent, key: op.author };
   }
   if (op.type === "damage" && typeof p.source === "string" && p.source && p.source !== n.self?.id && !p.companion) {
-    const name = n.sourceName?.(p.source) ?? (p.source.startsWith("m:") ? "a monster" : undefined);
+    const name = n.sourceName?.(p.source) ?? (p.source.startsWith("m:hz-") ? "the map" : p.source.startsWith("m:") ? "a monster" : undefined);
     return name ? { who: name, key: `src:${name}` } : undefined;
   }
   if (op.type === "addEffect" && typeof p.from === "string" && p.from && p.from !== n.self?.id) {

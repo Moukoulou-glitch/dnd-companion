@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { FEET_A_SQUARE, towards } from "./lights";
+import { Rule } from "./hazards";
 import { Height, MAP_SIDE, snap, type Grid } from "./table";
 
 export const AREAS_MAX = 60;
@@ -18,9 +19,9 @@ const Off = z.number().int().min(-MAP_SIDE).max(MAP_SIDE);
 export const AreaKind = z.object({ shape: Shape, size: z.number().int().min(5).max(AREA_FEET), /** A line's. */ width: z.number().int().min(5).max(AREA_FEET).optional(), /** How high a cylinder or a cube reaches from where it starts (a cube, none: its side; a cylinder, none: any height). */ tall: z.number().int().min(5).max(AREA_FEET).optional(), color: z.string().regex(/^#[0-9a-f]{6}$/), label: z.string().max(60).optional(), /** Difficult ground: every foot over it costs one more. */ rough: z.boolean().optional() }).strict();
 export type AreaKind = z.infer<typeof AreaKind>;
 /** `x`, `y`: where it starts (a cube's middle). `direction`: as a light's: 0 is up the map, then clockwise. */
-export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional() }).strict();
+export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional(), /** E7: what it does by itself to those in it. The DM's alone. */ rule: Rule.optional() }).strict();
 export type Area = z.infer<typeof Area>;
-export const SeenArea = Area.omit({ shown: true });
+export const SeenArea = Area.omit({ shown: true, rule: true }).extend({ /** A trap: noticed, or gone off. */ trap: z.boolean().optional() });
 export type SeenArea = z.infer<typeof SeenArea>;
 export const Areas = z.object({ edition: z.number().int(), areas: z.array(Area) });
 export type Areas = z.infer<typeof Areas>;
@@ -299,6 +300,9 @@ export interface SpellArea {
   rough?: true;
   /** It starts at the caster. */
   self: boolean;
+  /** E7: what it does to those in it, cast with its own slot; `more`: with a higher one. */
+  rule?: Rule;
+  more?: { dice: string; from: number };
 }
 const FORM = "sphere|cylinder|cone|cube|line|radius|square|emanation";
 /** What the books call it, by what it covers on a map. */

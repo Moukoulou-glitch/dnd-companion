@@ -14,7 +14,7 @@ const refuse = (text: string) => new ApiError(text, "bad-file");
 
 /** One scene, whole: its map as it's kept, and all that stands on it. Read only. */
 async function gather(campaign: string, scene: Scene, characters: BridgeCharacter[], folder: string, progress: Progress, signal: AbortSignal): Promise<Entry[]> {
-  const [{ tokens }, { walls }, { lights }, { zones: ground }, cover, sight] = await Promise.all([api.tokens(campaign, scene.id, signal), api.walls(campaign, scene.id), api.lights(campaign, scene.id), api.ground(campaign, scene.id), api.fog(campaign, scene.id), api.sight(campaign, scene.id)]);
+  const [{ tokens }, { walls }, { lights }, { zones: ground }, { areas }, cover, sight] = await Promise.all([api.tokens(campaign, scene.id, signal), api.walls(campaign, scene.id), api.lights(campaign, scene.id), api.ground(campaign, scene.id), api.areas(campaign, scene.id), api.fog(campaign, scene.id), api.sight(campaign, scene.id)]);
   const about: Backup = {
     format: FORMAT,
     version: 1,
@@ -26,6 +26,7 @@ async function gather(campaign: string, scene: Scene, characters: BridgeCharacte
     walls,
     lights,
     ground,
+    areas: areas.filter((a) => !a.on).map((a) => ({ ...a, ...(a.rule?.trap ? { shown: false, rule: { ...a.rule, trap: { ...a.rule.trap, found: undefined, sprung: undefined } } } : {}) })),
     cover: { on: cover.on, shapes: cover.shapes },
   };
   const out: Entry[] = [{ name: `${folder}scene.json`, body: new TextEncoder().encode(JSON.stringify(about, null, 1)) }];
@@ -149,6 +150,7 @@ export async function restore(campaign: string, file: File, progress: Progress, 
       if (about.walls.length) await api.changeWalls(campaign, id, { remove: [], put: about.walls });
       if (about.lights.length) await api.changeLights(campaign, id, { remove: [], put: about.lights });
       if (about.ground.length) await api.changeGround(campaign, id, { remove: [], put: about.ground });
+      if (about.areas.length) await api.changeAreas(campaign, id, { remove: [], put: about.areas });
       const images = new Map<string, string>();
       for (const old of new Set(about.tokens.flatMap((t) => [t.image, t.truly?.image]).filter((x): x is string => !!x))) images.set(old, (await api.addImage(campaign, await get(folder + imageName(old)))).image);
       for (const { who, ...t } of about.tokens) {

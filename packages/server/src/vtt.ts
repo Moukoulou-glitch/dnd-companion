@@ -3,7 +3,7 @@
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { besideId, CONTRACT_VERSION, CharacterOps, FightDo, Landed, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { besideId, HazardAsk, type HazardAsked, CONTRACT_VERSION, CharacterOps, FightDo, Landed, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, looksOf, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -221,6 +221,40 @@ export function bridge(env: Env): Bridge {
         for (const o of gone) out[o.id] = ((out[o.id] ?? 0) + 1) | 1;
         return { ops: had.filter((o) => !gone.includes(o)), undone: out };
       }),
+    hazard: async (email, campaignId, what) => {
+      const u = await whoIs(email);
+      if (!u.admin) return { ok: false, error: "denied" };
+      const q = HazardAsk.safeParse(what);
+      if (!q.success) return { ok: false, error: "refused" };
+      const name = [...(await campaignIds(env, []))].find(([, id]) => id === campaignId)?.[0];
+      if (!name) return { ok: false, error: "not-found" };
+      const now = Date.now();
+      const stands = (a: { id: string; deadline: number; answer?: unknown }): HazardAsked => {
+        const r = (typeof a.answer === "string" ? JSON.parse(a.answer) : a.answer) as { success?: boolean; skipped?: boolean; countered?: boolean } | null | undefined;
+        return { id: a.id, left: Math.max(0, a.deadline - now), over: !!r, ...(r && !r.skipped && typeof r.success === "boolean" ? { success: r.success } : {}) };
+      };
+      if (q.data.do === "ask") {
+        const a = q.data;
+        const body = {
+          kind: "save",
+          what: a.name,
+          ability: a.ability,
+          dc: a.dc,
+          ...(a.damage ? { damage: [a.damage] } : {}),
+          onSuccess: a.damage && a.half ? "half" : "none",
+          ...(a.magical ? { magical: true } : {}),
+          ...(a.condition ? { effect: { instanceId: crypto.randomUUID(), effect: `condition:${a.condition}`, name: a.condition[0]!.toUpperCase() + a.condition.slice(1), from: a.name } } : {}),
+        };
+        const res = await answer(new Request("https://companion/api/asks", { method: "POST", body: JSON.stringify({ from: `m:hz-${a.area}`, target: a.character, campaign: name, name: a.name, kind: "save", body }) }), env, { email: u.email, admin: true });
+        const said = (await res.json()) as { ask?: { id: string; deadline: number }; error?: string };
+        return { ok: true, value: said.ask ? { asks: [stands(said.ask)] } : { asks: [], why: said.error ?? "The Companion didn't ask." } };
+      }
+      const ids = q.data.do === "look" ? q.data.ids : [q.data.id];
+      const read = () => env.DB.prepare(`SELECT id, deadline, answer FROM party_asks WHERE from_id LIKE 'm:hz-%' AND id IN (${ids.map(() => "?").join(", ")})`).bind(...ids).all<{ id: string; deadline: number; answer: string | null }>();
+      // Only if nobody has answered: then it's their answer that counts.
+      if (q.data.do === "stop") await env.DB.prepare("UPDATE party_asks SET turn = 'done', answer = ?, answered_at = ?, answered_by = 'from', from_seen = 1, target_seen = 1, seq = seq + 1 WHERE id = ? AND from_id LIKE 'm:hz-%' AND answer IS NULL").bind(JSON.stringify({ used: [], skipped: true }), now, q.data.id).run();
+      return { ok: true, value: { asks: ((await read()).results ?? []).map(stands) } };
+    },
     looks: async (email) => ((await whoIs(email)).admin ? { ok: true, value: await looksOf(env) } : { ok: false, error: "denied" }),
     fight: async (campaignId) => {
       const found = await fightRow(campaignId);

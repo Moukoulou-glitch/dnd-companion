@@ -171,7 +171,7 @@ export function AskPrompt({
         ? `${ask.targetName} casts ${target.spell.name}${target.on === -1 ? "" : ` against your ${b.what}`}.`
         : `${ask.targetName} answered your ${b.what}.`
       : b.kind === "save"
-        ? `${ask.fromName} ${b.spell ? "casts" : "uses"} ${b.what} ${b.spell ? "at" : "on"} ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
+        ? ask.fromId.startsWith("m:hz-") ? `${b.what}, on the map: ${ask.targetName} makes a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.` : `${ask.fromName} ${b.spell ? "casts" : "uses"} ${b.what} ${b.spell ? "at" : "on"} ${ask.targetName}: a DC ${b.dc} ${ABILITY_NAMES[b.ability]} saving throw.`
         : b.kind === "attack" && b.missile
           ? `${ask.fromName} fires ${b.darts ?? 1} dart${(b.darts ?? 1) === 1 ? "" : "s"} of ${b.what} at ${ask.targetName}: ${(b.damage ?? []).reduce((n, d) => n + d.amount, 0)} force damage. Shield stops them all.`
         : phase === "before"
@@ -288,7 +288,7 @@ export function AskPrompt({
           title: `${b.what}: ${ABILITY_NAMES[b.ability]} save`,
           base: saveBase(b.ability),
           dc: b.dc,
-          dcLabel: `${ABILITY_NAMES[b.ability]} save against ${ask.fromName}'s ${b.what}`,
+          dcLabel: `${ABILITY_NAMES[b.ability]} save against ${ask.fromId.startsWith("m:hz-") ? "" : `${ask.fromName}'s `}${b.what}`,
           onDone: (r, passed) => saved(r, passed),
         })
       ) : counter?.step === "check" ? (

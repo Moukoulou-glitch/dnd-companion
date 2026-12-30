@@ -171,6 +171,15 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setGround(zones ?? [], shared || hills, feet), [zones, hills, shared, map?.id]);
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
+  // E7: a trap they've just noticed, or that has gone off: everyone who may see it looks there.
+  const traps = useRef<{ map: string | undefined; ids: Set<string> }>();
+  useEffect(() => {
+    if (!table) return;
+    const now = table.areas.filter((a) => a.trap);
+    const was = traps.current;
+    traps.current = { map: map?.id, ids: new Set(now.map((a) => a.id)) };
+    if (was?.map === map?.id && was) for (const a of now) if (!was.ids.has(a.id)) view.current?.ping(a.label || "A trap!", a.x, a.y, false);
+  }, [table?.areas, map?.id]);
   // One hand: the ruler takes the map while it's up, and tokens stay where they are.
   useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
   useRulerKey(host, () => !shared && ruler.setOn(!ruler.on));

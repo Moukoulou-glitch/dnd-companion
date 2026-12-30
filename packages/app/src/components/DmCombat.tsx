@@ -458,7 +458,7 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const [ending, setEnding] = useState(false);
-  const waiting = e.order.filter((x) => x.init === null && !x.out);
+  const waiting = e.order.filter((x) => x.init === null && !x.out && !x.after);
   const turnOf = e.order.find((x) => x.key === e.turn);
   const turnName = turnOf && trueName(turnOf);
   return (

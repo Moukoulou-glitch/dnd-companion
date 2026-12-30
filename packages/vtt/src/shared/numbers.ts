@@ -1,5 +1,6 @@
 import type { SpellArea } from "./areas";
 import type { Aura } from "./auras";
+import type { Rule } from "./hazards";
 import type { Shove } from "./pushes";
 import type { Kind, Turn } from "./turns";
 import type { Beside, CombatLine, Glance } from "@dnd/engine";
@@ -36,6 +37,13 @@ export interface Numbers extends Glance {
   beside?: { all: (Pick<Beside, "ref" | "name" | "group" | "turn" | "hp"> & { size: number })[]; lines: CombatLine[] };
   /** S1: of one beside a character: whose it is and its name; its stat block, for its picture. */
   of?: { owner: string; name: string; creature?: string };
+  /** E7: its bonus to each save; a stat block's Magic Resistance; a character's passive Perception and best spell save DC. */
+  saves?: Record<string, number>;
+  resistsMagic?: true;
+  perception?: number;
+  dc?: number;
+  /** The spell it concentrates on, and what that does to those in its area. */
+  keeps?: { name: string; rule?: Rule };
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
@@ -57,6 +65,8 @@ export interface CreatureFacts {
   /** In feet. */
   senses: Record<string, number>;
   speeds: Record<string, number>;
+  saves: Record<string, number>;
+  resistsMagic?: true;
   /** The trait by which it may be where others are. */
   shares?: string;
 }

@@ -12,6 +12,7 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { aurasOfSpells, auraTo, within, type Standing } from "../../vtt/src/shared/auras";
+import { seenBy } from "../../vtt/src/shared/hazards";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
 import { Face } from "../../vtt/src/shared/faces";
@@ -459,9 +460,9 @@ export class RoomStore {
     return { ok: true, value: { edition: this.areasChanged(scene) } };
   }
   /** Those the DM lets players see; one that goes with a token they aren't told of would give it away. */
-  private seenAreas(scene: string, tokens: SeenToken[]): SeenArea[] {
+  private seenAreas(scene: string, tokens: SeenToken[], whose: Whose): SeenArea[] {
     const all = this.areas(scene);
-    return (all.ok ? all.value.areas : []).flatMap(({ shown, ...a }) => (shown && (!a.on || tokens.some((t) => t.id === a.on)) ? [a] : []));
+    return (all.ok ? all.value.areas : []).flatMap(({ shown, rule, ...a }) => (seenBy({ shown, rule }, whose === "screen" ? undefined : whose) && (!a.on || tokens.some((t) => t.id === a.on)) ? [{ ...a, ...(rule?.trap ? { trap: true } : {}) }] : []));
   }
 
   // ---- Sight ----
@@ -816,7 +817,7 @@ export class RoomStore {
       scene: { id, map, grid, cover: cover.on ? cover.states : null, sight: look?.told() ?? null, memory: this.sight(id).memory },
       tokens,
       doors: doors.map((d) => ({ id: d.id, ax: d.points[0]![0], ay: d.points[0]![1], bx: d.points.at(-1)![0], by: d.points.at(-1)![1], open: !!d.open })),
-      areas: this.seenAreas(id, tokens),
+      areas: this.seenAreas(id, tokens, whose),
       ...(through === undefined ? {} : { through, picked: this.picked() !== undefined, party: (all.ok ? all.value.tokens : []).flatMap((t) => (t.character ? [{ token: t.id, name: t.label || people.get(t.character)?.name || "Creature" }] : [])) }),
     };
   }

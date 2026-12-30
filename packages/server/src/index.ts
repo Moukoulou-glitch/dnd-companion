@@ -6,7 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { BESIDE_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
+import { BESIDE_ID, HAZARD_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -878,7 +878,11 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     const targetId = String(body.value.target ?? "");
     // C3: the DM's monster in a combat ("m:<id>"): asked by the DM, of a character in that combat's campaign.
     let from: { id: string; owner: string; name: string; tags: string | null } | null = null;
-    if (fromId.startsWith("m:")) {
+    if (HAZARD_ID.test(fromId)) {
+      // E7: an area on the tabletop's map (a cloud, a trap): the DM's, for the campaign it says.
+      if (!u.admin) return fail(403, "Only the DM's areas ask for a save.");
+      from = { id: fromId, owner: u.email, name: short(body.value.name, 60) ?? "The map", tags: JSON.stringify({ campaign: String(body.value.campaign ?? "") }) };
+    } else if (fromId.startsWith("m:")) {
       if (!u.admin) return fail(403, "Only the DM's monsters attack from a combat.");
       const mon = await monsterInCombat(env, fromId);
       if (!mon || mon.entry.kind !== "monster") return fail(404, "That monster isn't in a combat.");
@@ -901,6 +905,7 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     const kind = body.value.kind;
     const ask = body.value.body;
     // A monster asks for an attack's answer, a save, damage's answer, or a party member's help for the one it attacks.
+    if (HAZARD_ID.test(from.id) && (kind !== "save" || target.id.startsWith("m:"))) return fail(400, "An area asks a character for a save, nothing else.");
     if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage" && kind !== "help") return fail(400, "Only an attack, a save, damage or a helper's reaction goes from a monster.");
     if (target.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "Only an attack, a save or damage goes between a character and a monster.");
     // Friendly fire off: an attack or forced save from one character on another is refused, the DM's own characters'

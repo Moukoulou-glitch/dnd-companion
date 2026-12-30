@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AreaTool } from "./AreaTool";
+import type { BridgeCharacter } from "@dnd/vtt-contract";
+import { RuleFields } from "./RuleFields";
+import { acts, inWords, type Rule } from "./shared/hazards";
 import { named } from "./RulerPanel";
 import { HeightField } from "./HeightField";
 import type { onGround } from "./shared/areas";
@@ -66,8 +69,8 @@ function Feet({ text, value, set }: { text: string; value: number | undefined; s
 }
 
 /** Areas of effect: the next one's shape, or the one picked and whom it touches. */
-export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close }: { tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
-  const [next, setNext] = useState<AreaKind & { self?: boolean }>({ shape: "sphere", size: 20, color: "#ff7a45" });
+export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close, characters, kept }: { characters: BridgeCharacter[]; /** The spells kept up now, as their casters do. */ kept: { name: string; rule?: Rule }[]; tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
+  const [next, setNext] = useState<AreaKind & { self?: boolean; rule?: Rule }>({ shape: "sphere", size: 20, color: "#ff7a45" });
   const [spell, setSpell] = useState("");
   const { all, change, undo } = things;
   const one = all.find((a) => a.id === picked);
@@ -91,17 +94,19 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
     const next = { ...one, ...c };
     change({ remove: [], put: [tidy({ ...next, ...(aims(next.shape) ? { direction: next.direction ?? 90 } : {}) })] });
   };
+  /** A spell's rule as whoever keeps it up casts it now: their DC, their slot. */
+  const ruleOf = (s: SpellArea) => kept.find((k) => k.name === s.name)?.rule ?? s.rule;
   const byName = useMemo(() => new Map(spells.map((s) => [s.name.toLowerCase(), s])), [spells]);
   const cast = (name: string) => {
     setSpell(name);
     const s = byName.get(name.trim().toLowerCase());
-    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), ...(s.rough ? { rough: true } : {}), color: n.color, label: s.name, self: s.self }));
+    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), ...(s.rough ? { rough: true } : {}), color: n.color, label: s.name, self: s.self, ...(ruleOf(s) ? { rule: ruleOf(s)! } : {}) }));
   };
   /** Another shape or size isn't that spell's any more; another colour is. */
   const own = (k: Partial<AreaKind>) => {
     if ("color" in k || "rough" in k) return setNext((n) => ({ ...n, ...k }));
     setSpell("");
-    setNext(({ label: _, ...n }) => tidy({ ...n, ...k }));
+    setNext(({ label: _, rule: _r, ...n }) => tidy({ ...n, ...k }));
   };
   const others = touched.filter((t) => !t.own);
   /** Ticked or not by hand; otherwise, those it covers. */
@@ -171,8 +176,9 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
           </label>
           <label className="row check">
             <input type="checkbox" checked={!!one.shown} onChange={(e) => put({ shown: e.target.checked })} />
-            <span>Players see it{one.shown ? ", also where it's dark" : ""}</span>
+            <span>{one.rule?.trap ? "All players see it" : "Players see it"}{one.shown ? ", also where it's dark" : ""}</span>
           </label>
+          <RuleFields rule={one.rule} characters={characters} set={(rule) => put({ rule })} />
           {grounded === "none" && <p className="muted small">Dashed: it doesn't touch the ground anywhere. Nobody standing there is in it.</p>}
           {typeof grounded === "object" && <p className="muted small">Filled: where it reaches someone standing on the ground. Dashed: the rest, up in the air or below.</p>}
           <fieldset>
@@ -224,6 +230,15 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
               ))}
             </datalist>
           </label>
+          {next.rule && (
+            <p className="small">
+              By itself: {inWords(next.rule)}
+              {next.rule.ability && !next.rule.dc ? " (its DC isn't known: set it once it's down)" : ""}.{" "}
+              <button type="button" className="link" onClick={() => setNext(({ rule: _, ...n }) => n)}>
+                Without that
+              </button>
+            </p>
+          )}
           <KindFields kind={next} change={own} />
           {!aims(next.shape) && next.shape !== "patch" && (
             <label className="row check">
@@ -241,7 +256,7 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
                     <span className="swatch" style={{ background: a.color }} />
                     <span className="grow">
                       {a.label || NAMES[a.shape]}
-                      <span className="muted small">{[wordsOf(a), a.on ? `with ${tokens.find((t) => t.id === a.on)?.name ?? "someone"}` : "", a.shown ? "players see it" : ""].filter(Boolean).join(" · ")}</span>
+                      <span className="muted small">{[wordsOf(a), a.on ? `with ${tokens.find((t) => t.id === a.on)?.name ?? "someone"}` : "", a.shown ? "players see it" : "", a.rule?.trap ? (a.rule.trap.sprung ? "trap, gone off" : "trap") : acts(a.rule) ? "acts by itself" : ""].filter(Boolean).join(" · ")}</span>
                     </span>
                   </button>
                 </li>

@@ -8,6 +8,7 @@ import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
 import { besideId } from "@dnd/vtt-contract";
 import { aurasOf, aurasOfSpells } from "./shared/auras";
+import { ABILITIES, spellRule, stronger } from "./shared/hazards";
 import { VEIL } from "./shared/look";
 import { heldBy, sharingBy } from "./shared/movement";
 import { shoveIn } from "./shared/pushes";
@@ -44,6 +45,9 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
   const g = glance(ch, sheet, registry);
   const blasts = sheet.features.flatMap((f) => (/repelling blast$/i.test(f.name) ? [{ what: "Repelling Blast", shove: { feet: 10, toward: false } }] : /grasp of hadar$/i.test(f.name) ? [{ what: "Grasp of Hadar", shove: { feet: 10, toward: true } }] : []));
   const beside = besideOf(ch, sheet, registry);
+  // E7: what the spells it keeps up do to those round it, with its own save DC and the slot it used.
+  const kept = ch.concentration && spellRuleOf(ch.concentration.spell);
+  const dc = Math.max(0, ...sheet.spellcasting.map((s) => s.saveDc.total)) || undefined;
   return { beside: Object.fromEntries(beside.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
     ...g,
     ...(beside.length ? { beside: { all: beside.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: across(b.size) })), lines: combatLines(beside) } } : {}),
@@ -62,12 +66,27 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
     ...(sharingBy(sheet.shape ? sheet.shape.traits : [...sheet.features, ...sheet.effects].map((f) => ({ name: f.name, text: "" }))) ? { shares: true } : {}),
     ...(ch.combat ? { turn: turnOf(ch.combat, sheet.attacksPerAction) } : {}),
     invisible: sheet.effects.some((e) => e.id === "condition:invisible" || e.includes.some((i) => i.id === "condition:invisible")),
+    saves: Object.fromEntries(ABILITIES.map((a) => [a, sheet.saves[a].total])),
+    perception: sheet.passives.perception.total,
+    ...(dc ? { dc } : {}),
+    ...(kept && ch.concentration ? { keeps: { name: ch.concentration.name, rule: { ...stronger(kept.rule, kept.more, ch.concentration.level), ...(dc ? { dc } : {}) } } } : ch.concentration ? { keeps: { name: ch.concentration.name } } : {}),
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
     missing: [...new Set(lacks)],
   } };
 }
 
+const spellRules = new Map<string, ReturnType<typeof spellRule>>();
+function spellRuleOf(id: string) {
+  const s = registry.find(id, "spell");
+  if (!s) return undefined;
+  if (!spellRules.has(id)) spellRules.set(id, spellRule({ save: s.save, text: s.text, higher: s.higherLevels }));
+  return spellRules.get(id);
+}
+/** A stat block's saves: the bonus it gives, or the ability's own. */
+function savesOf(c: { abilities: Record<string, number>; saves?: Record<string, number> | undefined; traits?: { name: string }[] | undefined }): { saves: Record<string, number>; resistsMagic?: true } {
+  return { saves: Object.fromEntries(ABILITIES.map((a) => [a, c.saves?.[a] ?? Math.floor(((c.abilities[a] ?? 10) - 10) / 2)])), ...(c.traits?.some((t) => /^magic resistance/i.test(t.name)) ? { resistsMagic: true as const } : {}) };
+}
 /** S1: of one beside a character: its hit points are on that character's sheet. */
 function besideNumbers(b: Beside, c: SavedCharacter, owner: string): Numbers {
   const block = b.creature ? registry.find(b.creature, "creature") : undefined;
@@ -90,6 +109,7 @@ function besideNumbers(b: Beside, c: SavedCharacter, owner: string): Numbers {
     speeds: heldBy(conditions).length ? Object.fromEntries(Object.keys(b.speeds).map((k) => [k, 0])) : b.speeds,
     ...(block && sharingBy(block.traits) ? { shares: true } : {}),
     invisible: unseen({ conditions, effects: names }),
+    ...(block ? savesOf(block) : {}),
     version: c.version,
     classes: `Beside ${owner}`,
     missing: [],
@@ -101,6 +121,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
   if (m.do === "books") {
     // Read anew on the content without them: a file taken off leaves nothing behind.
     registry = ContentRegistry.fromValidated(packs);
+    spellRules.clear();
     standIns.clear();
     opened = new Opened(registry, lend);
     try {
@@ -132,10 +153,14 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     return say({ is: "shove", ...(shove ? { shove } : {}) });
   }
   if (m.do === "areas") {
-    const spells = registry.list("spell").flatMap((s) => spellArea(s) ?? []);
+    const spells = registry.list("spell").flatMap((s) => {
+      const a = spellArea(s);
+      const does = a && spellRuleOf(s.id);
+      return a ? [{ ...a, ...does }] : [];
+    });
     return say({ is: "areas", spells: [...new Map(spells.map((s) => [s.name, s])).values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
-  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], ...(sharingBy(c.traits) ? { shares: sharingBy(c.traits)! } : {}), speeds: Object.fromEntries(Object.entries(c.speed).filter((s): s is [string, number] => typeof s[1] === "number")), senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
+  if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { ...savesOf(c), size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], ...(sharingBy(c.traits) ? { shares: sharingBy(c.traits)! } : {}), speeds: Object.fromEntries(Object.entries(c.speed).filter((s): s is [string, number] => typeof s[1] === "number")), senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
   for (const c of m.characters) {
     try {
       say({ is: "numbers", id: c.id, ...numbers(c) });

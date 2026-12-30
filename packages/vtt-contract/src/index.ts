@@ -178,6 +178,35 @@ export const CharacterOp = z.discriminatedUnion("type", [
 export type CharacterOp = z.infer<typeof CharacterOp>;
 export const CharacterOps = z.object({ ops: z.array(CharacterOp).min(1).max(10) }).strict();
 
+/** E7: an area on the map (a poisonous cloud, a trap) asks a character's player for a save; or how those asked stand; or the DM says it instead. */
+export const HAZARD_ID = /^m:hz-[0-9a-f-]{36}$/;
+export const HazardAsk = z.discriminatedUnion("do", [
+  z
+    .object({
+      do: z.literal("ask"),
+      /** The area's id. */
+      area: z.string().uuid(),
+      name: z.string().trim().min(1).max(60),
+      character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+      ability: z.enum(["str", "dex", "con", "int", "wis", "cha"]),
+      dc: z.number().int().min(1).max(40),
+      damage: z.object({ amount: Amount, type: z.string().regex(/^[a-z]{1,20}$/).optional() }).strict().optional(),
+      half: z.boolean().optional(),
+      magical: z.boolean().optional(),
+      condition: z.string().regex(/^[a-z]{1,30}$/).optional(),
+    })
+    .strict(),
+  z.object({ do: z.literal("look"), ids: z.array(Key).min(1).max(40) }).strict(),
+  /** Closed without an answer, unless one came first. */
+  z.object({ do: z.literal("stop"), id: Key }).strict(),
+]);
+export type HazardAsk = z.infer<typeof HazardAsk>;
+/** `left`: the player's time, in ms. `success`: the save made (none with `over`: nobody answered, the DM took it). */
+export const HazardAsked = z.object({ id: z.string(), left: z.number(), over: z.boolean(), success: z.boolean().optional() });
+export type HazardAsked = z.infer<typeof HazardAsked>;
+export const HazardAnswers = z.object({ asks: z.array(HazardAsked), /** Why it wasn't asked, in the companion's words. */ why: z.string().optional() });
+export type HazardAnswers = z.infer<typeof HazardAnswers>;
+
 /** What the tabletop's Worker calls. `email`: the address Cloudflare Access verified, never one a browser sent. */
 export interface Bridge {
   contract(): Promise<number>;
@@ -192,6 +221,8 @@ export interface Bridge {
   fightDo(email: string, campaignId: string, fight: string, what: FightDo): Promise<BridgeResult<FightDone>>;
   /** 5b, the DM's: added to the newest copy of a character of this campaign; those already there are passed over. "refused": it kept changing, or they aren't changes the map may make. */
   append(email: string, campaignId: string, character: string, ops: CharacterOp[]): Promise<BridgeResult<{ version: number }>>;
+  /** E7, the DM's: a save asked for by an area on the map. What it comes to is put on the sheet by the companion, as with a monster's. */
+  hazard?(email: string, campaignId: string, what: HazardAsk): Promise<BridgeResult<HazardAnswers>>;
   /** E3, the DM's: every character's and stat block's pictures, by whose they are. */
   looks(email: string): Promise<BridgeResult<Record<string, Looks>>>;
   /** 5b, the DM's: changes sent with `append` undone, as an undo in the companion. */

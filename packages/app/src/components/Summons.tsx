@@ -152,7 +152,9 @@ export function SummonsCard({ character, reg, onOpen }: { character: Character; 
               : members[0]!.initiative !== undefined
                 ? ` · initiative ${members[0]!.initiative}`
                 : character.combat
-                  ? " · roll initiative"
+                  ? reg.list("summon").find((x) => (x.spell ?? x.id) === members[0]!.spell)?.initiative === "yours"
+                    ? " · acts right after you"
+                    : " · roll initiative"
                   : "";
           const hp = members.reduce((t, m) => t + m.hp, 0);
           const max = members.reduce((t, m) => t + (summonBlock(reg, m)?.hp.max ?? reg.find(m.creature, "creature")?.hp ?? m.hp), 0);

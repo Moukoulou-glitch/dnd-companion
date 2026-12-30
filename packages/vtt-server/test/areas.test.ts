@@ -178,6 +178,16 @@ describe("D3: what the room keeps, and tells", () => {
     t.s.show(null);
     expect(t.s.table([]).areas).toEqual([]);
   });
+  it("E7: a trap is told only to those who've noticed it, and to the screen they share; never what it does", () => {
+    const t = table();
+    const rule = { enter: true, ability: "dex" as const, dc: 13, dice: "2d10", type: "piercing", text: "spikes below", trap: { dc: 15, feet: 10, found: ["lyra"] } };
+    value(t.put(A(1, { label: "Pit", rule }), A(2, { label: "Unseen pit", rule: { ...rule, trap: { dc: 20, feet: 5 } } }), A(3, { label: "Cloud", shown: true, rule: { start: true, ability: "con", dc: 14 } })));
+    expect(t.s.table(["lyra"]).areas.map((a) => [a.label, a.trap])).toEqual([["Pit", true], ["Cloud", undefined]]);
+    expect(t.s.table(["bo"]).areas.map((a) => a.label)).toEqual(["Cloud"]);
+    expect(t.s.table("screen").areas.map((a) => a.label)).toEqual(["Pit", "Cloud"]);
+    for (const w of [["lyra"], ["bo"], "screen"] as const) expect(JSON.stringify(t.s.table(w as string[]))).not.toMatch(/Unseen|spikes|2d10|rule|found/);
+    expect(value(t.s.areas(t.scene)).areas[0]!.rule).toEqual(rule);
+  });
   it("one goes with its token, and with its scene; never with another scene's", () => {
     const t = table();
     const id = t.add({});

@@ -1,4 +1,4 @@
-import { FightDone, Looks, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo } from "@dnd/vtt-contract";
+import { FightDone, Looks, VttCampaign, VttCampaigns, VttMe, type CharacterOp, type FightDo, HazardAnswers, type HazardAsk } from "@dnd/vtt-contract";
 import { ImageKept, Links, MapStarted, Ok, Scene, Scenes, Token, Tokens, type NewLink, type NewMap, type NewToken, type SceneChange, type TokenChange } from "./shared/table";
 import { Fog, type FogChange } from "./shared/fog";
 import { Areas, type AreasChange } from "./shared/areas";
@@ -88,6 +88,7 @@ export const api = {
   fogTiles: (c: string, scene: string, edition: number, first: boolean, batch: Uint8Array) => call("POST", `${of(c)}/scenes/${scene}/cover/tiles?edition=${edition}${first ? "&first" : ""}`, Added, undefined, batch),
   changeCharacter: (c: string, id: string, ops: CharacterOp[]) => call("POST", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, { ops }),
   takeBack: (c: string, id: string, ops: string[]) => call("DELETE", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, ops),
+  hazard: (c: string, what: HazardAsk) => call("POST", `${of(c)}/hazard`, HazardAnswers, undefined, what),
   fight: (c: string, fight: string, what: FightDo) => call("POST", `${of(c)}/fight/${encodeURIComponent(fight)}`, FightDone, undefined, what),
   handouts: (c: string, s?: AbortSignal) => get(`${of(c)}/handouts`, z.object({ handouts: z.array(Handout) }), s),
   addPicture: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/handouts/pictures`, PictureKept, undefined, picture),

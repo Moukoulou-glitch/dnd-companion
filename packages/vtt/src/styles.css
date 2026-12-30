@@ -1585,6 +1585,38 @@ button.turn-chip:hover {
   flex: none;
   color: #fff;
 }
+.hazards {
+  width: min(520px, calc(100vw - 32px));
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.ended.hazards section {
+  display: grid;
+  gap: 6px;
+}
+.ended.hazards section + section,
+.ended.hazards > div + section {
+  padding-top: 8px;
+  border-top: 1px solid #6b4d1f;
+}
+.ended .caught {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ended .caught > p {
+  min-width: 180px;
+}
+.caught-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ended .sent {
+  display: block;
+  color: inherit;
+}
 @keyframes ended-in {
   from {
     opacity: 0;

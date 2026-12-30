@@ -29,6 +29,8 @@ import { aimed, onGround, tidy, toGround, touched, type Area, type SpellArea } f
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
+import { HazardNote } from "./HazardNote";
+import { useHazards } from "./useHazards";
 import { EndedNote } from "./EndedNote";
 import { PushForm } from "./PushForm";
 import { PushNote } from "./PushNote";
@@ -165,6 +167,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return { edition: r.edition, all: r.areas };
   }, (c) => api.changeAreas(campaign, scene.id, c), scene.id, setError);
   const areas = areaTools.all;
+  const [sides] = useState(() => new Eyes());
   const [area, setArea] = useState<string>();
   const [spells, setSpells] = useState<SpellArea[]>([]);
   /** Where the area picked was last pointed, and at whom. */
@@ -218,6 +221,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       }
       if (m.type === "asked") {
         if (m.landed) pushes.heard(m.landed);
+        hazards.heard();
         return windows.news("asks");
       }
       if (m.type === "use") return void changes.quietly(m.character, characters.find((c) => c.id === m.character)?.name ?? "a character", { do: "use", kind: m.kind, used: m.used });
@@ -271,6 +275,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0 || (!!t.numbers?.of && t.numbers.hp === 0), helpless: helplessBy(t.fighter?.conditions ?? (t.numbers?.of ? t.numbers.conditions : undefined)), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
   );
+  const sees = useMemo(() => (walls.length ? (from: { x: number; y: number }) => {
+    const open = sides.at(JSON.stringify(walls), 0, scene.map, () => walls, grid.size).from(from, undefined, feetToPx(5.5, grid.size));
+    return (p: { x: number; y: number }) => inside(open, p);
+  } : undefined), [walls, sides, scene.map, grid.size]);
   const around = useMemo(() => ({ grid, how: ruler.diagonals, map: scene.map, walls, land, bodies }), [grid, ruler.diagonals, scene.map, walls, land, bodies]);
   const pushes = usePushes(tokens, around, shoves, numbers, (id, to) => change(id, { ...to, pushed: true }));
   useEffect(() => view.current?.setPushes(pushes.planned), [pushes.planned, scene]);
@@ -282,6 +290,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     () => tokens.map((t): Standing => ({ id: t.id, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
     [tokens],
   );
+  const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
   const drawnAuras = useMemo(() => {
     const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
     return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on, grid, ruler.diagonals) };
@@ -333,17 +342,12 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     void spellsHere().then((s) => !gone && setSpells(s));
     return () => void (gone = true);
   }, [spreading, books.files, spellsHere]);
-  const [sides] = useState(() => new Eyes());
   /** Whom the area picked touches, by where they stand (not while they're dragged). */
   const touching = useMemo(() => {
     const a = areas.find((x) => x.id === area);
     if (!a || !spreading) return [];
-    const seen = walls.length ? (from: { x: number; y: number }) => {
-      const open = sides.at(JSON.stringify(walls), 0, scene.map, () => walls, grid.size).from(from, undefined, feetToPx(5.5, grid.size));
-      return (p: { x: number; y: number }) => inside(open, p);
-    } : undefined;
-    return touched(a, tokens, grid.size, seen);
-  }, [areas, area, spreading, tokens, walls, grid.size, scene, sides]);
+    return touched(a, tokens, grid.size, sees);
+  }, [areas, area, spreading, tokens, grid.size, sees]);
   const grounded = useMemo(() => {
     const a = spreading ? areas.find((x) => x.id === area) : undefined;
     const bearer = a?.on ? tokens.find((t) => t.id === a.on) : undefined;
@@ -566,6 +570,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       <CompanionWindows hand={windows} url={companion} />
       <div className="notes">
         <PushNote pushes={pushes} />
+        <HazardNote hazards={hazards} changes={changes} />
         <EndedNote crowded={crowded} close={uncrowd} />
       </div>
       {menu && menuOf && (
@@ -777,6 +782,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         <AreasPanel
           tool={spread}
           things={areaTools}
+          characters={characters}
+          kept={tokens.flatMap((t) => t.numbers?.keeps ?? [])}
           tokens={tokens}
           touched={touching}
           grounded={grounded}

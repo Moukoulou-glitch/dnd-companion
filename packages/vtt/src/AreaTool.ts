@@ -1,3 +1,4 @@
+import type { Rule } from "./shared/hazards";
 import { settled } from "./shared/ground";
 import type { Graphics } from "pixi.js";
 import { PATCH_MAX, aimed, aims, lying, tidy, placeFor, type Area, type AreaKind, type Bearer } from "./shared/areas";
@@ -11,7 +12,7 @@ export class AreaTool implements Tool {
   grid: Grid = NO_GRID;
   picked?: string | undefined;
   /** What the next press sets down. `self`: a circle starts at the creature pressed, too. */
-  next?: (AreaKind & { self?: boolean | undefined }) | undefined;
+  next?: (AreaKind & { self?: boolean | undefined; rule?: Rule }) | undefined;
   private scale = 1;
   /** A shape being drawn by hand, corner after corner. */
   private lasso?: Corner[] | undefined;
