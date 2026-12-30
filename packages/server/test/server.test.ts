@@ -1096,6 +1096,10 @@ describe("E6: how far everyone is, asked of the tabletop", () => {
     await near(g, "eleni@gmail.com");
     await near(g, ADMIN);
     expect(asked).toEqual([["e1", ["e1"]], [g, ["e1"]], [g, null]]);
+    // One beside a character: whoever may ask of the character.
+    await near("e1~s.g-1", "eleni@gmail.com");
+    expect(asked.pop()).toEqual(["e1~s.g-1", ["e1"]]);
+    expect((await near("e1~s.g-1", "kostas@gmail.com")).status).toBe(403);
     expect((await near("e1", "kostas@gmail.com")).status).toBe(403);
     expect((await near(g, "kostas@gmail.com")).status).toBe(403);
     expect((await near("a b", ADMIN)).status).toBe(400);

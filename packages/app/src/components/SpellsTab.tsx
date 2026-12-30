@@ -1,5 +1,5 @@
 import { RichText, TextBlocks } from "./Conditions";
-import { farther, reachIn, useNear } from "../near";
+import { farther, pickedAs, reachIn, useNear } from "../near";
 import { Distance } from "./Distance";
 import { spellMatches } from "../spellSearch";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -504,7 +504,7 @@ export function SpellPanel({
   // Another casting time a feature gives (Untamed Flame: "1 bonus action (Untamed Flame)").
   const times = [...sp.castingTime.split(/\s+or\s+/i).filter(Boolean), ...(sp.altCasts ?? []).map((x) => `${x.time} (${x.label})`)];
   const [time, setTime] = useState(times[0]!);
-  const near = useNear(companions?.some((c) => c.party) ? nearFrom : undefined);
+  const near = useNear(companions?.length ? nearFrom : undefined);
   const reach = reachIn(sp.range, true);
   const altNow = (sp.altCasts ?? []).find((x) => time === `${x.time} (${x.label})`);
   const slotsLeft = (lvl: number) => {
@@ -641,7 +641,7 @@ export function SpellPanel({
                 return (
                   <button key={cp.id} className={`chip${on ? " on" : ""}`} aria-pressed={on} disabled={!on && maxAll !== undefined && maxAll > 1 && picks >= maxAll} onClick={() => pickComp(cp.id)}>
                     {cp.name}
-                    <Distance of={near[cp.id.replace(/^party:/, "")]} reach={reach} />
+                    <Distance of={near[pickedAs(nearFrom, cp)]} reach={reach} />
                   </button>
                 );
               })}
@@ -659,7 +659,7 @@ export function SpellPanel({
               {companions!
                 .filter((cp) => onComps.includes(cp.id))
                 .flatMap((cp) => {
-                  const d = near[cp.id.replace(/^party:/, "")];
+                  const d = near[pickedAs(nearFrom, cp)];
                   const far = d && farther(d.feet, reach);
                   return [...(far ? [`${cp.name} is ${d.feet} ft away on the map: ${far}. You can still cast it.`] : []), ...(cp.warnings ?? [])];
                 })

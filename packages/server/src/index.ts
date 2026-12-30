@@ -6,7 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { Looks, LooksOf, type Bell } from "@dnd/vtt-contract";
+import { BESIDE_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -1157,11 +1157,11 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
   // E6: how far everyone is from someone, as the tabletop's map has it. A player is told only of those they see there.
   if (path === "/api/combat/near" && req.method === "GET") {
     const from = url.searchParams.get("from") ?? "";
-    if (!/^(m:)?[A-Za-z0-9_-]{1,100}$/.test(from)) return fail(400, "From whom?");
+    if (!/^m:[A-Za-z0-9_-]{1,100}$/.test(from) && !BESIDE_ID.test(from)) return fail(400, "From whom?");
     if (!env.VTT?.near) return json({ near: null });
     await tagsTable(env);
     const mine = u.admin ? [] : ((await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; tags: string }>()).results ?? []);
-    const camp = from.startsWith("m:") ? (await monsterInCombat(env, from))?.campaign : campaignOf((await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(from).first<{ tags: string }>())?.tags ?? null);
+    const camp = from.startsWith("m:") ? (await monsterInCombat(env, from))?.campaign : campaignOf((await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(ownerOf(from)).first<{ tags: string }>())?.tags ?? null);
     const theirs = mine.filter((c) => campaignOf(c.tags) === camp).map((c) => c.id);
     if (!camp || (!u.admin && !theirs.length)) return fail(403, "Not in your campaign.");
     const c = await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(camp).first<{ id: string }>().catch(() => null);

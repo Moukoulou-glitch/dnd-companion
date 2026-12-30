@@ -3,6 +3,7 @@
  * attack or a spell doesn't reach. It warns and nothing more: the map may be behind the story.
  */
 import { useEffect, useRef, useState } from "react";
+import { besideId } from "@dnd/vtt-contract";
 import { MessagesApi } from "./cloud";
 import { awake, onNews } from "./frame";
 
@@ -27,6 +28,23 @@ export function reachIn(text: string | undefined, ranged = false): Reach | undef
   const one = /(\d+)\s*(?:-\s*)?f(?:ee|oo)?t/i.exec(text);
   return one ? { feet: Number(one[1]), ...(ranged ? { ranged } : {}) } : undefined;
 }
+/** How far a weapon's or a creature's attack goes, and in words. A stat block's own ("Range 150 ft.", "Reach 10 ft.") comes in its note. */
+export function attackReach(a: { mode: "melee" | "ranged" | "thrown"; range?: [number, number] | undefined; properties: string[]; reach?: string | undefined; note?: string | undefined }): { reach: Reach | undefined; range: string } {
+  if (a.range) return { reach: { feet: a.range[0], long: a.range[1], ranged: true }, range: `range (${a.range[0]}/${a.range[1]} ft)` };
+  const far = a.mode !== "melee";
+  // "Reach 5 ft. or range 30/120 ft.": the part for how it's made.
+  const parts = (a.reach ?? (/^\s*(reach|range)\s/i.test(a.note ?? "") ? a.note : undefined))?.split(/\s+or\s+(?=range)/i) ?? [];
+  const said = reachIn((far ? parts.at(-1) : parts[0])?.replace(/^(\s*(reach|range)\s+)+/i, ""), far);
+  if (said) return { reach: said, range: `${far ? "range" : "reach"} (${said.feet}${said.long ? `/${said.long}` : ""} ft)` };
+  // One that shoots, with nothing said of how far: not known, rather than 5 ft.
+  if (far) return { reach: undefined, range: "range" };
+  const feet = a.properties.includes("reach") ? 10 : 5;
+  return { reach: { feet }, range: `reach (${feet} ft)` };
+}
+/** On the map: a character, or the one of theirs that attacks (as the tabletop names them, `besideId`). */
+export const standsAs = (character: string, by?: { summon?: string | undefined; companion?: string | undefined }) => (by?.summon ? besideId(character, `s.${by.summon}`) : by?.companion ? besideId(character, `c.${by.companion}`) : character);
+/** The same, of one picked as a target ("party:x", "summon:y", or a companion's own id). */
+export const pickedAs = (character: string | undefined, t: { id: string; party?: unknown }) => (t.party ? t.id.replace(/^party:/, "") : !character ? t.id : t.id.startsWith("summon:") ? standsAs(character, { summon: t.id.slice(7) }) : standsAs(character, { companion: t.id }));
 /** What's to be said of someone so far away (none: it reaches them). */
 export function farther(feet: number, r: Reach | undefined): string | undefined {
   if (!r || feet <= r.feet) return undefined;

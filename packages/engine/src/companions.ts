@@ -175,6 +175,7 @@ export function deriveCompanion(
     };
     for (const g of grown) for (const x of g.extraDamage ?? []) if (x.attack === a.name) w.damage.bonus.dice.push({ label: g.label, dice: x.dice, damageType: x.damageType });
     if (a.note) w.note = a.note;
+    if (a.reach) w.reach = a.reach;
     return w;
   });
 

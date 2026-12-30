@@ -1144,7 +1144,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                   </div>
                 </label>
                 {vsTargetRaw?.note && <p className="note">{vsTargetRaw.note}</p>}
-                {((!vsOk.reach && !(away && vsTargets.reach)) || !vsOk.see) && <p className="warn">Not confirmed: the attack may not reach or may have disadvantage. Your DM decides.</p>}
+                {((!vsOk.reach && !(away && vsTargets.reach)) || !vsOk.see) && <p className="warn">Not confirmed: the attack {vsOk.reach || (away && vsTargets.reach) ? "may have disadvantage" : "may not reach or may have disadvantage"}. Your DM decides.</p>}
                 <p className="sub-head small">Cover{vsTargetRaw?.cover ? ` (their sheet: ${vsTargetRaw.cover === 5 ? "three-quarters" : "half"}, in AC ${vsTargetRaw.ac})` : ""}</p>
                 <div className="segmented" role="radiogroup" aria-label="Cover">
                   {([

@@ -73,7 +73,7 @@ import { BackgroundPicker } from "./components/BackgroundPicker";
 import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./components/Extras";
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
 import { awake, FRAME, onOpen, tellTable } from "./frame";
-import { reachIn } from "./near";
+import { attackReach, reachIn, standsAs } from "./near";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
 import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
@@ -2850,7 +2850,7 @@ export function App() {
             const a = creatureSpellRoll(d, sp, level, source.info);
             const sa = summonBlock(registry, m)?.spellAttack;
             if (sa) a.attack = { ...sa, parts: [...a.attack.parts, ...sa.parts], total: a.attack.total + sa.total };
-            openRoll(`${d.name}: ${sp.name}`, a.attack, a, { ...summonRollOpts(id), ...(sp.attack ? {} : { damageOnly: true }), ...(a.saveNote ? { notes: [a.saveNote] } : {}) });
+            openRoll(`${d.name}: ${sp.name}`, a.attack, sp.range ? { ...a, reach: sp.range } : a, { ...summonRollOpts(id), ...(sp.attack ? {} : { damageOnly: true }), ...(a.saveNote ? { notes: [a.saveNote] } : {}) });
           }}
         />
       );
@@ -7044,7 +7044,7 @@ export function App() {
   }
 
   /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
-  function vsFor(attack: WeaponAttack, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
+  function vsFor(attack: WeaponAttack & { note?: string }, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
     const ch = live.current.character;
     const mates = ch ? harmable() : [];
     // C4: the DM's monsters in this character's combat (not those down): the DM says hit or miss.
@@ -7063,10 +7063,10 @@ export function App() {
         ...fs.map((f) => ({ id: f.key, name: f.name, ac: 0, foe: true, sub: f.health ?? "the DM's" })),
         ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
       ],
-      range: spell ? (spell.range ? `range (${spell.range})` : "range") : attack.range ? `range (${attack.range[0]}/${attack.range[1]} ft)` : attack.properties.includes("reach") ? "reach (10 ft)" : "reach (5 ft)",
-      // A creature of yours that attacks isn't where you are.
-      ...(by ? {} : { from: ch.id }),
-      reach: spell ? reachIn(spell.range, attack.mode !== "melee") : attack.range ? { feet: attack.range[0], long: attack.range[1], ranged: true } : { feet: attack.properties.includes("reach") ? 10 : 5 },
+      range: spell ? (spell.range ? `range (${spell.range})` : "range") : attackReach(attack).range,
+      // A creature of yours attacks from where it stands, by its own token.
+      from: standsAs(ch.id, by),
+      reach: spell ? reachIn(spell.range, attack.mode !== "melee") : attackReach(attack).reach,
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
         if (id.startsWith("m:")) {
           // C4: on a monster: the DM applies it (its resistances and immunities are theirs).

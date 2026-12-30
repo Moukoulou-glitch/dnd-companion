@@ -72,6 +72,8 @@ export interface WeaponAttack {
   name: string;
   /** "thrown" is a melee weapon thrown at range. */
   mode: "melee" | "ranged" | "thrown";
+  /** How far a companion's attack goes, as its stat block says ("60 ft."). */
+  reach?: string;
   action: "attack" | "bonus";
   ability: Ability;
   proficient: boolean;
