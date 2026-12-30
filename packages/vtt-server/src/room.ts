@@ -19,7 +19,7 @@ import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../.
 import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
-import { Fight, type Landed } from "@dnd/vtt-contract";
+import { Fight, besideRef, isOf, ownerOf, type Landed } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
@@ -520,7 +520,7 @@ export class RoomStore {
     const tokens = this.tokensOf(scene.id);
     const cell = gridOf(scene.grid).size;
     // One that hides still sees, for its own player.
-    const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(t.character) || (s.shared && !t.hidden)));
+    const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(ownerOf(t.character)) || (s.shared && !t.hidden)));
     const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf({ ...this.standing(t), ground: feet(t.x, t.y, t.size) }, cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
@@ -746,8 +746,10 @@ export class RoomStore {
       begun: f.turn !== null,
       turn: turn < 0 ? null : turn,
       order: told.map((e) => {
-        const its = on.filter((t) => (e.kind === "pc" ? !!e.characterId && t.character === e.characterId : t.monster === e.key));
-        return { name: e.name, monster: e.kind === "monster", mine: !!e.characterId && whose !== "screen" && whose.includes(e.characterId), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null, ...(whose === "screen" ? { eyes: its.find((t) => this.lends(t))?.id ?? null } : {}) };
+        const its = on.filter((t) => isOf(e, t));
+        const who = e.characterId ?? e.summoner;
+        const pack = its.length > 1 && e.kind === "summon" ? its.filter((t) => seen.some((x) => x.id === t.id)).map((t) => t.id) : [];
+        return { name: e.name, monster: e.kind === "monster", mine: !!who && whose !== "screen" && whose.includes(who), ...(e.kind === "summon" ? { beside: true } : {}), ...(e.after ? { after: true } : {}), ...(pack.length ? { pack } : {}), init: e.init, ...(e.out ? { out: true } : {}), ...(e.health ? { health: e.health } : {}), token: its.find((t) => seen.some((x) => x.id === t.id))?.id ?? null, ...(whose === "screen" ? { eyes: its.find((t) => this.lends(t))?.id ?? null } : {}) };
       }),
     };
   }
@@ -790,7 +792,7 @@ export class RoomStore {
     /** Which side each is on, for whom an aura is: said to nobody. */
     const sides = new Map<string, Pick<Standing, "side" | "down">>();
     const seen = (all.ok ? all.value.tokens : []).flatMap((t): SeenToken[] => {
-      const mine = whose !== "screen" && !!t.character && whose.includes(t.character);
+      const mine = whose !== "screen" && !!t.character && whose.includes(ownerOf(t.character));
       // The shared screen, seeing through all of the party, has each of them, as each has their own.
       const own = mine || t.id === through || (through === null && !!t.character && !t.hidden);
       const it = this.standing(t);
@@ -890,7 +892,7 @@ export class RoomStore {
   private itsTurn(t: Token): boolean {
     const f = this.fight();
     const e = f?.turn ? f.order.find((x) => x.key === f.turn) : undefined;
-    return !!e && (e.kind === "pc" ? !!e.characterId && t.character === e.characterId : t.monster === e.key);
+    return !!e && isOf(e, t);
   }
   private waysKept(): Record<string, Way> {
     const turn = this.turnNow();
@@ -927,7 +929,7 @@ export class RoomStore {
       Object.entries(this.ways()).filter(([id]) => {
         const t = this.token(id);
         // The shared screen shows the heroes' ways, whoever's.
-        return !!t?.character && (whose === "screen" ? !t.hidden : whose.includes(t.character));
+        return !!t?.character && (whose === "screen" ? !t.hidden : whose.includes(ownerOf(t.character)));
       }),
     );
   }
@@ -1007,6 +1009,7 @@ export class RoomStore {
     if (!now) return otherwise;
     const last = () => of(this.rows<{ value: string | null }>("SELECT value FROM state WHERE key = 'last'")[0]?.value) ?? otherwise;
     if (now.kind === "pc") return of(now.characterId) ?? last();
+    if (now.kind === "summon") return now.members?.map(of).find(Boolean) ?? of(now.summoner) ?? last();
     if (s.monsters === "who") return otherwise;
     // One that's hidden isn't given away by its eyes.
     return (s.monsters === "own" ? on.find((t) => t.monster === now.key && !t.hidden && !t.ethereal)?.id : undefined) ?? last();
@@ -1024,7 +1027,7 @@ export class RoomStore {
     // As their view was told to them: hidden, invisible, ethereal and all.
     if (!this.table(whose).tokens.some((t) => t.id === id)) return false;
     const t = this.token(id)!;
-    if (!to || (whose !== "screen" && t.character && whose.includes(t.character))) return true;
+    if (!to || (whose !== "screen" && t.character && whose.includes(ownerOf(t.character)))) return true;
     const row = this.scene(scene)!;
     const cell = gridOf(row.grid).size;
     const over = this.coveredBy(scene);
@@ -1035,7 +1038,7 @@ export class RoomStore {
   /** The DM moves any; a player, a character of theirs that they see. */
   mayMove(v: { dm: boolean; characters: string[]; look: string | null }, id: string): boolean {
     const t = this.token(id);
-    return !!t && (v.dm || (this.sees(v, id) && !!t.character && v.characters.includes(t.character)));
+    return !!t && (v.dm || (this.sees(v, id) && !!t.character && v.characters.includes(ownerOf(t.character))));
   }
 
   /** The character of a player's own that a token of theirs stands for. */
@@ -1076,7 +1079,8 @@ export class RoomStore {
   }
   /** How a character's token looks now, kept for the next one. */
   private remember({ character, image, color, shape, size, fixed }: TokenData) {
-    if (character) this.sql.exec("INSERT OR REPLACE INTO looks (character, image, data) VALUES (?, ?, ?)", character, image, JSON.stringify({ image, color, shape, size, fixed }));
+    // A summoned one never comes back as itself: its next has another id.
+    if (character && !besideRef(character)?.startsWith("s.")) this.sql.exec("INSERT OR REPLACE INTO looks (character, image, data) VALUES (?, ?, ?)", character, image, JSON.stringify({ image, color, shape, size, fixed }));
   }
   tokens(scene: string): RoomAnswer<{ tokens: Token[] }> {
     if (!this.scene(scene)) return { ok: false, error: "not-found" };
@@ -1135,7 +1139,10 @@ export class RoomStore {
       this.sql.exec("DELETE FROM areas WHERE bearer = ?", id);
       this.areasChanged(scene);
     }
+    const its = this.token(id)?.character;
     this.sql.exec("DELETE FROM tokens WHERE id = ?", id);
+    // The numbers of one beside a character are kept only while it's on a map.
+    if (its && besideRef(its) && !this.rows("SELECT id FROM tokens WHERE json_extract(data, '$.character') = ?", its).length) this.sql.exec("DELETE FROM people WHERE character = ?", its);
     this.sql.exec("DELETE FROM faces WHERE token = ?", id);
     this.dropImages();
     return { ok: true, value: { ok: true } };

@@ -2,7 +2,7 @@ import type { SpellArea } from "./areas";
 import type { Aura } from "./auras";
 import type { Shove } from "./pushes";
 import type { Kind, Turn } from "./turns";
-import type { Glance } from "@dnd/engine";
+import type { Beside, CombatLine, Glance } from "@dnd/engine";
 import type { CharacterOp, Landed } from "@dnd/vtt-contract";
 import { hpTier, type HpTier } from "../../../app/src/hp";
 
@@ -32,6 +32,10 @@ export interface Numbers extends Glance {
   active: string[];
   /** The stat block it has turned into. */
   form?: string;
+  /** S1: of a character: who is beside it, and their lines in a turn order. */
+  beside?: { all: (Pick<Beside, "ref" | "name" | "group" | "turn" | "hp"> & { size: number })[]; lines: CombatLine[] };
+  /** S1: of one beside a character: whose it is and its name; its stat block, for its picture. */
+  of?: { owner: string; name: string; creature?: string };
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }
@@ -66,8 +70,8 @@ export interface Worked {
   after: Glance & { form?: string };
   notes: string[];
 }
-export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "areas" } | /** Whether what landed pushes; `creature`: the stat block of the monster it came from. */ { do: "shove"; landed: Landed; creature?: string } | { do: "change"; character: SavedCharacter; change: Change };
-export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked } | { is: "areas"; spells: SpellArea[] } | { is: "shove"; shove?: Shove };
+export type ToRules = { do: "books"; files: BookFile[] } | { do: "numbers"; characters: SavedCharacter[] } | { do: "creatures"; creatures: string[] } | { do: "areas" } | /** Whether what landed pushes; `creature`: the stat block of the monster it came from. */ { do: "shove"; landed: Landed; creature?: string } | { do: "change"; character: SavedCharacter; change: Change; /** To one beside it (`ref`). */ beside?: string };
+export type FromRules = { is: "books"; files: number; entries: number; error?: string } | { is: "numbers"; id: string; numbers: Numbers; /** Those beside it, by `besideId`. */ beside: Record<string, Numbers> } | { is: "numbers"; id: string; failed: true } | { is: "creatures"; of: Record<string, CreatureFacts> } | { is: "change"; worked?: Worked } | { is: "areas"; spells: SpellArea[] } | { is: "shove"; shove?: Shove };
 
 /** How hurt it is, by the words a picture may wait for. */
 export const hurt = (hp: number, max: number) => (hp <= 0 ? ["Down"] : hp <= max / 2 ? ["Bloodied"] : []);

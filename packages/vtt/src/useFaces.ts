@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Fight, Looks } from "@dnd/vtt-contract";
+import { besideRef, type Fight, type Looks } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
 import { cutPicture, faceOf } from "./cutPicture";
 import { wanted } from "./shared/faces";
@@ -69,7 +69,7 @@ export function useFaces(campaign: string, tokens: Shown[], fight: Fight | null,
       setTried((n) => n + 1);
     }
   };
-  const looksOf = (t: Shown) => looks[t.character ?? t.fighter?.creature ?? t.creature ?? ""];
+  const looksOf = (t: Shown) => looks[(t.character && besideRef(t.character) ? t.numbers?.of?.creature : t.character) ?? t.fighter?.creature ?? t.creature ?? ""];
   useEffect(() => {
     if (!kept || !ready) return;
     for (const t of tokens) {

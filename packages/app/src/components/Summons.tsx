@@ -217,6 +217,8 @@ export function SummonGroupPanel({
   if (!members.length) return <p className="note">They're gone.</p>;
   const sumDef = reg.list("summon").find((s) => (s.spell ?? s.id) === members[0]!.spell);
   const shared = sumDef?.initiative !== "own";
+  /** They act right after whoever summoned them: nothing to roll. */
+  const follows = sumDef?.initiative === "yours";
   const kinds = [...new Set(members.map((m) => m.creature))];
   return (
     <>
@@ -253,7 +255,8 @@ export function SummonGroupPanel({
           );
         })}
       </div>
-      <div className="row" style={{ marginTop: 10 }}>
+      {follows && <p className="note">They share your initiative and act right after your turn: nothing to roll.</p>}
+      {!follows && <div className="row" style={{ marginTop: 10 }}>
         <span className="row-main row-sub">{shared ? "Initiative for the group" : "Type an initiative for all of them"}</span>
         <input
           className="init-input"
@@ -268,12 +271,12 @@ export function SummonGroupPanel({
           }}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
-      </div>
+      </div>}
       <div className="big-actions" style={{ marginTop: 10 }}>
-        {shared && (
+        {shared && !follows && (
           <button className="big" onClick={() => rollInitiative(group)}>
             {members[0]!.initiative !== undefined ? `Initiative ${members[0]!.initiative}` : "Roll initiative"}
-            <span className="sub">{sumDef?.initiative === "yours" ? "they act on your turn" : "one roll for the group"}</span>
+            <span className="sub">one roll for the group</span>
           </button>
         )}
         <button className="big" onClick={() => act("dismiss", { group }, "Dismissed.")}>
@@ -579,6 +582,7 @@ export function SummonMemberPanel({
     const n = Number(init);
     if (init.trim() !== "" && Number.isFinite(n) && n !== m.initiative) act("summonInitiative", { group: m.group, id: m.id, value: Math.round(n) }, `${name}: initiative ${Math.round(n)}.`);
   };
+  const follows = reg.list("summon").find((x) => (x.spell ?? x.id) === m.spell)?.initiative === "yours";
   const defenses = b?.defenses;
   /** Why using this now goes beyond its turn (empty: fine). */
   const busy = (kind: "action" | "bonus" | "reaction" | "attack"): string | undefined => {
@@ -628,7 +632,7 @@ export function SummonMemberPanel({
           <b>{b?.ac ?? "?"}</b>
           <span>AC</span>
         </div>
-        <label className="stat-box">
+        {!follows && (<label className="stat-box">
           <input
             className="init-input"
             inputMode="numeric"
@@ -645,7 +649,7 @@ export function SummonMemberPanel({
               roll
             </button>
           </span>
-        </label>
+        </label>)}
       </div>
       {b && <p className="note">Speed {b.speed}</p>}
       {defenses && (defenses.immune.length > 0 || defenses.resist.length > 0 || defenses.vulnerable.length > 0 || defenses.conditions.length > 0) && (

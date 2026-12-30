@@ -1,7 +1,8 @@
 import { VEIL } from "./shared/look";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { dmName, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
+import type { Away } from "./useBesides";
+import { besideRef, dmName, ownerOf, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import { Conditions, HurtForm } from "./HurtForm";
 import type { Changes } from "./useChanges";
 import { FighterPart } from "./FightDm";
@@ -36,7 +37,7 @@ function Face({ campaign, token }: { campaign: string; token: Pick<Shown, "image
 }
 
 /** Everyone in the scene, who could join it, and a creature of the DM's own. */
-export function TokensPanel({ campaign, tokens, characters, snapping, setSnapping, books, add, select, close }: { books: Books; campaign: string; tokens: Shown[]; characters: BridgeCharacter[]; snapping: boolean; setSnapping: (on: boolean) => void; add: (t: Omit<NewToken, "x" | "y">) => Promise<void>; select: (id: string) => void; close: () => void }) {
+export function TokensPanel({ campaign, tokens, characters, snapping, setSnapping, books, besides, placeBeside, add, select, close }: { books: Books; /** S1: those beside characters who aren't on the map. */ besides: Away[]; placeBeside: (all: Away[]) => Promise<void>; campaign: string; tokens: Shown[]; characters: BridgeCharacter[]; snapping: boolean; setSnapping: (on: boolean) => void; add: (t: Omit<NewToken, "x" | "y">) => Promise<void>; select: (id: string) => void; close: () => void }) {
   const [name, setName] = useState("");
   const [size, setSize] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -75,6 +76,31 @@ export function TokensPanel({ campaign, tokens, characters, snapping, setSnappin
                 <span className="grow">{c.name}</span>
                 <button className="plain" disabled={busy} aria-label={`Add ${c.name}`} onClick={() => void run([{ character: c.id }])}>
                   Add
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {besides.length > 0 && (
+        <>
+          <h3>Beside them</h3>
+          <ul className="who-list">
+            {besides.map((b) => (
+              <li key={b.id}>
+                <span className="grow">
+                  {b.name} <span className="muted small">{b.whose}</span>
+                </span>
+                <button
+                  className="plain"
+                  disabled={busy}
+                  aria-label={`Place ${b.name}`}
+                  onClick={() => {
+                    setBusy(true);
+                    void placeBeside([b]).finally(() => setBusy(false));
+                  }}
+                >
+                  Place
                 </button>
               </li>
             ))}
@@ -270,7 +296,8 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
     if (v !== token.label) change({ label: v });
   };
   const monsters = fight?.order.filter((f) => f.kind === "monster") ?? [];
-  const gone = token.character !== null && !characters.some((c) => c.id === token.character);
+  const beside = token.character !== null && !!besideRef(token.character);
+  const gone = token.character !== null && !characters.some((c) => c.id === ownerOf(token.character!));
   return (
     <section className="panel" aria-label={`Token: ${token.name}`}>
       <div className="panel-head">
@@ -317,6 +344,11 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
         <span>Stands for</span>
         <select className="field" value={token.character ?? ""} onChange={(e) => change({ character: e.target.value || null })}>
           <option value="">A creature of yours</option>
+          {beside && !gone && (
+            <option value={token.character!}>
+              {token.numbers?.of?.name ?? token.name}, beside {characters.find((c) => c.id === ownerOf(token.character!))!.name}
+            </option>
+          )}
           {gone && <option value={token.character!}>A character no longer in this campaign</option>}
           {characters.map((c) => (
             <option key={c.id} value={c.id}>
@@ -346,7 +378,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
       <label className="stack">
         <span>Size</span>
         <select className="field" value={followsSize(token) ? "own" : token.size} onChange={(e) => change(e.target.value === "own" ? { fixed: false } : { size: Number(e.target.value), fixed: true })}>
-          {token.character && <option value="own">As the character: {(SIZE_NAMES.find(([n]) => n === (token.numbers?.size ?? token.size))?.[1] ?? "") + (token.numbers?.sizeWhy.length ? ` (${token.numbers.sizeWhy.join(", ")})` : "")}</option>}
+          {token.character && <option value="own">{beside ? "As it is in the Companion" : "As the character"}: {(SIZE_NAMES.find(([n]) => n === (token.numbers?.size ?? token.size))?.[1] ?? "") + (token.numbers?.sizeWhy.length ? ` (${token.numbers.sizeWhy.join(", ")})` : "")}</option>}
           {SIZE_NAMES.map(([n, text]) => (
             <option key={n} value={n}>
               {text}

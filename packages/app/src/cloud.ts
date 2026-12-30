@@ -366,7 +366,12 @@ export interface Thread {
 /** C1: a combat the DM runs: its turn order (highest initiative first), round and whose turn (an entry's key). */
 export interface EncounterEntry {
   key: string;
-  kind: "pc" | "monster";
+  /** S1: `summon`: those a character summoned, or a companion of theirs: their hit points are on its sheet. */
+  kind: "pc" | "monster" | "summon";
+  /** S1 (kind summon): whose they are, whether they act right after them, and (the DM's view) who they are there. */
+  summoner?: string;
+  after?: boolean;
+  members?: { ref: string; name: string }[];
   /** A character's id (kind pc). */
   characterId?: string;
   name: string;
@@ -457,7 +462,10 @@ export class MessagesApi {
   combatLog = (id: string) => this.call<{ log: CombatLogLine[] }>(`/api/combat/${id}/log`);
   /** C5b: summaries of ended combats (one, by its combat's id). */
   combatHistory = (id?: string) => this.call<{ summaries: CombatHistoryItem[] }>(`/api/combat/history${id ? `?id=${encodeURIComponent(id)}` : ""}`);
-  combatEndTurn = (id: string, characterId: string) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "end-turn", characterId }) });
+  /** `key`: the turn of those it summoned, not its own. */
+  combatEndTurn = (id: string, characterId: string, key?: string) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "end-turn", characterId, ...(key ? { key } : {}) }) });
+  /** S1: those who fight beside a character now, all of them. */
+  combatSummons = (id: string, characterId: string, lines: unknown[]) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "summons", characterId, lines }) });
   send = (body: string, language?: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body, ...(language ? { language } : {}) }) });
   markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });
   sendings = () => this.call<{ sendings: DmSending[] }>("/api/sendings");

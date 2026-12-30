@@ -6363,6 +6363,9 @@ details[open] > summary.big { margin-bottom: 10px; border-color: var(--teal); }
 .start-who { margin: 4px 0 10px; }
 .enc-join { margin: 8px 0; }
 .party-order li.out { opacity: 0.5; }
+.party-order li.beside { margin-left: -2px; border-style: dashed; }
+.party-order li.beside.now { border-style: solid; }
+.enc-row.beside { margin-left: 22px; }
 .party-order .sitting-out { margin: 4px 0; }
 /* L1: a save's roll changed; Legendary Resistance asked on a failure. */
 .save-change { margin: 6px 0; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; }

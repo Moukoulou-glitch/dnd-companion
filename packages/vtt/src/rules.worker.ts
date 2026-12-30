@@ -3,15 +3,16 @@
  * its token. Nothing here decides a rule; it only asks the companion's engine.
  */
 import packs from "virtual:content-packs";
-import { ContentRegistry, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
+import { ContentRegistry, type Beside, besideOf, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
-import { aurasOf } from "./shared/auras";
+import { besideId } from "@dnd/vtt-contract";
+import { aurasOf, aurasOfSpells } from "./shared/auras";
 import { VEIL } from "./shared/look";
-import { sharingBy } from "./shared/movement";
+import { heldBy, sharingBy } from "./shared/movement";
 import { shoveIn } from "./shared/pushes";
 import { turnOf } from "./shared/turns";
-import { across, type FromRules, hurt, type Numbers, type SavedCharacter, type ToRules } from "./shared/numbers";
+import { across, type FromRules, hurt, type Numbers, type SavedCharacter, type ToRules, unseen } from "./shared/numbers";
 
 const say = (m: FromRules) => self.postMessage(m);
 let registry = ContentRegistry.fromValidated(packs);
@@ -32,7 +33,7 @@ function lend(refs: ReturnType<typeof referencesOf>) {
 /** Those read before, open: what's new in them is all that's worked out. */
 let opened = new Opened(registry, lend);
 
-function numbers(c: SavedCharacter): Numbers {
+function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, Numbers> } {
   const { ops, character: ch } = opened.open(c);
   const sheet = derive(ch, registry);
   // What it uses now (not what it once did, or a form that isn't in the content here).
@@ -42,8 +43,10 @@ function numbers(c: SavedCharacter): Numbers {
   const speeds = sheet.shape ? { ...sheet.shape.speeds } : { walk: sheet.speed.total, ...Object.fromEntries(sheet.speeds.map((s) => [s.mode, s.total.total])) };
   const g = glance(ch, sheet, registry);
   const blasts = sheet.features.flatMap((f) => (/repelling blast$/i.test(f.name) ? [{ what: "Repelling Blast", shove: { feet: 10, toward: false } }] : /grasp of hadar$/i.test(f.name) ? [{ what: "Grasp of Hadar", shove: { feet: 10, toward: true } }] : []));
-  return {
+  const beside = besideOf(ch, sheet, registry);
+  return { beside: Object.fromEntries(beside.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
     ...g,
+    ...(beside.length ? { beside: { all: beside.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: across(b.size) })), lines: combatLines(beside) } } : {}),
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     // One that brings others with it (Unconscious: prone too) is said once.
@@ -62,6 +65,34 @@ function numbers(c: SavedCharacter): Numbers {
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
     missing: [...new Set(lacks)],
+  } };
+}
+
+/** S1: of one beside a character: its hit points are on that character's sheet. */
+function besideNumbers(b: Beside, c: SavedCharacter, owner: string): Numbers {
+  const block = b.creature ? registry.find(b.creature, "creature") : undefined;
+  const conditions = b.effects.filter((e) => e.id.startsWith("condition:")).map((e) => e.name.toLowerCase());
+  const names = b.effects.map((e) => e.name);
+  return {
+    hp: b.hp,
+    max: b.max,
+    temp: b.temp,
+    ac: b.ac,
+    conditions,
+    ...(b.concentration ? { concentration: b.concentration } : {}),
+    of: { owner: c.id, name: b.name, ...(b.creature ? { creature: b.creature } : {}) },
+    active: [...names, ...hurt(b.hp, b.max)],
+    signs: conditions,
+    auras: aurasOfSpells([...names, b.concentration]),
+    size: across(b.size),
+    sizeWhy: [],
+    senses: b.senses,
+    speeds: heldBy(conditions).length ? Object.fromEntries(Object.keys(b.speeds).map((k) => [k, 0])) : b.speeds,
+    ...(block && sharingBy(block.traits) ? { shares: true } : {}),
+    invisible: unseen({ conditions, effects: names }),
+    version: c.version,
+    classes: `Beside ${owner}`,
+    missing: [],
   };
 }
 
@@ -83,7 +114,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
   }
   if (m.do === "change") {
     try {
-      return say({ is: "change", worked: opened.work(m.character, m.change) });
+      return say({ is: "change", worked: opened.work(m.character, m.change, m.beside) });
     } catch (err) {
       console.error(err);
       return say({ is: "change" });
@@ -107,7 +138,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
   if (m.do === "creatures") return say({ is: "creatures", of: Object.fromEntries(m.creatures.flatMap((id) => { const c = registry.find(id, "creature"); return c ? [[id, { size: across(c.size), resist: c.resist ?? [], immune: c.immune ?? [], vulnerable: c.vulnerable ?? [], ...(sharingBy(c.traits) ? { shares: sharingBy(c.traits)! } : {}), speeds: Object.fromEntries(Object.entries(c.speed).filter((s): s is [string, number] => typeof s[1] === "number")), senses: { ...c.senses, ...(c.traits?.some((t) => /^devil's sight/i.test(t.name)) ? { "devil's sight": c.senses?.darkvision ?? 120 } : {}) } }]] : []; })) });
   for (const c of m.characters) {
     try {
-      say({ is: "numbers", id: c.id, numbers: numbers(c) });
+      say({ is: "numbers", id: c.id, ...numbers(c) });
     } catch {
       say({ is: "numbers", id: c.id, failed: true });
     }

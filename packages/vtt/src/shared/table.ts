@@ -2,7 +2,7 @@
  * Maps, scenes and grids: what the tabletop's page and its Worker agree on. The tabletop's own, so it isn't in
  * vtt-contract (which the companion is built from too).
  */
-import { PictureLink } from "@dnd/vtt-contract";
+import { BESIDE_ID, PictureLink } from "@dnd/vtt-contract";
 import { Face } from "./faces";
 import { z } from "zod";
 import { Glow } from "./lights";
@@ -193,8 +193,8 @@ export const TokenData = z
   .object({
     ...TokenLook,
     ...TokenPlace,
-    /** The character it stands for, in the companion. */
-    character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).nullable(),
+    /** The character it stands for, in the companion; or one beside it (S1: `besideId`). */
+    character: z.string().regex(BESIDE_ID).nullable(),
     /** Its own label. None: the character's name. */
     label: z.string().trim().max(LABEL_MAX).nullable(),
     /** Only the DM sees it. */

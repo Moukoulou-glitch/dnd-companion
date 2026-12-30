@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { settled, type CharacterOp, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
+import { ownerOf, settled, type CharacterOp, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
 import type { FightHand } from "./FightDm";
 import type { Change } from "./shared/numbers";
@@ -104,28 +104,30 @@ export function useChanges(campaign: string, people: CharacterHand, hand: FightH
       const whose = (g: typeof w.before) => (w.before.form === w.after.form ? hp(g) : `${hp(g)} (${g.form ?? "own form"})`);
       told.push(lineOf(t.name, t.change, whose(w.before), whose(w.after), w.notes));
       if (!w.ops.length) return;
+      // What's done to one beside a character is kept on that character's sheet.
+      const who = ownerOf(t.character);
       const ids = w.ops.map((o: CharacterOp) => o.id);
-      people.lay(t.character, w.ops);
+      people.lay(who, w.ops);
       jobs.push({
         name: t.name,
-        done: queue(t.character, async () => {
+        done: queue(who, async () => {
           try {
-            people.kept(t.character, ids, (await firmly(() => api.changeCharacter(campaign, t.character, w.ops))).version);
+            people.kept(who, ids, (await firmly(() => api.changeCharacter(campaign, who, w.ops))).version);
           } catch (e) {
-            people.drop(t.character, ids);
+            people.drop(who, ids);
             throw e;
           }
         }),
       });
       undo.push(() => {
-        people.lift(t.character, ids);
+        people.lift(who, ids);
         return {
           name: t.name,
-          done: queue(t.character, async () => {
+          done: queue(who, async () => {
             try {
-              people.kept(t.character, ids, (await firmly(() => api.takeBack(campaign, t.character, ids))).version);
+              people.kept(who, ids, (await firmly(() => api.takeBack(campaign, who, ids))).version);
             } catch (e) {
-              people.drop(t.character, ids);
+              people.drop(who, ids);
               throw e;
             }
           }),

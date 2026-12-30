@@ -3,7 +3,7 @@
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, Landed, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { besideId, CONTRACT_VERSION, CharacterOps, FightDo, Landed, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, looksOf, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -243,6 +243,7 @@ export function bridge(env: Env): Bridge {
       }
       const out = order.map((e): Fighter => {
         const who = { key: e.key, kind: e.kind, name: e.name, init: e.init, ...(e.out ? { out: true } : {}), ...(e.trueName ? { trueName: e.trueName } : {}) };
+        if (e.kind === "summon") return { ...who, summoner: e.summoner!, members: (e.members ?? []).map((m) => besideId(e.summoner!, m.ref)), ...(e.after ? { after: true } : {}), ...(order.some((x) => x.characterId === e.summoner && x.out) ? { out: true } : {}) };
         if (e.kind === "pc") return { ...who, ...(e.characterId ? { characterId: e.characterId } : {}) };
         const size = e.creature ? sizes.get(e.creature) : undefined;
         const own = e.creature ? defenses.get(e.creature) : e.custom ? defensesOf(e.custom) : undefined;
@@ -259,6 +260,10 @@ export function bridge(env: Env): Bridge {
       const what = parsed.data;
       // As the DM's phone would ask it: every rule of a combat stays in one place.
       const ask = (body: unknown) => answer(new Request(`https://companion/api/admin/combat/${row.id}`, { method: "POST", body: JSON.stringify(body) }), env, { email: u.email, admin: true });
+      if (what.do === "beside") {
+        const res = await answer(new Request(`https://companion/api/combat/${row.id}`, { method: "POST", body: JSON.stringify({ action: "summons", characterId: what.character, lines: what.lines }) }), env, { email: u.email, admin: true });
+        return res.ok ? { ok: true, value: {} } : { ok: false, error: "refused" };
+      }
       if (what.do !== "begin" && what.do !== "next" && what.do !== "prev") {
         // One after the other: each on the combat as the one before it left it.
         const changes: MonsterChange[] = what.do === "many" ? what.changes : [what];

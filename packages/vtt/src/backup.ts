@@ -1,4 +1,4 @@
-import type { BridgeCharacter } from "@dnd/vtt-contract";
+import { besideRef, type BridgeCharacter } from "@dnd/vtt-contract";
 import { api, ApiError, imageUrl } from "./api";
 import { makeMinis } from "./minis";
 import { saveCover } from "./saveCover";
@@ -153,7 +153,7 @@ export async function restore(campaign: string, file: File, progress: Progress, 
       for (const old of new Set(about.tokens.flatMap((t) => [t.image, t.truly?.image]).filter((x): x is string => !!x))) images.set(old, (await api.addImage(campaign, await get(folder + imageName(old)))).image);
       for (const { who, ...t } of about.tokens) {
         const ours = !t.character || characters.some((c) => c.id === t.character);
-        if (!ours) out.strangers++;
+        if (!ours && !besideRef(t.character!)) out.strangers++;
         signal.throwIfAborted();
         await firmly(signal, () => api.addToken(campaign, id, { ...t, image: t.image && images.get(t.image)!, ...(t.truly ? { truly: { ...t.truly, image: t.truly.image && images.get(t.truly.image)! } } : {}), ...(ours ? {} : { character: null, label: (t.label || who || "Creature").slice(0, 40) }) }));
       }

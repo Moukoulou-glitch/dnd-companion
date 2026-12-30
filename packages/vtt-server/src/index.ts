@@ -3,7 +3,7 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, PictureLink, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, PictureLink, ownerOf, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import { imageType, type RoomAnswer, type RoomApi } from "./room";
@@ -72,7 +72,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
   const ours = async (character: string | null | undefined) => {
     if (!character) return true;
     const r = await env.COMPANION.characters(email, campaign);
-    return r.ok && r.value.characters.some((c) => c.id === character);
+    return r.ok && r.value.characters.some((c) => c.id === ownerOf(character));
   };
   if (what === "shown") {
     if (at !== "PUT ") return fail(405, "Not allowed.", "bad-request");

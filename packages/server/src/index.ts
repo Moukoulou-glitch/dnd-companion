@@ -273,7 +273,14 @@ export async function looksOf(env: Env): Promise<Record<string, Looks>> {
 }
 export interface CombatEntry {
   key: string;
-  kind: "pc" | "monster";
+  /** S1: `summon`: those a character summoned, or a companion of theirs: their hit points are on its sheet, not here. */
+  kind: "pc" | "monster" | "summon";
+  /** S1 (kind summon): whose they are (a character's id), who they are there, and whether they act right after them. */
+  summoner?: string;
+  members?: { ref: string; name: string }[];
+  after?: boolean;
+  /** The initiative as their player's app last told it: the DM's correction stands till it's another. */
+  rolled?: number | null;
   /** A character (kind pc) and its player. */
   characterId?: string;
   owner?: string;
@@ -497,8 +504,15 @@ export interface EncounterRow {
   started_at: number;
   seq: number;
 }
-/** The turn order: highest initiative first, then the higher Dexterity, then by name; those not rolled yet last. */
+/**
+ * The turn order: highest initiative first, then the higher Dexterity, then by name; those not rolled yet last.
+ * S1: those that act right after the one who summoned them stand behind them, whatever they rolled.
+ */
 function combatOrder(entries: CombatEntry[]): CombatEntry[] {
+  const follow = (e: CombatEntry) => e.kind === "summon" && !!e.after && entries.some((x) => x.kind === "pc" && x.characterId === e.summoner);
+  return byInitiative(entries.filter((e) => !follow(e))).flatMap((e) => [e, ...(e.kind === "pc" ? entries.filter((x) => follow(x) && x.summoner === e.characterId) : [])]);
+}
+function byInitiative(entries: CombatEntry[]): CombatEntry[] {
   return [...entries].sort((a, b) => (b.init ?? -999) - (a.init ?? -999) || (b.dex ?? -99) - (a.dex ?? -99) || (a.trueName ?? a.name).localeCompare(b.trueName ?? b.name));
 }
 /**
@@ -516,9 +530,10 @@ const COMBAT_TRIES = 25;
 const COMBAT_BUSY = "The combat is changing too fast. Try again.";
 
 /** The next (or previous) turn: past the last one, a new round (before the first, the round before). */
-function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round: number } {
-  // A monster at 0 hit points has no turn; nor a character sitting out (L1).
-  const order = combatOrder((JSON.parse(row.entries) as CombatEntry[]).filter((e) => e.key === row.turn || (e.kind === "monster" ? (e.hp ?? 0) > 0 : !e.out)));
+function stepTurn(row: EncounterRow, dir: 1 | -1, skip: (e: CombatEntry) => boolean = () => false): { turn: string | null; round: number } {
+  // A monster at 0 hit points has no turn; nor a character sitting out (L1), nor those they summoned.
+  const all = JSON.parse(row.entries) as CombatEntry[];
+  const order = combatOrder(all).filter((e) => e.key === row.turn || (!skip(e) && (e.kind === "monster" ? (e.hp ?? 0) > 0 : e.kind === "summon" ? !all.some((x) => x.characterId === e.summoner && x.out) : !e.out)));
   if (!order.length) return { turn: null, round: row.round };
   const i = row.turn ? order.findIndex((e) => e.key === row.turn) : -1;
   if (i < 0) return { turn: order[0]!.key, round: row.round };
@@ -526,6 +541,31 @@ function stepTurn(row: EncounterRow, dir: 1 | -1): { turn: string | null; round:
   if (j >= order.length) return { turn: order[0]!.key, round: row.round + 1 };
   if (j < 0) return row.round > 1 ? { turn: order[order.length - 1]!.key, round: row.round - 1 } : { turn: order[0]!.key, round: 1 };
   return { turn: order[j]!.key, round: row.round };
+}
+/** S1: these are out of a combat; the turn of one of them moves on first. */
+function without(row: EncounterRow, entries: CombatEntry[], gone: (e: CombatEntry) => boolean): { entries: CombatEntry[]; turn: string | null; round: number } {
+  const left = entries.filter((e) => !gone(e));
+  const up = entries.find((e) => e.key === row.turn);
+  if (!up || !gone(up)) return { entries: left, turn: row.turn, round: row.round };
+  const next = stepTurn({ ...row, entries: JSON.stringify(entries) }, 1, (e) => gone(entries.find((x) => x.key === e.key)!));
+  return { entries: left, turn: next.turn === up.key ? null : next.turn, round: next.turn === up.key ? row.round : next.round };
+}
+const BESIDE = /^[A-Za-z0-9_.:/-]{1,100}$/;
+/** S1: those beside a character, as its player's app tells them: lines of the turn order (none: it can't be read). */
+function summonsIn(v: unknown, pc: CombatEntry, had: CombatEntry[]): CombatEntry[] | undefined {
+  if (!Array.isArray(v) || v.length > 20) return undefined;
+  const out: CombatEntry[] = [];
+  for (const x of v as Record<string, unknown>[]) {
+    if (!x || typeof x !== "object" || typeof x.group !== "string" || !BESIDE.test(x.group) || !Array.isArray(x.members)) return undefined;
+    const name = short(x.name, 60);
+    const members = (x.members as Record<string, unknown>[]).slice(0, 40).flatMap((m) => (m && typeof m.ref === "string" && BESIDE.test(m.ref) && short(m.name, 60) ? [{ ref: m.ref, name: short(m.name, 60)! }] : []));
+    const key = `s:${pc.characterId}:${x.group}`;
+    if (!name || !members.length || out.some((e) => e.key === key)) return undefined;
+    const was = had.find((e) => e.key === key);
+    const rolled = int(x.init, -20, 99) ?? null;
+    out.push({ key, kind: "summon", summoner: pc.characterId!, ...(pc.owner ? { owner: pc.owner } : {}), name, init: was && was.rolled === rolled ? was.init : rolled, rolled, dex: null, ...(x.after === true ? { after: true } : {}), members });
+  }
+  return out;
 }
 /** A combat for the DM: everything; for a player: names, initiatives and whose turn (owners only as "mine"). */
 export function encounterOut(row: EncounterRow, viewer?: string) {
@@ -542,6 +582,8 @@ export function encounterOut(row: EncounterRow, viewer?: string) {
         ? e
         : e.kind === "monster"
           ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e), ...(e.form ? { formName: e.form.name } : {}) }
+          : e.kind === "summon"
+            ? { key: e.key, kind: e.kind, summoner: e.summoner, name: e.name, init: e.init, mine: e.owner === viewer, ...(e.after ? { after: true } : {}) }
           : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer, ...(e.out ? { out: true } : {}) },
     ),
   };
@@ -1169,10 +1211,28 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
         if (Number.isInteger(dex) && dex >= -10 && dex <= 20) e.dex = dex;
         if (await writeCombat(env, row, { entries: JSON.stringify(entries) })) return json({ ok: true });
       } else if (body.value.action === "end-turn") {
-        // Ending my turn moves the combat on (only while it is my turn).
-        if (row.turn !== e.key) return json({ ok: false });
+        // Ending my turn moves the combat on (only while it is my turn), or that of those I summoned.
+        const key = body.value.key;
+        if (row.turn !== (typeof key === "string" && entries.some((x) => x.key === key && x.kind === "summon" && x.summoner === cid) ? key : e.key)) return json({ ok: false });
         const next = stepTurn(row, 1);
         if (await writeCombat(env, row, { ...next, entries: startTurnOf(row.entries, next.turn) })) {
+          if (next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
+          return json({ ok: true });
+        }
+      } else if (body.value.action === "summons") {
+        // S1: who fights beside this character now: new ones join the order, those gone (or at 0 hit points) leave it.
+        const its = (x: CombatEntry) => x.kind === "summon" && x.summoner === cid;
+        const had = entries.filter(its);
+        const now2 = summonsIn(body.value.lines, e, had);
+        if (!now2) return fail(400, "That can't be read.");
+        if (JSON.stringify(now2) === JSON.stringify(had)) return json({ ok: true });
+        if (entries.length - had.length + now2.length > 120) return fail(400, "Too many in one combat.");
+        const next = without(row, entries.map((x) => now2.find((y) => y.key === x.key) ?? x), (x) => its(x) && !now2.includes(x));
+        const all = [...next.entries.filter((x) => !its(x)), ...now2];
+        const moved = next.turn !== row.turn;
+        if (await writeCombat(env, row, { turn: next.turn, round: next.round, entries: moved ? startTurnOf(JSON.stringify(all), next.turn) : JSON.stringify(all) })) {
+          for (const x of now2) if (!had.some((y) => y.key === x.key)) await logLine(env, row.id, now, "note", `${x.name} joins the combat beside ${e.name}.`);
+          for (const x of had) if (!now2.some((y) => y.key === x.key)) await logLine(env, row.id, now, "note", `${x.name} is out of the combat.`);
           if (next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
           return json({ ok: true });
         }
@@ -1300,7 +1360,7 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
         wrote = await writeCombat(env, row, { entries: JSON.stringify(entries) });
       } else if (action === "pc") {
         // L1: a character sits out (its turns skipped, its place kept), comes back in, leaves the combat, or joins it.
-        const entries = JSON.parse(row.entries) as CombatEntry[];
+        let entries = JSON.parse(row.entries) as CombatEntry[];
         let turn = row.turn;
         let round = row.round;
         const op = body.value.op;
@@ -1316,11 +1376,13 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
           const e = entries.find((x) => x.key === body.value.key && x.kind === "pc");
           if (!e) return fail(404, "That character isn't in this combat.");
           if (op === "out" || op === "leave") {
-            // Their turn moves on first.
-            if (turn === e.key) ({ turn, round } = stepTurn(row, 1));
-            if (turn === e.key) turn = null;
-            if (op === "out") e.out = true;
-            else entries.splice(entries.indexOf(e), 1);
+            // Their turn moves on first; those they summoned go with them.
+            const all = entries;
+            ({ entries, turn, round } = without(row, all, (x) => x === e || (x.kind === "summon" && x.summoner === e.characterId)));
+            if (op === "out") {
+              e.out = true;
+              entries = all;
+            }
             lines.push(["note", op === "out" ? `${e.name} sits out for now.` : `${e.name} leaves the combat.`]);
           } else if (op === "in") {
             delete e.out;

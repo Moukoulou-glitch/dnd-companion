@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dmName, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
+import { besideRef, dmName, isOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { api, type ApiError } from "./api";
 import type { NewToken, Token, TokenChange } from "./shared/table";
 import { unseen, type Numbers } from "./shared/numbers";
@@ -122,13 +122,17 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
     return n === "unread" ? { unread: true } : n ? { numbers: n } : {};
   };
   const inFight = (t: Token): Pick<Shown, "fighter"> & { turn?: boolean; down?: boolean } => {
-    const f: Fighter | undefined = fight?.order.find((x) => (x.kind === "pc" ? !!t.character && x.characterId === t.character : !t.character && !!t.monster && x.key === t.monster));
+    const f: Fighter | undefined = fight?.order.find((x) => isOf(x, t));
     return f ? { ...(f.kind === "monster" ? { fighter: f, ...(f.hp === 0 ? { down: true } : {}) } : {}), ...(f.key === fight!.turn ? { turn: true } : {}) } : {};
+  };
+  const besideOf = (character: string | null) => {
+    const n = character && besideRef(character) ? numbers.get(character) : undefined;
+    return n && n !== "unread" ? n : undefined;
   };
   const shown: Shown[] = useMemo(() => tokens.map((t) => {
     const its = inFight(t);
     const seenAs: Shown["faint"] = t.ethereal ? "ethereal" : t.invisible || unseen(its.fighter) || (t.character && (numbers.get(t.character) as Numbers | undefined)?.invisible) ? "invisible" : undefined;
-    return { ...(seenAs ? { faint: seenAs } : {}), ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? "Missing character") : (its.fighter?.name ?? "Creature"))), ...numbersOf(t.character), ...its };
+    return { ...(seenAs ? { faint: seenAs } : {}), ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? besideOf(t.character)?.of?.name ?? (besideRef(t.character) ? "Gone" : "Missing character")) : (its.fighter?.name ?? "Creature"))), ...numbersOf(t.character), ...(besideOf(t.character)?.hp === 0 ? { down: true } : {}), ...its };
   }), [tokens, characters, numbers, fight]);
   return { tokens: shown, ready, change, add, remove, heard };
 }

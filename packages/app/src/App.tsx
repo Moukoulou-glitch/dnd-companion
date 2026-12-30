@@ -1,9 +1,10 @@
 import { turnSeen, turnSteps, type TurnSeen } from "./turnFollow";
+import { useBesideInCombat } from "./beside";
 import { DmBar, DmCharacters, type DmFight, type DmPc } from "./components/DmCharacters";
 import { DmSessions, PlayerSessions, SessionEditor } from "./components/Sessions";
 import { isRecap, recapNotes, sessionIdOf, useRecaps } from "./recaps";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, derive, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown, glance } from "@dnd/engine";
+import { ACTION_TARGETS, SPELL_TARGETS, friendlyTargets, targetWarnings, backupCost, copyCost, buildItems, shapeKindOf, customCompanionId, customItemId, customSpellId, withCustom, castingEconomy, castingMinutes, creatureSpellRoll, formatBonus, summonBlock, materialNeed, maxSpellLevel, newCharacter, derive, spellListOf, signed, turnWarnings, SHOCKING_METAL, spellTargetCount, targetCountFromText, metamagicName, type TurnIntent, type RollBreakdown, glance, besideOf } from "@dnd/engine";
 import { ABILITIES, ABILITY_NAMES, SKILL_NAMES, type Ability, type Character, type OperationType, type Skill } from "@dnd/schema";
 import { roll as rollDice, secureRng, type ComposerBase } from "@dnd/dice";
 import type { RollRecord } from "./rolls";
@@ -379,6 +380,16 @@ export function App() {
     else if (missed) s.setToast({ id: Date.now(), text: missed, canUndo: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encs.encounters, encs.loaded, s.character?.id, s.character?.combat?.initiative, !!s.character?.combat, s.character?.combat?.myTurn]);
+  // S1: those it summoned, and its companions, in the DM's turn order.
+  useBesideInCombat({
+    ch: s.character,
+    sheet: s.sheet,
+    reg: registry,
+    encounter: encs.loaded && s.character ? encs.encounters.find((x) => x.order.some((o) => o.characterId === s.character!.id)) : undefined,
+    theirs: !!s.character && !!s.playerOf(s.character.id),
+    record: (type, payload) => s.character && s.actOn(s.character.id, type, payload as never),
+    refresh: encs.refresh,
+  });
   // Ending your turn in the DM's combat moves it on to the next in the order.
   useEffect(() => {
     const h = (ev: Event) => {
@@ -1051,6 +1062,7 @@ export function App() {
       active: false,
       classes: rosterLines(ch, registry).classes.split(" / ").map((x) => x.split(" · ")[0]).join(" / "),
       ...glance(ch, sh, registry),
+      beside: besideOf(ch, sh, registry),
       ...more,
     });
     const out = now.party.flatMap((p) => {

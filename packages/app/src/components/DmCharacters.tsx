@@ -16,6 +16,8 @@ export interface DmPc {
   ac: number;
   conditions: string[];
   concentration?: string;
+  /** S1: those who fight beside it. */
+  beside?: { ref: string; name: string; hp: number; max: number; temp: number; ac: number }[];
   /** Its campaign is in session. */
   active: boolean;
 }

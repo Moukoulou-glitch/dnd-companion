@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { dmName, settled, type Fight, type FightDo, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
+import { dmName, isOf, settled, type Fight, type FightDo, type Fighter, type MonsterChange } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
+import type { Away } from "./useBesides";
 import type { Changes } from "./useChanges";
 import { SentNote } from "./SentNote";
 import { asError } from "./useLoaded";
@@ -74,10 +75,10 @@ export function useFightDo(campaign: string, heard: Fight | null, failed: (e: Ap
 export type FightHand = ReturnType<typeof useFightDo>;
 
 /** The DM's: whose turn, on to the next, and the combat's monsters onto the map. */
-export function FightDm({ fight, tokens, hand, find, place, reveal, move, turn, counting, count }: { fight: Fight; tokens: Shown[]; hand: FightHand; find: (token: string) => void; place: (monsters: Fighter[], hidden: boolean) => Promise<void>; reveal: (tokens: string[]) => void; /** The movement of the one whose turn it is. */ move?: ReactNode; /** What it has left beside that. */ turn?: ReactNode; counting: boolean; count: (on: boolean) => void }) {
+export function FightDm({ fight, tokens, hand, find, place, besides, placeBeside, reveal, move, turn, counting, count }: { fight: Fight; tokens: Shown[]; hand: FightHand; find: (token: string) => void; place: (monsters: Fighter[], hidden: boolean) => Promise<void>; /** S1: those beside characters who aren't on the map. */ besides: Away[]; placeBeside: (all: Away[]) => Promise<void>; reveal: (tokens: string[]) => void; /** The movement of the one whose turn it is. */ move?: ReactNode; /** What it has left beside that. */ turn?: ReactNode; counting: boolean; count: (on: boolean) => void }) {
   const [hidden, setHidden] = useState(true);
   const [placing, setPlacing] = useState(false);
-  const tokenOf = (f: Fighter) => tokens.find((t) => (f.kind === "pc" ? !!f.characterId && t.character === f.characterId : t.monster === f.key));
+  const tokenOf = (f: Fighter) => tokens.find((t) => isOf(f, t));
   const away = fight.order.filter((f) => f.kind === "monster" && (f.hp ?? 0) > 0 && !tokenOf(f));
   const unseen = fight.order.flatMap((f) => (f.kind === "monster" && tokenOf(f)?.hidden ? [tokenOf(f)!.id] : []));
   return (
@@ -89,7 +90,7 @@ export function FightDm({ fight, tokens, hand, find, place, reveal, move, turn, 
       rows={fight.order.map((f) => {
         const t = tokenOf(f);
         const n = t?.character ? t.numbers : undefined;
-        return { key: f.key, name: dmName(f, f.name), init: f.init, monster: f.kind === "monster", ...(f.out ? { out: true } : {}), ...(f.kind === "monster" ? { note: hpOf(f), down: f.hp === 0 } : n ? { note: `${n.hp}/${n.max}` } : {}), token: t?.id ?? null };
+        return { key: f.key, name: dmName(f, f.name), init: f.init, monster: f.kind === "monster", ...(f.out ? { out: true } : {}), ...(f.after ? { after: true } : {}), ...(f.kind === "monster" ? { note: hpOf(f), down: f.hp === 0 } : n ? { note: f.kind === "summon" && (f.members?.length ?? 0) > 1 ? tokens.filter((x) => isOf(f, x) && x.numbers).map((x) => x.numbers!.hp).join(" · ") : `${n.hp}/${n.max}` } : {}), token: t?.id ?? null };
       })}
     >
       {turn}
@@ -114,6 +115,20 @@ export function FightDm({ fight, tokens, hand, find, place, reveal, move, turn, 
             <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
             <span>Hidden</span>
           </label>
+        </div>
+      )}
+      {besides.length > 0 && (
+        <div className="fight-do">
+          <button
+            className="plain"
+            disabled={placing}
+            onClick={() => {
+              setPlacing(true);
+              void placeBeside(besides).finally(() => setPlacing(false));
+            }}
+          >
+            {besides.length === 1 ? `Place ${besides[0]!.name} beside ${besides[0]!.whose}` : `Place ${besides.length} beside ${[...new Set(besides.map((b) => b.whose))].join(", ")}`}
+          </button>
         </div>
       )}
       {unseen.length > 0 && (

@@ -13,7 +13,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 26;
+export const LIVE_VERSION = 27;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -101,7 +101,7 @@ export const SeenFight = z.object({
   begun: z.boolean(),
   /** Whose turn it is, by place in `order` (none: not begun, or someone they aren't told of). */
   turn: z.number().nullable(),
-  order: z.array(z.object({ name: z.string(), monster: z.boolean(), mine: z.boolean(), init: z.number().nullable(), out: z.boolean().optional(), /** How hurt a monster looks. */ health: z.string().optional(), /** Its token, when it's on their screen. */ token: z.string().nullable(), /** The shared screen's alone: the token whose eyes it can see through (none: none on this map). */ eyes: z.string().nullable().optional() })),
+  order: z.array(z.object({ name: z.string(), monster: z.boolean(), mine: z.boolean(), /** S1: beside a character; acting right after it; the tokens of its pack they see, when there are several. */ beside: z.boolean().optional(), after: z.boolean().optional(), pack: z.array(z.string()).optional(), init: z.number().nullable(), out: z.boolean().optional(), /** How hurt a monster looks. */ health: z.string().optional(), /** Its token, when it's on their screen. */ token: z.string().nullable(), /** The shared screen's alone: the token whose eyes it can see through (none: none on this map). */ eyes: z.string().nullable().optional() })),
 });
 export type SeenFight = z.infer<typeof SeenFight>;
 

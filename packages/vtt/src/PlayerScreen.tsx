@@ -153,7 +153,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const ruler = useRuler(view, table?.scene?.id, table?.scene?.grid, room.say);
   // Their own turn: what they've walked, and what's left.
   const now = fight?.begun && fight.turn !== null ? fight.order[fight.turn] : undefined;
-  const mover = table?.counting && now ? tokens.find((t) => t.id === now.token && (shared ? !now.monster : now.mine && t.mine)) : undefined;
+  const mover = table?.counting && now ? ((all) => all.find((t) => t.id === selected) ?? all[0])(tokens.filter((t) => (t.id === now.token || now.pack?.includes(t.id)) && (shared ? !now.monster : now.mine && t.mine))) : undefined;
   /** Their own in the fight, to mark its turn: the one whose turn it is, or the one picked, or the first. */
   const marked = shared || !fight?.begun ? undefined : ((f) => f.find((t) => t.id === now?.token) ?? f.find((t) => t.id === selected) ?? f[0])(tokens.filter((t) => t.mine && t.marks));
   /** What the one whose turn it is has left: their own on their page, any hero's on the shared screen. */
@@ -301,7 +301,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           round={fight.round}
           begun={fight.begun}
           turn={fight.turn === null ? null : String(fight.turn)}
-          rows={fight.order.map((f, i) => ({ key: String(i), name: f.name, init: f.init, monster: f.monster, mine: f.mine, token: f.token, eyes: f.eyes, ...(f.out ? { out: true } : {}), ...(f.health ? { note: f.health, down: f.health === "down" } : {}) }))}
+          rows={fight.order.map((f, i) => ({ key: String(i), name: f.name, init: f.init, monster: f.monster, mine: f.mine, after: f.after, beside: f.beside, token: f.token, eyes: f.eyes, ...(f.out ? { out: true } : {}), ...(f.health ? { note: f.health, down: f.health === "down" } : {}) }))}
           find={(id) => {
             const t = tokens.find((x) => x.id === id);
             if (t) view.current?.look(t.x, t.y);

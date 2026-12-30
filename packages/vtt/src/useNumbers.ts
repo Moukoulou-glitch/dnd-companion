@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type { SpellArea } from "./shared/areas";
 import { bookStore } from "./bookStore";
-import type { CharacterOp, Landed } from "@dnd/vtt-contract";
+import { besideRef, ownerOf, type CharacterOp, type Landed } from "@dnd/vtt-contract";
 import type { Shove } from "./shared/pushes";
 import type { Change, CreatureFacts, FromRules, Numbers, SavedCharacter, ToRules, Worked } from "./shared/numbers";
 
@@ -88,7 +88,14 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
       else if (m.is === "shove") shoved.current.shift()?.(m.shove);
       else if (m.is === "areas") listed.current.shift()?.(m.spells);
       else if (m.is === "change") worked.current.shift()?.(m.worked);
-      else setNumbers((was) => new Map(was).set(m.id, "numbers" in m ? m.numbers : "unread"));
+      else
+        setNumbers((was) => {
+          if (!("numbers" in m)) return new Map(was).set(m.id, "unread");
+          // Those beside it come and go with it.
+          const next = new Map([...was].filter(([id]) => !besideRef(id) || ownerOf(id) !== m.id)).set(m.id, m.numbers);
+          for (const [id, n] of Object.entries(m.beside)) next.set(id, n);
+          return next;
+        });
     };
     const ask = async () => {
       if (busy || gone) return;
@@ -108,7 +115,7 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
           if (r.changed.length) send({ do: "numbers", characters: r.changed.map(laid) });
           const left = [...saved.current.keys()].filter((id) => !(id in r.versions));
           for (const id of left) saved.current.delete(id);
-          if (left.length) setNumbers((was) => new Map([...was].filter(([id]) => !left.includes(id))));
+          if (left.length) setNumbers((was) => new Map([...was].filter(([id]) => !left.includes(ownerOf(id)))));
           more = r.more;
           if (!r.active) wait = OTHERWISE_MS;
         }
@@ -214,10 +221,10 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
     return {
       work: (character, what) =>
         new Promise((done) => {
-          const c = saved.current.get(character);
+          const c = saved.current.get(ownerOf(character));
           if (!c || !rules.current) return done(undefined);
           worked.current.push(done);
-          send({ do: "change", character: laid(c), change: what });
+          send({ do: "change", character: laid(c), change: what, ...(besideRef(character) ? { beside: besideRef(character)! } : {}) });
         }),
       lay: (id, ops) => change(id, (p) => ({ ...p, add: [...p.add, ...ops] })),
       lift: (id, ids) => change(id, (p) => ({ ...p, gone: [...p.gone, ...ids] })),

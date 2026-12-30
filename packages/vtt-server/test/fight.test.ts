@@ -5,6 +5,7 @@ import { bridge, rung } from "../../server/src/vtt.js";
 import { d1 } from "../../server/test/d1.js";
 import { FromRoom, type SeenFight } from "../../vtt/src/shared/live.js";
 import { packTiles, type NewToken, type Token } from "../../vtt/src/shared/table.js";
+import { behind } from "../../vtt/src/shared/besides.js";
 import { handle, type Env } from "../src/index.js";
 import { Live, type Seat, type Viewer } from "../src/live.js";
 import { RoomStore } from "../src/room.js";
@@ -136,6 +137,21 @@ describe("5a: the companion's combat, at the tabletop", () => {
     expect(await act({ do: "next", from: "pc:lyra", round: 1 })).toMatchObject({ ok: true, value: { said: expect.stringMatching(/^Ogre's recharge: Fire Breath: \d, ready\.$/) } });
     expect((await phone(DM, "GET", "/api/admin/combat")).data.encounters[0].order[1].recharge).toEqual([]);
   });
+  it("S1: those beside a character: as its player's app tells them, or the DM's map when it sleeps", async () => {
+    const id = await begun();
+    const line = { group: "g.1", name: "Undead Spirit", init: null, after: true, members: [{ ref: "s.1-1", name: "Undead Spirit" }] };
+    await phone(ELENI, "POST", `/api/combat/${id}`, { action: "summons", characterId: "lyra", lines: [line] });
+    expect((await fight()).order[1]).toEqual({ key: "s:lyra:g.1", kind: "summon", name: "Undead Spirit", init: null, summoner: "lyra", members: ["lyra~s.1-1"], after: true });
+    expect(behind(await fight(), "lyra", [line])).toBe(false);
+    expect(behind(await fight(), "lyra", [])).toBe(true);
+    await act({ do: "next", from: "pc:lyra", round: 1 });
+    expect((await fight()).turn).toBe("s:lyra:g.1");
+    expect(await act({ do: "beside", character: "lyra", lines: [] })).toEqual({ ok: true, value: {} });
+    expect((await fight()).order.map((e) => e.name)).toEqual(["Lyra", "Ogre", "Goblin"]);
+    expect((await fight()).turn).toBe((await monster("Ogre")).key);
+    expect(await act({ do: "beside", character: "lyra", lines: [line] }, ELENI)).toEqual({ ok: false, error: "denied" });
+    expect(await act({ do: "beside", character: "nobody", lines: [line] })).toEqual({ ok: false, error: "refused" });
+  });
   it("only the DM, only this campaign's combat, only its monsters, only what a combat does", async () => {
     await begun();
     const { key } = await monster("Ogre");
@@ -205,6 +221,26 @@ describe("5a: what each one at the table is told of it", () => {
     t.store.changeToken(a.id, { hidden: false });
     t.live.changed();
     expect(t.order(p)).toMatchObject({ turn: 1, order: [{}, { name: "Assassin", token: a.id }, {}] });
+  });
+  it("S1: one beside a character is its player's: seen, moved and told of as theirs, never with an id; its size and numbers come with it", () => {
+    const t = table();
+    const order = [F.order[0]!, { key: "s:lyra:g", kind: "summon" as const, name: "Wolf ×2", init: null, summoner: "lyra", members: ["lyra~s.g-1", "lyra~s.g-2"], after: true }, ...F.order.slice(1)];
+    const [a, b] = [1, 2].map((n) => t.add({ character: `lyra~s.g-${n}`, label: `Wolf ${n}`, fixed: false }));
+    const [eleni, kostas] = [t.sit({ characters: ["lyra"] }), t.sit({ characters: ["k"] })];
+    t.now({ ...F, turn: "s:lyra:g", order });
+    expect(t.order(eleni)).toMatchObject({ turn: 1, order: [{}, { name: "Wolf ×2", mine: true, beside: true, after: true, monster: false, token: a!.id, pack: [a!.id, b!.id] }, {}, {}] });
+    expect(t.order(kostas)!.order[1]).toMatchObject({ mine: false, beside: true });
+    expect(eleni.got.join("") + kostas.got.join("")).not.toContain("lyra~");
+    expect(t.store.mayMove(eleni.viewer, a!.id)).toBe(true);
+    expect(t.store.mayMove(kostas.viewer, a!.id)).toBe(false);
+    t.store.setVitals({ "lyra~s.g-1": { hp: 5, max: 37, temp: 0, ac: 14, conditions: [], size: 2 } });
+    t.live.changed();
+    const seen = t.store.table(["lyra"]).tokens.find((x) => x.id === a!.id)!;
+    expect(seen).toMatchObject({ mine: true, size: 2, name: "Wolf 1", vitals: { hp: 5, max: 37 } });
+    expect(t.store.table(["k"]).tokens.find((x) => x.id === a!.id)).toMatchObject({ mine: false });
+    // Off the map, its numbers aren't kept.
+    t.store.deleteToken(a!.id);
+    expect(t.add({ character: "lyra~s.g-1", fixed: false }).size).toBe(1);
   });
   it("the DM gets it whole; told again only when it's news", () => {
     const t = table();

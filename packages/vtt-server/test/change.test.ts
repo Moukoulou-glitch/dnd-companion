@@ -123,6 +123,37 @@ describe("5b: what the DM does to a character from the map", () => {
     expect(await send(DM, "DELETE", [ops[0]!.id])).toBe(200);
     expect((await now()).data.ops).toEqual([]);
   });
+  it("S1: to one beside them: on their sheet, by the companion's own rules, and taken back like the rest", async () => {
+    const l = open(await now(), content).log;
+    l.record("summon", { spell: "spell:conjure-animals", group: "g", creatures: [{ creature: "creature:wolf", count: 2 }] });
+    l.record("setCustomCompanion", { companion: { id: "w1", name: "Grey", kind: "Pet", size: "Medium", type: "beast", ac: 13, hpMax: 11, speed: "40 ft.", abilities: { str: 12, dex: 15, con: 12, int: 3, wis: 12, cha: 6 }, traits: [], attacks: [], notes: "" } });
+    await phone(ELENI, "PUT", "/api/characters/beren", { data: { id: "beren", snapshot: l.base, ops: l.operations }, name: "Beren", baseVersion: 1 });
+    const wolf = l.character.summons[0]!.id;
+    const does = async (ref: string, what: Change) => {
+      const w = new Opened(content).work(await now(), what, ref);
+      return { ...w, sent: await tabletop.append(DM, red, "beren", w.ops) };
+    };
+    const sheet = async () => open(await now(), content).log.character;
+    const own = (await hp()).current;
+    const r = await does(`s.${wolf}`, { do: "damage", amount: 5, type: "fire" });
+    expect(r).toMatchObject({ before: { hp: 11 }, after: { hp: 6 }, sent: { ok: true } });
+    expect((await sheet()).summons.map((m) => m.hp)).toEqual([6, 11]);
+    await does(`s.${wolf}`, { do: "heal", amount: 50 });
+    await does(`s.${wolf}`, { do: "temp", amount: 4 });
+    expect((await sheet()).summons[0]).toMatchObject({ hp: 11, temp: 4 });
+    await does(`s.${wolf}`, { do: "condition", name: "prone", on: true });
+    expect((await sheet()).summons[0]!.effects).toMatchObject([{ effect: "condition:prone" }]);
+    await does(`s.${wolf}`, { do: "condition", name: "prone", on: false });
+    expect((await sheet()).summons[0]!.effects ?? []).toEqual([]);
+    const grey = await does("c.custom-w1", { do: "damage", amount: 3 });
+    expect(grey).toMatchObject({ before: { hp: 11 }, after: { hp: 8 }, sent: { ok: true } });
+    expect((await does("c.custom-w1", { do: "condition", name: "prone", on: true })).sent.ok).toBe(true);
+    await tabletop.takeBack(DM, red, "beren", grey.ops.map((o) => o.id));
+    expect(new Opened(content).work(await now(), { do: "heal", amount: 1 }, "c.custom-w1").before.hp).toBe(11);
+    // Never on the character itself; one that's gone: nothing to send.
+    expect((await hp()).current).toBe(own);
+    expect(new Opened(content).work(await now(), { do: "damage", amount: 5 }, "s.gone").ops).toEqual([]);
+  });
   it("one kept open comes to what the companion's log does, whatever is added, undone or slipped in between; and quickly", () => {
     const l = open({ id: "beren", version: 1, data: { snapshot: sheet("beren"), ops: [] } }, content).log;
     for (let i = 0; i < 450; i++) l.record(i % 3 ? "damage" : "heal", { amount: 1 + (i % 4) });

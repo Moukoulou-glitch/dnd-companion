@@ -1293,3 +1293,84 @@ describe("R1: a monster in another creature's form", () => {
     expect(e.effects).toEqual([{ id: "a", name: "A", by: "e1", concentration: true, mods: { damage: "+1d4", saveModes: { str: "advantage" }, resist: ["fire"] } }]);
   });
 });
+
+describe("S1: those who fight beside a character", () => {
+  const line = (group: string, name: string, o: object = {}) => ({ group, name, members: [{ ref: `s.${group}`, name }], ...o });
+  const start = async () => {
+    for (const w of ["e", "k"]) {
+      await call("PUT", `/api/admin/players/${w}@gmail.com`, ADMIN, {});
+      await save(`${w}@gmail.com`, w);
+      await call("PUT", `/api/admin/characters/${w}/tags`, ADMIN, { campaign: "Έρω" });
+    }
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id as string;
+    await call("POST", `/api/combat/${id}`, "e@gmail.com", { action: "init", characterId: "e", init: 20 });
+    await call("POST", `/api/combat/${id}`, "k@gmail.com", { action: "init", characterId: "k", init: 10 });
+    return id;
+  };
+  const dm = (id: string, body: object) => call("POST", `/api/admin/combat/${id}`, ADMIN, body);
+  const tell = (id: string, lines: unknown, who = "e") => call("POST", `/api/combat/${id}`, `${who}@gmail.com`, { action: "summons", characterId: who, lines });
+  const now = async (who = ADMIN) => (await call("GET", who === ADMIN ? "/api/admin/combat" : "/api/combat", who)).data.encounters[0];
+  const keys = async () => (await now()).order.map((x: { key: string }) => x.key);
+  it("one that acts right after them stands behind them, one with its own initiative where it rolled, and each has its turn", async () => {
+    const id = await start();
+    expect((await tell(id, [line("ghost", "Undead Spirit", { after: true }), line("wolves", "Wolf ×8", { init: 15 })])).status).toBe(200);
+    expect(await keys()).toEqual(["pc:e", "s:e:ghost", "s:e:wolves", "pc:k"]);
+    expect((await dm(id, { action: "begin" })).data.turn).toBe("pc:e");
+    expect((await call("POST", `/api/combat/${id}`, "e@gmail.com", { action: "end-turn", characterId: "e" })).data.ok).toBe(true);
+    expect((await now()).turn).toBe("s:e:ghost");
+    // Nobody else's to end; its summoner's, yes.
+    expect((await call("POST", `/api/combat/${id}`, "k@gmail.com", { action: "end-turn", characterId: "k", key: "s:e:ghost" })).data.ok).toBe(false);
+    expect((await call("POST", `/api/combat/${id}`, "e@gmail.com", { action: "end-turn", characterId: "e", key: "s:e:ghost" })).data.ok).toBe(true);
+    expect((await now()).turn).toBe("s:e:wolves");
+    // What players see of it: whose it is, no more.
+    expect((await now("k@gmail.com")).order[1]).toEqual({ key: "s:e:ghost", kind: "summon", summoner: "e", name: "Undead Spirit", init: null, mine: false, after: true });
+    expect((await now("e@gmail.com")).order[1].mine).toBe(true);
+    const log = JSON.stringify((await call("GET", `/api/combat/${id}/log`, ADMIN)).data);
+    expect(log).toContain("Undead Spirit joins the combat beside");
+  });
+  it("told twice, nothing changes; gone on its own turn, the turn moves on", async () => {
+    const id = await start();
+    const both = [line("ghost", "Undead Spirit", { after: true }), line("bear", "Bear", { after: true })];
+    await tell(id, both);
+    await dm(id, { action: "begin" });
+    await dm(id, { action: "next" });
+    const seq = (await now()).seq;
+    await tell(id, both);
+    expect((await now()).seq).toBe(seq);
+    await tell(id, []);
+    expect(await now()).toMatchObject({ turn: "pc:k", round: 1 });
+    expect(await keys()).toEqual(["pc:e", "pc:k"]);
+    // The last one of the round: a new round.
+    await tell(id, [line("bear", "Bear", { after: true })], "k");
+    await dm(id, { action: "next" });
+    await tell(id, [], "k");
+    expect(await now()).toMatchObject({ turn: "pc:e", round: 2 });
+  });
+  it("the DM's initiative for it stays till it's rolled anew", async () => {
+    const id = await start();
+    await tell(id, [line("bear", "Bear", { init: 15 })]);
+    await dm(id, { action: "init", key: "s:e:bear", init: 5 });
+    await tell(id, [line("bear", "Bear", { init: 15 }), line("ghost", "Ghost", { after: true })]);
+    expect((await now()).order.find((x: { name: string }) => x.name === "Bear").init).toBe(5);
+    await tell(id, [line("bear", "Bear", { init: 17 })]);
+    expect((await now()).order.find((x: { name: string }) => x.name === "Bear").init).toBe(17);
+  });
+  it("they sit out, come back and leave with the one who summoned them", async () => {
+    const id = await start();
+    await tell(id, [line("ghost", "Ghost", { after: true })]);
+    await dm(id, { action: "begin" });
+    await dm(id, { action: "next" });
+    expect((await dm(id, { action: "pc", op: "out", key: "pc:e" })).data.turn).toBe("pc:k");
+    expect((await dm(id, { action: "next" })).data).toMatchObject({ turn: "pc:k", round: 2 });
+    await dm(id, { action: "pc", op: "in", key: "pc:e" });
+    await dm(id, { action: "next" });
+    expect((await dm(id, { action: "next" })).data.turn).toBe("s:e:ghost");
+    expect((await dm(id, { action: "pc", op: "leave", key: "pc:e" })).data).toMatchObject({ turn: "pc:k", order: [{ key: "pc:k" }] });
+  });
+  it("only one's own, and only what can be read", async () => {
+    const id = await start();
+    expect((await call("POST", `/api/combat/${id}`, "k@gmail.com", { action: "summons", characterId: "e", lines: [] })).status).toBe(403);
+    for (const bad of [undefined, "x", [{}], [line("a b", "x")], [{ ...line("a", "x"), members: [] }], Array(21).fill(line("a", "x"))]) expect((await tell(id, bad)).status).toBe(400);
+  });
+});

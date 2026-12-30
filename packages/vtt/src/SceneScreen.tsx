@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dmName, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
+import { useBesides, type Away } from "./useBesides";
+import { besideRef, dmName, isOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
 import { across, type CreatureFacts } from "./shared/numbers";
-import { HEIGHT_MAX, HEIGHT_MIN, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
+import { HEIGHT_MAX, HEIGHT_MIN, LABEL_MAX, freePlace, resized, snap, type Grid, type NewToken, type Scene } from "./shared/table";
 import { api, ApiError } from "./api";
 import { asError, useLoaded } from "./useLoaded";
 import { Trouble } from "./Trouble";
@@ -195,6 +196,11 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const told = useRef(new Map<string, string>());
   const tell = (say: ReturnType<typeof useRoom>["say"]) => {
     const news = [...numbers].flatMap(([id, n]) => {
+      // One beside a character: only while it's on the map.
+      if (besideRef(id) && !tokens.some((t) => t.character === id)) {
+        told.current.delete(id);
+        return [];
+      }
       const v = n === "unread" ? undefined : Vitals.safeParse(n);
       const text = v?.success ? JSON.stringify(v.data) : undefined;
       return v?.success && text !== told.current.get(id) ? [[id, v.data, text!] as const] : [];
@@ -245,7 +251,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const ruler = useRuler(view, scene.id, grid, room.say);
   // The one whose turn it is, and what it has to move by.
   const up = fight?.order.find((f) => f.key === fight.turn);
-  const its = up ? tokens.filter((t) => (up.kind === "pc" ? !!up.characterId && t.character === up.characterId : t.monster === up.key)) : [];
+  const its = up ? tokens.filter((t) => isOf(up, t)) : [];
   const mover = counting ? (its.find((t) => t.id === selected) ?? its.find((t) => ways[t.id]) ?? its[0]) : undefined;
   /** What the stat blocks here say of those on the map. */
   const [blocks, setBlocks] = useState<Record<string, CreatureFacts>>({});
@@ -262,7 +268,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block]?.speeds : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
   const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base;
   const bodies = useMemo(
-    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, helpless: helplessBy(t.fighter?.conditions), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0 || (!!t.numbers?.of && t.numbers.hp === 0), helpless: helplessBy(t.fighter?.conditions ?? (t.numbers?.of ? t.numbers.conditions : undefined)), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
   );
   const around = useMemo(() => ({ grid, how: ruler.diagonals, map: scene.map, walls, land, bodies }), [grid, ruler.diagonals, scene.map, walls, land, bodies]);
@@ -304,7 +310,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useTurn(
     campaign,
     fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined,
-    counting ? mover?.character ?? undefined : undefined,
+    counting && mover?.character && !besideRef(mover.character) ? mover.character : undefined,
     upTurn,
     upWay && { spent: Math.round(walked.spent), dash: upWay.dash },
     (dash) => void (mover && room.say({ type: "way", token: mover.id, act: { do: "dash", dash: Math.min(DASH_MAX, dash) } })),
@@ -312,7 +318,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   );
   const prone = (mover?.character ? mover.numbers?.conditions : mover?.fighter?.conditions)?.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
-  useEffect(() => tell(room.say), [numbers]);
+  const beside = tokens.flatMap((t) => (t.character && besideRef(t.character) ? [t.character] : [])).join();
+  useEffect(() => tell(room.say), [numbers, beside]);
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
   const lighting = panel === "lights" && !chosen;
@@ -499,6 +506,19 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       /* said on the map */
     }
   };
+  /** S1: those beside characters, onto the map: each next to the one it's beside. */
+  const besides = useBesides({ campaign, tokens, characters, numbers, fight, remove, ready: tokensRead });
+  const placeBeside = async (all: Away[]) => {
+    try {
+      for (const a of all) {
+        const near = latest.current.find((t) => t.character === a.owner) ?? view.current!.middle();
+        const made = await place({ character: a.id, label: a.name.slice(0, LABEL_MAX).trim(), size: a.size, fixed: false, color: "#2f9e8f" }, near, latest.current);
+        latest.current = [...latest.current, { ...made, name: a.name }];
+      }
+    } catch {
+      /* said on the map */
+    }
+  };
   useEffect(() => {
     if (view.current) view.current.snapping = snapping;
     try {
@@ -601,6 +621,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
             back();
           }}
           place={placeAll}
+          besides={besides}
+          placeBeside={placeBeside}
           counting={counting}
           count={(on) => {
             setCounting(on);
@@ -680,6 +702,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           snapping={snapping}
           setSnapping={setSnapping}
           books={books}
+          besides={besides}
+          placeBeside={placeBeside}
           add={async (t) => {
             const made = await place(t, undefined, latest.current);
             latest.current = [...latest.current, { ...made, name: "" }];

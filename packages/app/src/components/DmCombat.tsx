@@ -499,7 +499,7 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
       {waiting.length > 0 && <p className="note">Waiting for {waiting.map((x) => x.name).join(", ")} to roll initiative (or set it yourself).</p>}
       <ol className="enc-order">
         {e.order.map((x) => (
-          <li key={x.key} className={`enc-row${x.key === e.turn ? " now" : ""}${x.init === null ? " waiting" : ""}${x.out ? " out" : ""}`}>
+          <li key={x.key} className={`enc-row${x.key === e.turn ? " now" : ""}${x.init === null && !x.after ? " waiting" : ""}${x.after ? " beside" : ""}${x.out ? " out" : ""}`}>
             <span className="enc-init">
               {editing === x.key ? (
                 <input
@@ -519,13 +519,14 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
               ) : (
                 <button
                   className="enc-init-btn"
-                  aria-label={`Set ${x.name}'s initiative`}
+                  aria-label={x.after ? `${x.name} acts right after the one who summoned it` : `Set ${x.name}'s initiative`}
+                  disabled={!!x.after}
                   onClick={() => {
                     setValue(x.init === null ? "" : String(x.init));
                     setEditing(x.key);
                   }}
                 >
-                  {x.init ?? "?"}
+                  {x.after ? "↳" : (x.init ?? "?")}
                 </button>
               )}
             </span>
@@ -575,7 +576,7 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
             ) : (
               <span className="enc-name">
                 {x.name}
-                {x.owner && <small>{x.owner}</small>}
+                {x.kind === "summon" ? <small>{besideLine(x, x.summoner ? look?.(x.summoner) : undefined)}</small> : x.owner && <small>{x.owner}</small>}
               </span>
             )}
             {x.key === e.turn && <span className="enc-now">now</span>}
@@ -1034,6 +1035,12 @@ function AliasRow({ m, patch }: { m: EncounterEntry; patch: (p: Record<string, u
 }
 
 /** The highest level among the fight's characters: what a form's CR is read against, until the DM says otherwise. */
+/** S1: "of Μπέρεν · HP 20/20 · AC 13"; of several, each one's hit points. */
+export const besideLine = (x: EncounterEntry, p: DmPc | undefined): string => {
+  const its = (x.members ?? []).flatMap((m) => p?.beside?.find((b) => b.ref === m.ref) ?? []);
+  const hp = its.map((b) => `${b.hp}/${b.max}${b.temp ? ` +${b.temp}` : ""}`);
+  return [...(p ? [`of ${p.name}`] : []), ...(hp.length ? [`HP ${hp.join(", ")}`, `AC ${[...new Set(its.map((b) => b.ac))].join(", ")}`] : [])].join(" · ") || "summoned";
+};
 const tableLevel = (e: Encounter, look?: (id: string) => DmPc | undefined): number => {
   const levels = e.order.flatMap((x) => {
     const p = x.characterId ? look?.(x.characterId) : undefined;

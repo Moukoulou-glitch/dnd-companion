@@ -10,6 +10,7 @@ import { BreakdownLines } from "./Sheet";
 import { SwipeButton } from "./Swipe";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Encounter } from "../cloud";
+import { encounterApi } from "../encounter";
 import { useLongPress } from "../longPress";
 import { TurnTracker, type TurnKind } from "./TurnTracker";
 
@@ -28,7 +29,11 @@ function Pill({ used, onTap, onMenu, label, children, className = "pill" }: { us
 type Act = (type: OperationType, payload: unknown, label: string) => unknown;
 
 /** The DM's turn order (C1): everyone in the fight, highest initiative first, whose turn now; you marked. */
-function PartyOrder({ encounter, me }: { encounter: Encounter; me: string }) {
+export function PartyOrder({ encounter, me }: { encounter: Encounter; me: string }) {
+  const [ended, setEnded] = useState<string>();
+  /** S1: the turn of those this character summoned: its player ends it. */
+  const its = encounter.order.find((x) => x.key === encounter.turn && x.kind === "summon" && x.summoner === me);
+  const spot = `${encounter.id}:${encounter.round}:${encounter.turn}`;
   const sitting = encounter.order.some((x) => x.characterId === me && x.out);
   return (
     <div className="party-order" aria-label="The DM's turn order">
@@ -38,14 +43,26 @@ function PartyOrder({ encounter, me }: { encounter: Encounter; me: string }) {
       {sitting && <p className="note sitting-out">You're sitting out for now: your DM skips your turns until you're back in.</p>}
       <ol>
         {encounter.order.map((x) => (
-          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me ? " me" : ""}${x.out ? " out" : ""}${x.kind === "monster" ? ` foe health-${(x.health ?? "unhurt").replace(" ", "-")}` : ""}`}>
-            <b>{x.init ?? "?"}</b> {x.name}
+          <li key={x.key} className={`${x.key === encounter.turn ? "now" : ""}${x.characterId === me || (x.kind === "summon" && x.summoner === me) ? " me" : ""}${x.after ? " beside" : ""}${x.out ? " out" : ""}${x.kind === "monster" ? ` foe health-${(x.health ?? "unhurt").replace(" ", "-")}` : ""}`}>
+            <b>{x.after ? "↳" : (x.init ?? "?")}</b> {x.name}
             {x.formName && <em> · {x.formName}</em>}
             {x.kind === "monster" && x.health && x.health !== "unhurt" && <em> · {x.health}</em>}
             {x.out && <em> · sitting out</em>}
           </li>
         ))}
       </ol>
+      {its && (
+        <button
+          className="big wide primary"
+          disabled={ended === spot}
+          onClick={() => {
+            setEnded(spot);
+            void encounterApi.combatEndTurn(encounter.id, me, its.key).then((r) => "error" in r && setEnded(undefined));
+          }}
+        >
+          End turn: {its.name}
+        </button>
+      )}
     </div>
   );
 }

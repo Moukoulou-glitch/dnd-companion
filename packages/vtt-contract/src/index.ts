@@ -36,10 +36,22 @@ export type BridgeError = "denied" | "not-found" | "refused";
 export type BridgeResult<T> = { ok: true; value: T } | { ok: false; error: BridgeError };
 
 /** 5a: someone in the DM's combat, as the DM sees them (no player's address, no stat block). A monster's numbers are the combat's. */
+/** S1: one beside a character (summoned by them, or their companion), as its token knows it: the character's id and its own on the sheet. */
+export const BESIDE_ID = /^[A-Za-z0-9_-]{1,100}(~[A-Za-z0-9_.:/-]{1,100})?$/;
+export const besideId = (character: string, ref: string) => `${character}~${ref}`;
+/** Whose it is: the character itself, or the one it's beside. */
+export const ownerOf = (id: string) => id.split("~", 1)[0]!;
+/** Which one of those beside its character (none: the character itself). */
+export const besideRef = (id: string): string | undefined => id.split("~")[1];
 export const Fighter = z.object({
   key: z.string(),
-  kind: z.enum(["pc", "monster"]),
+  /** S1: `summon`: those a character summoned that act together, or a companion. */
+  kind: z.enum(["pc", "monster", "summon"]),
   characterId: z.string().optional(),
+  /** S1: of a summon: whose, who they are (`besideId`), and whether they act right after them. */
+  summoner: z.string().optional(),
+  members: z.array(z.string()).optional(),
+  after: z.boolean().optional(),
   /** What everyone is told it's called. */
   name: z.string(),
   /** What a monster under another name really is: for the DM's eyes alone, never in what a player gets. */
@@ -65,6 +77,9 @@ export const Fighter = z.object({
   health: z.string().optional(),
 });
 export type Fighter = z.infer<typeof Fighter>;
+/** Whether a token is of this line of the turn order. */
+export const isOf = (e: { key: string; kind: string; characterId?: string | undefined; members?: string[] | undefined }, t: { character?: string | null | undefined; monster?: string | null | undefined }): boolean =>
+  e.kind === "monster" ? !t.character && t.monster === e.key : !!t.character && (e.kind === "summon" ? !!e.members?.includes(t.character) : e.characterId === t.character);
 /** Its name as the DM reads it: "Doppelganger 🎭 Old Martha" for one under another name. */
 export const DM_MASK = " 🎭 ";
 export const dmName = (f: { trueName?: string | undefined }, name: string) => (f.trueName ? `${f.trueName}${DM_MASK}${name}` : name);
@@ -135,6 +150,8 @@ export const FightDo = z.discriminatedUnion("do", [
   z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
+  /** S1: who fights beside a character now, by its sheet: when its player's app isn't there to tell. */
+  z.object({ do: z.literal("beside"), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), lines: z.array(z.object({ group: Key, name: z.string().max(200), init: z.number().int().nullable(), after: z.boolean().optional(), members: z.array(z.object({ ref: Key, name: z.string().max(200) }).strict()).max(40) }).strict()).max(20) }).strict(),
   /** 5c: several monsters at once. */
   z.object({ do: z.literal("many"), changes: z.array(MonsterChange).min(1).max(80) }).strict(),
 ]);
@@ -146,13 +163,17 @@ export type FightDone = z.infer<typeof FightDone>;
 /** 5b: a change the DM sends to a character from the map: the companion's own operations, and only these. Recorded with its engine in the DM's browser, added to the character's log by the companion. */
 const Stamp = { id: z.string().uuid(), at: z.string().regex(/^\d{13}-\d{4}-[A-Za-z0-9_-]{1,40}$/) };
 export const CharacterOp = z.discriminatedUnion("type", [
-  z.object({ ...Stamp, type: z.literal("damage"), payload: z.object({ amount: Amount, damageType: z.string().regex(/^[a-z]{1,20}$/).optional(), magical: z.literal(true).optional() }).strict() }).strict(),
-  z.object({ ...Stamp, type: z.literal("heal"), payload: z.object({ amount: Amount }).strict() }).strict(),
-  z.object({ ...Stamp, type: z.literal("setTempHp"), payload: z.object({ amount: Amount }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("damage"), payload: z.object({ companion: Key.optional(), amount: Amount, damageType: z.string().regex(/^[a-z]{1,20}$/).optional(), magical: z.literal(true).optional() }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("heal"), payload: z.object({ companion: Key.optional(), amount: Amount }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("setTempHp"), payload: z.object({ companion: Key.optional(), amount: Amount }).strict() }).strict(),
   z.object({ ...Stamp, type: z.literal("addEffect"), payload: z.object({ instanceId: z.string().uuid(), effect: z.string().regex(/^condition:[a-z]{1,30}$/), from: z.string().max(60) }).strict() }).strict(),
   /** E2: of its turn: an action used or given back (`dash`: to Dash), feet moved. */
   z.object({ ...Stamp, type: z.literal("useEconomy"), payload: z.object({ kind: z.enum(["action", "bonus", "reaction", "attack", "move"]), amount: z.number().int().min(-5000).max(5000), dash: z.boolean().optional() }).strict() }).strict(),
   z.object({ ...Stamp, type: z.literal("removeEffect"), payload: z.object({ instanceId: Key }).strict() }).strict(),
+  /** S1: to one beside the character: summoned, or a companion. Its hit points are theirs to keep. */
+  z.object({ ...Stamp, type: z.literal("summonHp"), payload: z.object({ id: Key, damage: Amount.optional(), type: z.string().regex(/^[a-z]{1,20}$/).optional(), magical: z.literal(true).optional(), hp: z.number().int().min(0).max(5000).optional(), temp: z.number().int().min(0).max(5000).optional() }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("summonEffect"), payload: z.object({ id: Key, effect: z.string().regex(/^condition:[a-z]{1,30}$/), add: z.boolean(), instance: Key.optional() }).strict() }).strict(),
+  z.object({ ...Stamp, type: z.literal("companionEffect"), payload: z.object({ companion: Key, effect: z.string().regex(/^condition:[a-z]{1,30}$/), add: z.boolean(), instance: Key.optional() }).strict() }).strict(),
 ]);
 export type CharacterOp = z.infer<typeof CharacterOp>;
 export const CharacterOps = z.object({ ops: z.array(CharacterOp).min(1).max(10) }).strict();

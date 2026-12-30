@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { newTurns } from "../src/beside";
 import { turnSeen, turnSteps, turnsBegun } from "../src/turnFollow";
 
 const order = ["pc:r", "m:g", "pc:c"].map((key) => ({ key }));
@@ -40,5 +41,18 @@ describe("N1: following the DM's turns", () => {
   it("opened for the first time in this combat: only its turn now", () => {
     expect(turnSteps(undefined, at(4, "m:g"), false, 0)).toEqual({ end: false, missed: 0, start: false });
     expect(turnSteps(undefined, at(4, "pc:c"), false, 0)).toEqual({ end: false, missed: 0, start: true });
+  });
+});
+
+describe("S1: the turns of those beside a character", () => {
+  const e = (round: number, turn: string | null) => ({ id: "e", campaign: "c", round, turn, startedAt: 0, seq: 1, order: ["pc:a", "s:a:g", "m:1"].map((key) => ({ key, kind: key.startsWith("s") ? ("summon" as const) : ("pc" as const), name: key, init: 1 })) });
+  it("each counts once, seen or slept through; new in the order, only if it's its turn; the DM going back takes none", () => {
+    expect(newTurns(e(1, "pc:a"), "s:a:g", undefined)).toEqual({ begun: 0, count: 0 });
+    expect(newTurns(e(3, "m:1"), "s:a:g", undefined)).toEqual({ begun: 3, count: 0 });
+    expect(newTurns(e(1, "s:a:g"), "s:a:g", undefined).count).toBe(1);
+    expect(newTurns(e(1, "s:a:g"), "s:a:g", 0)).toEqual({ begun: 1, count: 1 });
+    expect(newTurns(e(1, "m:1"), "s:a:g", 1).count).toBe(0);
+    expect(newTurns(e(3, "m:1"), "s:a:g", 1).count).toBe(2);
+    expect(newTurns(e(1, "pc:a"), "s:a:g", 1).count).toBe(0);
   });
 });
