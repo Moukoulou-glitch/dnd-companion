@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { besideRef, dmName, isOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
+import { besideRef, dmName, isOf, isThing, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { api, type ApiError } from "./api";
 import type { NewToken, Token, TokenChange } from "./shared/table";
 import { unseen, type Numbers } from "./shared/numbers";
@@ -132,7 +132,7 @@ export function useTokens(campaign: string, scene: string, characters: BridgeCha
   const shown: Shown[] = useMemo(() => tokens.map((t) => {
     const its = inFight(t);
     const seenAs: Shown["faint"] = t.ethereal ? "ethereal" : t.invisible || unseen(its.fighter) || (t.character && (numbers.get(t.character) as Numbers | undefined)?.invisible) ? "invisible" : undefined;
-    return { ...(seenAs ? { faint: seenAs } : {}), ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? besideOf(t.character)?.of?.name ?? (besideRef(t.character) ? "Gone" : "Missing character")) : (its.fighter?.name ?? "Creature"))), ...numbersOf(t.character), ...(besideOf(t.character)?.hp === 0 ? { down: true } : {}), ...its };
+    return { ...(seenAs ? { faint: seenAs } : {}), ...t, name: dmName(its.fighter ?? {}, t.label || (t.character ? (characters.find((c) => c.id === t.character)?.name ?? besideOf(t.character)?.of?.name ?? (besideRef(t.character) ? "Gone" : "Missing character")) : (its.fighter?.name ?? "Creature"))), ...(isThing(t.character) ? {} : numbersOf(t.character)), ...(besideOf(t.character)?.hp === 0 ? { down: true } : {}), ...its };
   }), [tokens, characters, numbers, fight]);
   return { tokens: shown, ready, change, add, remove, heard };
 }

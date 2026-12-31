@@ -2,7 +2,7 @@
  * Who's at a campaign's table, and what each of them is told. It decides nothing about a socket but whom it belongs
  * to: that was settled when it opened, by the companion.
  */
-import type { Landed } from "@dnd/vtt-contract";
+import type { Landed, Struck } from "@dnd/vtt-contract";
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
 import { PING_GAP_MS } from "../../vtt/src/shared/ping";
 import type { Ruler } from "../../vtt/src/shared/measure";
@@ -142,6 +142,14 @@ export class Live {
   asked(landed?: Landed) {
     for (const s of this.seats()) if (s.viewer.dm && !s.viewer.screen) this.tell(s, { type: "asked", ...(landed ? { landed } : {}) });
   }
+  private readonly casts: string[] = [];
+  /** E8: something to be seen on the map, to each as far as they see those in it. */
+  struck(s: Struck | { id: string; from: string; kind: "cast" | "heal"; what: string; spell?: string }) {
+    for (const seat of this.seats()) {
+      const fx = this.store.fxFor(seat.viewer, s);
+      if (fx) this.tell(seat, { type: "fx", fx });
+    }
+  }
   saved() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });
   }
@@ -233,6 +241,12 @@ export class Live {
         if (!v.dm) return;
         s.keep({ ...v, look: m.scene });
         return this.tell(s, this.view(s.viewer));
+      case "cast":
+        // Two pages of the DM's tell of the same one.
+        if (!v.dm || this.casts.includes(m.id)) return;
+        this.casts.push(m.id);
+        if (this.casts.length > 60) this.casts.shift();
+        return this.struck({ id: m.id, from: m.character, kind: m.spell ? "cast" : "heal", what: m.spell ?? "", ...(m.spell ? { spell: m.spell } : {}) });
       case "numbers":
         if (v.dm && this.store.setVitals(m.of)) this.changed();
     }

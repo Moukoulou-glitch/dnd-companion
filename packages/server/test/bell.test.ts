@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/index.js";
-import { landedBy, ring, rung as rings, savedBy } from "../src/vtt.js";
+import { landedBy, struckBy, ring, rung as rings, savedBy } from "../src/vtt.js";
 
 const db = (rows: Record<string, unknown>) => ({ prepare: (q: string) => ({ bind: () => ({ first: async () => rows[q.includes("character_tags") ? "tags" : "campaign"] ?? null }) }) }) as unknown as D1Database;
 const env = (rows: Record<string, unknown>, VTT?: Env["VTT"]) => ({ DB: db(rows), ...(VTT ? { VTT } : {}) }) as unknown as Env;
@@ -43,9 +43,27 @@ describe("the tabletop's bell", () => {
     const VTT = { saved: async () => undefined, asked: async (...a: unknown[]) => void heard.push(a) };
     const ask = { id: "a1", kind: "save", fromId: "lyra", targetId: "m:1", body: { kind: "save", what: "Thunderwave", ability: "con", dc: 15, spell: { id: "spell:thunderwave", name: "Thunderwave", level: 1 }, damage: [{ amount: 9 }] }, answer: { success: false } };
     await rings(env(rows, VTT as unknown as Env["VTT"]), new Request("https://c.example/api/asks/a1/move", { method: "POST" }), new Response(JSON.stringify({ ask, accepted: true })));
-    expect(heard).toEqual([["c1", { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", ability: "con" }]]);
+    expect(heard).toEqual([["c1", { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", ability: "con" }, { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", well: true }]]);
     const by = (over: object, accepted = true) => landedBy({ ask: { ...ask, ...over }, accepted });
     expect(by({ kind: "attack", body: { what: "Thorn Whip" }, answer: { hit: true } })).toEqual({ id: "a1", from: "lyra", to: "m:1", kind: "attack", what: "Thorn Whip" });
     for (const no of [by({}, false), by({ answer: undefined }), by({ answer: { success: true } }), by({ answer: {} }), by({ answer: { success: false, countered: true } }), by({ answer: { success: false, skipped: true } }), by({ kind: "attack", answer: { hit: false } }), by({ kind: "damage", answer: { hit: true } }), by({ body: {} }), landedBy({})]) expect(no).toBeUndefined();
+  });
+});
+
+describe("E8: what's to be seen of an ask", () => {
+  const ask = { id: "a1", kind: "save", fromId: "lyra", targetId: "m:1", body: { what: "Fireball", spell: { id: "spell:fireball" }, damage: [{ amount: 28, type: "fire" }] } };
+  it("a save as it's asked for, then how it went; no numbers", () => {
+    const base = { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Fireball", spell: "spell:fireball", types: ["fire"] };
+    expect(struckBy({ ask }, true)).toEqual({ ...base, made: true });
+    expect(struckBy({ ask: { ...ask, answer: { success: true } }, accepted: true }, false)).toEqual({ ...base, well: false });
+    expect(struckBy({ ask: { ...ask, answer: { success: false } }, accepted: true }, false)).toEqual({ ...base, well: true });
+    for (const no of [struckBy({ ask }, false), struckBy({ ask: { ...ask, answer: { success: true, countered: true } }, accepted: true }, false), struckBy({ ask: { ...ask, answer: { success: true } } }, false), struckBy({}, true)]) expect(no).toBeUndefined();
+  });
+  it("an attack once it's settled, a miss too; damage and notices say nothing; Magic Missile flies as it's cast", () => {
+    const attack = { ...ask, kind: "attack", body: { what: "Longbow", ranged: true } };
+    expect(struckBy({ ask: attack }, true)).toBeUndefined();
+    expect(struckBy({ ask: { ...attack, answer: { hit: false } }, accepted: true }, false)).toEqual({ id: "a1", from: "lyra", to: "m:1", kind: "attack", what: "Longbow", ranged: true, well: false });
+    expect(struckBy({ ask: { ...ask, kind: "damage", body: { what: "Longbow" } } }, true)).toBeUndefined();
+    expect(struckBy({ ask: { ...ask, kind: "damage", body: { what: "Magic Missile", spell: { id: "spell:magic-missile" }, darts: 3 } } }, true)).toMatchObject({ kind: "darts", well: true, many: 3 });
   });
 });

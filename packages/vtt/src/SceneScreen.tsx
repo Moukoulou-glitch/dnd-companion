@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBesides, type Away } from "./useBesides";
-import { besideRef, dmName, isOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
+import { besideRef, dmName, isOf, isThing, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
@@ -46,6 +46,7 @@ import { FacePick } from "./FacePick";
 import { GroundPanel } from "./GroundPanel";
 import { GroundTool } from "./GroundTool";
 import { Heights, landOf, over, settled, type Zone } from "./shared/ground";
+import { useFxShown } from "./useFxShown";
 import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useToolKeys } from "./useToolKeys";
@@ -119,7 +120,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [counting, setCounting] = useState(false);
   const [ways, setWays] = useState<Record<string, Way>>({});
   const [here, setHere] = useState<string[]>([]);
-  const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere, shoves } = useNumbers(campaign, here.length > 0);
+  const deed = useRef<(character: string, d: { id: string; spell?: string }) => void>(() => undefined);
+  const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere, shoves } = useNumbers(campaign, here.length > 0, (id, d) => deed.current(id, d));
   /** The companion's combat, while there's one. */
   const [heardFight, setFight] = useState<Fight | null>(null);
   const hand = useFightDo(campaign, heardFight, setError);
@@ -155,6 +157,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const lights = lightTools.all;
   const [zone, setZone] = useState<string>();
   const [hills, setHills] = useGroundShown();
+  const [lively, setLively] = useFxShown();
   const changeGround = useRef(groundTools.change);
   changeGround.current = groundTools.change;
   const [digger] = useState(() => new GroundTool({ change: (c) => changeGround.current(c), pick: setZone, redraw: () => view.current?.redraw() }));
@@ -199,6 +202,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const told = useRef(new Map<string, string>());
   const tell = (say: ReturnType<typeof useRoom>["say"]) => {
     const news = [...numbers].flatMap(([id, n]) => {
+      if (isThing(id)) return [];
       // One beside a character: only while it's on the map.
       if (besideRef(id) && !tokens.some((t) => t.character === id)) {
         told.current.delete(id);
@@ -214,6 +218,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     campaign,
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
+      if (m.type === "fx") return view.current?.happen(m.fx);
       if (m.type === "ping") return view.current?.ping(m.by, m.x, m.y, !!m.focus);
       if (m.type === "saved") {
         windows.news();
@@ -290,10 +295,12 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     () => tokens.map((t): Standing => ({ id: t.id, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
     [tokens],
   );
-  const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
+  // What floats is caught by nothing.
+  const catchable = useMemo(() => tokens.filter((t) => !isThing(t.character)), [tokens]);
+  const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens: catchable, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
   const drawnAuras = useMemo(() => {
     const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
-    return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on, grid, ruler.diagonals) };
+    return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on.filter((_, i) => !isThing(tokens[i]!.character)), grid, ruler.diagonals) };
   }, [carried, tokens, grid, ruler.diagonals]);
   const aurasOn = (t: (typeof tokens)[number]) => (
     <AuraPick
@@ -329,6 +336,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   const beside = tokens.flatMap((t) => (t.character && besideRef(t.character) ? [t.character] : [])).join();
   useEffect(() => tell(room.say), [numbers, beside]);
+  deed.current = (character, d) => void room.say({ type: "cast", character, ...d });
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
   const lighting = panel === "lights" && !chosen;
@@ -396,6 +404,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     if (!walling) pickWalls([]);
   }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene]);
   const drawnZones = useMemo(() => new Heights(zones, scene.map).told(), [zones, scene]);
+  useEffect(() => view.current?.setFx(lively), [lively, scene]);
   useEffect(() => view.current?.setGround(drawnZones, hills || digging, feet), [drawnZones, feet, hills, digging, scene]);
   // The DM's doors, all of them, to open and shut with a click.
   useEffect(() => view.current?.setDoors(walls.filter((w) => w.kind === "door").map((w) => ({ id: w.id, ax: w.points[0]![0], ay: w.points[0]![1], bx: w.points.at(-1)![0], by: w.points.at(-1)![1], open: !!w.open }))), [walls, scene]);
@@ -556,6 +565,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         </span>
       </div>
       <Toolbar
+        effects={{ on: lively, act: () => setLively(!lively) }}
         zoom={zoom}
         by={(x) => view.current?.zoomBy(x)}
         fit={() => view.current?.fit()}

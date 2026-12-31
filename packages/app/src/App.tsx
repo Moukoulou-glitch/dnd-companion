@@ -73,7 +73,7 @@ import { BackgroundPicker } from "./components/BackgroundPicker";
 import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./components/Extras";
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
 import { awake, FRAME, onOpen, tellTable } from "./frame";
-import { attackReach, reachIn, standsAs } from "./near";
+import { attackReach, reachIn, standsAs, weaponStands } from "./near";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
 import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
@@ -7067,6 +7067,7 @@ export function App() {
       // A creature of yours attacks from where it stands, by its own token.
       from: standsAs(ch.id, by),
       reach: spell ? reachIn(spell.range, attack.mode !== "melee") : attackReach(attack).reach,
+      ...(spell?.id === "spell:spiritual-weapon" ? weaponStands(ch.id) : {}),
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
         if (id.startsWith("m:")) {
           // C4: on a monster: the DM applies it (its resistances and immunities are theirs).

@@ -12,6 +12,7 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { aurasOfSpells, auraTo, within, type Standing } from "../../vtt/src/shared/auras";
+import { lookOf, type Fx } from "../../vtt/src/shared/fx";
 import { seenBy } from "../../vtt/src/shared/hazards";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
@@ -20,7 +21,7 @@ import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../.
 import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
-import { Fight, besideRef, isOf, ownerOf, type Landed } from "@dnd/vtt-contract";
+import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type Landed, type Struck } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
@@ -39,7 +40,7 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
-  askedOf(landed?: Landed): Promise<void>;
+  askedOf(landed?: Landed, struck?: Struck): Promise<void>;
   near(from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
   /** The companion's combat changed: asked for, and told. */
   fought(campaign: string): Promise<void>;
@@ -522,7 +523,7 @@ export class RoomStore {
     const cell = gridOf(scene.grid).size;
     // One that hides still sees, for its own player.
     const sees = (t: Token) => (one ? t.id === one : !!t.character && (whose === "screen" ? !t.hidden : whose.includes(ownerOf(t.character)) || (s.shared && !t.hidden)));
-    const viewers = tokens.filter(sees).map((t) => ({ x: t.x, y: t.y, ...statureOf({ ...this.standing(t), ground: feet(t.x, t.y, t.size) }, cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
+    const viewers = tokens.filter((t) => sees(t) && !isThing(t.character)).map((t) => ({ x: t.x, y: t.y, ...statureOf({ ...this.standing(t), ground: feet(t.x, t.y, t.size) }, cell), ...sensesOf(t.character ? this.vitals(t.character)?.senses : t.senses, cell, t.size) }));
     const set = this.lights(scene.id);
     // What a hidden creature carries would give it away.
     const glows = [...(set.ok ? set.value.lights : []).filter((l) => !l.off).map((l) => ({ g: l, at: glowing(l, l, cell, lampSet(l.height, cell, feet(l.x, l.y))) })), ...tokens.flatMap((t) => (t.glow && !t.hidden && !t.ethereal ? [{ g: t.glow, at: glowing(t.glow, t, cell, lampHeld({ ...t, ground: feet(t.x, t.y, t.size) }, cell), t.size) }] : []))];
@@ -810,7 +811,8 @@ export class RoomStore {
       sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
       return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
     });
-    const inside = seen.some((t) => t.auras) ? within(seen.map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
+    const things = new Set((all.ok ? all.value.tokens : []).flatMap((t) => (isThing(t.character) ? [t.id] : [])));
+    const inside = seen.some((t) => t.auras) ? within(seen.filter((t) => !things.has(t.id)).map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
     const tokens = seen.map((t) => (inside[t.id] ? { ...t, within: inside[t.id]! } : t));
     const doors = (look ? this.eyes.doors((p) => look.sees(p, this.doorway(row, p))) : []).filter((d) => !over || openAt(over, (d.points[0]![0] + d.points.at(-1)![0]) / 2, (d.points[0]![1] + d.points.at(-1)![1]) / 2));
     return {
@@ -1019,6 +1021,59 @@ export class RoomStore {
     return this.rows<{ scene: string }>("SELECT scene FROM tokens WHERE id = ?", token)[0]?.scene;
   }
   /** Whether a token is on this person's screen; dragged to `to`, whether it's still in sight there. */
+  // ---- E8: what's seen of what happens ----
+
+  private readonly groups = new Map<string, string>();
+  /** A name for those of one spell that says nothing: whose it is may be hidden. */
+  private one(of: string): string {
+    if (this.groups.size > 200) this.groups.clear();
+    if (!this.groups.has(of)) this.groups.set(of, crypto.randomUUID());
+    return this.groups.get(of)!;
+  }
+  /**
+   * What someone sees of an attack, a save or a spell cast, on the scene before them (none: nothing of it). Only of
+   * those they see: a bolt from the dark comes from nowhere, one at a hidden creature goes nowhere.
+   */
+  fxFor(v: { dm: boolean; characters: string[]; look: string | null; screen?: true | undefined }, s: Omit<Struck, "to" | "kind"> & { to?: string; kind: Struck["kind"] | "cast" | "heal" }): Fx | undefined {
+    const id = v.dm ? v.look : this.shown();
+    const row = id ? this.scene(id) : undefined;
+    if (!id || !row) return undefined;
+    const cell = gridOf(row.grid).size;
+    const all = this.tokens(id);
+    const real = all.ok ? all.value.tokens : [];
+    const seen = v.dm ? undefined : new Set(this.table(v.screen ? "screen" : v.characters).tokens.map((t) => t.id));
+    const of = (who: string | undefined) => (who ? real.filter((t) => (t.character ?? t.monster) === who) : []);
+    // The weapon strikes from where it floats, when it's there.
+    const weapon = s.spell === "spell:spiritual-weapon" && s.kind === "attack" ? of(besideId(s.from, WEAPON)) : [];
+    const [froms, tos] = [weapon.length ? weapon : of(s.from), of(s.to)];
+    // Several tokens for one: the two nearest each other.
+    const pairs = froms.flatMap((f) => tos.map((t) => [f, t] as const)).sort(([a, b], [c, d]) => Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(c.x - d.x, c.y - d.y));
+    const [from, to] = pairs[0] ?? [froms[0], tos[0]];
+    const mark = (t: Token | undefined) => (t && (!seen || seen.has(t.id)) ? { x: t.x, y: t.y, size: t.size } : undefined);
+    const [a, b] = [mark(from), mark(to)];
+    const known = lookOf(s);
+    const group = this.one(`${s.from} ${s.what}`);
+    if (s.kind === "cast") return a && { group: s.id, act: "cast", look: known.look, from: a };
+    if (s.kind === "heal") return a && { group: s.id, act: "land", look: "heal", to: a };
+    if (!b) return undefined;
+    const target = { ...b, ...(s.well === false ? { off: true } : {}) };
+    if (s.kind === "darts") return { group: s.id, act: "bolt", look: "force", ...(a ? { from: a } : {}), to: target, many: s.many ?? 3 };
+    if (s.kind === "attack") return { group: s.id, act: (s.melee && !s.ranged) || weapon.length ? "strike" : "bolt", look: known.look, ...(a ? { from: a } : {}), to: target };
+    if (!s.made) return { group: `${s.id} land`, act: "land", look: known.look, to: target };
+    // Set down on the map already, where they may see it: that's where it goes off.
+    const areas = this.areas(id);
+    const area = (areas.ok ? areas.value.areas : []).find((x) => !x.on && x.label?.toLowerCase() === s.what.toLowerCase() && (v.dm || seenBy(x, v.screen ? undefined : v.characters)));
+    const feet = (n: number) => (n / 5) * cell;
+    return {
+      group,
+      act: "burst",
+      look: known.look,
+      ...(a && s.from !== s.to ? { from: a } : {}),
+      to: target,
+      shape: area?.shape === "sphere" || area?.shape === "cylinder" ? "sphere" : (known.shape ?? "each"),
+      ...(area && (area.shape === "sphere" || area.shape === "cylinder") ? { place: { x: area.x, y: area.y }, reach: feet(area.size) } : { ...(known.self && a ? { place: { x: a.x, y: a.y } } : {}), ...(known.feet ? { reach: feet(known.feet) } : {}) }),
+    };
+  }
   sees(v: { dm: boolean; characters: string[]; look: string | null; screen?: true | undefined }, id: string, to?: { x: number; y: number }): boolean {
     const scene = this.sceneOf(id);
     if (!scene) return false;

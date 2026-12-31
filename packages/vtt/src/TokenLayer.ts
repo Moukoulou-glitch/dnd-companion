@@ -49,6 +49,8 @@ interface Made {
   /** So many more than there's room for. */
   rest: Text;
   looks: string;
+  /** What floats of it. */
+  hang?: Container | undefined;
 }
 const UNIT = 100;
 const FADE_MS = 650;
@@ -67,6 +69,21 @@ function pin(d: string, color: number, ink: number): GraphicsContext {
 /** Action, bonus action, reaction: told apart by shape as by colour (TurnChips has the same). */
 const MARKS: Record<Kind, number> = { action: 0x5fd38a, bonus: 0xffa94d, reaction: 0xd79bff };
 
+/** E8: one that floats in the air by itself, when it has no picture of its own. */
+export const floats = (t: { name: string; image?: string | null | undefined }) => !t.image && /^spiritual weapon\b/i.test(t.name);
+/** A hammer of light, for a square of 100. */
+const weapon = () => {
+  const g = new Graphics().ellipse(0, 40, 24, 7).fill({ color: 0x0c1018, alpha: 0.35 });
+  const it = new Container();
+  const form = (wide: number, color: number, alpha: number) =>
+    new Graphics()
+      .moveTo(0, -14).lineTo(0, 40).stroke({ color, width: 7 + wide, alpha, cap: "round" })
+      .poly([-27, -34, -20, -39, 20, -39, 27, -34, 27, -15, 20, -10, -20, -10, -27, -15]).fill({ color, alpha }).stroke({ color, width: wide, alpha, join: "round" });
+  it.addChild(form(22, 0xffd45e, 0.14), form(12, 0xffd45e, 0.25), form(5, 0xffe9a6, 0.9), form(0, 0xfffdf0, 1));
+  it.addChild(new Graphics().moveTo(-14, -24.5).lineTo(14, -24.5).moveTo(0, -33).lineTo(0, -16).stroke({ color: 0xe0a93a, width: 3, cap: "round" }));
+  it.rotation = 0.42;
+  return { g, it };
+};
 /** The first letters of a name's first two words. */
 export const initials = (name: string) =>
   // One under another name: the letters players see.
@@ -197,15 +214,19 @@ export class TokenLayer {
     for (const p of m.pins.values()) p.g.destroy();
   }
 
+  /** Whether what floats does (else it hangs still). */
+  floating = true;
   private make(t: Drawn, looks: string): Made {
     const body = new Container();
     const face = new Container();
+    const air = floats(t) ? weapon() : undefined;
     const outline = (g: Graphics, by: number) => (t.shape === "circle" ? g.circle(0, 0, UNIT / 2 - by) : g.roundRect(-UNIT / 2 + by, -UNIT / 2 + by, UNIT - 2 * by, UNIT - 2 * by, 8));
-    face.addChild(outline(new Graphics(), 3).fill(0x263042));
+    if (air) face.addChild(air.g, air.it);
+    else face.addChild(outline(new Graphics(), 3).fill(0x263042));
     const letters = new Text({ text: initials(t.name) || "?", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 42, fill: t.color }, resolution: 3 });
     letters.anchor.set(0.5);
-    face.addChild(letters);
-    const m: Made = { token: t, lit: {}, pins: new Map(), rest: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }), out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
+    if (!air) face.addChild(letters);
+    const m: Made = { token: t, hang: air?.it, lit: {}, pins: new Map(), rest: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }), out: 0, alpha: this.alphaOf(t, 0), x: t.x, y: t.y, body, face, looks, ac: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), temp: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#dff1ff", stroke: { color: "#0c1018", width: 3, join: "round" } }, resolution: this.resolution }), high: new Text({ text: "", style: { fontFamily: "Alegreya Sans", fontWeight: "800", fontSize: 14, fill: "#0c1018" }, resolution: this.resolution }), label: new Text({ text: t.name, style: { fontFamily: "Alegreya Sans", fontWeight: "700", fontSize: 15, fill: "#f3eee0", stroke: { color: "#0c1018", width: 4, join: "round" } }, resolution: this.resolution }) };
     m.label.anchor.set(0.5, 0);
     m.ac.anchor.set(0.5);
     m.high.anchor.set(0, 0.5);
@@ -227,7 +248,8 @@ export class TokenLayer {
         face.addChild(s, mask);
         this.changed();
       });
-    body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
+    if (air) body.addChild(face);
+    else body.addChild(face, outline(new Graphics(), 2.5).stroke({ color: t.color, width: 5 }), outline(new Graphics(), 0.5).stroke({ color: 0x0c1018, width: 1.5, alpha: 0.8 }));
     this.labels.addChild(m.ac, m.high, m.temp, m.rest, m.label);
     return m;
   }
@@ -245,7 +267,7 @@ export class TokenLayer {
   }
   /** Whether one of them comes and goes: another frame is needed, but not at once. */
   get shimmers(): boolean {
-    return !this.still.matches && [...this.made.values()].some((m) => m.token.crowded || FAINT[this.faintOf(m.token) ?? "hidden"].by);
+    return !this.still.matches && [...this.made.values()].some((m) => m.token.crowded || (m.hang && this.floating) || FAINT[this.faintOf(m.token) ?? "hidden"].by);
   }
   private picture(id: string): Promise<Texture | undefined> {
     let p = this.pictures.get(id);
@@ -391,6 +413,11 @@ export class TokenLayer {
       m.body.position.set(x, y);
       m.body.scale.set(side / UNIT);
       m.face.rotation = (t.rotation * Math.PI) / 180;
+      if (m.hang) {
+        const s = this.floating && !this.still.matches ? now / 1000 : 0;
+        m.hang.position.y = -5 + Math.sin(s * 1.9) * 4;
+        m.hang.rotation = 0.42 + Math.sin(s * 1.1) * 0.09;
+      }
       if (m.fade) {
         m.fade.old.rotation = m.face.rotation;
         const gone = m.fade.from === undefined ? 0 : (now - m.fade.from) / FADE_MS;

@@ -40,6 +40,16 @@ function hatch(g: Graphics, points: { x: number; y: number }[], apart: number) {
   }
 }
 
+/** One as it lies on the ground now, for what moves in it. */
+export interface Lain {
+  id: string;
+  label?: string | undefined;
+  from: { x: number; y: number };
+  circle?: number | undefined;
+  corners?: { x: number; y: number }[] | undefined;
+  /** How far it has come: 1 is all of it. */
+  at?: number | undefined;
+}
 /** Areas of effect as they lie on the map, under the tokens; their names over it. */
 export class AreaLayer {
   readonly shapes = new Graphics();
@@ -55,6 +65,8 @@ export class AreaLayer {
   /** How far out each is: it grows as it comes, and fades as it goes. */
   private readonly out = new Map<string, { on: string; is: Aura; at: number }>();
   private last = 0;
+  /** Those just drawn that reach the ground. */
+  readonly lain: Lain[] = [];
   touched: { id: string; how: "in" | "edge" }[] = [];
   private readonly texts: Text[] = [];
   constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined, /** Where a token is seen, for its ring. */ private readonly seen: (id: string) => Bearer | undefined) {}
@@ -77,6 +89,7 @@ export class AreaLayer {
     const px = 1 / scale;
     const doing = this.doing?.();
     let used = 0;
+    this.lain.length = 0;
     const now = performance.now();
     const step = calm ? 1 : 1 - Math.exp(-Math.min(50, now - this.last) / 130);
     this.last = now;
@@ -111,6 +124,7 @@ export class AreaLayer {
       }
       if (down !== "none") {
         const on = down === "all" ? l : down;
+        this.lain.push({ id: a.id, label: own ? a.id.slice(a.on!.length + 1) : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at });
         const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle * at) : g.poly(on.corners!));
         shape().fill({ color, alpha: (quiet ? 0.07 : 0.24) * at }).stroke({ color: 0x0c1018, width: (quiet ? 3 : 5) * px, alpha: (quiet ? 0.3 : 0.55) * at, join: "round" });
         shape().stroke({ color, width: (quiet ? 1.5 : 2.5) * px, alpha: (quiet ? 0.7 : 1) * at, join: "round" });

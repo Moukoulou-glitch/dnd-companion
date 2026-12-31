@@ -3,7 +3,7 @@
  * attack or a spell doesn't reach. It warns and nothing more: the map may be behind the story.
  */
 import { useEffect, useRef, useState } from "react";
-import { besideId } from "@dnd/vtt-contract";
+import { besideId, WEAPON } from "@dnd/vtt-contract";
 import { MessagesApi } from "./cloud";
 import { awake, onNews } from "./frame";
 
@@ -43,6 +43,8 @@ export function attackReach(a: { mode: "melee" | "ranged" | "thrown"; range?: [n
 }
 /** On the map: a character, or the one of theirs that attacks (as the tabletop names them, `besideId`). */
 export const standsAs = (character: string, by?: { summon?: string | undefined; companion?: string | undefined }) => (by?.summon ? besideId(character, `s.${by.summon}`) : by?.companion ? besideId(character, `c.${by.companion}`) : character);
+/** A Spiritual Weapon strikes from where it floats, those within 5 feet of it; till it's on the map, nothing's said. */
+export const weaponStands = (character: string) => ({ from: besideId(character, WEAPON), reach: { feet: 5 } });
 /** The same, of one picked as a target ("party:x", "summon:y", or a companion's own id). */
 export const pickedAs = (character: string | undefined, t: { id: string; party?: unknown }) => (t.party ? t.id.replace(/^party:/, "") : !character ? t.id : t.id.startsWith("summon:") ? standsAs(character, { summon: t.id.slice(7) }) : standsAs(character, { companion: t.id }));
 /** What's to be said of someone so far away (none: it reaches them). */

@@ -24,6 +24,7 @@ import { warnings, type Body, type Way } from "./shared/movement";
 import { useEsc } from "./useEsc";
 import { RulerPanel } from "./RulerPanel";
 import { LEVEL, landSeen, over, settled, type SeenZone } from "./shared/ground";
+import { useFxShown } from "./useFxShown";
 import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useRuler, useRulerKey } from "./useRuler";
@@ -55,6 +56,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
   const [ground, setGround] = useState<{ scene: string; zones: SeenZone[] }>();
   const [hills, setHills] = useGroundShown();
+  const [lively, setLively] = useFxShown();
   const [fight, setFight] = useState<SeenFight | null>(null);
   const [locked, setLocked] = useState(0);
   const [alone, setAlone] = useState(0);
@@ -86,6 +88,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     } else if (m.type === "locked") setLocked((n) => n + 1);
     else if (m.type === "alone") setAlone((n) => n + 1);
     else if (m.type === "drag") view.current?.dragged(m.token, m.x, m.y);
+    else if (m.type === "fx") view.current?.happen(m.fx);
     else if (m.type === "ping") view.current?.ping(m.by, m.x, m.y, !!m.focus);
   });
   // Nothing of theirs is lost by it: a page from before a new version takes it by itself (once; then it's said).
@@ -170,6 +173,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
   useEffect(() => view.current?.setGround(zones ?? [], shared || hills, feet), [zones, hills, shared, map?.id]);
+  useEffect(() => view.current?.setFx(lively), [lively, map?.id]);
   useEffect(() => view.current?.setAreas(table?.areas ?? []), [table?.areas, map?.id]);
   // E7: a trap they've just noticed, or that has gone off: everyone who may see it looks there.
   const traps = useRef<{ map: string | undefined; ids: Set<string> }>();
@@ -303,6 +307,9 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
             Ruler
           </button>
         )}
+        <button aria-pressed={lively} title={lively ? "Spells and attacks move on your map. Click for a still one." : "See spells and attacks move on your map"} onClick={() => setLively(!lively)}>
+          Effects
+        </button>
         {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : frame.current!.requestFullscreen()).catch(() => undefined)}>{full ? "Exit full screen" : "Full screen"}</button>}
       </div>
       {fight && (

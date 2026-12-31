@@ -1,3 +1,4 @@
+import { deeds } from "./shared/fx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type { SpellArea } from "./shared/areas";
@@ -33,7 +34,7 @@ export interface Books {
 }
 
 /** The numbers of a campaign's characters, as they are in the companion now. Read, never written. */
-export function useNumbers(campaign: string, watched = false): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** What the content here says of creatures; those it has. */ facts(creatures: string[]): Promise<Record<string, CreatureFacts>>; hand: CharacterHand; /** The spells with an area, by the content here. */ spells(): Promise<SpellArea[]>; /** How far what landed pushes (none: it doesn't, by the content here). */ shoves(landed: Landed, creature?: string): Promise<Shove | undefined> } {
+export function useNumbers(campaign: string, watched = false, did?: (character: string, deed: { id: string; spell?: string }) => void): { numbers: ReadonlyMap<string, Numbers | "unread">; books: Books; late?: string; now(): void; /** What the content here says of creatures; those it has. */ facts(creatures: string[]): Promise<Record<string, CreatureFacts>>; hand: CharacterHand; /** The spells with an area, by the content here. */ spells(): Promise<SpellArea[]>; /** How far what landed pushes (none: it doesn't, by the content here). */ shoves(landed: Landed, creature?: string): Promise<Shove | undefined> } {
   const [numbers, setNumbers] = useState<ReadonlyMap<string, Numbers | "unread">>(new Map());
   const [late, setLate] = useState<string>();
   const [files, setFiles] = useState<string[]>([]);
@@ -67,6 +68,8 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
   const listed = useRef<((spells: SpellArea[]) => void)[]>([]);
   const others = useRef(watched);
   others.current = watched;
+  const tellDeed = useRef(did);
+  tellDeed.current = did;
   const send = (m: ToRules) => rules.current?.postMessage(m);
 
   useEffect(() => {
@@ -109,6 +112,8 @@ export function useNumbers(campaign: string, watched = false): { numbers: Readon
           for (const c of r.changed) {
             // Read before a change of ours was saved, and here after it.
             if (c.version < (saved.current.get(c.id)?.version ?? 0)) continue;
+            const was = saved.current.get(c.id);
+            if (was && was.version >= 0) for (const d of deeds(was.data.ops, c.data.ops, Date.now())) tellDeed.current?.(c.id, d);
             saved.current.set(c.id, c);
             settle(c);
           }

@@ -6,7 +6,7 @@ import packs from "virtual:content-packs";
 import { ContentRegistry, type Beside, besideOf, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
-import { besideId } from "@dnd/vtt-contract";
+import { besideId, WEAPON } from "@dnd/vtt-contract";
 import { aurasOf, aurasOfSpells } from "./shared/auras";
 import { ABILITIES, spellRule, stronger } from "./shared/hazards";
 import { VEIL } from "./shared/look";
@@ -48,9 +48,12 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
   // E7: what the spells it keeps up do to those round it, with its own save DC and the slot it used.
   const kept = ch.concentration && spellRuleOf(ch.concentration.spell);
   const dc = Math.max(0, ...sheet.spellcasting.map((s) => s.saveDc.total)) || undefined;
-  return { beside: Object.fromEntries(beside.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
+  // E8: a Spiritual Weapon floats where its caster sends it.
+  const weapon: Beside[] = sheet.effects.some((e) => e.id === "effect:spiritual-weapon") ? [{ ref: WEAPON, name: "Spiritual Weapon", group: WEAPON, turn: "with", hp: 1, max: 1, temp: 0, ac: 0, size: "Medium", speeds: { fly: 20 }, senses: {}, effects: [] }] : [];
+  const all = [...beside, ...weapon];
+  return { beside: Object.fromEntries(all.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
     ...g,
-    ...(beside.length ? { beside: { all: beside.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: across(b.size) })), lines: combatLines(beside) } } : {}),
+    ...(all.length ? { beside: { all: all.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: across(b.size) })), lines: combatLines(beside) } } : {}),
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     // One that brings others with it (Unconscious: prone too) is said once.

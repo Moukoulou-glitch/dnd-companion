@@ -42,6 +42,10 @@ export const besideId = (character: string, ref: string) => `${character}~${ref}
 /** Whose it is: the character itself, or the one it's beside. */
 export const ownerOf = (id: string) => id.split("~", 1)[0]!;
 /** Which one of those beside its character (none: the character itself). */
+/** E8: a thing of theirs that floats about (a Spiritual Weapon): it has a token, but no hit points, no eyes and no turn. */
+export const FLOATS = "f.";
+export const isThing = (id: string | null | undefined): boolean => !!id && !!besideRef(id)?.startsWith(FLOATS);
+export const WEAPON = `${FLOATS}spiritual-weapon`;
 export const besideRef = (id: string): string | undefined => id.split("~")[1];
 export const Fighter = z.object({
   key: z.string(),
@@ -233,13 +237,30 @@ export interface Bridge {
 export const Landed = z.object({ id: z.string().max(100), from: z.string().max(100), to: z.string().max(100), kind: z.enum(["save", "attack"]), what: z.string().max(200), spell: z.string().max(100).optional(), ability: z.string().max(20).optional() });
 export type Landed = z.infer<typeof Landed>;
 
+/** E8: something to be seen on the map: a save asked for (`made`: its spell has gone off), a save or an attack answered. No numbers. `well`: it hit, or the save failed. */
+export const Struck = z.object({
+  id: z.string().max(100),
+  from: z.string().max(100),
+  to: z.string().max(100),
+  kind: z.enum(["save", "attack", "darts"]),
+  made: z.boolean().optional(),
+  well: z.boolean().optional(),
+  what: z.string().max(200),
+  spell: z.string().max(100).optional(),
+  types: z.array(z.string().max(20)).max(6).optional(),
+  ranged: z.boolean().optional(),
+  melee: z.boolean().optional(),
+  many: z.number().int().min(1).max(12).optional(),
+});
+export type Struck = z.infer<typeof Struck>;
+
 /** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */
 export interface Bell {
   saved(campaignId: string): Promise<void>;
   /** 5a: its combat changed, began or ended. */
   fight(campaignId: string): Promise<void>;
   /** An ask of a character's was made, answered or moved on (none: an older tabletop). `landed`: with that, it hit, or its save failed. */
-  asked?(campaignId: string, landed?: Landed): Promise<void>;
+  asked?(campaignId: string, landed?: Landed, struck?: Struck): Promise<void>;
   /** E6: how far everyone on the map is from someone there, by a character's id or a monster's key. `characters`: only those these see (none: the DM's, all). Null: they aren't on a map. */
   near?(campaignId: string, from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
 }

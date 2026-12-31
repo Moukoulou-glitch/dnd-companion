@@ -15,6 +15,7 @@ const ICONS = {
   screen: <path d="M3 4.500h18v11.500H3ZM12 16v4M8 20.500h8" />,
   show: <path d="M7 4.500 19 12 7 19.500Z" />,
   fit: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  effects: <path d="M12 3l1.900 6.100L20 11l-6.100 1.900L12 19l-1.900-6.100L4 11l6.100-1.900ZM19 15.500v5M16.500 18h5" />,
   full: <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />,
   prepare: <path d="M4 20l1-4.500L16.500 4 20 7.500 8.500 19ZM14 6.500l3.500 3.500" />,
   fold: <path d="M14.500 6 9 12l5.500 6" />,
@@ -54,7 +55,7 @@ const kept = (fighting: boolean) => {
  * The DM's tools, in the order of use: what one plays with, what prepares a scene, what the players get. Preparing
  * folds away: by itself in a fight, and as the DM last left it (in a fight and out of one, each by itself).
  */
-export function Toolbar({ zoom, by, fit, show, play, prepare, players, full, fullscreen, fighting }: { zoom: number; by: (f: number) => void; fit: () => void; /** The scene is on the players' table (none: not known yet). */ show?: { on: boolean; act: () => void } | undefined; play: ToolButton[]; prepare: ToolButton[]; players: ToolButton[]; full: boolean; fullscreen: () => void; fighting: boolean }) {
+export function Toolbar({ zoom, by, fit, show, play, prepare, players, effects, full, fullscreen, fighting }: { /** Spells and blows seen on the map. */ effects: { on: boolean; act: () => void };  zoom: number; by: (f: number) => void; fit: () => void; /** The scene is on the players' table (none: not known yet). */ show?: { on: boolean; act: () => void } | undefined; play: ToolButton[]; prepare: ToolButton[]; players: ToolButton[]; full: boolean; fullscreen: () => void; fighting: boolean }) {
   const [open, setOpen] = useState({ true: kept(true), false: kept(false) });
   const side = String(fighting) as "true" | "false";
   const fold = (to: boolean) => {
@@ -103,6 +104,7 @@ export function Toolbar({ zoom, by, fit, show, play, prepare, players, full, ful
           +
         </button>
         <Tool icon="fit" text="Whole map" title="Show the whole map" letter="0" act={fit} />
+        <Tool icon="effects" text="Effects" title={effects.on ? "Spells and attacks move on your map. Click for a still one." : "See spells and attacks move on your map"} on={effects.on} act={effects.act} />
         <Tool icon="full" text={full ? "Exit" : "Full"} title={full ? "Exit full screen" : "Full screen"} act={fullscreen} />
       </div>
     </div>

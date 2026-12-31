@@ -11,6 +11,8 @@ import type { Bearer, SeenArea } from "./shared/areas";
 import { WayLayer, type Walked } from "./WayLayer";
 import { GroundLayer } from "./GroundLayer";
 import { FLAT, type Feet, type SeenZone, type Zone } from "./shared/ground";
+import { FxLayer } from "./FxLayer";
+import type { Fx } from "./shared/fx";
 import { PingLayer } from "./PingLayer";
 import { PushLayer } from "./PushLayer";
 import type { Planned } from "./shared/pushes";
@@ -119,6 +121,7 @@ export class MapView {
   feet: Feet = FLAT;
   private readonly hills = new GroundLayer(() => this.app.renderer.resolution);
   private readonly pushes = new PushLayer();
+  private readonly fx = new FxLayer();
   private readonly pings = new PingLayer(() => this.app.renderer.resolution);
   /** Where the pointer is over the map, on the screen. */
   private pointer?: { x: number; y: number } | undefined;
@@ -175,7 +178,7 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.hills.all, this.spread.shapes, this.ways.lines, this.doorSigns, this.tokens.world, this.pushes.shapes, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.above.addChild(this.hills.all, this.spread.shapes, this.fx.low, this.ways.lines, this.doorSigns, this.tokens.world, this.fx.high, this.pushes.shapes, this.spread.rings, this.drawing, this.rulers.lines, this.box);
     this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words, this.pings.shapes, this.pings.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
@@ -205,6 +208,7 @@ export class MapView {
     for (const s of this.replaced.values()) s.texture.destroy(true);
     if (this.shade.texture !== Texture.EMPTY) this.shade.texture.destroy(true);
     this.tokens.destroy();
+    this.fx.destroy();
     this.veil?.destroy();
     if (this.ready) this.app.destroy(true, { children: true });
   }
@@ -382,6 +386,15 @@ export class MapView {
     this.ways.way = way;
     this.ask();
   }
+  /** E8: something happened, to be seen. */
+  happen(fx: Fx) {
+    this.fx.add(fx);
+    this.ask();
+  }
+  setFx(on: boolean) {
+    this.fx.on = this.tokens.floating = on;
+    this.ask();
+  }
   /** Those offered to be pushed. */
   setPushes(all: readonly Planned[]) {
     this.pushes.all = all;
@@ -414,6 +427,8 @@ export class MapView {
     const t = this.tokens.at(x, y);
     return t && { id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
   }
+  /** Something that stays moves by itself. */
+  private alive = false;
   private flame?: ReturnType<typeof setTimeout> | undefined;
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)");
   redraw() {
@@ -596,11 +611,11 @@ export class MapView {
       this.veil.draw(this.app.renderer, w, h, this.scale, this.world.x, this.world.y, this.calm.matches);
     }
     // Flames, and those one half sees, move by themselves; no more often than they need to.
-    if ((this.veil?.moving || this.tokens.shimmers) && !this.calm.matches && !this.flame && document.visibilityState === "visible")
+    if ((this.veil?.moving || this.tokens.shimmers || this.alive) && !this.calm.matches && !this.flame && document.visibilityState === "visible")
       this.flame = setTimeout(() => {
         this.flame = undefined;
         this.ask();
-      }, 66);
+      }, this.alive ? 45 : 66);
     this.hills.draw(this.grid.size, this.scale, (x, y) => !!this.tokens.at(x, y));
     this.drawDoors();
     this.want();
@@ -609,13 +624,16 @@ export class MapView {
     this.tool?.draw(this.drawing, this.scale);
     const moving = this.tokens.draw(this.scale, this.world.x, this.world.y);
     const more = this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y, this.calm.matches) || moving;
+    const { bursting, alive } = this.fx.draw(this.grid.size, this.spread.lain, this.calm.matches);
+    if (alive && !this.alive) this.ask();
+    this.alive = alive;
     const on = this.ways.way && this.tokens.heading(this.ways.way.token);
     this.ways.draw(on && { ...on, ...(this.snapping ? snap(this.grid, on.size, on.x, on.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
     this.pushes.draw(this.grid.size, this.scale);
     const pinging = this.pings.draw(this.scale, this.world.x, this.world.y, this.host.clientWidth, this.host.clientHeight, this.calm.matches, (x, y) => this.panelOver(x, y));
     this.app.render();
-    if (more || pinging) this.ask();
+    if (more || pinging || bursting) this.ask();
   }
 
   /** The grid's lines in sight; drawn again only when the view or the grid changed. */
