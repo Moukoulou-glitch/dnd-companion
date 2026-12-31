@@ -249,3 +249,8 @@ export function warnings(c: Pick<Counted, "through" | "ends" | "leaves">, calm =
 /** What stops a creature going anywhere, by the conditions on it (PHB, appendix A). */
 const HELD = ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"];
 export const heldBy = (conditions: readonly string[] | undefined) => conditions?.filter((c) => HELD.includes(c.toLowerCase())) ?? [];
+
+/** What something that floats has gone, as the squares are counted: nothing's in its way, and up is as far as across. */
+export function drifted(way: Pick<Way, "stops"> | undefined, feet: number, grid: Grid, how: Diagonals, size = 1): number {
+  return way ? count(grid, how, { stops: way.stops.map((s) => ({ ...s, how: "fly" as const })) }, size, { fly: feet }, () => false).spent : 0;
+}

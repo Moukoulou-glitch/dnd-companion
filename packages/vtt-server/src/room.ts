@@ -12,6 +12,7 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { aurasOfSpells, auraTo, within, type Standing } from "../../vtt/src/shared/auras";
+import { driftFor } from "../../vtt/src/shared/casts";
 import { lookOf, type Fx } from "../../vtt/src/shared/fx";
 import { seenBy } from "../../vtt/src/shared/hazards";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
@@ -463,7 +464,7 @@ export class RoomStore {
   /** Those the DM lets players see; one that goes with a token they aren't told of would give it away. */
   private seenAreas(scene: string, tokens: SeenToken[], whose: Whose): SeenArea[] {
     const all = this.areas(scene);
-    return (all.ok ? all.value.areas : []).flatMap(({ shown, rule, ...a }) => (seenBy({ shown, rule }, whose === "screen" ? undefined : whose) && (!a.on || tokens.some((t) => t.id === a.on)) ? [{ ...a, ...(rule?.trap ? { trap: true } : {}) }] : []));
+    return (all.ok ? all.value.areas : []).flatMap(({ shown, rule, by: _by, ...a }) => (seenBy({ shown, rule }, whose === "screen" ? undefined : whose) && (!a.on || tokens.some((t) => t.id === a.on)) ? [{ ...a, ...(rule?.trap ? { trap: true } : {}) }] : []));
   }
 
   // ---- Sight ----
@@ -809,7 +810,7 @@ export class RoomStore {
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, it)) ? "invisible" : undefined;
       const auras = auraTo(t) !== "all" ? [] : t.character ? (this.vitals(t.character)?.auras ?? []) : aurasOfSpells([...(monster?.effects ?? []), monster?.concentration]);
       sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
-      return [{ id: t.id, x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
+      return [{ id: t.id, ...(isThing(t.character) ? { floats: driftFor(t.character)!.feet } : {}), x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
     });
     const things = new Set((all.ok ? all.value.tokens : []).flatMap((t) => (isThing(t.character) ? [t.id] : [])));
     const inside = seen.some((t) => t.auras) ? within(seen.filter((t) => !things.has(t.id)).map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
@@ -895,7 +896,8 @@ export class RoomStore {
   private itsTurn(t: Token): boolean {
     const f = this.fight();
     const e = f?.turn ? f.order.find((x) => x.key === f.turn) : undefined;
-    return !!e && isOf(e, t);
+    // What floats is moved on its caster's turn.
+    return !!e && (isOf(e, t) || (isThing(t.character) && isOf(e, { character: ownerOf(t.character!) })));
   }
   private waysKept(): Record<string, Way> {
     const turn = this.turnNow();
@@ -1062,7 +1064,7 @@ export class RoomStore {
     if (!s.made) return { group: `${s.id} land`, act: "land", look: known.look, to: target };
     // Set down on the map already, where they may see it: that's where it goes off.
     const areas = this.areas(id);
-    const area = (areas.ok ? areas.value.areas : []).find((x) => !x.on && x.label?.toLowerCase() === s.what.toLowerCase() && (v.dm || seenBy(x, v.screen ? undefined : v.characters)));
+    const area = (areas.ok ? areas.value.areas : []).find((x) => (!x.on || x.mid) && x.label?.toLowerCase() === s.what.toLowerCase() && (v.dm || seenBy(x, v.screen ? undefined : v.characters)));
     const feet = (n: number) => (n / 5) * cell;
     return {
       group,
@@ -1071,7 +1073,7 @@ export class RoomStore {
       ...(a && s.from !== s.to ? { from: a } : {}),
       to: target,
       shape: area?.shape === "sphere" || area?.shape === "cylinder" ? "sphere" : (known.shape ?? "each"),
-      ...(area && (area.shape === "sphere" || area.shape === "cylinder") ? { place: { x: area.x, y: area.y }, reach: feet(area.size) } : { ...(known.self && a ? { place: { x: a.x, y: a.y } } : {}), ...(known.feet ? { reach: feet(known.feet) } : {}) }),
+      ...(area && (area.shape === "sphere" || area.shape === "cylinder") ? { place: ((on) => ({ x: on?.x ?? area.x, y: on?.y ?? area.y }))(area.on ? real.find((t) => t.id === area.on) : undefined), reach: feet(area.size) } : { ...(known.self && a ? { place: { x: a.x, y: a.y } } : {}), ...(known.feet ? { reach: feet(known.feet) } : {}) }),
     };
   }
   sees(v: { dm: boolean; characters: string[]; look: string | null; screen?: true | undefined }, id: string, to?: { x: number; y: number }): boolean {

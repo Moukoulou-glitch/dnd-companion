@@ -128,6 +128,10 @@ export class MapView {
   private gliding = 0;
   private readonly spread = new AreaLayer(() => this.app.renderer.resolution, (id) => this.bearer(id), (id) => this.tokens.seenAt(id));
   private readonly ways = new WayLayer(() => this.app.renderer.resolution);
+  /** Those of what floats, by the token: a layer each. */
+  private readonly drifts = new Map<string, WayLayer>();
+  private readonly drifting = new Container();
+  private readonly driftWords = new Container();
   private doors: SeenDoor[] = [];
   private overDoor?: string | undefined;
   /** Walls being drawn (WallTool), over the tokens. */
@@ -178,8 +182,8 @@ export class MapView {
     for (let z = levelsOf(this.map.width, this.map.height) - 1; z >= 0; z--) this.world.addChild((this.levels[z] = new Container()));
     this.world.addChild(this.gridLines, this.shade);
     this.ground.addChild(this.world);
-    this.above.addChild(this.hills.all, this.spread.shapes, this.fx.low, this.ways.lines, this.doorSigns, this.tokens.world, this.fx.high, this.pushes.shapes, this.spread.rings, this.drawing, this.rulers.lines, this.box);
-    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words, this.pings.shapes, this.pings.words);
+    this.above.addChild(this.hills.all, this.spread.shapes, this.fx.low, this.ways.lines, this.drifting, this.doorSigns, this.tokens.world, this.fx.high, this.pushes.shapes, this.spread.rings, this.drawing, this.rulers.lines, this.box);
+    this.app.stage.addChild(this.ground, this.above, this.tokens.labels, this.spread.words, this.rulers.words, this.ways.words, this.driftWords, this.pings.shapes, this.pings.words);
     this.tokens.start(this.app.renderer.resolution);
     // A blend of our own: drawn only where something is drawn already. (Without it, the ordinary one.)
     const blends = this.app.renderer as unknown as { state?: { blendModesMap?: Record<string, number[]> }; gl?: WebGLRenderingContext };
@@ -384,6 +388,25 @@ export class MapView {
   /** The way of the one whose turn it is (none: nothing's counted). */
   setWay(way: Walked | undefined) {
     this.ways.way = way;
+    this.ask();
+  }
+  /** The ways of what the one whose turn it is sends about. */
+  setDrifts(all: readonly Walked[]) {
+    for (const [id, l] of this.drifts)
+      if (!all.some((w) => w.token === id)) {
+        l.lines.destroy();
+        l.words.destroy({ children: true });
+        this.drifts.delete(id);
+      }
+    for (const w of all) {
+      let l = this.drifts.get(w.token);
+      if (!l) {
+        this.drifts.set(w.token, (l = new WayLayer(() => this.app.renderer.resolution)));
+        this.drifting.addChild(l.lines);
+        this.driftWords.addChild(l.words);
+      }
+      l.way = w;
+    }
     this.ask();
   }
   /** E8: something happened, to be seen. */
@@ -629,6 +652,10 @@ export class MapView {
     this.alive = alive;
     const on = this.ways.way && this.tokens.heading(this.ways.way.token);
     this.ways.draw(on && { ...on, ...(this.snapping ? snap(this.grid, on.size, on.x, on.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
+    for (const [id, l] of this.drifts) {
+      const at = this.tokens.heading(id);
+      l.draw(at && { ...at, ...(this.snapping ? snap(this.grid, at.size, at.x, at.y) : {}) }, this.grid.size, this.scale, this.world.x, this.world.y);
+    }
     this.rulers.draw(this.grid, this.scale, this.world.x, this.world.y);
     this.pushes.draw(this.grid.size, this.scale);
     const pinging = this.pings.draw(this.scale, this.world.x, this.world.y, this.host.clientWidth, this.host.clientHeight, this.calm.matches, (x, y) => this.panelOver(x, y));

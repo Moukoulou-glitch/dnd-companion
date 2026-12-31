@@ -436,6 +436,8 @@ export function SpellPanel({
   twin,
   onCast,
   companions,
+  foes,
+  foesLater,
   nearFrom,
   initialCast,
   onPrepare,
@@ -472,6 +474,10 @@ export function SpellPanel({
   onCast: (level: number, using: "slot" | "pact" | "free" | "ritual" | "fast-ritual" | "none" | "extra" | "scroll" | "points" | "charges", selfEffect: boolean, castingTime?: string, onCompanions?: string[], chargeOption?: number) => void;
   /** Your companions here now: its effect can go on them too (Bless on your wolf). */
   companions?: { id: string; name: string; warnings?: string[]; already?: boolean; party?: boolean }[];
+  /** The DM's monsters in the combat it can be cast on: their saves are asked at once. */
+  foes?: { id: string; name: string }[];
+  /** Its saves go with its damage, after the cast. */
+  foesLater?: boolean;
   /** E6: who casts it, for how far each is on the map. */
   nearFrom?: string;
   /** Twinned Spell can be used on it: a spell of one creature takes a second (asked as Metamagic when it's cast). */
@@ -504,7 +510,7 @@ export function SpellPanel({
   // Another casting time a feature gives (Untamed Flame: "1 bonus action (Untamed Flame)").
   const times = [...sp.castingTime.split(/\s+or\s+/i).filter(Boolean), ...(sp.altCasts ?? []).map((x) => `${x.time} (${x.label})`)];
   const [time, setTime] = useState(times[0]!);
-  const near = useNear(companions?.length ? nearFrom : undefined);
+  const near = useNear(companions?.length || foes?.length ? nearFrom : undefined);
   const reach = reachIn(sp.range, true);
   const altNow = (sp.altCasts ?? []).find((x) => time === `${x.time} (${x.label})`);
   const slotsLeft = (lvl: number) => {
@@ -537,7 +543,7 @@ export function SpellPanel({
 
   // How many it can take: at the highest level it can be cast here (picks), and at each level (the slot buttons).
   const topLevel = Math.max(sp.level, ...sp.cast.slotLevels, sp.cast.pact?.level ?? 0, ...(sp.cast.charges?.options.map((o) => o.level) ?? []), sp.cast.scroll?.level ?? 0);
-  const maxOne = hasSelfEffect && !casterSide ? targetCount?.(topLevel) : undefined;
+  const maxOne = (hasSelfEffect && !casterSide) || foes?.length ? targetCount?.(topLevel) : undefined;
   // Twinned Spell: a second creature for a spell of one.
   const twinNow = !!twin && maxOne === 1;
   const maxAll = twinNow ? 2 : maxOne;
@@ -625,6 +631,20 @@ export function SpellPanel({
                 <div className="row-sub">For spells you cast on yourself</div>
               </div>
             </label>
+          )}
+          {!readying && !sp.stores && (foes?.length ?? 0) > 0 && (
+            <div className="switches target-picks" aria-label={`Enemies ${sp.name} is cast on`}>
+              <span className="row-sub target-picks-label">{maxAll === 1 ? "On an enemy" : "On enemies"}{foesLater ? " (asked for the save when you roll its damage):" : " (your DM rolls the save):"}</span>
+              {foes!.map((f) => {
+                const on = onComps.includes(f.id);
+                return (
+                  <button key={f.id} className={`chip${on ? " on" : ""}`} aria-pressed={on} disabled={!on && maxAll !== undefined && maxAll > 1 && picks >= maxAll} onClick={() => pickComp(f.id)}>
+                    {f.name}
+                    <Distance of={near[f.id]} reach={reach} />
+                  </button>
+                );
+              })}
+            </div>
           )}
           {hasSelfEffect && !casterSide && !readying && !sp.stores && (companions?.length ?? 0) > 0 && (
             <div className="switches target-picks" aria-label="Put its effect on a companion">

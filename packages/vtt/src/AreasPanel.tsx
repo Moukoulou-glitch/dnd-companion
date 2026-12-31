@@ -1,3 +1,4 @@
+import { spellSlug, stays } from "./shared/casts";
 import { useEffect, useMemo, useState } from "react";
 import type { AreaTool } from "./AreaTool";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
@@ -69,8 +70,8 @@ function Feet({ text, value, set }: { text: string; value: number | undefined; s
 }
 
 /** Areas of effect: the next one's shape, or the one picked and whom it touches. */
-export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close, characters, kept }: { characters: BridgeCharacter[]; /** The spells kept up now, as their casters do. */ kept: { name: string; rule?: Rule }[]; tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
-  const [next, setNext] = useState<AreaKind & { self?: boolean; rule?: Rule }>({ shape: "sphere", size: 20, color: "#ff7a45" });
+export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close, characters, kept }: { characters: BridgeCharacter[]; /** The spells kept up now, as their casters do. */ kept: { by?: string | undefined; name: string; rule?: Rule }[]; tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
+  const [next, setNext] = useState<AreaKind & { self?: boolean; rule?: Rule; by?: string }>({ shape: "sphere", size: 20, color: "#ff7a45" });
   const [spell, setSpell] = useState("");
   const { all, change, undo } = things;
   const one = all.find((a) => a.id === picked);
@@ -95,18 +96,19 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
     change({ remove: [], put: [tidy({ ...next, ...(aims(next.shape) ? { direction: next.direction ?? 90 } : {}) })] });
   };
   /** A spell's rule as whoever keeps it up casts it now: their DC, their slot. */
-  const ruleOf = (s: SpellArea) => kept.find((k) => k.name === s.name)?.rule ?? s.rule;
+  const keeper = (s: SpellArea) => kept.find((k) => spellSlug(k.name) === spellSlug(s.name));
+  const ruleOf = (s: SpellArea) => keeper(s)?.rule ?? s.rule;
   const byName = useMemo(() => new Map(spells.map((s) => [s.name.toLowerCase(), s])), [spells]);
   const cast = (name: string) => {
     setSpell(name);
     const s = byName.get(name.trim().toLowerCase());
-    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), ...(s.rough ? { rough: true } : {}), color: n.color, label: s.name, self: s.self, ...(ruleOf(s) ? { rule: ruleOf(s)! } : {}) }));
+    if (s) setNext((n) => ({ shape: s.shape, size: s.size, ...(s.width ? { width: s.width } : {}), ...(s.tall ? { tall: s.tall } : {}), ...(s.rough ? { rough: true } : {}), color: n.color, label: s.name, self: s.self, ...(keeper(s)?.by && stays(s.name) ? { by: keeper(s)!.by! } : {}), ...(ruleOf(s) ? { rule: ruleOf(s)! } : {}) }));
   };
   /** Another shape or size isn't that spell's any more; another colour is. */
   const own = (k: Partial<AreaKind>) => {
     if ("color" in k || "rough" in k) return setNext((n) => ({ ...n, ...k }));
     setSpell("");
-    setNext(({ label: _, rule: _r, ...n }) => tidy({ ...n, ...k }));
+    setNext(({ label: _, rule: _r, by: _b, ...n }) => tidy({ ...n, ...k }));
   };
   const others = touched.filter((t) => !t.own);
   /** Ticked or not by hand; otherwise, those it covers. */

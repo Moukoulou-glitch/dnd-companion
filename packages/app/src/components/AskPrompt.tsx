@@ -616,7 +616,7 @@ export function AskWait({ asks, skew }: { asks: (Ask | undefined)[]; skew: numbe
                 <div className={`row-sub ${a.answer.countered || a.answer.skipped || (a.body.kind === "save" ? a.answer.success : !a.answer.hit) ? "" : "danger-text"}`}>{describeAnswer(a, (ab) => ABILITY_NAMES[ab])}</div>
               ) : (
                 <>
-                  <div className="row-sub">{a.turn === "from" ? `Your turn: ${a.targetName} answered (see the prompt).` : `Waiting for ${a.targetName}'s player: the app answers for them when the time is up.`}</div>
+                  <div className="row-sub">{a.turn === "from" ? `Your turn: ${a.targetName} answered (see the prompt).` : a.targetId.startsWith("m:") ? `Waiting for your DM to settle ${a.targetName}.` : `Waiting for ${a.targetName}'s player: the app answers for them when the time is up.`}</div>
                   <Countdown deadline={a.deadline} skew={skew} />
                 </>
               )}

@@ -237,6 +237,23 @@ export interface Bridge {
 export const Landed = z.object({ id: z.string().max(100), from: z.string().max(100), to: z.string().max(100), kind: z.enum(["save", "attack"]), what: z.string().max(200), spell: z.string().max(100).optional(), ability: z.string().max(20).optional() });
 export type Landed = z.infer<typeof Landed>;
 
+type AttackMode = "advantage" | "disadvantage";
+/** What attacks against someone have, from within 5 feet of them and from further off, by their conditions and effects (PHB p. 290 to 292). */
+export interface Against {
+  near: AttackMode[];
+  far: AttackMode[];
+}
+export function against(e: { conditions?: readonly string[] | undefined; effects?: readonly { mods?: { attackers?: AttackMode | undefined } | undefined }[] | undefined }): Against | undefined {
+  const has = new Set((e.conditions ?? []).map((c) => c.toLowerCase()));
+  const all = new Set<AttackMode>((e.effects ?? []).flatMap((x) => (x.mods?.attackers ? [x.mods.attackers] : [])));
+  if (["blinded", "restrained", "paralyzed", "stunned", "unconscious", "petrified"].some((c) => has.has(c))) all.add("advantage");
+  if (has.has("invisible")) all.add("disadvantage");
+  // Unconscious is prone too.
+  const down = has.has("prone") || has.has("unconscious");
+  const [near, far] = [[...new Set([...all, ...(down ? (["advantage"] as const) : [])])], [...new Set([...all, ...(down ? (["disadvantage"] as const) : [])])]];
+  return near.length || far.length ? { near, far } : undefined;
+}
+
 /** E8: something to be seen on the map: a save asked for (`made`: its spell has gone off), a save or an attack answered. No numbers. `well`: it hit, or the save failed. */
 export const Struck = z.object({
   id: z.string().max(100),

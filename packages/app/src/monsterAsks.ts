@@ -1,3 +1,4 @@
+import { against } from "@dnd/vtt-contract";
 import { ABILITIES, type Ability } from "@dnd/schema";
 import type { Reach } from "./near";
 import type { EffectMods, MonsterEffect } from "./cloud";
@@ -12,10 +13,17 @@ import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions
 
 export type Mode = "normal" | "advantage" | "disadvantage";
 
-/** What the target is doing that changes attacks against it: Reckless Attack (advantage), Dodge (disadvantage). */
-export function targetModes(sheet: { toggles?: string[] }): Mode[] {
+/** The conditions a sheet has, those that come with a spell or another condition too. */
+export const conditionsOn = (sheet: { effects: readonly { id: string; includes?: readonly { id: string }[] }[] }) =>
+  sheet.effects.flatMap((e) => [e, ...(e.includes ?? [])]).flatMap((e) => (e.id.startsWith("condition:") ? [e.id.slice(10)] : []));
+const FAERIE_FIRE = "effect:faerie-fire";
+/** What attacks against a character have by what's on their sheet. */
+export const againstSheet = (sheet: { effects: readonly { id: string; includes?: readonly { id: string }[] }[] }) =>
+  against({ conditions: conditionsOn(sheet), effects: sheet.effects.some((e) => e.id === FAERIE_FIRE) ? [{ mods: { attackers: "advantage" } }] : [] });
+/** What the target does or has on it that changes attacks against it: Reckless Attack (advantage), Dodge (disadvantage), its conditions. `near`: from within 5 feet. */
+export function targetModes(sheet: { toggles?: string[]; effects?: readonly { id: string; includes?: readonly { id: string }[] }[] }, near = true): Mode[] {
   const t = sheet.toggles ?? [];
-  return [...(t.includes("reckless") ? (["advantage"] as const) : []), ...(t.includes("dodging") ? (["disadvantage"] as const) : [])];
+  return [...(againstSheet({ effects: sheet.effects ?? [] })?.[near ? "near" : "far"] ?? []), ...(t.includes("reckless") ? (["advantage"] as const) : []), ...(t.includes("dodging") ? (["disadvantage"] as const) : [])];
 }
 
 /** A monster's attack as the DM uses it: from its stat block, or typed for the DM's own creature. */
@@ -40,7 +48,7 @@ export type TargetSheet = SheetLike & {
   tempHp?: number;
   /** Their toggles (raging: Spirit Shield). */
   toggles?: string[];
-  effects: { id: string }[];
+  effects: { id: string; includes?: { id: string }[] }[];
   saves: Record<Ability, { total: number; dice: { label: string; dice: string }[]; advantage: string[]; disadvantage: string[]; autoFail?: string[]; notes?: string[] }>;
 };
 

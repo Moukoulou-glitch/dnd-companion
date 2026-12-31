@@ -6,7 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { BESIDE_ID, HAZARD_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
+import { against, BESIDE_ID, HAZARD_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -581,7 +581,7 @@ export function encounterOut(row: EncounterRow, viewer?: string) {
       viewer === undefined
         ? e
         : e.kind === "monster"
-          ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e), ...(e.form ? { formName: e.form.name } : {}) }
+          ? { key: e.key, kind: e.kind, name: e.name, init: e.init, health: healthState(e), ...(against(e) ? { against: against(e) } : {}), ...(e.form ? { formName: e.form.name } : {}) }
           : e.kind === "summon"
             ? { key: e.key, kind: e.kind, summoner: e.summoner, name: e.name, init: e.init, mine: e.owner === viewer, ...(e.after ? { after: true } : {}) }
           : { key: e.key, kind: e.kind, characterId: e.characterId, name: e.name, init: e.init, mine: e.owner === viewer, ...(e.out ? { out: true } : {}) },

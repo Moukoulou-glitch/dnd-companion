@@ -1175,7 +1175,7 @@ describe("C2: monsters in the DM's combat", () => {
     expect(e.order.find((x: { key: string }) => x.key === g1.key)).toMatchObject({ hp: 3, conditions: ["prone"], recharge: ["Fire Breath (Recharge 5–6)"] });
     const seen = (await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order;
     expect(seen.map((x: object) => x)).toEqual([
-      { key: g1.key, kind: "monster", name: "Goblin 1", init: 18, health: "bloodied" },
+      { key: g1.key, kind: "monster", name: "Goblin 1", init: 18, health: "bloodied", against: { near: ["advantage"], far: ["disadvantage"] } },
       expect.objectContaining({ kind: "monster", name: "Goblin 2", health: "unhurt" }),
       expect.objectContaining({ kind: "pc", characterId: "e1", mine: true }),
     ]);

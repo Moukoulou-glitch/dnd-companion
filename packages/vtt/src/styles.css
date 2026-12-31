@@ -1848,3 +1848,23 @@ kbd {
   font-size: 0.78em;
   opacity: 0.65;
 }
+
+.drifts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  border-top: 1px solid var(--line, #2b3648);
+}
+.drifts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drifts strong {
+  color: #8fe3a5;
+}
+.drifts strong.over {
+  color: #ff8f8f;
+}

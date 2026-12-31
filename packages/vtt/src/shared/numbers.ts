@@ -43,7 +43,7 @@ export interface Numbers extends Glance {
   perception?: number;
   dc?: number;
   /** The spell it concentrates on, and what that does to those in its area. */
-  keeps?: { name: string; rule?: Rule };
+  keeps?: { name: string; rule?: Rule; /** Cast but held, to be released (Ready). */ held?: true };
   /** What it uses that isn't on this device (book content): the numbers may be off. */
   missing: string[];
 }

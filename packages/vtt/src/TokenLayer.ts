@@ -1,4 +1,5 @@
 import { over } from "./shared/ground";
+import { COLORS, lookOf } from "./shared/fx";
 import { Container, Graphics, GraphicsContext, GraphicsPath, Matrix, Sprite, Text, Texture } from "pixi.js";
 import { imageUrl } from "./api";
 import type { Faint, Vitals } from "./shared/live";
@@ -11,9 +12,9 @@ import { KINDS, inWords, type Kind, type Marks } from "./shared/turns";
 import { DM_MASK, type Fighter } from "@dnd/vtt-contract";
 
 /** What it takes to draw a token, the DM's or a player's. */
-export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; /** How high the ground is beneath it. */ ground?: number | undefined; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean; /** The conditions on it, by name. */ signs?: string[]; /** What surrounds it. */ auras?: Aura[] | undefined; /** The auras it stands in. */ within?: Within[] | undefined };
+export type Drawn = Omit<Token, "character" | "label" | "monster"> & { name: string; /** How high the ground is beneath it. */ ground?: number | undefined; /** It only floats there, moved by its caster: how far at a time. */ floats?: number | undefined; numbers?: Vitals & { missing?: string[] }; /** It's its turn. */ turn?: boolean; /** Out of the fight. */ down?: boolean; /** How hurt it looks, when its numbers aren't told. */ health?: string; /** What it has left of its turn. */ marks?: Marks | undefined; /** Its turn ended where someone else is. */ crowded?: boolean; /** Not quite there. */ faint?: Faint; /** Theirs, on a player's page. */ mine?: boolean; /** The conditions on it, by name. */ signs?: string[]; /** What surrounds it. */ auras?: Aura[] | undefined; /** The auras it stands in. */ within?: Within[] | undefined };
 /** The DM's, with the name to show (its own label, or its character's). */
-export type Shown = Token & { name: string; /** How high the ground is beneath it. */ ground?: number | undefined; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
+export type Shown = Token & { name: string; /** How high the ground is beneath it. */ ground?: number | undefined; /** It only floats there, moved by its caster: how far at a time. */ floats?: number | undefined; numbers?: Numbers; /** Its character can't be read here. */ unread?: boolean; faint?: Faint; /** The monster it stands for, in the combat now. */ fighter?: Fighter };
 
 /** How much of one that's not quite there is seen, and how much that comes and goes; and what's said of it. */
 const FAINT: Record<Faint, { alpha: number; by: number; text: string }> = {
@@ -70,8 +71,19 @@ function pin(d: string, color: number, ink: number): GraphicsContext {
 const MARKS: Record<Kind, number> = { action: 0x5fd38a, bonus: 0xffa94d, reaction: 0xd79bff };
 
 /** E8: one that floats in the air by itself, when it has no picture of its own. */
-export const floats = (t: { name: string; image?: string | null | undefined }) => !t.image && /^spiritual weapon\b/i.test(t.name);
+export const floats = (t: { name: string; image?: string | null | undefined; floats?: number | undefined }) => !t.image && (t.floats !== undefined || /^spiritual weapon\b/i.test(t.name));
 /** A hammer of light, for a square of 100. */
+const orb = (t: { name: string; size: number }) => {
+  const [c, bright] = COLORS[lookOf({ spell: t.name }).look];
+  // As big on the map whatever it's in the middle of.
+  const k = 1 / Math.max(1, t.size);
+  const it = new Container();
+  const g = new Graphics();
+  for (const [r, a] of [[34, 0.12], [27, 0.2], [20, 0.4]] as const) g.circle(0, 0, r * k).fill({ color: c, alpha: a });
+  g.circle(0, 0, 14 * k).fill(c).stroke({ color: 0x0c1018, width: 2.5 * k }).circle(-3 * k, -3 * k, 6 * k).fill(bright);
+  it.addChild(g);
+  return { g: new Graphics(), it };
+};
 const weapon = () => {
   const g = new Graphics().ellipse(0, 40, 24, 7).fill({ color: 0x0c1018, alpha: 0.35 });
   const it = new Container();
@@ -166,7 +178,7 @@ export class TokenLayer {
     for (const id of [...this.made.keys()]) if (!here.has(id)) this.drop1(id);
     // The big ones below (arrange): a dragon doesn't hide who's under its wing.
     for (const t of tokens) {
-      const looks = JSON.stringify([t.image, t.color, t.shape, t.name]);
+      const looks = JSON.stringify([t.image, t.color, t.shape, t.name, floats(t) && t.size]);
       let m = this.made.get(t.id);
       if (!m || m.looks !== looks) {
         // The same one in another picture (a form taken, a mask off): the old one stays till the new is here.
@@ -195,7 +207,7 @@ export class TokenLayer {
   /** Who's over whom. One on its way somewhere isn't in a pile till it's let go. */
   private arrange() {
     const moving = new Set([...this.others.keys(), ...(this.dragged ? [this.dragged.id, ...this.together(this.dragged.id).map((t) => t.id)] : [])]);
-    this.piles = piles(this.told.filter((t) => !moving.has(t.id)), this.cell, this.selected);
+    this.piles = piles(this.told.filter((t) => !moving.has(t.id) && !floats(t)), this.cell, this.selected);
     const at = (t: Drawn) => this.piles.get(t.id)?.at ?? -1;
     for (const t of [...this.told].sort((a, b) => b.size - a.size || at(b) - at(a))) this.world.addChild(this.made.get(t.id)!.body);
     if (this.started) this.world.addChild(this.ring);
@@ -219,7 +231,7 @@ export class TokenLayer {
   private make(t: Drawn, looks: string): Made {
     const body = new Container();
     const face = new Container();
-    const air = floats(t) ? weapon() : undefined;
+    const air = floats(t) ? (/^spiritual weapon\b/i.test(t.name) ? weapon() : orb(t)) : undefined;
     const outline = (g: Graphics, by: number) => (t.shape === "circle" ? g.circle(0, 0, UNIT / 2 - by) : g.roundRect(-UNIT / 2 + by, -UNIT / 2 + by, UNIT - 2 * by, UNIT - 2 * by, 8));
     if (air) face.addChild(air.g, air.it);
     else face.addChild(outline(new Graphics(), 3).fill(0x263042));
@@ -415,8 +427,9 @@ export class TokenLayer {
       m.face.rotation = (t.rotation * Math.PI) / 180;
       if (m.hang) {
         const s = this.floating && !this.still.matches ? now / 1000 : 0;
-        m.hang.position.y = -5 + Math.sin(s * 1.9) * 4;
-        m.hang.rotation = 0.42 + Math.sin(s * 1.1) * 0.09;
+        const k = 1 / Math.max(1, t.size);
+        m.hang.position.y = (-5 + Math.sin(s * 1.9) * 4) * k;
+        if (t.size === 1) m.hang.rotation = 0.42 + Math.sin(s * 1.1) * 0.09;
       }
       if (m.fade) {
         m.fade.old.rotation = m.face.rotation;

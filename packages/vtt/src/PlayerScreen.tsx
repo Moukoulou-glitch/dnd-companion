@@ -14,6 +14,8 @@ import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import type { SeenArea } from "./shared/areas";
 import { EndedNote } from "./EndedNote";
+import { DriftBar } from "./DriftBar";
+import { useDrifts } from "./useDrifts";
 import { MoveBar } from "./MoveBar";
 import { useEnded } from "./useEnded";
 import { useWay } from "./useWay";
@@ -42,6 +44,7 @@ const mayReload = () => {
   }
 };
 /** A player's table: the scene the DM shows, and their own token to move. */
+const NO_WAYS = {};
 export default function PlayerScreen({ campaign, shared = false }: { campaign: string; /** The one screen the players share round a table: it only shows. */ shared?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
@@ -163,12 +166,15 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const mine1 = shared ? (now && !now.monster ? tokens.find((t) => t.id === now.token)?.marks : undefined) : marked?.marks;
   const speeds = mover && table?.tokens.find((t) => t.id === mover.id)?.vitals?.speeds;
   const bodies = useMemo(
-    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down, shares: !!(t.shares || t.numbers?.shares) })),
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.numbers ? "hero" : fight?.order.some((f) => f.monster && f.token === t.id) ? "foe" : undefined, down: t.down || t.floats !== undefined, shares: !!(t.shares || t.numbers?.shares) })),
     [tokens, fight],
   );
   const carried = useMemo(() => bodies.map((b, i): Standing => ({ ...b, auras: tokens[i]!.auras })), [bodies, tokens]);
   const walked = useWay(view, map?.id, mover, mover && table?.ways[mover.id], table?.scene?.grid, ruler.diagonals, speeds, table?.areas ?? NONE, bodies, land, carried, true);
   useMapKeys(view, shared || !map ? undefined : ping, !shared && mover && (table?.ways[mover.id]?.stops.length ?? 0) > 1 ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
+  // What they send about themselves; on the shared screen, whoever's turn it is.
+  const sent = mover && table ? tokens.filter((t) => t.floats !== undefined && table.ways[t.id] !== undefined || (!shared && t.floats !== undefined && t.mine)) : [];
+  const drifting = useDrifts(view, map?.id, sent, table?.ways ?? NO_WAYS, table?.scene?.grid, ruler.diagonals, feet);
   const { crowded, close: uncrowd } = useEnded(fight?.begun ? `${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, table?.scene?.grid.size ?? 100);
   const warned = warnings(walked, mover && table?.ways[mover.id]?.calm);
   const prone = mover?.numbers?.conditions.some((c) => /^prone/i.test(c));
@@ -334,6 +340,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
               ))}
             </ul>
           )}
+          {!shared && <DriftBar all={drifting} act={(token, act) => void room.say({ type: "way", token, act })} />}
           {mover && !shared && (
             <MoveBar
               way={table?.ways[mover.id]}

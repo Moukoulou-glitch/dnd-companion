@@ -193,6 +193,7 @@ export function useHazards(o: {
     if (once.current.spot !== spot) once.current = { spot, did: new Set() };
     const list: Caught[] = [];
     for (const t of o.tokens) {
+      if (t.floats !== undefined) continue;
       const from = was.get(t.id);
       const to = places.current.get(t.id)!;
       if (!from || (from.x === to.x && from.y === to.y && (from.height ?? 0) === (to.height ?? 0))) continue;

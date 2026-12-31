@@ -109,7 +109,8 @@ import { AttackResumeContext, type AttackResume, type AttackResumeSlot } from ".
 import { noteTurns } from "./legendaryTurns";
 import { useMonsterAsks, type DmTools, type MonsterAsks } from "./components/MonsterActs";
 import { DmAlerts } from "./components/DmAlerts";
-import type { TargetSheet } from "./monsterAsks";
+import { againstSheet, type TargetSheet } from "./monsterAsks";
+import { against, type Against } from "@dnd/vtt-contract";
 import { DmSend } from "./components/DmSend";
 import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
@@ -219,6 +220,9 @@ const WAR_CASTER_TIME = "1 reaction (War Caster)";
 
 /** Smites with nothing lasting after the hit: their concentration ends with it. */
 /** Readers of a message in a language: each character on this device, with their languages and reading magic. */
+/** Its save is made as it's cast; the damage the sheet gives for it is of something else that may follow (a web set on fire). */
+const DAMAGE_LATER = new Set(["spell:web", "spell:control-water"]);
+const savesAtCast = (sp: { id: string; damage?: unknown; attack?: unknown }) => !sp.attack && (!sp.damage || DAMAGE_LATER.has(sp.id));
 function liveReaders(roster: { id: string }[], sheetOf: (id: string) => { character: Character; sheet: DerivedSheet } | undefined): Reader[] {
   return roster.flatMap((r) => {
     const x = sheetOf(r.id);
@@ -403,6 +407,8 @@ export function App() {
   }, [encs]);
   /** Companions the spell being cast also goes on (picked on the spell's panel), used when it's cast. */
   const castOnCompanions = useRef<string[]>([]);
+  /** The DM's monsters picked on a spell's page, for its damage roll. */
+  const foesPicked = useRef<{ spell: string; ids: string[] } | null>(null);
   /** Metamagic picked for the casting under way ("quickened", "extended"…), sent with the cast. */
   const metaPick = useRef<string[]>([]);
   /** Careful and Heightened Spell from the last casting: used when its saves are asked (once). */
@@ -5614,6 +5620,7 @@ export function App() {
             ...localDamage,
             askSave: {
               targets: asked,
+              ...(foesPicked.current?.spell === sp.id ? { picked: foesPicked.current.ids.filter((id) => asked.some((x) => x.id === id)) } : {}),
               ...(targetMax(sp, castAt) !== undefined ? { max: targetMax(sp, castAt)!, reach: reachIn(sp.range, true) } : {}),
               ...(ch ? { from: ch.id } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
@@ -5908,8 +5915,17 @@ export function App() {
               const onComps = castOnCompanions.current;
               castOnCompanions.current = [];
               const compEff = onComps.length ? effReg().find(sp.id.replace(/^spell:/, "effect:"), "effect") : undefined;
+              // Those of the DM's monsters picked on the spell's page: their saves, all at once.
+              const caught = onComps.filter((x) => x.startsWith("m:"));
+              foesPicked.current = caught.length ? { spell: sp.id, ids: caught } : null;
+              if (caught.length && sp.save && savesAtCast(sp)) {
+                transformed = true;
+                const mates = onComps.filter((x) => x.startsWith("party:")).map((x) => x.slice(6));
+                void askSaves([...caught, ...mates], { what: sp.name, ability: sp.save.ability, dc: sp.save.dc, spell: { id: sp.id, name: sp.name, level: sp.level === 0 ? 0 : level }, magical: true, effect: saveEffect(sp, level, choice) }, `${sp.name}: the saves`);
+              }
               if (compEff)
                 for (const cid of onComps) {
+                  if (cid.startsWith("m:") || (caught.length && savesAtCast(sp) && cid.startsWith("party:"))) continue;
                   // A party member (Bless on a friend): on their sheet, and ended with your concentration.
                   if (cid.startsWith("party:")) {
                     const instance = crypto.randomUUID();
@@ -6040,7 +6056,7 @@ export function App() {
                 openWish();
               }
               // A spell with a save and no damage roll (Command, Zone of Truth): which party members must save.
-              if (sp.save && !sp.damage && !selfEffect && !sp.stores && saveTargetList().length && !onComps.some((x) => x.startsWith("party:"))) {
+              if (sp.save && savesAtCast(sp) && !selfEffect && !sp.stores && saveTargetList().length && !onComps.some((x) => x.startsWith("party:") || x.startsWith("m:"))) {
                 transformed = true;
                 openSaveTargets(sp, level, choice);
               }
@@ -6157,6 +6173,9 @@ export function App() {
             // Friendly fire off: a harmful spell (an attack or a save) can't go on another player's character.
             .filter((t) => t.kind !== "party" || !(sp.save || sp.attack) || harmable().some((p) => `party:${p.id}` === t.id))
             .map((t) => ({ id: t.id, name: t.name, warnings: targetWarnings(t, SPELL_TARGETS[sp.id], sp.name), ...(t.kind === "party" ? { party: true } : {}), ...(t.effects.includes(sp.id.replace(/^spell:/, "effect:")) ? { already: true } : {}) }))}
+          // A spell with a save: the DM's monsters can be picked here. With damage, they're picked already when it's rolled.
+          foesLater={!savesAtCast(sp)}
+          foes={sp.save && !sp.attack ? foes().map((f) => ({ id: f.key, name: f.name })) : []}
           targetCount={(level) => spellTargetCount(sp, level)}
           nearFrom={live.current.character?.id}
           // Twinned Spell known, with points for it: a second creature can be picked for a spell of one.
@@ -7043,6 +7062,11 @@ export function App() {
     return asksLive.current.asks.find((x) => x.id === id) ?? askCache.current.get(id);
   }
 
+  /** What attacks against one of the DM's monsters have: as the server tells a player, or by its own conditions on the DM's page. */
+  function againstFoe(f: { against?: Against; conditions?: string[]; effects?: { mods?: { attackers?: "advantage" | "disadvantage" } }[] }): { against?: Against } {
+    const is = f.against ?? against(f);
+    return is ? { against: is } : {};
+  }
   /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
   function vsFor(attack: WeaponAttack & { note?: string }, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
     const ch = live.current.character;
@@ -7060,8 +7084,8 @@ export function App() {
     };
     return {
       targets: [
-        ...fs.map((f) => ({ id: f.key, name: f.name, ac: 0, foe: true, sub: f.health ?? "the DM's" })),
-        ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
+        ...fs.map((f) => ({ id: f.key, name: f.name, ac: 0, foe: true, sub: f.health ?? "the DM's", ...againstFoe(f) })),
+        ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(againstSheet(m.sheet) ? { against: againstSheet(m.sheet)! } : {}), ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
       ],
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attackReach(attack).range,
       // A creature of yours attacks from where it stands, by its own token.

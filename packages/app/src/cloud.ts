@@ -1,6 +1,6 @@
 import { tellNews } from "./frame";
 import type { Ability } from "@dnd/schema";
-import type { Looks } from "@dnd/vtt-contract";
+import type { Against, Looks } from "@dnd/vtt-contract";
 /**
  * Saving characters to the signed-in account (the Worker in packages/server), when the app is served
  * from there. On GitHub Pages (or in development) there is no /api: the app keeps working on the device
@@ -417,6 +417,8 @@ export interface EncounterEntry {
     magicResistance?: boolean;
   };
   health?: "unhurt" | "hurt" | "bloodied" | "near death" | "down";
+  /** A player's view: what attacks against it have now (why is the DM's to say). */
+  against?: Against;
   /** The DM's view: the player's account; a player's: whether it's one of theirs. */
   owner?: string;
   mine?: boolean;

@@ -1,3 +1,4 @@
+import { encounterOut } from "../src/index.js";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/index.js";
 import { landedBy, struckBy, ring, rung as rings, savedBy } from "../src/vtt.js";
@@ -65,5 +66,15 @@ describe("E8: what's to be seen of an ask", () => {
     expect(struckBy({ ask: { ...attack, answer: { hit: false } }, accepted: true }, false)).toEqual({ id: "a1", from: "lyra", to: "m:1", kind: "attack", what: "Longbow", ranged: true, well: false });
     expect(struckBy({ ask: { ...ask, kind: "damage", body: { what: "Longbow" } } }, true)).toBeUndefined();
     expect(struckBy({ ask: { ...ask, kind: "damage", body: { what: "Magic Missile", spell: { id: "spell:magic-missile" }, darts: 3 } } }, true)).toMatchObject({ kind: "darts", well: true, many: 3 });
+  });
+});
+
+describe("what a player is told of a target", () => {
+  it("a player is told what attacks against a monster have, not why", () => {
+    const row = { id: "f", campaign: "Red", round: 1, turn: null, started_at: 0, seq: 1, entries: JSON.stringify([{ key: "m:1", kind: "monster", name: "Goblin", init: 3, hp: 7, maxHp: 7, conditions: ["restrained"] }, { key: "m:2", kind: "monster", name: "Ogre", init: 2, hp: 7, maxHp: 7, conditions: ["poisoned"] }]) };
+    const out = encounterOut(row as never, "p@x.gr").order;
+    expect(out[0]).toMatchObject({ against: { near: ["advantage"], far: ["advantage"] } });
+    expect(out[1]).not.toHaveProperty("against");
+    expect(JSON.stringify(out)).not.toMatch(/restrained|poisoned/);
   });
 });

@@ -12,7 +12,7 @@ export class AreaTool implements Tool {
   grid: Grid = NO_GRID;
   picked?: string | undefined;
   /** What the next press sets down. `self`: a circle starts at the creature pressed, too. */
-  next?: (AreaKind & { self?: boolean | undefined; rule?: Rule }) | undefined;
+  next?: (AreaKind & { self?: boolean | undefined; rule?: Rule; by?: string }) | undefined;
   private scale = 1;
   /** A shape being drawn by hand, corner after corner. */
   private lasso?: Corner[] | undefined;

@@ -200,6 +200,7 @@ const SENSES = ["darkvision", "blindsight", "truesight", "devil's sight"];
 function NumbersOf({ token, changes }: { token: Shown; changes: Changes }) {
   const n = token.numbers;
   if (!token.character) return null;
+  if (token.floats !== undefined) return <p className="muted small">Its caster moves it, {token.floats} ft at a time. It has no hit points, and goes with its spell.</p>;
   if (token.unread) return <p className="problem">Its numbers can't be read here. Reload this page; if that doesn't help, open the character in the Companion.</p>;
   if (!n) return <p>Reading its numbers from the Companion…</p>;
   const who = token.character;

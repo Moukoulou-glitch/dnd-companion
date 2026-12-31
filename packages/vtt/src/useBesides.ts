@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { besideId, besideRef, ownerOf, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
+import { besideId, besideRef, isThing, ownerOf, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import { api } from "./api";
 import { behind } from "./shared/besides";
 import type { Numbers } from "./shared/numbers";
@@ -18,6 +18,8 @@ export interface Away {
 const TELL_MS = 2500;
 /** Long enough for the newest copy of a sheet to be here: a token isn't taken off by an old one. */
 const GONE_MS = 5000;
+/** What floats ends with its spell. */
+const THING_MS = 1200;
 
 /**
  * S1: summoned creatures and companions on the map, by their characters' sheets: who could be placed, who has gone
@@ -47,12 +49,14 @@ export function useBesides({ campaign, tokens, characters, numbers, fight, remov
   const act = useRef({ remove, campaign });
   act.current = { remove, campaign };
   // Dismissed, or its spell ended.
-  const gone = tokens.filter((t) => t.character && besideRef(t.character) && read(ownerOf(t.character)) && !read(t.character)).map((t) => t.id).join();
+  const goners = tokens.filter((t) => t.character && besideRef(t.character) && read(ownerOf(t.character)) && !read(t.character));
+  const quick = goners.length > 0 && goners.every((t) => isThing(t.character));
+  const gone = goners.map((t) => t.id).join();
   useEffect(() => {
     if (!gone) return;
-    const timer = setTimeout(() => gone.split(",").forEach((id) => void act.current.remove(id).catch(() => undefined)), GONE_MS);
+    const timer = setTimeout(() => gone.split(",").forEach((id) => void act.current.remove(id).catch(() => undefined)), quick ? THING_MS : GONE_MS);
     return () => clearTimeout(timer);
-  }, [gone]);
+  }, [gone, quick]);
   // At 0 hit points: down where it fell till the turn passes, so that a slip can be taken back; then it's off the map.
   const fallen = tokens.filter((t) => t.character && besideRef(t.character) && read(t.character)?.hp === 0).map((t) => t.id).join();
   const spot = fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : "";

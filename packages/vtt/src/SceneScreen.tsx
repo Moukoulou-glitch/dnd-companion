@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBesides, type Away } from "./useBesides";
-import { besideRef, dmName, isOf, isThing, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
+import { besideRef, dmName, isOf, isThing, ownerOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
 import { FightDm, useFightDo } from "./FightDm";
 import { GroupPanel } from "./GroupPanel";
 import { useChanges } from "./useChanges";
@@ -25,7 +25,7 @@ import { HandoutsPanel } from "./HandoutsPanel";
 import type { Handout, Showing } from "./shared/handouts";
 import { AreaTool } from "./AreaTool";
 import { AreasPanel } from "./AreasPanel";
-import { aimed, onGround, tidy, toGround, touched, type Area, type SpellArea } from "./shared/areas";
+import { aimed, aims, onGround, tidy, toGround, touched, type Area, type SpellArea } from "./shared/areas";
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
@@ -33,6 +33,12 @@ import { HazardNote } from "./HazardNote";
 import { useHazards } from "./useHazards";
 import { EndedNote } from "./EndedNote";
 import { PushForm } from "./PushForm";
+import { PlaceNote } from "./PlaceNote";
+import { PlaceTool, type Put } from "./PlaceTool";
+import { usePlaces, type Offer } from "./usePlaces";
+import { castKey, driftFor } from "./shared/casts";
+import { DriftBar } from "./DriftBar";
+import { useDrifts } from "./useDrifts";
 import { PushNote } from "./PushNote";
 import { usePushes } from "./usePushes";
 import { MoveBar } from "./MoveBar";
@@ -120,6 +126,12 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [counting, setCounting] = useState(false);
   const [ways, setWays] = useState<Record<string, Way>>({});
   const [here, setHere] = useState<string[]>([]);
+  /** A spell being given its place on the map. */
+  const [placing, setPlacing] = useState<Offer>();
+  const put1 = useRef<(p: Put) => void>(() => undefined);
+  const [placer] = useState(() => new PlaceTool({ feet: (x, y) => view.current?.feet(x, y) ?? 0, put: (p) => put1.current(p), cancel: () => setPlacing(undefined), redraw: () => view.current?.redraw() }));
+  Object.assign(placer, { what: placing?.placing });
+  const casts = useRef<(character: string, d: { id: string; spell?: string }) => void>(() => undefined);
   const deed = useRef<(character: string, d: { id: string; spell?: string }) => void>(() => undefined);
   const { numbers, books, late, now: askNow, facts, hand: people, spells: spellsHere, shoves } = useNumbers(campaign, here.length > 0, (id, d) => deed.current(id, d));
   /** The companion's combat, while there's one. */
@@ -277,7 +289,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block]?.speeds : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
   const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base;
   const bodies = useMemo(
-    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0 || (!!t.numbers?.of && t.numbers.hp === 0), helpless: helplessBy(t.fighter?.conditions ?? (t.numbers?.of ? t.numbers.conditions : undefined)), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
+    () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.floats !== undefined || t.fighter?.hp === 0 || (!!t.numbers?.of && t.numbers.hp === 0), helpless: helplessBy(t.fighter?.conditions ?? (t.numbers?.of ? t.numbers.conditions : undefined)), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
   );
   const sees = useMemo(() => (walls.length ? (from: { x: number; y: number }) => {
@@ -295,9 +307,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     () => tokens.map((t): Standing => ({ id: t.id, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
     [tokens],
   );
-  // What floats is caught by nothing.
-  const catchable = useMemo(() => tokens.filter((t) => !isThing(t.character)), [tokens]);
-  const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens: catchable, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
+  const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
   const drawnAuras = useMemo(() => {
     const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
     return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on.filter((_, i) => !isThing(tokens[i]!.character)), grid, ruler.diagonals) };
@@ -316,6 +326,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       }}
     />
   );
+  const sent = counting && up?.characterId ? tokens.filter((t) => t.floats !== undefined && ownerOf(t.character!) === up.characterId) : [];
+  const drifting = useDrifts(view, scene.id, sent, ways, grid, ruler.diagonals, feet, (t) => driftFor(tokens.find((x) => x.id === t.id)?.character)?.by);
+  /** Ctrl+Z: the thing in hand goes back, or the one whose turn it is. */
+  const undoable = [sent.find((t) => t.id === selected), mover].find((t) => t && (ways[t.id]?.stops.length ?? 0) > 1);
   const walked = useWay(view, scene.id, mover, mover && ways[mover.id], grid, ruler.diagonals, speeds, areas, bodies, land, carried);
   const { crowded, close: uncrowd } = useEnded(fight?.turn ? `${fight.id} ${fight.round} ${fight.turn}` : undefined, mover, walked.ends, bodies, grid.size);
   // What it has left, on its token and in the list; and its feet, the same on the map and on its sheet.
@@ -336,7 +350,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useEffect(() => view.current?.setShade(fog.on ? fog.shapes : undefined), [fog.on, fog.shapes, scene]);
   const beside = tokens.flatMap((t) => (t.character && besideRef(t.character) ? [t.character] : [])).join();
   useEffect(() => tell(room.say), [numbers, beside]);
-  deed.current = (character, d) => void room.say({ type: "cast", character, ...d });
+  deed.current = (character, d) => {
+    void room.say({ type: "cast", character, ...d });
+    casts.current(character, d);
+  };
   const chosen = tokens.find((t) => t.id === selected);
   const walling = panel === "walls" && !chosen;
   const lighting = panel === "lights" && !chosen;
@@ -345,11 +362,13 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useEffect(() => ruler.setOn(measuring), [measuring]);
   const spreading = panel === "areas" && !chosen && group.size < 2;
   useEffect(() => {
-    if (!spreading) return setArea(undefined);
+    if (!spreading) setArea(undefined);
+  }, [spreading]);
+  useEffect(() => {
     let gone = false;
     void spellsHere().then((s) => !gone && setSpells(s));
     return () => void (gone = true);
-  }, [spreading, books.files, spellsHere]);
+  }, [books.files, spellsHere]);
   /** Whom the area picked touches, by where they stand (not while they're dragged). */
   const touching = useMemo(() => {
     const a = areas.find((x) => x.id === area);
@@ -390,7 +409,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useToolKeys([...play, ...prepare, ...forPlayers], (letter) => (letter === "W" || letter === "E") && walling);
   const ping = pinger(view, room.say, true);
   // With walls, lights or areas in hand, Ctrl+Z is theirs.
-  useMapKeys(view, ping, mover && (ways[mover.id]?.stops.length ?? 0) > 1 && !walling && !lighting && !spreading && !digging ? () => void room.say({ type: "way", token: mover.id, act: { do: "back" } }) : undefined);
+  useMapKeys(view, ping, undoable && !walling && !lighting && !spreading && !digging ? () => void room.say({ type: "way", token: undoable.id, act: { do: "back" } }) : undefined);
   const showSheet = (t: (typeof tokens)[number]) => {
     const s = sheetOf(t, fight);
     if (s) windows.open(s.of, t.name);
@@ -398,11 +417,11 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [menu, setMenu] = useState<MenuAt>();
   const menuOf = menu && tokens.find((t) => t.id === menu.id);
   useEffect(() => {
-    view.current?.setTool(walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? spread : undefined);
+    view.current?.setTool(placing ? Object.assign(placer, { grid }) : walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? spread : undefined);
     if (!lighting) setLight(undefined);
     if (!digging) setZone(undefined);
     if (!walling) pickWalls([]);
-  }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene]);
+  }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene, placing, placer]);
   const drawnZones = useMemo(() => new Heights(zones, scene.map).told(), [zones, scene]);
   useEffect(() => view.current?.setFx(lively), [lively, scene]);
   useEffect(() => view.current?.setGround(drawnZones, hills || digging, feet), [drawnZones, feet, hills, digging, scene]);
@@ -521,7 +540,41 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   };
   /** S1: those beside characters, onto the map: each next to the one it's beside. */
   const besides = useBesides({ campaign, tokens, characters, numbers, fight, remove, ready: tokensRead });
+  const asked = usePlaces({ scene: scene.id, ready: tokensRead, tokens, characters, numbers, fight, spells, things: areaTools, besides });
+  casts.current = asked.heard;
+  put1.current = (p) => {
+    const o = placing;
+    setPlacing(undefined);
+    if (!o) return;
+    asked.placed(o.key);
+    const id = crypto.randomUUID();
+    if (!o.thing) {
+      areaTools.change({ remove: [], put: [{ ...p.area!, id }] });
+      // One that points somewhere may need turning: it's picked, ready for that.
+      if (aims(p.area!.shape) && p.area!.shape !== "cube" && !o.placing.from) {
+        setSelected(undefined);
+        setGroup(new Set());
+        setPanel("areas");
+        setArea(id);
+      }
+      return;
+    }
+    void add({ character: o.thing.id, label: o.name.slice(0, LABEL_MAX).trim(), size: o.placing.thing!, fixed: true, color: "#2f9e8f", x: p.x, y: p.y, ...(p.area?.height ? { height: p.area.height } : {}) })
+      .then((made) => p.area && areaTools.change({ remove: [], put: [tidy({ ...p.area, id, on: made.id, x: made.x, y: made.y })] }))
+      .catch(() => undefined);
+  };
+  // Its spell ended meanwhile.
+  useEffect(() => {
+    if (placing && !asked.offers.some((o) => o.key === placing.key)) setPlacing(undefined);
+  }, [placing, asked.offers]);
+  const startPlacing = (o: Offer) => {
+    setPlacing(o);
+    back();
+  };
   const placeBeside = async (all: Away[]) => {
+    const thing = all.find((a) => isThing(a.id));
+    const offer = thing && asked.offers.find((o) => o.thing?.id === thing.id);
+    if (thing) return startPlacing(offer ?? { key: thing.id, name: thing.name, whose: thing.whose, thing, placing: { thing: thing.size } });
     try {
       for (const a of all) {
         const near = latest.current.find((t) => t.character === a.owner) ?? view.current!.middle();
@@ -579,6 +632,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       />
       <CompanionWindows hand={windows} url={companion} />
       <div className="notes">
+        <PlaceNote offers={asked.offers} now={placing} start={startPlacing} skip={asked.skip} cancel={() => setPlacing(undefined)} />
         <PushNote pushes={pushes} />
         <HazardNote hazards={hazards} changes={changes} />
         <EndedNote crowded={crowded} close={uncrowd} />
@@ -636,7 +690,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
             back();
           }}
           place={placeAll}
-          besides={besides}
+          besides={besides.filter((b) => !isThing(b.id))}
           placeBeside={placeBeside}
           counting={counting}
           count={(on) => {
@@ -657,6 +711,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           }
           move={
             mover && (
+              <>
               <MoveBar
                 way={ways[mover.id]}
                 counted={walked}
@@ -666,6 +721,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
                 act={(act) => void room.say({ type: "way", token: mover.id, act })}
                 {...(mover.character ? {} : { speed: { value: mover.speed ?? (block ? blocks[block]?.speeds.walk : undefined), set: (n) => change(mover.id, { speed: n ?? null }) } })}
               />
+              <DriftBar all={drifting} act={(token, act) => void room.say({ type: "way", token, act })} />
+              </>
             )
           }
           reveal={(ids) => ids.forEach((id) => change(id, { hidden: false }))}
@@ -793,7 +850,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           tool={spread}
           things={areaTools}
           characters={characters}
-          kept={tokens.flatMap((t) => t.numbers?.keeps ?? [])}
+          kept={tokens.flatMap((t) => (t.numbers?.keeps && t.character ? [{ ...t.numbers.keeps, by: castKey(t.character, t.numbers.keeps.name) }] : t.fighter?.concentration ? [{ name: t.fighter.concentration, by: castKey(t.fighter.key, t.fighter.concentration) }] : []))}
           tokens={tokens}
           touched={touching}
           grounded={grounded}

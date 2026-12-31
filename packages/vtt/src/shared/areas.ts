@@ -19,9 +19,9 @@ const Off = z.number().int().min(-MAP_SIDE).max(MAP_SIDE);
 export const AreaKind = z.object({ shape: Shape, size: z.number().int().min(5).max(AREA_FEET), /** A line's. */ width: z.number().int().min(5).max(AREA_FEET).optional(), /** How high a cylinder or a cube reaches from where it starts (a cube, none: its side; a cylinder, none: any height). */ tall: z.number().int().min(5).max(AREA_FEET).optional(), color: z.string().regex(/^#[0-9a-f]{6}$/), label: z.string().max(60).optional(), /** Difficult ground: every foot over it costs one more. */ rough: z.boolean().optional() }).strict();
 export type AreaKind = z.infer<typeof AreaKind>;
 /** `x`, `y`: where it starts (a cube's middle). `direction`: as a light's: 0 is up the map, then clockwise. */
-export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional(), /** E7: what it does by itself to those in it. The DM's alone. */ rule: Rule.optional() }).strict();
+export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional(), /** It lies round the middle of the one it goes with, as if that had no size (a Moonbeam moved by its token). */ mid: z.literal(true).optional(), /** Whose spell it is (`castKey`): it goes when they stop keeping it up. The DM's alone. */ by: z.string().max(320).optional(), /** E7: what it does by itself to those in it. The DM's alone. */ rule: Rule.optional() }).strict();
 export type Area = z.infer<typeof Area>;
-export const SeenArea = Area.omit({ shown: true, rule: true }).extend({ /** A trap: noticed, or gone off. */ trap: z.boolean().optional() });
+export const SeenArea = Area.omit({ shown: true, rule: true, by: true }).extend({ /** A trap: noticed, or gone off. */ trap: z.boolean().optional() });
 export type SeenArea = z.infer<typeof SeenArea>;
 export const Areas = z.object({ edition: z.number().int(), areas: z.array(Area) });
 export type Areas = z.infer<typeof Areas>;
@@ -42,6 +42,7 @@ export function tidy<K extends Partial<Area> & Pick<AreaKind, "shape">>(a: K): K
   if (!tilts(a.shape) || !a.tilt) delete out.tilt;
   if (a.on || !a.height) delete out.height;
   if (!a.on) delete out.on;
+  if (!a.on || !a.mid) delete out.mid;
   return out;
 }
 
@@ -66,7 +67,12 @@ export interface Lying {
 }
 type Placed = Omit<Area, "id" | "color">;
 const RAD = Math.PI / 180;
-export function lying(a: Placed, cell: number, bearer?: Bearer): Lying {
+/** One that lies round its bearer's middle: as if it were set down there. */
+function loose<A extends Placed>(a: A, bearer: Bearer | undefined): [A, Bearer | undefined] {
+  return a.mid && bearer ? [{ ...a, x: bearer.x, y: bearer.y, height: bearer.height }, undefined] : [a, bearer];
+}
+export function lying(a0: Placed, cell: number, bearer0?: Bearer): Lying {
+  const [a, bearer] = loose(a0, bearer0);
   const px = (feet: number) => (feet / FEET_A_SQUARE) * cell;
   const turn = ((a.direction ?? 0) - 90) * RAD;
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
@@ -112,7 +118,8 @@ function around(points: Point[]): Point[] {
   return [...half(p), ...half(p.reverse())];
 }
 /** Whether it reaches, over a point of the map, anything between two heights. */
-function solid(a: Placed, l: Lying, cell: number, bearer?: Bearer): (p: Point, low: number, high: number) => boolean {
+function solid(a: Placed, l: Lying, cell: number, bearer0?: Bearer): (p: Point, low: number, high: number) => boolean {
+  const bearer = a.mid ? undefined : bearer0;
   const feet = (px: number) => (px / cell) * FEET_A_SQUARE;
   if (a.shape === "sphere") {
     const top = bearer ? l.up + tallOf(bearer) : l.up;
@@ -148,8 +155,9 @@ const STANDING = 5;
  * Where it reaches someone who stands on the ground: all of what's seen from above, part of it, or nowhere (all of it
  * stays up in the air, or down a pit).
  */
-export function onGround(a: Placed, cell: number, bearer?: Bearer): "all" | "none" | Pick<Lying, "circle" | "corners"> {
-  const l = lying(a, cell, bearer);
+export function onGround(a: Placed, cell: number, bearer0?: Bearer): "all" | "none" | Pick<Lying, "circle" | "corners"> {
+  const l = lying(a, cell, bearer0);
+  const bearer = a.mid ? undefined : bearer0;
   if (!l.up && !(tilts(a.shape) && a.tilt)) return "all";
   const reaches = solid(a, l, cell, bearer);
   const at = (p: Point) => covers(l, p) && reaches(p, 0, STANDING);
@@ -238,15 +246,16 @@ export interface Touched {
   own: boolean;
 }
 const FINE = 8;
-export function touched(a: Omit<Area, "id" | "color">, tokens: readonly (Bearer & { id: string })[], cell: number, inSight?: (from: Point) => (p: Point) => boolean): Touched[] {
+export function touched(a: Omit<Area, "id" | "color">, tokens: readonly (Bearer & { id: string; /** It only floats there: nothing touches it. */ floats?: number | undefined })[], cell: number, inSight?: (from: Point) => (p: Point) => boolean): Touched[] {
   const bearer = a.on ? tokens.find((t) => t.id === a.on) : undefined;
   if (a.on && !bearer) return [];
   const l = lying(a, cell, bearer);
   const reaches = solid(a, l, cell, bearer);
-  const far = a.size + (a.tall ?? 0) + (bearer ? tallOf(bearer) : 0);
+  const far = a.size + (a.tall ?? 0) + (bearer && !a.mid ? tallOf(bearer) : 0);
   const goesBy = (p: Point, low: number, high: number): Pick<Touched, "goes"> => (reaches(p, high, Math.max(high, l.up + far)) ? { goes: "above" } : reaches(p, Math.min(low, l.up - far), low) ? { goes: "below" } : {});
   const sees = inSight?.(l.from);
   return tokens.flatMap((t): Touched[] => {
+    if (t.floats !== undefined) return [];
     const n = Math.max(1, Math.round(t.size));
     const side = cell * Math.min(1, t.size);
     const low = t.height ?? 0;
@@ -292,6 +301,9 @@ export function placeFor(grid: Grid, kind: AreaKind, x: number, y: number): Poin
 /** A spell with an area, as the content has it. */
 export interface SpellArea {
   name: string;
+  /** The content's id; whether it takes concentration. */
+  id?: string;
+  conc?: boolean;
   shape: Shape;
   size: number;
   width?: number;

@@ -63,6 +63,8 @@ export interface DmTools {
 interface Kept {
   attack?: MonsterAttack;
   mode?: Mode;
+  /** It strikes from within 5 feet. */
+  near?: boolean;
   rollText?: string;
   damageText?: string;
   damaged?: boolean;
@@ -189,7 +191,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         const dis = before.some((m) => m.disadvantage);
         // Disadvantage from their reaction: with advantage too, the two cancel out.
         const mode: Mode = dis ? (k.mode === "advantage" ? "normal" : "disadvantage") : (k.mode ?? "normal");
-        const md = combineModes(mode, ...targetModes(sheet));
+        const md = combineModes(mode, ...targetModes(sheet, k.near ?? k.attack.kind === "melee"));
         const r = rollAttack(k.attack.toHit, md, await thrownRng(portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), portent);
         keep(a.id, { rollText: r.text });
         const rm = rollMove(r.roll, sheet);
@@ -489,6 +491,8 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     void attack(at);
   };
 
+  /** Whether it strikes from within 5 feet: by the map, else as such an attack is made. */
+  const close = (id: string, at: MonsterAttack) => (near[id] ? near[id]!.feet <= 5 : at.kind === "melee");
   const attack = async (at: MonsterAttack) => {
     // L3: no one picked: rolled against someone not in the app (the DM reads it), and said so.
     const picked = targets.length ? targets : [OTHER];
@@ -528,14 +532,14 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
         // Something of their own for before the roll: they answer first; the roll comes once they have.
         const made = await ma.create(m.key, id, body, firstMoves.length ? firstMoves : undefined);
         if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
-        else ma.keep(made.id, { attack: at, mode });
+        else ma.keep(made.id, { attack: at, mode, near: close(id, at) });
         continue;
       }
       const modeNow: Mode = hb?.use.disadvantage ? (mode === "advantage" ? "normal" : "disadvantage") : mode;
       // M2: its effects and conditions (Bless +1d4, Bane −1d4; poisoned or prone: disadvantage).
       const fx = effectRoll(m, "attack");
       // The target's own doing: reckless (advantage), dodging (disadvantage).
-      const md = combineModes(modeNow, ...fx.modes, ...targetModes(sheet));
+      const md = combineModes(modeNow, ...fx.modes, ...targetModes(sheet, close(id, at)));
       const r = rollAttack(at.toHit, md, await thrownRng(hb?.use.portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), hb?.use.portent, rollTerms(fx.terms));
       // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
       const plain = rollMove(r.roll, sheet);

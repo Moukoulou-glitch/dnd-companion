@@ -6,7 +6,8 @@ import packs from "virtual:content-packs";
 import { ContentRegistry, type Beside, besideOf, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
-import { besideId, WEAPON } from "@dnd/vtt-contract";
+import { besideId } from "@dnd/vtt-contract";
+import { driftOf, thingRef } from "./shared/casts";
 import { aurasOf, aurasOfSpells } from "./shared/auras";
 import { ABILITIES, spellRule, stronger } from "./shared/hazards";
 import { VEIL } from "./shared/look";
@@ -48,12 +49,14 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
   // E7: what the spells it keeps up do to those round it, with its own save DC and the slot it used.
   const kept = ch.concentration && spellRuleOf(ch.concentration.spell);
   const dc = Math.max(0, ...sheet.spellcasting.map((s) => s.saveDc.total)) || undefined;
-  // E8: a Spiritual Weapon floats where its caster sends it.
-  const weapon: Beside[] = sheet.effects.some((e) => e.id === "effect:spiritual-weapon") ? [{ ref: WEAPON, name: "Spiritual Weapon", group: WEAPON, turn: "with", hp: 1, max: 1, temp: 0, ac: 0, size: "Medium", speeds: { fly: 20 }, senses: {}, effects: [] }] : [];
-  const all = [...beside, ...weapon];
+  // E8: what floats where its caster sends it: a Spiritual Weapon, or a spell kept up (Moonbeam). One held ready isn't there yet.
+  const holding = ch.concentration && ch.effects.some((e) => e.readied?.spell === ch.concentration!.spell);
+  const sent = [...(sheet.effects.some((e) => e.id === "effect:spiritual-weapon") ? ["Spiritual Weapon"] : []), ...(ch.concentration && !holding && driftOf(ch.concentration.name) ? [ch.concentration.name] : [])];
+  const things = sent.map((name): Beside => ({ ref: thingRef(name), name, group: thingRef(name), turn: "with", hp: 1, max: 1, temp: 0, ac: 0, size: "Medium", speeds: { fly: driftOf(name)!.feet }, senses: {}, effects: [] }));
+  const all = [...beside, ...things];
   return { beside: Object.fromEntries(all.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
     ...g,
-    ...(all.length ? { beside: { all: all.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: across(b.size) })), lines: combatLines(beside) } } : {}),
+    ...(all.length ? { beside: { all: all.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: (b.ref.startsWith("f.") && driftOf(b.name)?.size) || across(b.size) })), lines: combatLines(beside) } } : {}),
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     // One that brings others with it (Unconscious: prone too) is said once.
@@ -72,7 +75,7 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
     saves: Object.fromEntries(ABILITIES.map((a) => [a, sheet.saves[a].total])),
     perception: sheet.passives.perception.total,
     ...(dc ? { dc } : {}),
-    ...(kept && ch.concentration ? { keeps: { name: ch.concentration.name, rule: { ...stronger(kept.rule, kept.more, ch.concentration.level), ...(dc ? { dc } : {}) } } } : ch.concentration ? { keeps: { name: ch.concentration.name } } : {}),
+    ...(kept && ch.concentration ? { keeps: { name: ch.concentration.name, ...(holding ? { held: true as const } : {}), rule: { ...stronger(kept.rule, kept.more, ch.concentration.level), ...(dc ? { dc } : {}) } } } : ch.concentration ? { keeps: { name: ch.concentration.name, ...(holding ? { held: true as const } : {}) } } : {}),
     version: c.version,
     classes: ch.classes.map((x) => `${registry.find(x.class, "class")?.name ?? x.class} ${x.level}`).join(" / "),
     missing: [...new Set(lacks)],
@@ -159,7 +162,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     const spells = registry.list("spell").flatMap((s) => {
       const a = spellArea(s);
       const does = a && spellRuleOf(s.id);
-      return a ? [{ ...a, ...does }] : [];
+      return a ? [{ ...a, ...does, id: s.id, ...(s.concentration ? { conc: true } : {}) }] : [];
     });
     return say({ is: "areas", spells: [...new Map(spells.map((s) => [s.name, s])).values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
