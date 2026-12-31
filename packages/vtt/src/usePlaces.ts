@@ -48,7 +48,7 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
       const spell = byName.get(castKey("", name));
       const drift = driftOf(name);
       const its = spell && stays(name) ? spell : undefined;
-      if (skipped.has(key) || o.things.all.some((a) => a.by === key || (a.label && castKey("", a.label) === castKey("", name)))) return;
+      if (skipped.has(key) || o.things.all.some((a) => a.by === key || (!a.by && a.label && castKey("", a.label) === castKey("", name)))) return;
       const thing = drift && o.besides.find((b) => isThing(b.id) && b.owner === who && castKey("", b.name) === castKey("", name));
       const made = its ? kindOf(its, rule ?? its.rule) : drift?.area ? kindOf({ ...drift.area, name }, rule) : undefined;
       const area = made && { ...made, ...(token.hidden ? {} : { shown: true }), ...(more.by === false ? {} : { by: key }) };
@@ -91,13 +91,16 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
   // Kept up no more: its area goes.
   const act = useRef(o.things.change);
   act.current = o.things.change;
+  /** Those of the combat this page has been told of: one not told yet says nothing of who has stopped. */
+  const met = useRef(new Set<string>());
+  for (const f of o.fight?.order ?? []) met.current.add(f.key);
   const over = !o.ready
     ? []
     : o.things.all.filter((a) => {
         if (!a.by || up.has(a.by)) return false;
         const who = a.by.split(" ")[0]!;
         // Not one of ours to know of, or not read yet.
-        return who.startsWith("m:") || !!read(ownerOf(who));
+        return who.startsWith("m:") ? met.current.has(who) : !!read(ownerOf(who));
       });
   const gone = over.map((a) => a.id).join();
   const foes = over.some((a) => a.by!.startsWith("m:"));

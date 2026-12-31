@@ -26,7 +26,8 @@ async function gather(campaign: string, scene: Scene, characters: BridgeCharacte
     walls,
     lights,
     ground,
-    areas: areas.filter((a) => !a.on).map((a) => ({ ...a, ...(a.rule?.trap ? { shown: false, rule: { ...a.rule, trap: { ...a.rule.trap, found: undefined, sprung: undefined } } } : {}) })),
+    // A spell someone keeps up isn't part of the place.
+    areas: areas.filter((a) => !a.on && !a.by).map((a) => ({ ...a, ...(a.rule?.trap ? { shown: false, rule: { ...a.rule, trap: { ...a.rule.trap, found: undefined, sprung: undefined } } } : {}) })),
     cover: { on: cover.on, shapes: cover.shapes },
   };
   const out: Entry[] = [{ name: `${folder}scene.json`, body: new TextEncoder().encode(JSON.stringify(about, null, 1)) }];
