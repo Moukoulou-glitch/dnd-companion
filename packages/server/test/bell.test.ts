@@ -65,6 +65,12 @@ describe("E8: what's to be seen of an ask", () => {
     expect(struckBy({ ask: attack }, true)).toBeUndefined();
     expect(struckBy({ ask: { ...attack, answer: { hit: false } }, accepted: true }, false)).toEqual({ id: "a1", from: "lyra", to: "m:1", kind: "attack", what: "Longbow", ranged: true, well: false });
     expect(struckBy({ ask: { ...ask, kind: "damage", body: { what: "Longbow" } } }, true)).toBeUndefined();
+    // With Sneak Attack in it: how grand, not how much.
+    const sneak = struckBy({ ask: { ...ask, kind: "damage", body: { what: "Shortbow", flair: "sneak", parts: [{ amount: 9 }, { amount: 14 }] } } }, true);
+    expect(sneak).toMatchObject({ kind: "flair", flair: "sneak", tier: 3 });
+    expect(JSON.stringify(sneak)).not.toMatch(/23|14/);
+    expect(struckBy({ ask: { ...attack, moves: [{ roll: { crit: true, natural: 20 } }], answer: { hit: true } }, accepted: true }, false)).toMatchObject({ crit: true });
+    expect(struckBy({ ask: { ...attack, moves: [{ roll: { natural: 1 } }], answer: { hit: false } }, accepted: true }, false)).toMatchObject({ fumble: true });
     expect(struckBy({ ask: { ...ask, kind: "damage", body: { what: "Magic Missile", spell: { id: "spell:magic-missile" }, darts: 3 } } }, true)).toMatchObject({ kind: "darts", well: true, many: 3 });
   });
 });

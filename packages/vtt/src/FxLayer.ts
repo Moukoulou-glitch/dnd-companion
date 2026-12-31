@@ -1,5 +1,5 @@
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
-import { COLORS, gather, spanOf, staysAs, type Fx, type Look, type Mark, type Playing } from "./shared/fx";
+import { COLORS, gather, spanOf, staysAs, stirsAs, type Fx, type Look, type Mark, type Playing } from "./shared/fx";
 import type { Lain } from "./AreaLayer";
 
 type P = { x: number; y: number };
@@ -159,16 +159,209 @@ export class FxLayer {
     const seed = seedOf(p.group);
     switch (p.act) {
       case "bolt":
-        return this.bolt(p, cell, age, seed);
-      case "strike":
-        return this.strike(p, cell, age / 480, seed);
+      case "strike": {
+        const more = p.act === "bolt" ? this.bolt(p, cell, age, seed) : this.strike(p, cell, age / 480, seed);
+        const lands = p.act === "strike" || !p.from ? 130 : Math.min(620, Math.max(200, (Math.hypot(p.to!.x - p.from.x, p.to!.y - p.from.y) / cell) * 36));
+        const grand = p.crit ? this.crit(p.to!, cell, (age - lands) / 850, seed) : p.fumble && p.from ? this.fumble(p.from, cell, age / 800, seed) : false;
+        return more || grand;
+      }
       case "burst":
         return this.burst(p, cell, age, seed);
       case "land":
         return this.land(p.to!, p.look, cell, age / (p.look === "heal" ? 1300 : 700), seed);
       case "cast":
         return this.cast(p.from!, p.look, cell, age / 850);
+      case "power":
+        return this.power(p.from!, p.style ?? "arcane", p.look, cell, age / 1150, seed);
+      case "sneak":
+        return this.sneak(p, cell, age, seed);
+      case "smite":
+        return this.smite(p, cell, age, seed);
     }
+  }
+  /** A feature or an item used, on who used it. */
+  private power(m: Mark, style: NonNullable<Fx["style"]>, look: Look, cell: number, t: number, seed: number): boolean {
+    if (t >= 1) return false;
+    const [c, bright] = COLORS[look];
+    const r = m.size * cell * 0.5;
+    const a = Math.sin(Math.PI * Math.min(1, t * 1.05));
+    switch (style) {
+      case "arcane":
+        this.cast(m, look, cell, t);
+        break;
+      case "speed":
+        // Round it and round again, faster than the eye; then streaks behind.
+        for (let i = 0; i < 3; i++)
+          for (let k = 0; k < 14; k++) {
+            const b = out(t) * 15 + (i * Math.PI * 2) / 3 - k * 0.11;
+            this.glow.put(m.x + Math.cos(b) * r * 1.25, m.y + Math.sin(b) * r * 1.25, cell * (0.34 - k * 0.018), k < 3 ? 0xffffff : 0xffd58a, a * (0.9 - k * 0.06), 1.8, b + Math.PI / 2);
+          }
+        for (let i = 0; i < 7; i++) {
+          const k = part(t, 0.1 + i * 0.05, 0.6 + i * 0.05);
+          if (!k || k >= 1) continue;
+          const [y, l] = [m.y + (i - 3) * r * 0.3, r * (0.9 + rand(seed, i))];
+          this.lines.moveTo(m.x - r * 0.9 - k * r * 1.3, y).lineTo(m.x - r * 0.9 - k * r * 1.3 - l * (1 - k), y).stroke({ color: 0xffe9bd, width: cell * 0.04, alpha: 1 - k, cap: "round" });
+        }
+        break;
+      case "rage":
+        this.glow.put(m.x, m.y, r * 4, 0xff2a10, 0.6 * a);
+        for (let i = 0; i < 2; i++) {
+          const k = part(t, i * 0.2, 0.6 + i * 0.2);
+          if (k > 0 && k < 1) this.lines.circle(m.x, m.y, r * (0.8 + out(k) * 1.1)).stroke({ color: 0xff4a20, width: cell * 0.12 * (1 - k), alpha: 1 - k });
+        }
+        for (let i = 0; i < this.count(34); i++) {
+          const k = part(t, rand(seed, i) * 0.45, 0.55 + rand(seed, i) * 0.45);
+          if (!k || k >= 1) continue;
+          const b = rand(seed, i + 30) * Math.PI * 2;
+          this.glow.put(m.x + Math.cos(b) * r, m.y + Math.sin(b) * r * 0.8 - k * r * 1.7, cell * (0.5 - k * 0.35), i % 3 ? 0xff5a1a : 0xffd070, 1 - k, 1.7, Math.PI / 2);
+        }
+        break;
+      case "wings":
+        this.glow.put(m.x, m.y, r * 3, c, 0.4 * a);
+        for (const s of [-1, 1])
+          for (let i = 0; i < 6; i++) {
+            const [open, l] = [out(part(t, 0, 0.45)), r * (2.1 - i * 0.22)];
+            const b = -0.95 * open + i * 0.27 * open + 0.12 * Math.sin(t * 14) * open;
+            const [x, y] = [m.x + s * r * 0.45, m.y - r * 0.1];
+            const [ex, ey] = [x + s * Math.cos(b) * l, y + Math.sin(b) * l];
+            for (const [color, w, al] of [[c, 0.15, 0.45], [bright, 0.06, 0.95]] as const) this.lines.moveTo(x, y).quadraticCurveTo(x + s * Math.cos(b - 0.5) * l * 0.6, y + Math.sin(b - 0.5) * l * 0.6, ex, ey).stroke({ color, width: cell * w, alpha: al * a, cap: "round" });
+          }
+        break;
+      case "ward": {
+        const by = r * (1.05 + 0.25 * out(t));
+        this.glow.put(m.x, m.y, by * 2.9, c, 0.45 * a);
+        this.lines.circle(m.x, m.y, by).fill({ color: c, alpha: 0.13 * a }).stroke({ color: bright, width: cell * 0.06, alpha: a });
+        for (let i = 0; i < 6; i++) {
+          const b = (i * Math.PI) / 3 + t * 0.8;
+          const [x, y, s] = [m.x + Math.cos(b) * by * 0.55, m.y + Math.sin(b) * by * 0.55, by * 0.29];
+          this.lines.poly(Array.from({ length: 6 }, (_, k) => [x + Math.cos((k * Math.PI) / 3 + b) * s, y + Math.sin((k * Math.PI) / 3 + b) * s]).flat()).stroke({ color: bright, width: cell * 0.022, alpha: 0.7 * a * part(t, i * 0.05, i * 0.05 + 0.2) });
+        }
+        break;
+      }
+      case "holy":
+        this.glow.put(m.x, m.y, r * 4, c, 0.6 * a);
+        for (let i = 0; i < 12; i++) {
+          const [b, l] = [(i * Math.PI) / 6 + t * 0.7, r * (i % 2 ? 1.75 : 2.3) * out(part(t, 0, 0.5))];
+          this.lines.poly([m.x + Math.cos(b - 0.09) * r, m.y + Math.sin(b - 0.09) * r, m.x + Math.cos(b) * (r + l * 0.6), m.y + Math.sin(b) * (r + l * 0.6), m.x + Math.cos(b + 0.09) * r, m.y + Math.sin(b + 0.09) * r]).fill({ color: bright, alpha: 0.75 * a });
+        }
+        this.sparks(m, "radiant", cell, t, seed, 14, m.size * 1.2);
+        break;
+      case "shadow":
+        for (let i = 0; i < 16; i++) {
+          const b = i * 2.4 + t * 3;
+          const d = r * (0.3 + 0.95 * out(t) * (0.5 + 0.5 * rand(seed, i)));
+          this.lines.circle(m.x + Math.cos(b) * d, m.y + Math.sin(b) * d, r * (0.5 - 0.2 * t)).fill({ color: 0x0c0818, alpha: 0.32 * a });
+        }
+        for (let i = 0; i < this.count(14); i++) {
+          const b = -t * 4 + i * 0.9;
+          this.glow.put(m.x + Math.cos(b) * r * (0.8 + 0.6 * t), m.y + Math.sin(b) * r * (0.8 + 0.6 * t), cell * 0.2, 0x9a74ff, 0.8 * a);
+        }
+        break;
+      case "blade": {
+        // A blade raised, and a gleam that runs up it.
+        const up = out(part(t, 0, 0.3));
+        const [x, y, l] = [m.x + r * 0.95, m.y + r * 0.7, r * 2.1 * up];
+        const w = cell * 0.075;
+        if (look === "fire") for (let i = 0; i < this.count(20); i++) this.glow.put(x + Math.sin(i * 3 + t * 20) * cell * 0.07, y - (l * i) / 20 - rand(seed, i) * cell * 0.12, cell * 0.36, i % 3 ? c : bright, 0.8 * a);
+        else this.glow.put(x, y - l / 2, l * 0.8, 0xbfd2ff, 0.5 * a, 1.9, Math.PI / 2);
+        this.lines.poly([x - w, y, x - w, y - l * 0.86, x, y - l, x + w, y - l * 0.86, x + w, y]).fill({ color: 0xf0f4ff, alpha: a }).stroke({ color: 0x0c1018, width: cell * 0.02, alpha: a });
+        this.lines.moveTo(x - w * 2.8, y).lineTo(x + w * 2.8, y).moveTo(x, y).lineTo(x, y + r * 0.35).stroke({ color: 0xd9a93e, width: cell * 0.06, alpha: a, cap: "round" });
+        const g = part(t, 0.3, 0.7);
+        if (g > 0 && g < 1) this.glow.put(x, y - l * g, cell * 0.8, 0xffffff, Math.sin(Math.PI * g));
+        break;
+      }
+    }
+    return true;
+  }
+  /** Out of the shadows: the more it hurt, the more blades, the wider and the darker. */
+  private sneak(p: Playing, cell: number, age: number, seed: number): boolean {
+    const [to, tier] = [p.to!, p.tier ?? 1];
+    const cuts = [1, 2, 3, 4, 6, 9, 14][tier - 1]!;
+    const each = tier > 5 ? 60 : 85;
+    const ms = 480 + 130 * tier;
+    const t = age / ms;
+    if (t >= 1) return false;
+    const r = to.size * cell * (0.5 + 0.09 * tier);
+    const a = Math.sin(Math.PI * Math.min(1, t * 1.05));
+    for (let i = 0; i < 5 + tier * 2; i++) {
+      const b = i * 2.4 + seed - t * 2;
+      const d = r * (1.35 - 0.75 * out(t)) * (0.55 + 0.45 * rand(seed, i));
+      this.lines.circle(to.x + Math.cos(b) * d, to.y + Math.sin(b) * d, r * 0.42).fill({ color: 0x08050f, alpha: (0.2 + 0.03 * tier) * a });
+    }
+    for (let i = 0; i < cuts; i++) {
+      const k = (age - 60 - i * each) / 260;
+      if (k <= 0 || k >= 1) continue;
+      const b = (cuts === 1 ? -0.8 : -0.8 + i * 2.05) + rand(seed, i) * 0.5;
+      const off = cuts > 2 ? (rand(seed, i + 9) - 0.5) * r * 0.9 : 0;
+      const l = r * (1.25 + 0.3 * rand(seed, i + 5));
+      const [cos, sin] = [Math.cos(b), Math.sin(b)];
+      const w = (f: number, s: number): [number, number] => [to.x - sin * off + cos * f - sin * s, to.y + cos * off + sin * f + cos * s];
+      const [head, tail] = [-l + 2 * l * out(part(k, 0, 0.45)), -l + 2 * l * part(k, 0.35, 1)];
+      const mid = (head + tail) / 2;
+      const wide = cell * (0.1 + 0.018 * tier) * (1 - k * 0.5);
+      this.lines.poly([...w(tail, 0), ...w(mid, wide * 1.7), ...w(head, 0), ...w(mid, -wide * 1.7)]).fill({ color: 0xb0122e, alpha: 0.75 * (1 - k * 0.4) });
+      this.lines.poly([...w(tail, 0), ...w(mid, wide * 0.6), ...w(head, 0), ...w(mid, -wide * 0.6)]).fill({ color: 0xfff2f2, alpha: 1 - k * 0.3 });
+      this.glow.put(...w(head, 0), cell * 0.55, 0xff5a70, 0.8 * (1 - k));
+    }
+    if (tier >= 3) {
+      const k = part(t, 0.35, 1);
+      if (k > 0 && k < 1) this.lines.circle(to.x, to.y, r * (0.6 + out(k) * (0.5 + 0.14 * tier))).stroke({ color: tier >= 6 ? 0x9a5cff : 0xe0304a, width: cell * 0.03 * tier * (1 - k), alpha: 1 - k });
+    }
+    const s = part(t, 0.15, 1);
+    for (let i = 0; i < this.count(6 + tier * 6); i++) {
+      const b = rand(seed, i + 60) * Math.PI * 2;
+      const d = out(s) * r * (0.6 + 0.8 * rand(seed, i + 90));
+      this.glow.put(to.x + Math.cos(b) * d, to.y + Math.sin(b) * d, cell * (0.14 + 0.02 * tier) * (1 - s * 0.5), i % 3 ? 0xd01f3c : 0xffb0ba, 1 - s, 2.4, b);
+    }
+    if (tier >= 5) this.glow.put(to.x, to.y, r * 3.2, 0x7a1fd0, 0.5 * a);
+    return true;
+  }
+  /** A pillar of light on it: taller, brighter and with more rays the more it hurt. */
+  private smite(p: Playing, cell: number, age: number, seed: number): boolean {
+    const [to, tier] = [p.to!, p.tier ?? 1];
+    const t = age / (650 + 110 * tier);
+    if (t >= 1) return false;
+    const [c, bright] = COLORS[p.look];
+    const r = to.size * cell * 0.5;
+    const down = out(part(t, 0, 0.18));
+    const a = 1 - part(t, 0.35, 1);
+    const [h, w] = [cell * (2 + 0.45 * tier), r * (0.35 + 0.07 * tier)];
+    const top = to.y - h;
+    const low = top + h * down;
+    for (const [color, k, al] of [[c, 1.5, 0.3], [c, 1, 0.45], [bright, 0.45, 0.9]] as const) this.lines.poly([to.x - w * k * 0.7, top, to.x + w * k * 0.7, top, to.x + w * k, low, to.x - w * k, low]).fill({ color, alpha: al * a });
+    if (down < 1) return true;
+    const k = part(t, 0.15, 1);
+    this.glow.put(to.x, to.y, r * (3 + 0.5 * tier), c, 0.85 * a);
+    this.glow.put(to.x, to.y, r * 1.5, bright, 0.9 * a);
+    this.lines.circle(to.x, to.y, r * (0.5 + out(k) * (0.7 + 0.16 * tier))).stroke({ color: bright, width: cell * 0.09 * (1 - k), alpha: 1 - k });
+    for (let i = 0; i < 4 + tier * 2; i++) {
+      const b = (i * Math.PI * 2) / (4 + tier * 2) + 0.2;
+      const [d0, d1] = [r * (0.4 + out(k)), r * (0.7 + out(k) * (1 + 0.17 * tier))];
+      this.lines.moveTo(to.x + Math.cos(b) * d0, to.y + Math.sin(b) * d0).lineTo(to.x + Math.cos(b) * d1, to.y + Math.sin(b) * d1).stroke({ color: bright, width: cell * 0.05, alpha: (1 - k) * 0.9, cap: "round" });
+    }
+    this.sparks(to, p.look, cell, k, seed, 8 + tier * 5, to.size * (0.7 + 0.12 * tier));
+    return true;
+  }
+  /** A natural 20: a star of gold bursts over it. */
+  private crit(to: Mark, cell: number, t: number, seed: number): boolean {
+    if (t >= 1) return false;
+    if (t < 0) return true;
+    const r = to.size * cell * 0.5;
+    const wide = r * (0.8 + 1.1 * out(t));
+    this.lines.poly(Array.from({ length: 16 }, (_, i) => ((b, d) => [to.x + Math.cos(b) * d, to.y + Math.sin(b) * d])((i * Math.PI) / 8 + 0.2, i % 2 ? wide * 0.52 : wide)).flat()).stroke({ color: 0xffd45e, width: cell * 0.09 * (1 - t), alpha: 1 - t, join: "round" });
+    this.glow.put(to.x, to.y, r * 4, 0xffc23a, 0.8 * flash(t));
+    this.sparks(to, "radiant", cell, t, seed + 5, 22, to.size * 1.25);
+    return true;
+  }
+  /** A natural 1: a puff of dust at who fumbled it. */
+  private fumble(m: Mark, cell: number, t: number, seed: number): boolean {
+    if (t >= 1) return false;
+    for (let i = 0; i < 9; i++) {
+      const b = rand(seed, i) * Math.PI * 2;
+      const d = m.size * cell * (0.3 + 0.4 * out(t) * rand(seed, i + 3));
+      this.lines.circle(m.x + Math.cos(b) * d, m.y + Math.sin(b) * d - t * cell * 0.15, cell * (0.1 + 0.12 * t)).fill({ color: 0xb5a78f, alpha: 0.5 * (1 - t) });
+    }
+    return true;
   }
   /** Where one aimed at `to` ends: a miss goes past it. */
   private aim(from: P, to: Mark, cell: number): P {
@@ -411,10 +604,50 @@ export class FxLayer {
 
   // ---- What stays ----
 
+  /** An aura with no way of its own: it breathes, and something small goes about in it. Never much: it's always there. */
+  private stir(l: Lain, wide: number, color: number, cell: number, s: number): boolean {
+    const how = stirsAs(l.label ?? "");
+    const seed = seedOf(l.id);
+    const { x, y } = l.from;
+    // Those always there are fainter, but still there.
+    const at = Math.min(1, (l.at ?? 1) * 1.35);
+    const breath = 0.5 + 0.5 * Math.sin(s * 0.9 + seed);
+    this.embers.put(x, y, wide * 2.5, color, (0.07 + 0.05 * breath) * at);
+    this.ground.circle(x, y, wide * (0.985 - 0.02 * breath)).stroke({ color, width: cell * 0.05, alpha: (0.12 + 0.22 * breath) * at });
+    const n = Math.round(Math.min(26, Math.max(9, (wide / cell) * 4)));
+    for (let i = 0; i < n; i++) {
+      const [a0, r0, own] = [i * 2.39996 + seed, Math.sqrt((i + 0.5) / n), rand(seed, i)];
+      if (how === "wind") {
+        const [dir, d] = [i % 4 ? 1 : -1, wide * (0.55 + 0.42 * own)];
+        const b = a0 + dir * s * (0.5 + 0.35 * own);
+        for (let k = 0; k < 5; k++) this.embers.put(x + Math.cos(b - dir * k * 0.09) * d, y + Math.sin(b - dir * k * 0.09) * d, cell * (0.24 - k * 0.03), color, (0.6 - k * 0.11) * at, 2, b + Math.PI / 2);
+      } else if (how === "mist") {
+        const b = a0 + s * 0.09 * (i % 2 ? 1 : -1);
+        const d = wide * (0.62 + 0.3 * own);
+        this.mist.put(x + Math.cos(b) * d, y + Math.sin(b) * d, cell * (1 + 0.5 * own), color, (0.1 + 0.12 * Math.sin(s * 0.6 + i * 2) ** 2) * at, 1.5, b + Math.PI / 2);
+      } else if (how === "stars") {
+        const tw = Math.max(0, Math.sin(s * (0.7 + 0.6 * own) + i * 2.1)) ** 2;
+        const [px, py, z] = [x + Math.cos(a0) * r0 * wide * 0.94, y + Math.sin(a0) * r0 * wide * 0.94, cell * (0.09 + 0.1 * own) * (0.5 + tw)];
+        this.embers.put(px, py, cell * 0.36, color, 0.7 * tw * at);
+        this.ground.moveTo(px - z, py).lineTo(px + z, py).moveTo(px, py - z).lineTo(px, py + z).stroke({ color: 0xffffff, width: cell * 0.025, alpha: 0.85 * tw * at, cap: "round" });
+      } else if (how === "runes") {
+        if (i >= 12) break;
+        const b = (i * Math.PI) / 6 + s * 0.12;
+        const [px, py, z] = [x + Math.cos(b) * wide * 0.93, y + Math.sin(b) * wide * 0.93, cell * 0.12];
+        const glow = 0.35 + 0.65 * Math.max(0, Math.sin(s * 1.1 - i * 0.52));
+        this.ground.poly(i % 2 ? [px, py - z, px + z, py, px, py + z, px - z, py] : [px, py - z, px + z, py + z * 0.8, px - z, py + z * 0.8]).stroke({ color, width: cell * 0.03, alpha: 0.9 * glow * at });
+        this.embers.put(px, py, cell * 0.5, color, 0.4 * glow * at);
+      } else {
+        const k = (s * (0.13 + 0.12 * own) + rand(seed, i + 9)) % 1;
+        this.embers.put(x + Math.cos(a0) * r0 * wide * 0.95 + Math.sin(s + i) * cell * 0.08, y + Math.sin(a0) * r0 * wide * 0.95 - k * cell * 0.7, cell * (0.15 + 0.1 * own), color, 0.95 * Math.sin(Math.PI * k) * at);
+      }
+    }
+    return true;
+  }
   /** An area with a name that says how it moves. `s`: seconds, always the same when nothing may move. */
   private stay(l: Lain, cell: number, s: number): boolean {
     const how = staysAs(l.label);
-    if (!how) return false;
+    if (!how) return l.color !== undefined && l.circle !== undefined ? this.stir(l, l.circle, l.color, cell, s) : false;
     const [c, bright] = COLORS[how.look];
     const wide = l.circle ?? Math.sqrt(Math.abs(l.corners!.reduce((n, p, i) => n + p.x * l.corners![(i + 1) % l.corners!.length]!.y - l.corners![(i + 1) % l.corners!.length]!.x * p.y, 0)) / 2 / Math.PI);
     const cells = (Math.PI * wide * wide) / (cell * cell);

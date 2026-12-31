@@ -627,8 +627,8 @@ export function SpellPanel({
             <label className="row check" style={{ padding: "8px 0" }}>
               <input type="checkbox" checked={onMe} onChange={() => pickMe(!onMe)} />
               <div className="row-main">
-                <div className="row-title">Put its effect on me</div>
-                <div className="row-sub">For spells you cast on yourself</div>
+                <div className="row-title">{sp.save ? "I'm caught in it too" : "Put its effect on me"}</div>
+                <div className="row-sub">{sp.save ? "Only if it lands on you: you'll be asked for its save on your own turns" : "For spells you cast on yourself"}</div>
               </div>
             </label>
           )}

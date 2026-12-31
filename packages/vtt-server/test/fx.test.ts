@@ -53,7 +53,7 @@ describe("E8: what each happening looks like", () => {
     expect(staysAs("Wall of Fire")?.as).toBe("fire");
     expect(staysAs("Spirit Guardians")?.as).toBe("spirits");
     expect(staysAs("Cloud of Daggers")?.as).toBe("blades");
-    expect(staysAs("Moonbeam")?.look).toBe("radiant");
+    expect(staysAs("Moonbeam")?.look).toBe("moon");
     for (const none of [undefined, "", "Aura of Protection", "Pit"]) expect(staysAs(none)).toBeUndefined();
   });
   it("those of one spell are one burst; stragglers don't set it off again; not too many at once", () => {
@@ -81,6 +81,21 @@ describe("E8: what each happening looks like", () => {
 });
 
 describe("E8: each sees what happens between those they see", () => {
+  it("a sneak attack and a smite, as grand as they were; a natural 20; a feature used", () => {
+    const r = table();
+    r.add({ character: "lyra", x: 100, y: 100 });
+    r.add({ monster: "m:1", x: 500, y: 100 });
+    r.add({ monster: "m:2", x: 300, y: 100, hidden: true });
+    const p = r.sit({ characters: ["lyra"] });
+    r.live.struck(hit({ kind: "flair", flair: "sneak", tier: 4, what: "Shortsword" }));
+    r.live.struck(hit({ id: "a2", kind: "flair", flair: "smite", tier: 2, what: "Longsword", types: ["slashing", "radiant"] }));
+    r.live.struck(hit({ id: "a3", crit: true }));
+    r.live.struck({ id: "a4", from: "lyra", kind: "power", what: "boots-of-speed" });
+    // Of one they don't see: nothing.
+    r.live.struck({ id: "a5", from: "m:2", kind: "power", what: "raging" });
+    expect(r.fxs(p)).toMatchObject([{ act: "sneak", look: "dark", tier: 4 }, { act: "smite", look: "radiant", tier: 2 }, { act: "bolt", crit: true }, { act: "power", style: "speed", from: { x: 100 } }]);
+    expect(r.fxs(p)).toHaveLength(4);
+  });
   it("an arrow, to all who see both; nothing of its numbers", () => {
     const r = table();
     r.add({ character: "lyra", x: 100, y: 100 });

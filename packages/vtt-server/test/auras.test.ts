@@ -108,13 +108,14 @@ describe("what players get of them", () => {
   it("a hero's aura and who's in it; a monster's, and its conditions, only when the DM lets them", () => {
     const { s, ids, seen } = table();
     expect(seen()[ids.pal]!.auras).toEqual([protection]);
-    expect(seen()[ids.lyra]!.within).toEqual([{ name: "Aura of Protection", color: "#f2c14e" }]);
+    // With whose it is: they see who bears it.
+    expect(seen()[ids.lyra]!.within).toEqual([{ name: `Aura of Protection - ${seen()[ids.pal]!.name}`, color: "#f2c14e" }]);
     // A spell's condition shows on the party's.
     expect(seen()[ids.pal]!.vitals!.signs).toEqual(["prone", "paralyzed"]);
     expect(JSON.stringify(s.table(["lyra"]))).not.toMatch(/Spirit Guardians|frightened|hero|foe/);
     value(s.changeToken(ids.priest, { aura: "all" }));
     expect(seen()[ids.priest]!.auras!.map((a) => a.name)).toEqual(["Spirit Guardians"]);
-    expect(seen()[ids.lyra]!.within!.map((w) => w.name)).toEqual(["Aura of Protection", "Spirit Guardians"]);
+    expect(seen()[ids.lyra]!.within!.map((w) => w.name.split(" - ")[0])).toEqual(["Aura of Protection", "Spirit Guardians"]);
     expect(seen()[ids.goblin]!.within).toBeUndefined();
     value(s.changeToken(ids.pal, { aura: "dm" }));
     expect(JSON.stringify(s.table(["lyra"]))).not.toContain("Aura of Protection");

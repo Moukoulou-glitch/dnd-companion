@@ -3,6 +3,7 @@
  * and spells, a monster's effects), and who stands in them. It shows; what an aura does is the companion's to say.
  */
 import { z } from "zod";
+import { bare, ofWhom } from "./casts";
 import { touched } from "./areas";
 import { measure, type Diagonals } from "./measure";
 import type { AuraTo, Grid } from "./table";
@@ -83,6 +84,7 @@ export function aurasOf(c: { concentration?: string | undefined; effects: readon
 
 export interface Standing {
   id: string;
+  name?: string | undefined;
   x: number;
   y: number;
   size: number;
@@ -109,7 +111,7 @@ export function within(all: readonly Standing[], grid: Grid, how: Diagonals): Re
   const out: Record<string, Within[]> = {};
   for (const bearer of all)
     for (const a of bearer.auras ?? [])
-      for (const id of inAura(a, bearer, all, grid, how)) if (!out[id]?.some((w) => w.name === a.name)) (out[id] ??= []).push({ name: a.name, color: a.color });
+      for (const id of inAura(a, bearer, all, grid, how)) if (!out[id]?.some((w) => bare(w.name) === a.name)) (out[id] ??= []).push({ name: ofWhom(a.name, bearer.name).slice(0, 200), color: a.color });
   return out;
 }
 

@@ -130,7 +130,7 @@ interface Props {
     /** E6: whose attack it is on the tabletop's map (their character), and how far it goes: each one's distance is shown. */
     from?: string;
     reach?: Reach;
-    onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => void;
+    onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean, flair?: "sneak" | "smite") => void;
     /** The target is locked: an exchange opens before the roll when they have something for it (Warding Flare, Portent, Counterspell). */
     lock?: (id: string) => Promise<string | undefined>;
     /** The d20 as it stands (rolled, or changed by the attacker): the exchange it goes on in, if any. */
@@ -1654,7 +1654,8 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
               className="big damage wide"
               disabled={vsSent === stage.record.id}
               onClick={() => {
-                vsTargets.onDamage(vsTarget.id, parts, stage.crit);
+                const used = [...(stage.record.options ?? []), ...stage.record.lines.flatMap((l) => (l.detail ? [l.source] : []))];
+                vsTargets.onDamage(vsTarget.id, parts, stage.crit, used.some((l) => /sneak attack/i.test(l)) ? "sneak" : used.some((l) => /\bsmite\b/i.test(l)) ? "smite" : undefined);
                 setVsSent(stage.record.id);
               }}
             >

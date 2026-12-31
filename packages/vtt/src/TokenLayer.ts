@@ -5,6 +5,7 @@ import { imageUrl } from "./api";
 import type { Faint, Vitals } from "./shared/live";
 import { hpColour, type Numbers } from "./shared/numbers";
 import type { Aura, Within } from "./shared/auras";
+import type { Orbit } from "./shared/circling";
 import { RINGS, signOf } from "./shared/signs";
 import { peek, piles, under, type Place } from "./shared/stack";
 import type { Token } from "./shared/table";
@@ -52,6 +53,8 @@ interface Made {
   looks: string;
   /** What floats of it. */
   hang?: Container | undefined;
+  /** What goes round it, and what it was made for. */
+  round?: { key: string; all: { g: Graphics; is: Orbit["is"] }[] } | undefined;
 }
 const UNIT = 100;
 const FADE_MS = 650;
@@ -84,6 +87,40 @@ const orb = (t: { name: string; size: number }) => {
   it.addChild(g);
   return { g: new Graphics(), it };
 };
+/** The moon, not quite full. */
+const moon = (t: { size: number }) => {
+  const k = 1.15 / Math.max(1, t.size);
+  const it = new Container();
+  const g = new Graphics();
+  for (const [r, a] of [[44, 0.08], [36, 0.13], [29, 0.22]] as const) g.circle(0, 0, r * k).fill({ color: 0x9db8f2, alpha: a });
+  g.circle(0, 0, 22 * k).fill(0xe9eefb);
+  for (const [x, y, r] of [[-8, -9, 5], [-12, 3, 3.6], [-3, 9, 4.6], [2, -3, 3], [-4, -16, 2.2]] as const) g.circle(x * k, y * k, r * k).fill({ color: 0xb4bfdc, alpha: 0.75 });
+  // Its dark side: between its edge and a wider circle through it.
+  g.arc(0, 0, 22 * k, -Math.PI / 2, Math.PI / 2).arc(-13 * k, 0, Math.hypot(22, 13) * k, Math.atan2(22, 13), Math.atan2(-22, 13), true).fill({ color: 0x33406b, alpha: 0.92 });
+  g.circle(0, 0, 22 * k).stroke({ color: 0x0c1018, width: 2 * k });
+  it.addChild(g);
+  return { g: new Graphics(), it };
+};
+/** One of those that go round somebody: its middle at 0, its point up. */
+function circling(o: Orbit): Graphics {
+  const g = new Graphics();
+  if (o.is === "sword") {
+    for (const [w, a] of [[15, 0.12], [9, 0.22]] as const) g.moveTo(0, -24).lineTo(0, 12).stroke({ color: 0x9fc4ff, width: w, alpha: a, cap: "round" });
+    g.poly([-3.6, 9, -3.6, -21, 0, -28, 3.6, -21, 3.6, 9]).fill(0xf2f6ff).stroke({ color: 0x0c1018, width: 1.6, join: "round" });
+    g.moveTo(0, 7).lineTo(0, -20).stroke({ color: 0x9aa9c8, width: 1.2 });
+    return g.moveTo(0, 10).lineTo(0, 20).stroke({ color: 0x0c1018, width: 5.5, cap: "round" }).moveTo(-9, 10).lineTo(9, 10).stroke({ color: 0x0c1018, width: 6, cap: "round" }).moveTo(0, 10).lineTo(0, 20).stroke({ color: 0x8a4b2a, width: 3, cap: "round" }).moveTo(-9, 10).lineTo(9, 10).stroke({ color: 0xe8b84a, width: 3.6, cap: "round" });
+  }
+  if (o.is === "shield") {
+    if (o.lit) for (const [r, a] of [[27, 0.14], [21, 0.22]] as const) g.circle(0, 0, r).fill({ color: 0xffd45e, alpha: a });
+    const form = (k: number) => g.moveTo(0, -18 * k).lineTo(14 * k, -13 * k).lineTo(14 * k, 0).quadraticCurveTo(12 * k, 12 * k, 0, 19 * k).quadraticCurveTo(-12 * k, 12 * k, -14 * k, 0).lineTo(-14 * k, -13 * k).closePath();
+    form(1).fill(0xcfd6e4).stroke({ color: 0x0c1018, width: 2, join: "round" });
+    form(0.76).fill(o.lit ? 0x3f78c9 : 0x55688c);
+    return g.moveTo(0, -11).lineTo(0, 11).moveTo(-8, -3).lineTo(8, -3).stroke({ color: 0xf2d27a, width: 3 });
+  }
+  const c = parseInt((o.color ?? "#ffd98a").slice(1), 16);
+  for (const [r, a] of [[12, 0.16], [8.5, 0.3]] as const) g.circle(0, 0, r).fill({ color: c, alpha: a });
+  return g.poly([0, -7, 5, -2, 3, 6, -3, 6, -5, -2]).fill(c).stroke({ color: 0x0c1018, width: 1.4, join: "round" }).poly([0, -5, 2.4, -1, -2.4, -1]).fill({ color: 0xffffff, alpha: 0.75 });
+}
 const weapon = () => {
   const g = new Graphics().ellipse(0, 40, 24, 7).fill({ color: 0x0c1018, alpha: 0.35 });
   const it = new Container();
@@ -231,7 +268,7 @@ export class TokenLayer {
   private make(t: Drawn, looks: string): Made {
     const body = new Container();
     const face = new Container();
-    const air = floats(t) ? (/^spiritual weapon\b/i.test(t.name) ? weapon() : orb(t)) : undefined;
+    const air = floats(t) ? (/^spiritual weapon\b/i.test(t.name) ? weapon() : /^moonbeam\b/i.test(t.name) ? moon(t) : orb(t)) : undefined;
     const outline = (g: Graphics, by: number) => (t.shape === "circle" ? g.circle(0, 0, UNIT / 2 - by) : g.roundRect(-UNIT / 2 + by, -UNIT / 2 + by, UNIT - 2 * by, UNIT - 2 * by, 8));
     if (air) face.addChild(air.g, air.it);
     else face.addChild(outline(new Graphics(), 3).fill(0x263042));
@@ -279,7 +316,7 @@ export class TokenLayer {
   }
   /** Whether one of them comes and goes: another frame is needed, but not at once. */
   get shimmers(): boolean {
-    return !this.still.matches && [...this.made.values()].some((m) => m.token.crowded || (m.hang && this.floating) || FAINT[this.faintOf(m.token) ?? "hidden"].by);
+    return !this.still.matches && [...this.made.values()].some((m) => m.token.crowded || ((m.hang || m.round?.all.length) && this.floating) || FAINT[this.faintOf(m.token) ?? "hidden"].by);
   }
   private picture(id: string): Promise<Texture | undefined> {
     let p = this.pictures.get(id);
@@ -331,9 +368,9 @@ export class TokenLayer {
     const m = this.made.get(id);
     return m && { x: m.x + m.out * m.token.size * this.cell, y: m.y, size: m.token.size };
   }
-  standing(id: string): { x: number; y: number; size: number; height?: number; ground?: number } | undefined {
+  standing(id: string): { x: number; y: number; name: string; size: number; height?: number; ground?: number } | undefined {
     const m = this.made.get(id);
-    return m && { x: m.x, y: m.y, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}), ...(m.token.ground ? { ground: m.token.ground } : {}) };
+    return m && { x: m.x, y: m.y, name: m.token.name, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}), ...(m.token.ground ? { ground: m.token.ground } : {}) };
   }
   /** Where it's going: where a hand has it now, or where it stands. */
   heading(id: string): { x: number; y: number; size: number } | undefined {
@@ -431,6 +468,7 @@ export class TokenLayer {
         m.hang.position.y = (-5 + Math.sin(s * 1.9) * 4) * k;
         if (t.size === 1) m.hang.rotation = 0.42 + Math.sin(s * 1.1) * 0.09;
       }
+      this.circle(m, now);
       if (m.fade) {
         m.fade.old.rotation = m.face.rotation;
         const gone = m.fade.from === undefined ? 0 : (now - m.fade.from) / FADE_MS;
@@ -475,6 +513,28 @@ export class TokenLayer {
     }
     for (const c of this.counts.slice(counted)) c.visible = false;
     return more;
+  }
+  /** What goes round it, where it is by now. */
+  private circle(m: Made, now: number) {
+    const want = m.token.numbers?.orbits ?? [];
+    const key = want.length ? JSON.stringify(want) : "";
+    if ((m.round?.key ?? "") !== key) {
+      for (const o of m.round?.all ?? []) o.g.destroy();
+      m.round = { key, all: want.map((o) => ({ g: circling(o), is: o.is })) };
+      for (const o of m.round.all) m.body.addChild(o.g);
+    }
+    const all = m.round?.all ?? [];
+    const s = this.floating && !this.still.matches ? now / 1000 : 0;
+    // As big on the map whoever they go round; a little outside them.
+    const k = 1 / Math.max(1, m.token.size);
+    all.forEach(({ g, is }, i) => {
+      const a = -0.6 + s * (is === "stone" ? 0.9 : 0.55) + (i * 2 * Math.PI) / all.length;
+      const r = UNIT / 2 + (is === "stone" ? 10 : 15) * k;
+      g.position.set(Math.cos(a) * r, Math.sin(a) * r + Math.sin(s * 2 + i) * 2 * k);
+      g.scale.set((is === "stone" ? 1 : 0.95) * k);
+      // The sword leans the way it goes; the shield stands up.
+      g.rotation = is === "sword" ? Math.sin(s * 1.3 + i) * 0.35 + 0.35 : Math.sin(s * 1.1 + i) * 0.12;
+    });
   }
   /** How many are here, at the side of the one on top. */
   private count(i: number, n: number, x: number, y: number) {

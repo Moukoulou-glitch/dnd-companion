@@ -3,6 +3,7 @@ import { besideRef, dmName, isOf, type Fight } from "@dnd/vtt-contract";
 import { api } from "./api";
 import { covers, lying, touched, type Area, type Bearer } from "./shared/areas";
 import type { Standing } from "./shared/auras";
+import { bare } from "./shared/casts";
 import { acts, along, entered, lands, nearest, roll, save, type Rule, type SaveAbility, type Spot } from "./shared/hazards";
 import type { CreatureFacts, Numbers } from "./shared/numbers";
 import type { Shown } from "./TokenLayer";
@@ -54,6 +55,8 @@ export interface Hazards {
   show(area: string): void;
   drop(id?: string): void;
 }
+/** The character who keeps its spell up (none: a monster, or nobody). */
+const whoKeeps = (a: Pick<Area, "by">) => ((who) => (who && !who.startsWith("m:") ? who : undefined))(a.by?.split(" ")[0]);
 const uuid = () => crypto.randomUUID();
 /** A monster or a summoned creature at 0 hit points is out of it; a character isn't. */
 const standing = (t: Shown) => (t.fighter?.hp ?? 1) > 0 && !(t.numbers?.of && t.numbers.hp <= 0);
@@ -112,7 +115,7 @@ export function useHazards(o: {
           const n = o.tokens.find((t) => t.id === s.id)?.numbers;
           const rule = n?.keeps?.name === aura.name ? n.keeps.rule : undefined;
           // One drawn by hand for the same spell stands in for it.
-          if (!rule || o.things.all.some((a) => a.on === s.id && a.label === aura.name)) return [];
+          if (!rule || o.things.all.some((a) => a.on === s.id && bare(a.label ?? "") === aura.name)) return [];
           return [{ id: `${s.id} ${aura.name}`, shape: "sphere", size: aura.feet, x: s.x, y: s.y, on: s.id, label: aura.name, rule: { ...rule, ...(aura.for === "foes" ? { who: s.side === "foe" ? ("heroes" as const) : ("foes" as const) } : {}) } }];
         }),
       ),
@@ -279,10 +282,10 @@ export function useHazards(o: {
       const key = t.fighter.key;
       const had = t.fighter.conditions ?? [];
       if (amount) targets.push({ name: t.name, monster: t.fighter, change: { do: "hurt", key, amount } });
-      if (rule.condition && !success && !had.some((x) => x.toLowerCase() === rule.condition)) targets.push({ name: t.name, monster: t.fighter, change: { do: "conditions", key, conditions: [...had, rule.condition] } });
+      if (rule.condition && !success && !had.some((x) => x.toLowerCase() === rule.condition)) targets.push({ name: t.name, monster: t.fighter, change: { do: "conditions", key, conditions: [...had, rule.condition], ...(whoKeeps(c.area) ? { held: { by: whoKeeps(c.area)!, name: bare(c.area.label ?? "").slice(0, 60) || "A spell", gives: rule.condition } } : {}) } });
     } else if (t.character) {
       if (amount) targets.push({ name: t.name, character: t.character, change: { do: "damage", amount, ...(rule.type ? { type: rule.type } : {}), ...(rule.magical ? { magical: true } : {}) } });
-      if (rule.condition && !success) targets.push({ name: t.name, character: t.character, change: { do: "condition", name: rule.condition, on: true } });
+      if (rule.condition && !success) targets.push({ name: t.name, character: t.character, change: { do: "condition", name: rule.condition, on: true, ...(c.area.label ? { from: c.area.label.slice(0, 60) } : {}) } });
     }
     const went = success === undefined ? "" : success ? "saved" : "failed";
     update(c.id, { is: "done", said: [went && `${went}${text ? ` (${text})` : ""}`, targets.length ? "" : t.fighter || t.character ? (rule.dice || rule.condition ? "nothing happens" : "") : "it has no hit points here"].filter(Boolean).join(": "), since: Date.now() });

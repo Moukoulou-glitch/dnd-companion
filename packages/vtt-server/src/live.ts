@@ -144,7 +144,7 @@ export class Live {
   }
   private readonly casts: string[] = [];
   /** E8: something to be seen on the map, to each as far as they see those in it. */
-  struck(s: Struck | { id: string; from: string; kind: "cast" | "heal"; what: string; spell?: string }) {
+  struck(s: Struck | { id: string; from: string; kind: "cast" | "heal" | "power"; what: string; spell?: string }) {
     for (const seat of this.seats()) {
       const fx = this.store.fxFor(seat.viewer, s);
       if (fx) this.tell(seat, { type: "fx", fx });
@@ -246,7 +246,7 @@ export class Live {
         if (!v.dm || this.casts.includes(m.id)) return;
         this.casts.push(m.id);
         if (this.casts.length > 60) this.casts.shift();
-        return this.struck({ id: m.id, from: m.character, kind: m.spell ? "cast" : "heal", what: m.spell ?? "", ...(m.spell ? { spell: m.spell } : {}) });
+        return this.struck({ id: m.id, from: m.character, kind: m.spell ? "cast" : m.act ? "power" : "heal", what: m.spell ?? m.act ?? "", ...(m.spell ? { spell: m.spell } : {}) });
       case "numbers":
         if (v.dm && this.store.setVitals(m.of)) this.changed();
     }

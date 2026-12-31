@@ -74,6 +74,8 @@ export const Fighter = z.object({
   temp: z.number().optional(),
   conditions: z.array(z.string()).optional(),
   effects: z.array(z.string()).optional(),
+  /** What characters' concentration holds on a monster: whose, and the effect's name. */
+  held: z.array(z.object({ by: z.string(), name: z.string(), from: z.string().optional() })).optional(),
   concentration: z.string().optional(),
   /** E2: what a monster has used since its turn began. */
   used: z.object({ action: z.boolean().optional(), bonus: z.boolean().optional(), reaction: z.boolean().optional() }).optional(),
@@ -95,11 +97,13 @@ const Key = z.string().min(1).max(120);
 const Amount = z.number().int().min(1).max(5000);
 /** 5c: a change to one monster. `set`: back to what it was, if it's still as this change left it (`now`): an undo. */
 const Points = z.object({ hp: z.number().int().min(0).max(5000), temp: z.number().int().min(0).max(5000) }).strict();
+/** `held`: a character's spell gave the newest of them, and keeps it on as long as it's kept up. */
+const Conditions = z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20), held: z.object({ by: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), name: z.string().min(1).max(60), gives: z.string().max(40) }).strict().optional() }).strict();
 export const MonsterChange = z.discriminatedUnion("do", [
   z.object({ do: z.literal("hurt"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
-  z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
+  Conditions,
   z.object({ do: z.literal("set"), key: Key, now: Points, to: Points }).strict(),
   /** E2: its action, bonus action or reaction used, or given back. */
   z.object({ do: z.literal("used"), key: Key, what: z.enum(["action", "bonus", "reaction"]), used: z.boolean() }).strict(),
@@ -153,9 +157,11 @@ export const FightDo = z.discriminatedUnion("do", [
   z.object({ do: z.literal("hurt"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("temp"), key: Key, amount: Amount }).strict(),
-  z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20) }).strict(),
+  Conditions,
   /** S1: who fights beside a character now, by its sheet: when its player's app isn't there to tell. */
   z.object({ do: z.literal("beside"), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), lines: z.array(z.object({ group: Key, name: z.string().max(200), init: z.number().int().nullable(), after: z.boolean().optional(), members: z.array(z.object({ ref: Key, name: z.string().max(200) }).strict()).max(40) }).strict()).max(20) }).strict(),
+  /** A character has stopped keeping a spell up: what it held on monsters ends. `keep`: what they concentrate on now. */
+  z.object({ do: z.literal("release"), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), keep: z.string().max(120).optional() }).strict(),
   /** 5c: several monsters at once. */
   z.object({ do: z.literal("many"), changes: z.array(MonsterChange).min(1).max(80) }).strict(),
 ]);
@@ -237,6 +243,14 @@ export interface Bridge {
 export const Landed = z.object({ id: z.string().max(100), from: z.string().max(100), to: z.string().max(100), kind: z.enum(["save", "attack"]), what: z.string().max(200), spell: z.string().max(100).optional(), ability: z.string().max(20).optional() });
 export type Landed = z.infer<typeof Landed>;
 
+/** Whether a spell's effect is still kept up by the one who cast it: by what they concentrate on now ("Lyra's Web", or the effect's own name). */
+export const heldBy = (fx: { name: string; from?: string | undefined }, now: string | undefined): boolean => {
+  const n = now?.toLowerCase();
+  return !!n && (fx.name.toLowerCase().startsWith(n) || !!fx.from?.toLowerCase().endsWith(n));
+};
+/** How grand a blow is, by the damage of its hit: 1 to 7, as in the companion's Sneak Attack. */
+export const tierOf = (total: number): number => (total <= 10 ? 1 : total <= 20 ? 2 : total <= 30 ? 3 : total <= 50 ? 4 : total <= 80 ? 5 : total <= 100 ? 6 : 7);
+
 type AttackMode = "advantage" | "disadvantage";
 /** What attacks against someone have, from within 5 feet of them and from further off, by their conditions and effects (PHB p. 290 to 292). */
 export interface Against {
@@ -259,7 +273,7 @@ export const Struck = z.object({
   id: z.string().max(100),
   from: z.string().max(100),
   to: z.string().max(100),
-  kind: z.enum(["save", "attack", "darts"]),
+  kind: z.enum(["save", "attack", "darts", "flair"]),
   made: z.boolean().optional(),
   well: z.boolean().optional(),
   what: z.string().max(200),
@@ -268,6 +282,12 @@ export const Struck = z.object({
   ranged: z.boolean().optional(),
   melee: z.boolean().optional(),
   many: z.number().int().min(1).max(12).optional(),
+  /** A natural 20, a natural 1. */
+  crit: z.boolean().optional(),
+  fumble: z.boolean().optional(),
+  /** The damage of a hit had one of these in it, and how grand it was (`tierOf`; not how much). */
+  flair: z.enum(["sneak", "smite"]).optional(),
+  tier: z.number().int().min(1).max(7).optional(),
 });
 export type Struck = z.infer<typeof Struck>;
 

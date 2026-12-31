@@ -3,7 +3,7 @@
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { besideId, HazardAsk, type HazardAsked, CONTRACT_VERSION, CharacterOps, FightDo, Landed, Struck, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { besideId, HazardAsk, type HazardAsked, CONTRACT_VERSION, CharacterOps, FightDo, Landed, Struck, tierOf, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, looksOf, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -56,7 +56,8 @@ interface Asked {
   kind?: string;
   fromId?: string;
   targetId?: string;
-  body?: { what?: string; ability?: string; spell?: { id?: string }; damage?: { type?: string }[]; ranged?: boolean; melee?: boolean; missile?: boolean; darts?: number };
+  body?: { what?: string; ability?: string; spell?: { id?: string }; damage?: { type?: string }[]; ranged?: boolean; melee?: boolean; missile?: boolean; darts?: number; flair?: "sneak" | "smite"; parts?: { amount?: number }[] };
+  moves?: { roll?: { crit?: boolean; natural?: number } }[];
   answer?: { success?: boolean; hit?: boolean; skipped?: boolean; countered?: boolean };
 }
 /** What an answer just given comes to, when it landed (a hit, a failed save): the first answer alone, so it's told once. */
@@ -73,21 +74,26 @@ export function struckBy(said: { ask?: Asked; accepted?: boolean }, made: boolea
   const [b, r] = [a?.body, a?.answer];
   if (!a || !b) return undefined;
   const darts = a.kind === "attack" ? !!b.missile : a.kind === "damage" && b.spell?.id === "spell:magic-missile";
+  // The damage of a hit with Sneak Attack or a smite in it: seen as it's dealt.
+  const flair = made && a.kind === "damage" && (b.flair === "sneak" || b.flair === "smite") ? b.flair : undefined;
   // Magic Missile has no roll: its darts fly as they're cast, or once the target had its say (Shield).
-  const now = made ? a.kind === "save" || (darts && a.kind === "damage") : !!accepted && !!r && !r.skipped && !r.countered && (a.kind === "save" ? r.success !== undefined : a.kind === "attack" && r.hit !== undefined);
+  const now = flair || made ? flair || a.kind === "save" || (darts && a.kind === "damage") : !!accepted && !!r && !r.skipped && !r.countered && (a.kind === "save" ? r.success !== undefined : a.kind === "attack" && r.hit !== undefined);
   if (!now) return undefined;
+  const roll = [...(a.moves ?? [])].reverse().find((m) => m.roll)?.roll;
   const types = [...new Set((b.damage ?? []).flatMap((d) => (d?.type ? [d.type] : [])))].slice(0, 6);
   const s = Struck.safeParse({
     id: a.id,
     from: a.fromId,
     to: a.targetId,
-    kind: darts ? "darts" : a.kind,
-    ...(made ? (darts ? { well: true } : { made: true }) : { well: a.kind === "save" ? !r!.success : !!r!.hit }),
+    kind: flair ? "flair" : darts ? "darts" : a.kind,
+    ...(made ? (darts || flair ? { well: true } : { made: true }) : { well: a.kind === "save" ? !r!.success : !!r!.hit }),
     what: b.what,
     ...(b.spell?.id ? { spell: b.spell.id } : {}),
     ...(types.length ? { types } : {}),
     ...(b.ranged ? { ranged: true } : {}),
     ...(b.melee ? { melee: true } : {}),
+    ...(flair ? { flair, tier: tierOf((b.parts ?? []).reduce((n, p) => n + (p.amount ?? 0), 0)) } : {}),
+    ...(!made && roll?.crit ? { crit: true } : !made && roll?.natural === 1 ? { fumble: true } : {}),
     ...(darts && b.darts ? { many: Math.min(12, b.darts) } : {}),
   });
   return s.success ? s.data : undefined;
@@ -306,7 +312,7 @@ export function bridge(env: Env): Bridge {
         if (e.kind === "pc") return { ...who, ...(e.characterId ? { characterId: e.characterId } : {}) };
         const size = e.creature ? sizes.get(e.creature) : undefined;
         const own = e.creature ? defenses.get(e.creature) : e.custom ? defensesOf(e.custom) : undefined;
-        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}), ...(e.used || e.reactionUsed ? { used: { ...e.used, ...(e.reactionUsed ? { reaction: true } : {}) } } : {}) };
+        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), ...((held) => (held.length ? { held } : {}))((e.effects ?? []).flatMap((x) => (x.by && x.concentration ? [{ by: x.by, name: x.name, ...(x.from ? { from: x.from } : {}) }] : []))), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}), ...(e.used || e.reactionUsed ? { used: { ...e.used, ...(e.reactionUsed ? { reaction: true } : {}) } } : {}) };
       });
       return { ok: true, value: { id: f.id, round: f.round, turn: f.turn, seq: f.seq, order: out } satisfies Fight };
     },
@@ -323,6 +329,10 @@ export function bridge(env: Env): Bridge {
         const res = await answer(new Request(`https://companion/api/combat/${row.id}`, { method: "POST", body: JSON.stringify({ action: "summons", characterId: what.character, lines: what.lines }) }), env, { email: u.email, admin: true });
         return res.ok ? { ok: true, value: {} } : { ok: false, error: "refused" };
       }
+      if (what.do === "release") {
+        const res = await answer(new Request(`https://companion/api/combat/${row.id}`, { method: "POST", body: JSON.stringify({ action: "release", characterId: what.character, ...(what.keep ? { keep: what.keep } : {}) }) }), env, { email: u.email, admin: true });
+        return res.ok ? { ok: true, value: {} } : { ok: false, error: "refused" };
+      }
       if (what.do !== "begin" && what.do !== "next" && what.do !== "prev") {
         // One after the other: each on the combat as the one before it left it.
         const changes: MonsterChange[] = what.do === "many" ? what.changes : [what];
@@ -331,7 +341,9 @@ export function bridge(env: Env): Bridge {
         for (const c of changes) {
           const e = order.find((x) => x.key === c.key && x.kind === "monster");
           const to = e && settled(e, c);
-          const res = to ? await ask({ action: "monster", key: c.key, ...to, ...(c.do === "hurt" && e?.form ? { over: Math.max(0, c.amount - (e.temp ?? 0) - (e.hp ?? 0)) } : {}) }) : undefined;
+          const spell = c.do === "conditions" ? c.held : undefined;
+          const kept = spell && { effects: [...(e?.effects ?? []).filter((x) => x.name !== spell.name), { id: `named:${spell.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 60), name: spell.name, from: spell.name, by: spell.by, concentration: true, condition: spell.gives }] };
+          const res = to ? await ask({ action: "monster", key: c.key, ...to, ...kept, ...(c.do === "hurt" && e?.form ? { over: Math.max(0, c.amount - (e.temp ?? 0) - (e.hp ?? 0)) } : {}) }) : undefined;
           if (res?.ok) order = ((await res.json()) as { order: CombatEntry[] }).order;
           else missed++;
         }

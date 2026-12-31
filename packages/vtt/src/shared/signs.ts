@@ -18,7 +18,38 @@ export const SIGNS: Record<string, { d: string; color: number }> = {
 };
 /** Something the DM wrote themselves. */
 const OTHER = { color: 0x55607a, d: "M12 5.500V13M12 17.500V18.200" };
+/** How it stands, besides its conditions: what it keeps up, and how near death it is. */
+const STATES: typeof SIGNS = {
+  concentrating: { color: 0x7050d8, d: "M12 3.500 14.300 9.700 20.500 12 14.300 14.300 12 20.500 9.700 14.300 3.500 12 9.700 9.700ZM12 11.500V12.500" },
+  dying: { color: 0xb0101e, d: "M5.500 11A6.500 6.500 0 0 1 18.500 11V14.500L16 16.500V20H8V16.500L5.500 14.500ZM9.500 11V12.500M14.500 11V12.500M12 20V17.500" },
+  down: { color: 0x7a1420, d: "M5.500 11A6.500 6.500 0 0 1 18.500 11V14.500L16 16.500V20H8V16.500L5.500 14.500ZM9.500 11V12.500M14.500 11V12.500M12 20V17.500" },
+  stable: { color: 0x2f8a57, d: "M3.500 12.500H8L10.300 6.500 13.500 18 15.500 12.500H20.500" },
+  dead: { color: 0x23262f, d: "M12 4V20M7 9H17" },
+};
+/** What's switched on: by its name, the picture that says it best. */
+const ON: [RegExp, { d: string; color: number }][] = [
+  [/boots of speed|haste|speed|swift|agility|step of/, { color: 0xc98a12, d: "M9 4V13L18.500 16V19H6V4ZM3 8H5M3 12H5M13 11 18 7M13.500 13 20 10.500" }],
+  [/wing|fly|flight|broom/, { color: 0x3f8fb0, d: "M4 18C5 9 11 5 20.500 5C19 8 17.500 9.500 15 10.500 16 11 16.500 11 17 11 15 14 13 14.500 10.500 14.500 9 17 7 18 4 18Z" }],
+  [/shield|ward|dodg|armor|invulner|bulwark|parry/, { color: 0x3b6fb5, d: "M12 3.500 19 6V11.500C19 16 16 19 12 20.500 8 19 5 16 5 11.500V6Z" }],
+  [/rag(e|ing)|frenz|reckless|dread|might/, { color: 0xb8341c, d: "M12 3.500C13 8 18 10 18 15A6 6 0 0 1 6 15C6 12.500 7.500 11 8.500 9.500 9 11 9.500 12 10.500 12 11.500 9.500 11 6 12 3.500Z" }],
+  [/sword|weapon|blade|maul|tongue|smite|oathbow/, { color: 0x8c6a1d, d: "M18.500 4.500 9 14M18.500 4.500V8.500L11 16M18.500 4.500H14.500L8 11.500M6.500 11.500 12.500 17.500M9 14.500 4.500 19" }],
+  [/shadow|hidden|hide|cloak|veil|umbral|ghost|night/, { color: 0x43386e, d: "M16.500 4.500A8 8 0 1 0 19.500 15.500 7 7 0 0 1 16.500 4.500Z" }],
+];
+const ON_OTHER = { color: 0x9a6d12, d: "M12 3.500V8M12 16V20.500M3.500 12H8M16 12H20.500M6 6 9 9M15 15 18 18M18 6 15 9M9 15 6 18" };
+/** Said before the name of what's switched on. */
+export const ON_NOW = "on: ";
+export const KEEPING = "concentrating: ";
+/** What a creature's own numbers say of it, as signs. `saves`: a character's, at 0 hit points. */
+export function statesOf(n: { hp: number; max: number; concentration?: string | undefined; on?: readonly string[] | undefined; saves?: { failures: number; stable: boolean } | undefined }): string[] {
+  const down = n.hp > 0 || n.max <= 0 ? [] : [!n.saves ? "down" : n.saves.failures >= 3 ? "dead" : n.saves.stable ? "stable" : "dying"];
+  return [...down, ...(n.concentration ? [`${KEEPING}${n.concentration}`] : []), ...(n.on ?? []).map((o) => `${ON_NOW}${o}`)].map((s) => s.slice(0, 60));
+}
 /** "Exhaustion 3" and "exhaustion" are the same sign. */
-export const signOf = (condition: string) => SIGNS[condition.toLowerCase().split(/[\s(:]/)[0]!] ?? OTHER;
+export const signOf = (sign: string) => {
+  const s = sign.toLowerCase();
+  if (s.startsWith(ON_NOW)) return ON.find(([r]) => r.test(s.slice(ON_NOW.length)))?.[1] ?? ON_OTHER;
+  const first = s.split(/[\s(:]/)[0]!;
+  return SIGNS[first] ?? STATES[first] ?? OTHER;
+};
 /** Someone stands in an aura: two rings, in its colour. */
 export const RINGS = "M12 5A7 7 0 0 1 12 19 7 7 0 0 1 12 5ZM12 9.500A2.500 2.500 0 0 1 12 14.500 2.500 2.500 0 0 1 12 9.500Z";

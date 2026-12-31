@@ -50,8 +50,8 @@ export class Opened extends OpenCharacters {
         for (let n = cb.dashes; n !== what.dashes; n += Math.sign(what.dashes - n)) say(log.record("useEconomy", { kind: "action", amount: Math.sign(what.dashes - n), dash: true }));
         if (what.moved !== cb.moved) say(log.record("useEconomy", { kind: "move", amount: what.moved - cb.moved }));
       }
-    } else if (what.on) say(log.record("addEffect", { instanceId: crypto.randomUUID(), effect: `condition:${what.name}`, from: "your DM" }));
-    else for (const e of log.character.effects.filter((e) => e.effect !== "custom" && this.registry.effectId(e.effect) === `condition:${what.name}`)) say(log.record("removeEffect", { instanceId: e.id }));
+    } else if (what.on) say(log.record("addEffect", { instanceId: crypto.randomUUID(), effect: `condition:${what.name}`, from: what.from ?? "your DM" }));
+    else for (const e of log.character.effects.filter((e) => e.effect !== "custom" && this.registry.effectId(e.effect) === `condition:${what.name}` && (!what.from || e.from === what.from))) say(log.record("removeEffect", { instanceId: e.id }));
     return { ops: log.operations.map(({ id, at, type, payload }) => CharacterOp.parse({ id, at, type, payload })), before, after: look(), notes };
   }
   /** S1: the same to one beside it: a summoned creature or a companion, with the companion app's own operations. */

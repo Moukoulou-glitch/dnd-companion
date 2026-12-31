@@ -467,6 +467,8 @@ export class MessagesApi {
   /** `key`: the turn of those it summoned, not its own. */
   combatEndTurn = (id: string, characterId: string, key?: string) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "end-turn", characterId, ...(key ? { key } : {}) }) });
   /** S1: those who fight beside a character now, all of them. */
+  /** What a character's concentration held on monsters ends. `keep`: what they concentrate on now. */
+  combatRelease = (id: string, characterId: string, keep?: string) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "release", characterId, ...(keep ? { keep } : {}) }) });
   combatSummons = (id: string, characterId: string, lines: unknown[]) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "summons", characterId, lines }) });
   send = (body: string, language?: string) => this.call<{ id: string; at: number }>("/api/messages", { method: "POST", body: JSON.stringify({ body, ...(language ? { language } : {}) }) });
   markRead = () => this.call<{ read: boolean }>("/api/messages", { method: "POST", body: JSON.stringify({ read: true }) });

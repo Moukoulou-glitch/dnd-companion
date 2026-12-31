@@ -80,6 +80,8 @@ export interface AskAttack {
 export interface AskDamage {
   kind: "damage";
   what: string;
+  /** Sneak Attack or a smite is in it: the tabletop shows it. */
+  flair?: "sneak" | "smite";
   parts: { amount: number; type?: string }[];
   magical?: boolean;
   fromSpell?: boolean;

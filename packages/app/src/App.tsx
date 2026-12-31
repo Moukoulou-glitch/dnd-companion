@@ -760,6 +760,19 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.character?.concentration?.rounds, s.character?.concentration?.minutes, s.character?.partyLinks]);
 
+  // What my concentration held on the DM's monsters (Web's restrained) ends with it, in the DM's combat.
+  const heldUp = useRef<{ id: string; spell: string } | undefined>(undefined);
+  useEffect(() => {
+    const ch = s.character;
+    const was = heldUp.current;
+    const now = ch?.concentration;
+    heldUp.current = ch && now ? { id: ch.id, spell: now.spell } : undefined;
+    if (!ch || !was || was.id !== ch.id || was.spell === now?.spell) return;
+    const e = encs.encounters.find((x) => x.order.some((o) => o.characterId === ch.id));
+    if (e) void encounterApi.combatRelease(e.id, ch.id, now?.name).then(() => encs.refresh());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.character?.id, s.character?.concentration?.spell]);
+
   // My concentration spells' effects on party members (Bless on a friend): when the concentration ends, they end there.
   const unlinking = useRef(new Set<string>());
   useEffect(() => {
@@ -1750,6 +1763,8 @@ export function App() {
         <>
           {list.map((x) => {
             const t = x.turn!;
+            // My own spell, and I'm in it: my own DC.
+            const own = !x.turn!.dc && live.current.character?.concentration?.spell === x.id.replace(/^effect:/, "spell:") ? Math.max(0, ...live.current.sheet!.spellcasting.map((c) => c.saveDc.total)) || undefined : undefined;
             const ab = t.save?.ability;
             const ended = () => {
               live.current.act("removeEffect", { instanceId: x.instanceId }, `${x.name} ends.`);
@@ -1786,9 +1801,9 @@ export function App() {
               const base = t.save?.check ? live.current.sheet!.abilityChecks?.[ab] : live.current.sheet!.saves[ab];
               if (!base) return;
               openRoll(`${x.name}: ${ABILITY_NAMES[ab]} ${t.save?.check ? "check" : "save"}`, base, undefined, {
-                ...(x.turn?.dc ? { dc: x.turn.dc } : {}),
+                ...(x.turn?.dc ?? own ? { dc: x.turn?.dc ?? own! } : {}),
                 onTotal: (n) => {
-                  const dc = live.current.sheet?.effects.find((y) => y.instanceId === x.instanceId)?.turn?.dc;
+                  const dc = live.current.sheet?.effects.find((y) => y.instanceId === x.instanceId)?.turn?.dc ?? own;
                   // With the DC known the app decides; without it, the player says.
                   setTimeout(() => {
                     if (dc) decide(n >= dc, n);
@@ -1827,8 +1842,8 @@ export function App() {
                 {t.save && (
                   <NumberStep
                     label="The caster's DC"
-                    sub={x.turn?.dc ? "kept on the tag" : "type it once; it's kept"}
-                    value={x.turn?.dc ?? 0}
+                    sub={x.turn?.dc ? "kept on the tag" : own ? "your own spell's" : "type it once; it's kept"}
+                    value={x.turn?.dc ?? own ?? 0}
                     min={0}
                     max={40}
                     onChange={(n) => live.current.act("updateEffect", { instanceId: x.instanceId, dc: n }, n ? `${x.name}: DC ${n}.` : `${x.name}: DC forgotten.`)}
@@ -7092,7 +7107,7 @@ export function App() {
       from: standsAs(ch.id, by),
       reach: spell ? reachIn(spell.range, attack.mode !== "melee") : attackReach(attack).reach,
       ...(spell?.id === "spell:spiritual-weapon" ? weaponStands(ch.id) : {}),
-      onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean) => {
+      onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean, flair?: "sneak" | "smite") => {
         if (id.startsWith("m:")) {
           // C4: on a monster: the DM applies it (its resistances and immunities are theirs).
           const inst = live.current.character?.inventory.find((i) => i.id === attack.itemInstanceId);
@@ -7102,7 +7117,7 @@ export function App() {
           const clean = parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
           const foe = fs.find((f) => f.key === id)?.name ?? "it";
           void asksLive.current
-            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(attack.mode === "melee" ? { melee: true } : isSpell ? {} : { ranged: true }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
+            .create(ch.id, id, { kind: "damage", what: attack.name, ...(flair ? { flair } : {}), parts: clean, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(attack.mode === "melee" ? { melee: true } : isSpell ? {} : { ranged: true }), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
             .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean.reduce((n, p) => n + p.amount, 0)} damage to ${foe}, for your DM to apply.`, canUndo: false }));
           return;
         }
@@ -7145,7 +7160,7 @@ export function App() {
         // Something they can use on taking it (Stone's Endurance, Hellish Rebuke): they get their moment first.
         if (m && damageOptions(m.sheet, { parts: clean2, ranged, melee }).length) {
           void asksLive.current
-            .create(ch.id, id, { kind: "damage", what: attack.name, parts: clean2, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : {}), ...(melee ? { melee: true } : {}), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
+            .create(ch.id, id, { kind: "damage", what: attack.name, ...(flair ? { flair } : {}), parts: clean2, ...(magical ? { magical: true } : {}), ...(isSpell ? { fromSpell: true } : {}), ...(ranged ? { ranged: true } : {}), ...(melee ? { melee: true } : {}), ...(crit ? { crit: true } : {}), ...(spell ? { spell: { id: spell.id, name: spell.name, level: spell.level } } : {}) })
             .then((r) => live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `Not sent: ${r}` : `${attack.name}: ${clean2.reduce((n, p) => n + p.amount, 0)} damage to ${name}; they may react before it lands.${helped}${back}`, canUndo: false }));
           return;
         }

@@ -2,6 +2,8 @@
  * The companion's own rules, run in the DM's browser beside the page: from a character as saved to the numbers on
  * its token. Nothing here decides a rule; it only asks the companion's engine.
  */
+import { orbitsOf } from "./shared/circling";
+import { statesOf } from "./shared/signs";
 import packs from "virtual:content-packs";
 import { ContentRegistry, type Beside, besideOf, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
@@ -54,13 +56,17 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
   const sent = [...(sheet.effects.some((e) => e.id === "effect:spiritual-weapon") ? ["Spiritual Weapon"] : []), ...(ch.concentration && !holding && driftOf(ch.concentration.name) ? [ch.concentration.name] : [])];
   const things = sent.map((name): Beside => ({ ref: thingRef(name), name, group: thingRef(name), turn: "with", hp: 1, max: 1, temp: 0, ac: 0, size: "Medium", speeds: { fly: driftOf(name)!.feet }, senses: {}, effects: [] }));
   const all = [...beside, ...things];
+  /** Stances, and magic items at work: what somebody switched on. */
+  const lit = [...new Set([...sheet.toggles.filter((t) => t.on && !t.inverted).map((t) => t.label), ...ch.effects.flatMap((e) => (e.toggles?.length ? [sheet.effects.find((x) => x.instanceId === e.id)?.name ?? []].flat() : []))])];
   return { beside: Object.fromEntries(all.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
     ...g,
     ...(all.length ? { beside: { all: all.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: (b.ref.startsWith("f.") && driftOf(b.name)?.size) || across(b.size) })), lines: combatLines(beside) } } : {}),
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     // One that brings others with it (Unconscious: prone too) is said once.
-    signs: [...new Set(sheet.effects.flatMap((e) => (e.id.startsWith("condition:") ? [e.exhaustion ? `${e.name} ${e.exhaustion}` : e.name] : e.includes.filter((i) => i.id.startsWith("condition:")).map((i) => i.name))).map((n) => n.toLowerCase().slice(0, 60)))].slice(0, 40),
+    signs: [...new Set(sheet.effects.flatMap((e) => (e.id.startsWith("condition:") ? [e.exhaustion ? `${e.name} ${e.exhaustion}` : e.name] : e.includes.filter((i) => i.id.startsWith("condition:")).map((i) => i.name))).map((n) => n.toLowerCase().slice(0, 60))), ...statesOf({ hp: g.hp, max: g.max, concentration: g.concentration, on: lit, ...(sheet.shape ? {} : { saves: { failures: ch.deathSaves.failures, stable: ch.effects.some((e) => e.effect === "other:stable") } }) })].slice(0, 40),
+    ...((o) => (o.length ? { orbits: o } : {}))(orbitsOf(ch.inventory.map((i) => ({ names: [i.name ?? "", registry.find(i.item, "item")?.name ?? i.item], equipped: i.equipped, attuned: i.attuned })), ch.toggles)),
+    ...((o) => (o.length ? { given: o } : {}))(ch.effects.flatMap((e) => (e.effect.startsWith("condition:") && e.from ? [{ name: e.effect.slice(10), from: e.from }] : []))),
     auras: aurasOf({ concentration: ch.concentration?.spell, effects: sheet.effects, toggles: ch.toggles, features: sheet.featureTags, paladin: ch.classes.find((x) => x.class === "class:paladin")?.level ?? 0 }),
     ...(blasts.length ? { blasts } : {}),
     size: across(sheet.shape?.size ?? sheet.size.now),
@@ -107,7 +113,7 @@ function besideNumbers(b: Beside, c: SavedCharacter, owner: string): Numbers {
     ...(b.concentration ? { concentration: b.concentration } : {}),
     of: { owner: c.id, name: b.name, ...(b.creature ? { creature: b.creature } : {}) },
     active: [...names, ...hurt(b.hp, b.max)],
-    signs: conditions,
+    signs: [...conditions, ...statesOf({ hp: b.hp, max: b.max, concentration: b.concentration })],
     auras: aurasOfSpells([...names, b.concentration]),
     size: across(b.size),
     sizeWhy: [],

@@ -12,8 +12,8 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { aurasOfSpells, auraTo, within, type Standing } from "../../vtt/src/shared/auras";
-import { driftFor } from "../../vtt/src/shared/casts";
-import { lookOf, type Fx } from "../../vtt/src/shared/fx";
+import { bare, driftFor } from "../../vtt/src/shared/casts";
+import { lookOf, powerOf, type Fx } from "../../vtt/src/shared/fx";
 import { seenBy } from "../../vtt/src/shared/hazards";
 import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
@@ -1036,7 +1036,7 @@ export class RoomStore {
    * What someone sees of an attack, a save or a spell cast, on the scene before them (none: nothing of it). Only of
    * those they see: a bolt from the dark comes from nowhere, one at a hidden creature goes nowhere.
    */
-  fxFor(v: { dm: boolean; characters: string[]; look: string | null; screen?: true | undefined }, s: Omit<Struck, "to" | "kind"> & { to?: string; kind: Struck["kind"] | "cast" | "heal" }): Fx | undefined {
+  fxFor(v: { dm: boolean; characters: string[]; look: string | null; screen?: true | undefined }, s: Omit<Struck, "to" | "kind"> & { to?: string; kind: Struck["kind"] | "cast" | "heal" | "power" }): Fx | undefined {
     const id = v.dm ? v.look : this.shown();
     const row = id ? this.scene(id) : undefined;
     if (!id || !row) return undefined;
@@ -1056,15 +1056,17 @@ export class RoomStore {
     const known = lookOf(s);
     const group = this.one(`${s.from} ${s.what}`);
     if (s.kind === "cast") return a && { group: s.id, act: "cast", look: known.look, from: a };
+    if (s.kind === "power") return a && { group: s.id, act: "power", ...powerOf(s.what), from: a };
     if (s.kind === "heal") return a && { group: s.id, act: "land", look: "heal", to: a };
     if (!b) return undefined;
     const target = { ...b, ...(s.well === false ? { off: true } : {}) };
+    if (s.kind === "flair") return { group: s.id, act: s.flair ?? "sneak", look: s.flair === "smite" ? (known.look === "blade" || known.look === "arrow" || known.look === "magic" ? "radiant" : known.look) : "dark", tier: s.tier ?? 1, ...(a ? { from: a } : {}), to: target };
     if (s.kind === "darts") return { group: s.id, act: "bolt", look: "force", ...(a ? { from: a } : {}), to: target, many: s.many ?? 3 };
-    if (s.kind === "attack") return { group: s.id, act: (s.melee && !s.ranged) || weapon.length ? "strike" : "bolt", look: known.look, ...(a ? { from: a } : {}), to: target };
+    if (s.kind === "attack") return { group: s.id, act: (s.melee && !s.ranged) || weapon.length ? "strike" : "bolt", look: known.look, ...(s.crit ? { crit: true } : s.fumble ? { fumble: true } : {}), ...(a ? { from: a } : {}), to: target };
     if (!s.made) return { group: `${s.id} land`, act: "land", look: known.look, to: target };
     // Set down on the map already, where they may see it: that's where it goes off.
     const areas = this.areas(id);
-    const area = (areas.ok ? areas.value.areas : []).find((x) => (!x.on || x.mid) && x.label?.toLowerCase() === s.what.toLowerCase() && (v.dm || seenBy(x, v.screen ? undefined : v.characters)));
+    const area = (areas.ok ? areas.value.areas : []).find((x) => (!x.on || x.mid) && bare(x.label ?? "").toLowerCase() === s.what.toLowerCase() && (v.dm || seenBy(x, v.screen ? undefined : v.characters)));
     const feet = (n: number) => (n / 5) * cell;
     return {
       group,

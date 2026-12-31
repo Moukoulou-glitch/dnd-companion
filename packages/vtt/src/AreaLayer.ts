@@ -1,3 +1,4 @@
+import { bare, ofWhom } from "./shared/casts";
 import { Container, Graphics, Text } from "pixi.js";
 import type { Aura } from "./shared/auras";
 import { FLAT, type Feet } from "./shared/ground";
@@ -42,6 +43,8 @@ function hatch(g: Graphics, points: { x: number; y: number }[], apart: number) {
 
 /** One as it lies on the ground now, for what moves in it. */
 export interface Lain {
+  /** One that goes with a token by itself: its colour. */
+  color?: number | undefined;
   id: string;
   label?: string | undefined;
   from: { x: number; y: number };
@@ -95,7 +98,7 @@ export class AreaLayer {
     this.last = now;
     let more = false;
     // One the DM drew by hand for the same thing stands in for it.
-    const wanted = new Map<string, { on: string; is: Aura }>(this.auras.flatMap((x) => (this.areas.some((a) => a.on === x.on && a.label === x.is.name) ? [] : [[`${x.on} ${x.is.name} ${x.is.feet}`, x] as const])));
+    const wanted = new Map<string, { on: string; is: Aura }>(this.auras.flatMap((x) => (this.areas.some((a) => a.on === x.on && bare(a.label ?? "") === x.is.name) ? [] : [[`${x.on} ${x.is.name} ${x.is.feet}`, x] as const])));
     for (const [k, x] of wanted) this.out.set(k, { ...x, at: this.out.get(k)?.at ?? 0 });
     const auras: (SeenArea & { at: number; quiet: boolean })[] = [];
     for (const [k, x] of this.out) {
@@ -124,7 +127,7 @@ export class AreaLayer {
       }
       if (down !== "none") {
         const on = down === "all" ? l : down;
-        this.lain.push({ id: a.id, label: own ? a.id.slice(a.on!.length + 1) : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at });
+        this.lain.push({ id: a.id, label: own ? a.id.slice(a.on!.length + 1) : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at, ...(own ? { color } : {}) });
         const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle * at) : g.poly(on.corners!));
         shape().fill({ color, alpha: (quiet ? 0.07 : 0.24) * at }).stroke({ color: 0x0c1018, width: (quiet ? 3 : 5) * px, alpha: (quiet ? 0.3 : 0.55) * at, join: "round" });
         shape().stroke({ color, width: (quiet ? 1.5 : 2.5) * px, alpha: (quiet ? 0.7 : 1) * at, join: "round" });
@@ -134,7 +137,8 @@ export class AreaLayer {
         }
       }
       if (quiet) continue;
-      const words = [a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
+      // The token in its middle says the same: once is enough.
+      const words = [own ? ofWhom(a.label ?? "", who?.name) : who && who.name === a.label ? "" : a.label, l.up ? `${Math.abs(l.up)} ft ${l.up > 0 ? "up" : "down"}` : ""].filter(Boolean).join(" · ");
       if (!words) continue;
       let t = this.texts[used];
       if (!t) {

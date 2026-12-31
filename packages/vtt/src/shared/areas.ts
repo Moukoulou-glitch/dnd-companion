@@ -51,7 +51,7 @@ interface Point {
   y: number;
 }
 /** Who carries one: their place, and how many squares across they are. */
-export type Bearer = Point & { size: number; height?: number | undefined; /** How high the ground is beneath them. */ ground?: number | undefined };
+export type Bearer = Point & { size: number; name?: string | undefined; height?: number | undefined; /** How high the ground is beneath them. */ ground?: number | undefined };
 /** How tall a creature is taken to be, in feet: as it's wide. */
 const tallOf = (t: Bearer) => Math.max(0.5, t.size) * FEET_A_SQUARE;
 /** An area as it lies on the map, in its pixels. */

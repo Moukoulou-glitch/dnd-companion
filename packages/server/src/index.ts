@@ -6,7 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { against, BESIDE_ID, HAZARD_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
+import { against, heldBy, BESIDE_ID, HAZARD_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -396,6 +396,18 @@ function effectIn(v: unknown): MonsterEffect | undefined {
   }
   const rounds = int(o.rounds, 0, 1000);
   return { id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}), ...(short(o.by, 100) ? { by: short(o.by, 100)! } : {}), ...(o.concentration === true ? { concentration: true } : {}) };
+}
+/** A character stopped keeping a spell up: its effects on monsters end, with the conditions and forms they gave. Whose, of what. */
+export function letGo(entries: CombatEntry[], character: string, keep: string | undefined): { name: string; what: string[] }[] {
+  return entries.flatMap((e) => {
+    const over = e.kind === "monster" ? (e.effects ?? []).filter((x) => x.by === character && x.concentration && !heldBy(x, keep)) : [];
+    if (!over.length) return [];
+    e.effects = e.effects!.filter((x) => !over.includes(x));
+    const gone = over.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition.toLowerCase()] : []));
+    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c.toLowerCase()));
+    if (e.form?.effect && over.some((x) => x.id === e.form!.effect)) endForm(e);
+    return [{ name: e.name, what: over.map((x) => x.name) }];
+  });
 }
 /** C5b: a line in a combat's log. */
 async function logLine(env: Env, encounter: string, at: number, kind: string, text: string, dmText?: string, data?: unknown): Promise<void> {
@@ -1222,6 +1234,13 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
         const next = stepTurn(row, 1);
         if (await writeCombat(env, row, { ...next, entries: startTurnOf(row.entries, next.turn) })) {
           if (next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
+          return json({ ok: true });
+        }
+      } else if (body.value.action === "release") {
+        const let1 = letGo(entries, cid, short(body.value.keep, 120));
+        if (!let1.length) return json({ ok: true });
+        if (await writeCombat(env, row, { entries: JSON.stringify(entries) })) {
+          for (const x of let1) await logLine(env, row.id, now, "note", `${x.name}: ${x.what.join(", ")} ends with ${e.name}'s concentration.`);
           return json({ ok: true });
         }
       } else if (body.value.action === "summons") {

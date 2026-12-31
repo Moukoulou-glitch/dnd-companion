@@ -43,7 +43,10 @@ const DRIFTS: Record<string, Drift> = {
   whirlwind: { feet: 30, by: "action", size: 2 },
   "watery-sphere": { feet: 30, by: "action", size: 2 },
 };
-const own = (name: string) => ((s) => ALIKE[s] ?? s)(spellSlug(name));
+/** "Moonbeam - Lyra": a spell on the map with whose it is, and without. */
+export const ofWhom = (name: string, whose: string | undefined) => (whose ? `${name} - ${whose}` : name);
+export const bare = (label: string) => label.split(" - ")[0]!;
+const own = (name: string) => ((s) => ALIKE[s] ?? s)(spellSlug(bare(name)));
 export const driftOf = (name: string): Drift | undefined => DRIFTS[own(name)];
 /** The ref of its token beside its caster. */
 export const thingRef = (name: string) => `${FLOATS}${own(name)}`;

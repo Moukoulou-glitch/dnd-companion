@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 
-export const LOOKS = ["fire", "cold", "lightning", "thunder", "acid", "poison", "necrotic", "radiant", "force", "psychic", "nature", "dark", "heal", "ward", "magic", "arrow", "blade"] as const;
+export const LOOKS = ["fire", "cold", "lightning", "thunder", "acid", "poison", "necrotic", "radiant", "force", "psychic", "nature", "dark", "heal", "ward", "magic", "arrow", "blade", "moon"] as const;
 export const Look = z.enum(LOOKS);
 export type Look = z.infer<typeof Look>;
 /** Its main colour, and the brighter one at its heart. */
@@ -26,6 +26,7 @@ export const COLORS: Record<Look, [number, number]> = {
   magic: [0x9a8cff, 0xffffff],
   arrow: [0xe9dcc0, 0xffffff],
   blade: [0xe8eef8, 0xffffff],
+  moon: [0x9db8f2, 0xf2f6ff],
 };
 
 const Num = z.number().finite();
@@ -34,12 +35,13 @@ export const Mark = Point.extend({ size: Num, /** It missed, or its save was mad
 export type Mark = z.infer<typeof Mark>;
 /**
  * `bolt`: from one to another. `strike`: a blow beside it. `burst`: a spell goes off over some (or in `area`).
- * `land`: what came of a save, on one. `cast`: a spell cast, on its caster.
+ * `land`: what came of a save, on one. `cast`: a spell cast, on its caster. `power`: a feature or an item used, on
+ * who used it, in its `style`. `sneak`, `smite`: the damage of such a hit, as grand as its `tier`.
  */
 export const Fx = z.object({
   /** Those of one spell share it: they're drawn as one. */
   group: z.string().max(300),
-  act: z.enum(["bolt", "strike", "burst", "land", "cast"]),
+  act: z.enum(["bolt", "strike", "burst", "land", "cast", "power", "sneak", "smite"]),
   look: Look,
   from: Mark.optional(),
   to: Mark.optional(),
@@ -49,6 +51,11 @@ export const Fx = z.object({
   place: Point.optional(),
   /** How many at once (darts). */
   many: z.number().int().min(1).max(12).optional(),
+  style: z.enum(["speed", "rage", "wings", "ward", "holy", "shadow", "blade", "arcane"]).optional(),
+  tier: z.number().int().min(1).max(7).optional(),
+  /** A natural 20, a natural 1. */
+  crit: z.boolean().optional(),
+  fumble: z.boolean().optional(),
 });
 export type Fx = z.infer<typeof Fx>;
 
@@ -80,7 +87,8 @@ const KNOWN: [RegExp, Known][] = [
   [/^(vitriolic|acid-splash)/, { look: "acid", shape: "sphere", feet: 10 }],
   [/^(cloudkill|stinking-cloud)/, { look: "poison", shape: "sphere", feet: 20 }],
   [/^(circle-of-death|blight|inflict|toll-the-dead|harm|finger-of-death|vampiric|chill-touch|hunger-of)/, { look: "necrotic" }],
-  [/^(sacred-flame|guiding-bolt|moonbeam|spirit-guardians|dawn|sunbeam|sunburst|divine-|turn-undead|channel-divinity)/, { look: "radiant" }],
+  [/^moonbeam/, { look: "moon" }],
+  [/^(sacred-flame|guiding-bolt|spirit-guardians|dawn|sunbeam|sunburst|divine-|turn-undead|channel-divinity)/, { look: "radiant" }],
   [/^(magic-missile|eldritch-blast|disintegrate|spiritual-weapon|bigby)/, { look: "force" }],
   [/^synaptic-static/, { look: "psychic", shape: "sphere", feet: 20 }],
   [/^(mind-sliver|dissonant|vicious-mockery|phantasmal|tasha|hideous-laughter|confusion|fear|command|hold-|charm|suggestion|sleep|bane|hypnotic|slow|dominate|hex)/, { look: "psychic" }],
@@ -109,6 +117,23 @@ export function lookOf(s: { what?: string | undefined; spell?: string | undefine
   if (s.ranged) return { look: "arrow" };
   if (s.melee) return { look: "blade" };
   return { look: "magic", ...breath };
+}
+
+const POWERS: [RegExp, NonNullable<Fx["style"]>, Look][] = [
+  [/speed|haste|swift|step-of-the-wind|feline|surge|dash|alacrity/, "speed", "magic"],
+  [/^rage|raging|frenz|reckless|fighting-spirit|might|dread|lordly/, "rage", "fire"],
+  [/flame-tongue/, "blade", "fire"],
+  [/wing|flight|fly/, "wings", "ward"],
+  [/shadow|hidden|hide|umbral|whisper|cloak|night|shroud|veil|misty|ghost|hexblade|escape/, "shadow", "dark"],
+  [/sacred|holy|nimbus|corona|avenging|vow|radian|emissary|twilight|legend|divin|celestial|channel/, "holy", "radiant"],
+  [/shield|ward|dodg|defen|armor|invulner|bulwark|parry|shell|warding|animated/, "ward", "ward"],
+  [/blade|sword|maul|weapon|oathbow|kensei|arms-of|strike|smite/, "blade", "blade"],
+];
+/** How a feature or an item looks as it's used, by its id or name. */
+export function powerOf(what: string): { style: NonNullable<Fx["style"]>; look: Look } {
+  const s = slug(what);
+  const hit = POWERS.find(([r]) => r.test(s));
+  return hit ? { style: hit[1], look: hit[2] } : { style: "arcane", look: "magic" };
 }
 
 /** One being shown, from `at` on. */
@@ -143,18 +168,33 @@ export function spanOf(p: Pick<Playing, "over" | "reach" | "place">, cell: numbe
 
 /** Longer ago than this, a page that slept only now hears of it: it's not shown. */
 const FRESH_MS = 2 * 60_000;
-/** What's new in a sheet's log to be seen on the map: a spell cast, hit points back. */
-export function deeds(was: readonly unknown[], is: readonly unknown[], now: number): { id: string; spell?: string }[] {
-  type Op = { id?: string; type?: string; at?: string; payload?: { spell?: string; amount?: number; companion?: string; failed?: boolean } };
+/** What everyone does each turn is no news, but for these. */
+const SEEN_COMMON = /^common-(dodge|dash|disengage|hide)/;
+/** What's new in a sheet's log to be seen on the map: a spell cast, hit points back, a feature or an item used. */
+export function deeds(was: readonly unknown[], is: readonly unknown[], now: number): { id: string; spell?: string; act?: string }[] {
+  type Op = { id?: string; type?: string; at?: string; payload?: { spell?: string; amount?: number; companion?: string; failed?: boolean; action?: string; name?: string; on?: boolean } };
   const had = new Set((was as Op[]).map((o) => o.id));
   return (is as Op[]).flatMap((o) => {
     if (!o.id || had.has(o.id) || !(Math.abs(now - parseInt(o.at ?? "", 10)) < FRESH_MS)) return [];
     if (o.type === "castSpell" && o.payload?.spell && !o.payload.failed) return [{ id: o.id, spell: o.payload.spell }];
+    if (o.type === "useAction" && o.payload?.action && (!o.payload.action.startsWith("common-") || SEEN_COMMON.test(o.payload.action))) return [{ id: o.id, act: o.payload.action.slice(0, 100) }];
+    if (o.type === "toggle" && o.payload?.on && o.payload.name && !o.payload.name.endsWith("-off")) return [{ id: o.id, act: o.payload.name.slice(0, 100) }];
+    if (o.type === "useItem") return [{ id: o.id, act: "item" }];
     return o.type === "heal" && o.payload?.amount && !o.payload.companion ? [{ id: o.id }] : [];
   });
 }
 
 // ---- What stays ----
+
+/** How an aura with no way of its own stirs: gently, by its name. */
+export type Stirs = "motes" | "stars" | "wind" | "mist" | "runes";
+export function stirsAs(name: string): Stirs {
+  const s = name.toLowerCase();
+  if (/twilight|night|star/.test(s)) return "stars";
+  if (/wind|storm|alacrity/.test(s)) return "wind";
+  if (/trace|conquest|dread|shroud|wolf|bear/.test(s)) return "mist";
+  return /antimagic|circle of power|antilife|warding|sentinel/.test(s) ? "runes" : "motes";
+}
 
 export const STAYS = ["cloud", "fire", "tentacles", "web", "storm", "spirits", "light", "murk", "growth", "blades"] as const;
 export type Stays = (typeof STAYS)[number];
@@ -165,7 +205,8 @@ const LASTING: [RegExp, Stays, Look][] = [
   [/spirit guardians|spirit shroud/, "spirits", "radiant"],
   [/sleet|ice storm|storm of vengeance|snow|blizzard/, "storm", "cold"],
   [/fire|flam|lava|burn|immolat/, "fire", "fire"],
-  [/moonbeam|dawn|sunbeam|daylight|consecrat|hallow|holy/, "light", "radiant"],
+  [/moonbeam/, "light", "moon"],
+  [/dawn|sunbeam|daylight|consecrat|hallow|holy/, "light", "radiant"],
   [/darkness/, "murk", "dark"],
   [/cloud of daggers|blade barrier/, "blades", "blade"],
   [/entangle|spike growth|plant growth|thorn|vine/, "growth", "nature"],

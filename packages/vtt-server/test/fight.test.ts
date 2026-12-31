@@ -299,3 +299,39 @@ describe("5a: what each one at the table is told of it", () => {
     expect(t.store.changeToken(auto.id, { x: 5 })).toMatchObject({ value: { label: "Γριά Μάρθα" } });
   });
 });
+
+describe("what a spell holds on a monster ends with it", () => {
+  const web = (more = {}) => ({ id: "named:web", name: "Web", from: "Lyra's Web", by: "lyra", concentration: true, condition: "restrained", ...more });
+  const put = async (effects: object[], conditions: string[]) => phone(DM, "POST", `/api/admin/combat/${(await fight()).id}`, { action: "monster", key: (await monster("Goblin")).key, conditions, effects });
+  it("as its caster's app says, or the DM's map: its condition goes, others stay", async () => {
+    const id = await begun();
+    await put([web(), { id: "named:bane", name: "Bane", by: "zoe", concentration: true }], ["restrained", "prone"]);
+    expect((await monster("Goblin")).held).toEqual([{ by: "lyra", name: "Web", from: "Lyra's Web" }, { by: "zoe", name: "Bane" }]);
+    // Still kept up: nothing happens.
+    await phone(ELENI, "POST", `/api/combat/${id}`, { action: "release", characterId: "lyra", keep: "Web" });
+    expect((await monster("Goblin")).conditions).toEqual(["restrained", "prone"]);
+    expect((await phone(ELENI, "POST", `/api/combat/${id}`, { action: "release", characterId: "lyra" })).status).toBe(200);
+    expect(await monster("Goblin")).toMatchObject({ conditions: ["prone"], effects: ["Bane"] });
+    expect(JSON.stringify((await phone(DM, "GET", `/api/combat/${id}/log`)).data)).toContain("Goblin: Web ends with Lyra's concentration.");
+    await put([web()], ["restrained"]);
+    expect(await act({ do: "release", character: "lyra", keep: "Moonbeam" })).toEqual({ ok: true, value: {} });
+    expect((await monster("Goblin")).conditions).toEqual([]);
+  });
+  it("a condition another effect gives too stays; nobody else may let go for them", async () => {
+    const id = await begun();
+    await put([web(), web({ id: "named:entangle", name: "Entangle", by: "zoe" })], ["restrained"]);
+    await phone(DM, "PUT", "/api/admin/players/other@gmail.com", {});
+    expect((await phone("other@gmail.com", "POST", `/api/combat/${id}`, { action: "release", characterId: "lyra" })).status).toBeGreaterThanOrEqual(400);
+    expect((await monster("Goblin")).effects).toHaveLength(2);
+    await act({ do: "release", character: "lyra" });
+    expect(await monster("Goblin")).toMatchObject({ conditions: ["restrained"], effects: ["Entangle"] });
+  });
+  it("one an area on the map gave is kept with its spell", async () => {
+    await begun();
+    const key = (await monster("Goblin")).key;
+    await act({ do: "many", changes: [{ do: "conditions", key, conditions: ["restrained"], held: { by: "lyra", name: "Web", gives: "restrained" } }] });
+    expect(await monster("Goblin")).toMatchObject({ conditions: ["restrained"], effects: ["Web"], held: [{ by: "lyra", name: "Web" }] });
+    await act({ do: "release", character: "lyra" });
+    expect(await monster("Goblin")).toMatchObject({ conditions: [], effects: [] });
+  });
+});

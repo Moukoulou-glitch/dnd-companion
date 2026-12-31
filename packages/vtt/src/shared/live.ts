@@ -1,4 +1,5 @@
 /** What travels over a room's socket. Built for each person: what they may not see isn't in it, not marked as hidden. */
+import { Orbit, ORBITS_MAX } from "./circling";
 import { Fx } from "./fx";
 import { Fight, Landed } from "@dnd/vtt-contract";
 import { z } from "zod";
@@ -14,7 +15,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 30;
+export const LIVE_VERSION = 31;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -41,6 +42,8 @@ export const Vitals = z.object({
   shares: z.boolean().optional(),
   /** The conditions to show on its token: those a spell brings too, exhaustion with its level. */
   signs: z.array(z.string().max(60)).max(40).optional(),
+  /** What goes round it: a dancing sword. */
+  orbits: z.array(Orbit).max(ORBITS_MAX).optional(),
   /** What surrounds it. */
   auras: z.array(Aura).max(20).optional(),
 });
@@ -67,8 +70,8 @@ export const ToRoom = z.discriminatedUnion("type", [
   /** What they're measuring, for the others to see (none: no longer): shown, kept nowhere. */
   z.object({ type: z.literal("ruler"), ruler: Ruler.nullable() }).strict(),
   /** "Look here", for a moment. `focus`: everyone's map goes there; the DM's alone. */
-  /** E8, the DM's page: a character cast a spell just now, or (with none) was healed (`id`: its operation). */
-  z.object({ type: z.literal("cast"), id: z.string().max(100), character: z.string().max(210), spell: z.string().max(100).optional() }).strict(),
+  /** E8, the DM's page: a character cast a spell just now, used something (`act`), or (with neither) was healed (`id`: its operation). */
+  z.object({ type: z.literal("cast"), id: z.string().max(100), character: z.string().max(210), spell: z.string().max(100).optional(), act: z.string().max(100).optional() }).strict(),
   z.object({ type: z.literal("ping"), x: At, y: At, focus: z.literal(true).optional() }).strict(),
   /** Still here: the room checks again that this person may be. */
   z.object({ type: z.literal("here") }).strict(),

@@ -1,3 +1,6 @@
+import { useHeld } from "./useHeld";
+import { ofWhom } from "./shared/casts";
+import { statesOf } from "./shared/signs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBesides, type Away } from "./useBesides";
 import { besideRef, dmName, isOf, isThing, ownerOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
@@ -304,7 +307,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useEffect(() => windows.news("moved"), [places]);
   /** Who carries which auras, and who stands in them. */
   const carried = useMemo(
-    () => tokens.map((t): Standing => ({ id: t.id, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
+    () => tokens.map((t): Standing => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
     [tokens],
   );
   const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
@@ -501,7 +504,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   }, [campaign, scene]);
   useEffect(() => {
     // A monster's bar and shield: the combat's numbers.
-    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter?.conditions ?? t.numbers?.signs ?? [], numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
+    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter ? [...(t.fighter.conditions ?? []), ...statesOf({ hp: t.fighter.hp ?? 1, max: t.fighter.maxHp ?? 1, concentration: t.fighter.concentration })] : (t.numbers?.signs ?? []), numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
     view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(crowded.some((c) => c.id === t.id) ? { crowded: true } : {}), ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}), auras: drawnAuras.of.get(t.id) as Aura[] | undefined, within: drawnAuras.in[t.id] })), selected, group);
   }, [drawnAuras, tokens, selected, group, fight, crowded.map((c) => c.id).join()]);
   // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
@@ -540,7 +543,12 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   };
   /** S1: those beside characters, onto the map: each next to the one it's beside. */
   const besides = useBesides({ campaign, tokens, characters, numbers, fight, remove, ready: tokensRead });
-  const asked = usePlaces({ scene: scene.id, ready: tokensRead, tokens, characters, numbers, fight, spells, things: areaTools, besides });
+  const asked = usePlaces({ scene: scene.id, ready: tokensRead, tokens, characters, numbers, fight, spells, things: areaTools, besides, ended: (labels) => {
+    // The conditions it gave to characters go with it.
+    const targets = [...numbers].flatMap(([id, n]) => (n === "unread" ? [] : (n.given ?? []).filter((g) => labels.includes(g.from)).map((g) => ({ name: characters.find((c) => c.id === id)?.name ?? "", character: id, change: { do: "condition" as const, name: g.name, from: g.from, on: false } }))));
+    if (targets.length) void changes.act("hazard", targets);
+  } });
+  useHeld({ campaign, fight, numbers });
   casts.current = asked.heard;
   put1.current = (p) => {
     const o = placing;
@@ -559,7 +567,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       }
       return;
     }
-    void add({ character: o.thing.id, label: o.name.slice(0, LABEL_MAX).trim(), size: o.placing.thing!, fixed: true, color: "#2f9e8f", x: p.x, y: p.y, ...(p.area?.height ? { height: p.area.height } : {}) })
+    void add({ character: o.thing.id, label: o.called.slice(0, LABEL_MAX).trim(), size: o.placing.thing!, fixed: true, color: "#2f9e8f", x: p.x, y: p.y, ...(p.area?.height ? { height: p.area.height } : {}) })
       .then((made) => p.area && areaTools.change({ remove: [], put: [tidy({ ...p.area, id, on: made.id, x: made.x, y: made.y })] }))
       .catch(() => undefined);
   };
@@ -574,7 +582,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const placeBeside = async (all: Away[]) => {
     const thing = all.find((a) => isThing(a.id));
     const offer = thing && asked.offers.find((o) => o.thing?.id === thing.id);
-    if (thing) return startPlacing(offer ?? { key: thing.id, name: thing.name, whose: thing.whose, thing, placing: { thing: thing.size } });
+    if (thing) return startPlacing(offer ?? { key: thing.id, name: thing.name, called: ofWhom(thing.name, thing.whose), whose: thing.whose, thing, placing: { thing: thing.size } });
     try {
       for (const a of all) {
         const near = latest.current.find((t) => t.character === a.owner) ?? view.current!.middle();

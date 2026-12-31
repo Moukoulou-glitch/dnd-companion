@@ -1209,8 +1209,12 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const fxDef = bfx && !isCondition ? registry.find(bfx.effect, "effect") : undefined;
     const rounds = bfx?.rounds ?? (bfx?.minutes ? bfx.minutes * 10 : undefined);
     const how = { from: bfx?.from ?? a.fromName, by: a.fromId, ...(bfx?.concentration ? { concentration: true } : {}), ...(rounds ? { rounds } : {}) };
+    const plain = isCondition ? conditionFrom(bfx, ms).chip : undefined;
     const made: MonsterEffect | undefined = !bfx || isCondition
-      ? undefined
+      ? // A bare condition that a spell holds (Web's restrained): kept with its spell, so that it goes when that ends.
+        plain && bfx?.concentration
+        ? { id: `named:${b.what.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 60), name: b.what.slice(0, 60), from: how.from.slice(0, 60), by: a.fromId, concentration: true, condition: plain, ...(rounds && rounds <= 1000 ? { rounds } : {}) }
+        : undefined
       : fxDef
         ? effectOnMonster(fxDef, { ...how, ...(bfx.choice ? { choice: bfx.choice } : {}), ac: m.ac ?? 10, ...(def ? { creature: def } : {}) })
         : { id: `named:${bfx.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 60), name: bfx.name, from: how.from.slice(0, 60), by: a.fromId, ...(bfx.concentration ? { concentration: true } : {}), ...(rounds && rounds <= 1000 ? { rounds } : {}), ...(bfx.custom?.text ? { mods: { note: bfx.custom.text.slice(0, 300) } } : {}) };
