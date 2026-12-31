@@ -620,7 +620,7 @@ export class FxLayer {
       if (how === "wind") {
         const [dir, d] = [i % 4 ? 1 : -1, wide * (0.55 + 0.42 * own)];
         const b = a0 + dir * s * (0.5 + 0.35 * own);
-        for (let k = 0; k < 5; k++) this.embers.put(x + Math.cos(b - dir * k * 0.09) * d, y + Math.sin(b - dir * k * 0.09) * d, cell * (0.24 - k * 0.03), color, (0.6 - k * 0.11) * at, 2, b + Math.PI / 2);
+        for (let k = 0; k < 5; k++) this.embers.put(x + Math.cos(b - dir * k * 0.09) * d, y + Math.sin(b - dir * k * 0.09) * d, cell * (0.24 - k * 0.03), color, (0.44 - k * 0.08) * at, 2, b + Math.PI / 2);
       } else if (how === "mist") {
         const b = a0 + s * 0.09 * (i % 2 ? 1 : -1);
         const d = wide * (0.62 + 0.3 * own);

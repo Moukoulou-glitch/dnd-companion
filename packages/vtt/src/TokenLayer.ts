@@ -87,17 +87,19 @@ const orb = (t: { name: string; size: number }) => {
   it.addChild(g);
   return { g: new Graphics(), it };
 };
-/** The moon, not quite full. */
+/** The moon: a bright crescent, the rest of it dim. */
 const moon = (t: { size: number }) => {
-  const k = 1.15 / Math.max(1, t.size);
+  const k = 1.6 / Math.max(1, t.size);
   const it = new Container();
   const g = new Graphics();
   for (const [r, a] of [[44, 0.08], [36, 0.13], [29, 0.22]] as const) g.circle(0, 0, r * k).fill({ color: 0x9db8f2, alpha: a });
   g.circle(0, 0, 22 * k).fill(0xe9eefb);
   for (const [x, y, r] of [[-8, -9, 5], [-12, 3, 3.6], [-3, 9, 4.6], [2, -3, 3], [-4, -16, 2.2]] as const) g.circle(x * k, y * k, r * k).fill({ color: 0xb4bfdc, alpha: 0.75 });
-  // Its dark side: between its edge and a wider circle through it.
-  g.arc(0, 0, 22 * k, -Math.PI / 2, Math.PI / 2).arc(-13 * k, 0, Math.hypot(22, 13) * k, Math.atan2(22, 13), Math.atan2(-22, 13), true).fill({ color: 0x33406b, alpha: 0.92 });
+  // Its dark side: between its edge and where the light ends.
+  const edge = (wide: number, down: boolean) => Array.from({ length: 25 }, (_, i) => ((a) => [Math.cos(a) * wide * k, Math.sin(a) * 22 * k])((down ? i / 24 - 0.5 : 0.5 - i / 24) * Math.PI)).flat();
+  g.poly([...edge(22, true), ...edge(-13, false)]).fill({ color: 0x2c3963, alpha: 0.88 });
   g.circle(0, 0, 22 * k).stroke({ color: 0x0c1018, width: 2 * k });
+  g.rotation = 0.4;
   it.addChild(g);
   return { g: new Graphics(), it };
 };
@@ -486,7 +488,7 @@ export class TokenLayer {
       // Names where there's room for them; the one pointed at or selected, always (over the others).
       const named = t.id === this.selected || t.id === this.pointed;
       const low = !!pile?.at;
-      m.label.visible = named || (!low && m.label.width <= side * scale * 1.3);
+      m.label.visible = named || (!low && m.label.width <= side * scale * (t.floats === undefined ? 1.3 : 3));
       if (named) this.labels.addChild(m.label);
       m.label.position.set(Math.round(left + x * scale), Math.round(top + (y + side / 2) * scale + 2));
       more = this.fill(m, now - before) || more;
@@ -529,9 +531,9 @@ export class TokenLayer {
     const k = 1 / Math.max(1, m.token.size);
     all.forEach(({ g, is }, i) => {
       const a = -0.6 + s * (is === "stone" ? 0.9 : 0.55) + (i * 2 * Math.PI) / all.length;
-      const r = UNIT / 2 + (is === "stone" ? 10 : 15) * k;
+      const r = UNIT / 2 + (is === "stone" ? 13 : 20) * k;
       g.position.set(Math.cos(a) * r, Math.sin(a) * r + Math.sin(s * 2 + i) * 2 * k);
-      g.scale.set((is === "stone" ? 1 : 0.95) * k);
+      g.scale.set(1.15 * k);
       // The sword leans the way it goes; the shield stands up.
       g.rotation = is === "sword" ? Math.sin(s * 1.3 + i) * 0.35 + 0.35 : Math.sin(s * 1.1 + i) * 0.12;
     });
