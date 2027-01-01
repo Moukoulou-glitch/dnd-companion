@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
-import type { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, PageSave } from "../../vtt/src/shared/handouts.js";
+import type { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, NoteChange, NoteKept, NoteSave, PageSave } from "../../vtt/src/shared/handouts.js";
 import type { Diagonals } from "../../vtt/src/shared/measure.js";
 import type { Screen, Sight } from "../../vtt/src/shared/live.js";
 import type { AreasChange } from "../../vtt/src/shared/areas.js";
@@ -73,7 +73,14 @@ export function rooms() {
           page: async (id: string) => s.page(id),
           pagesFrom: async (n: number) => s.pagesFrom(n),
           savePage: async (id: string, p: PageSave) => s.savePage(id, p),
-          search: async (q: string, w: Whose | null) => s.search(q, w),
+          search: async (q: string, w: Whose | null, who?: string | null) => s.search(q, w, who),
+          note: async (id: string, w: string | null) => s.note(id, w),
+          addNote: async (w: string, c: string, n: string) => s.addNote(w, c, n),
+          saveNote: async (id: string, w: string, c: string, n: NoteSave) => s.saveNote(id, w, c, n),
+          changeNote: async (id: string, w: string, c: NoteChange) => s.changeNote(id, w, c),
+          deleteNote: async (id: string, w: string) => s.deleteNote(id, w),
+          notesFrom: async (n: number) => s.notesFrom(n),
+          noteBack: async (n: NoteKept) => s.noteBack(n),
           addFolder: async (f: NewFolder) => s.addFolder(f),
           changeFolder: async (id: string, c: FolderChange) => s.changeFolder(id, c),
           deleteFolder: async (id: string, c: Contents) => s.deleteFolder(id, c),

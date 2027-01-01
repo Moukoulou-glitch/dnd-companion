@@ -67,7 +67,7 @@ export function Scenes({ campaign }: { campaign: string }) {
   const bringBack = (file: File) =>
     long(`Bringing back ${file.name}`, async (progress, signal) => {
       const r = await restore(campaign, file, progress, signal).finally(again);
-      setNote(`Brought back: ${r.scenes.join(", ")}${r.handouts ? `, and ${r.handouts === 1 ? "a handout" : `${r.handouts} handouts`}` : ""}.${r.strangers ? ` ${r.strangers === 1 ? "One token's character isn't" : `${r.strangers} tokens' characters aren't`} in this campaign, so only the name was kept.` : ""}`);
+      setNote(`Brought back: ${r.scenes.join(", ")}${r.handouts ? `, and ${r.handouts === 1 ? "a handout" : `${r.handouts} handouts`}` : ""}${r.notes ? `, and ${r.notes === 1 ? "a player's note" : `${r.notes} players' notes`}` : ""}.${r.strangers ? ` ${r.strangers === 1 ? "One token's character isn't" : `${r.strangers} tokens' characters aren't`} in this campaign, so only the name was kept.` : ""}`);
     });
 
   if (state.is === "loading") return <p className="muted">Opening the scenes…</p>;
@@ -117,7 +117,7 @@ export function Scenes({ campaign }: { campaign: string }) {
           }}
         />
         {scenes.length > 0 && (
-          <button className="plain" disabled={!!busy} title="Every scene, and the handouts" onClick={() => keep(scenes, true)}>
+          <button className="plain" disabled={!!busy} title="Every scene, the journal and the players' notes" onClick={() => keep(scenes, true)}>
             Back up all
           </button>
         )}

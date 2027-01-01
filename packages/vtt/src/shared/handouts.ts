@@ -55,6 +55,21 @@ export type PageSave = { edition: number; doc?: Doc; secret?: Doc };
 export const Hits = z.object({ hits: z.array(z.object({ id: z.string(), where: z.enum(["name", "tag", "words", "secret"]), bit: z.string() })) });
 export type Hit = z.infer<typeof Hits>["hits"][number];
 export const SEARCH_LENGTH = 100;
+/** A player's own page: theirs to write, and the DM's to read. */
+export const NOTES_MAX = 200;
+/** `by` (the DM's lists alone): whose it is, by their characters. */
+export const Note = z.object({ id: z.string(), name: z.string(), edition: z.number(), edited: z.number(), words: z.boolean(), links: z.array(z.string()), trashed: z.number().nullable(), by: z.string().optional() });
+export type Note = z.infer<typeof Note>;
+export const NewNote = z.object({ name: z.string().trim().min(1).max(HANDOUT_NAME) }).strict();
+export const NoteChange = z.object({ name: z.string().trim().min(1).max(HANDOUT_NAME), trashed: z.boolean() }).partial().strict();
+export type NoteChange = z.infer<typeof NoteChange>;
+export const NoteSave = PageSave.omit({ secret: true }).required().strict();
+export type NoteSave = { edition: number; doc: Doc };
+/** One in a backup. `who`: its player's sign-in. */
+export const NoteKept = z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/), who: z.string().min(1).max(320), by: z.string().max(1000), name: z.string().trim().min(1).max(HANDOUT_NAME), doc: DocIn, edited: z.number().int().min(0) }).strict();
+export type NoteKept = { id: string; who: string; by: string; name: string; doc: Doc; edited: number };
+export const NOTES_FILE = "notes/notes.json";
+export const NotesBackup = z.object({ format: z.literal("tabletop-notes"), version: z.literal(1), notes: z.array(NoteKept) });
 /** The one before everyone's eyes now. `at`: when, so that the same one shown again opens again. */
 export const Showing = z.object({ id: z.string(), at: z.number() });
 export type Showing = z.infer<typeof Showing>;

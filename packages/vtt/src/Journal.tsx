@@ -4,15 +4,17 @@ import { api, type ApiError } from "./api";
 import { HandoutPage, names } from "./HandoutPage";
 import { makePicture } from "./makePicture";
 import { EMPTY, type Doc } from "./shared/doc";
-import { FOLDER_NAME, HANDOUT_NAME, TAGS_MAX, TRASH_DAYS, foldersIn, pathOf, type Contents, type Folder, type Handout, type NewHandout, type Showing } from "./shared/handouts";
+import { FOLDER_NAME, HANDOUT_NAME, TAGS_MAX, TRASH_DAYS, foldersIn, pathOf, type Contents, type Folder, type Handout, type NewHandout, type Note, type Showing } from "./shared/handouts";
 import { TEMPLATES } from "./templates";
 import { nameOf } from "./upload";
 import { addressOf } from "./PlayerJournal";
 import { asError } from "./useLoaded";
 import { useRoom } from "./useRoom";
 import { useSearch } from "./useSearch";
+import { useWords } from "./useWords";
+import { DocView, type Follow } from "./DocView";
 
-const VIEWS = { all: "All", starred: "Favourites", recent: "Recent", unfiled: "Unfiled", templates: "Templates", trash: "Trash" } as const;
+const VIEWS = { all: "All", starred: "Favourites", recent: "Recent", unfiled: "Unfiled", templates: "Templates", notes: "Players' notes", trash: "Trash" } as const;
 type View = keyof typeof VIEWS;
 const DRAGGED = "application/x-tabletop";
 const KEPT = "tabletop journal open";
@@ -28,7 +30,7 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 
 /** The campaign's library: everything written and pictured for it, in folders, with what only the DM knows beside what players may read. */
 export default function Journal({ campaign, one, at }: { campaign: string; /** The one open, from the address. */ one: string | undefined; at: string | undefined }) {
-  const [told, setTold] = useState<{ all: Handout[]; folders: Folder[]; showing: Showing | null }>();
+  const [told, setTold] = useState<{ all: Handout[]; folders: Folder[]; showing: Showing | null; notes: Note[] }>();
   const [party, setParty] = useState<{ name: string; characters: BridgeCharacter[] }>();
   const [view, setView] = useState<View>("all");
   const [tag, setTag] = useState("");
@@ -57,7 +59,7 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
     if (one && ready && matchMedia("(max-width: 800px)").matches) desk.current?.scrollIntoView();
   }, [one, ready]);
   const room = useRoom(campaign, (m) => {
-    if (m.type === "handouts") setTold({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), folders: m.folders ?? [], showing: m.showing });
+    if (m.type === "handouts") setTold({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), folders: m.folders ?? [], showing: m.showing, notes: m.notes ?? [] });
   });
   useEffect(() => {
     const stop = new AbortController();
@@ -87,7 +89,9 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
   const folders = told?.folders ?? [];
   const live = useMemo(() => all.filter((h) => h.trashed === null), [told]);
   const mine = live.filter((h) => !h.template);
-  const hits = useSearch(campaign, q, live);
+  const notes = told?.notes ?? [];
+  const hits = useSearch<Handout | Note>(campaign, q, [...live, ...notes]);
+  const note = notes.find((n) => n.id === one);
   const chosen = all.find((h) => h.id === one);
   const tags = useMemo(() => [...new Set(live.flatMap((h) => h.tags))].sort((a, b) => a.localeCompare(b)), [live]);
   /** Where a new one goes: beside the one that's open. */
@@ -177,6 +181,19 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
       </a>
     </li>
   );
+  const noteRow = (n: Note, under: string) => (
+    <li key={n.id}>
+      <a className={n.id === one ? "paper on" : "paper"} href={addressOf(campaign, n.id)} aria-current={n.id === one ? "page" : undefined}>
+        <span className="mark" title="A player's note">
+          ✎
+        </span>
+        <span className="grow">
+          {n.name}
+          <span className="muted small block">{under}</span>
+        </span>
+      </a>
+    </li>
+  );
   const fits = (h: Handout) => !tag || h.tags.includes(tag);
   const tree = (parent: string | null): ReactNode => (
     <ul className="papers">
@@ -231,7 +248,7 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
       if (parent) fold(parent, true);
       setAsking({ folder: f.id, what: "name" });
     });
-  const flat: Record<Exclude<View, "all">, Handout[]> = {
+  const flat: Record<Exclude<View, "all" | "notes">, Handout[]> = {
     starred: mine.filter((h) => h.starred).sort(byName),
     recent: [...mine].sort((a, b) => b.edited - a.edited).slice(0, 30),
     unfiled: mine.filter((h) => !h.folder).sort(byName),
@@ -310,7 +327,7 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
             {(Object.keys(VIEWS) as View[]).map((v) => (
               <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
                 {VIEWS[v]}
-                {v !== "all" && v !== "recent" && flat[v].length > 0 && <span className="small"> {flat[v].length}</span>}
+                {v !== "all" && v !== "recent" && (v === "notes" ? notes : flat[v]).length > 0 && <span className="small"> {(v === "notes" ? notes : flat[v]).length}</span>}
               </button>
             ))}
           </div>
@@ -330,7 +347,7 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
             hits.length ? (
               <ul className="papers">
                 {hits.map(({ handout: h, where: w, bit }) =>
-                  row(
+                  !("to" in h) ? noteRow(h, [h.by, bit].filter(Boolean).join(": ")) : row(
                     h,
                     <span className="muted small block">
                       {bit ? [WHERE[w], bit].filter(Boolean).join(": ") : [WHERE[w], where(h)].filter(Boolean).join(" · ")}
@@ -346,6 +363,17 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
               {live.length === 0 && folders.length === 0 && <p className="muted">Nothing yet. Write a page, or drop pictures here.</p>}
               {tree(null)}
             </div>
+          ) : view === "notes" ? (
+            notes.length ? (
+              [...new Set(notes.map((n) => n.by ?? ""))].sort().map((by) => (
+                <section key={by}>
+                  <h2 className="whose">{by}</h2>
+                  <ul className="papers">{notes.filter((n) => (n.by ?? "") === by).map((n) => noteRow(n, new Date(n.edited).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })))}</ul>
+                </section>
+              ))
+            ) : (
+              <p className="muted">None yet. Your players write them in their own journal; they know that you read them.</p>
+            )
           ) : flat[view].length ? (
             <>
               {view === "trash" && <p className="muted small">Gone for good {TRASH_DAYS} days after they came here. Nobody has them meanwhile.</p>}
@@ -356,7 +384,9 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
           ))}
       </aside>
       <main className="desk" ref={desk}>
-        {chosen ? (
+        {note ? (
+          <NoteReading key={note.id} campaign={campaign} note={note} follow={(id, at) => void (location.hash = addressOf(campaign, id, at))} />
+        ) : chosen ? (
           <div className="desk-page" key={chosen.id}>
             {chosen.trashed !== null ? (
               <section className="other">
@@ -385,6 +415,26 @@ export default function Journal({ campaign, one, at }: { campaign: string; /** T
         )}
       </main>
     </div>
+  );
+}
+
+/** A player's page, as the DM reads it. */
+function NoteReading({ campaign, note: n, follow }: { campaign: string; note: Note; follow: Follow }) {
+  const { words, lost, again } = useWords(campaign, n, undefined, api.notePage);
+  return (
+    <article className="desk-page reading">
+      <h1>{n.name}</h1>
+      <p className="muted small">
+        A note of {n.by}, last written on {new Date(n.edited).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Only they can change it.
+      </p>
+      {lost && (
+        <button className="plain" onClick={again}>
+          Its words didn't load. Try again
+        </button>
+      )}
+      {words && <DocView doc={words} follow={follow} />}
+      {(!n.words || words?.content.length === 0) && <p className="muted">Nothing written yet.</p>}
+    </article>
   );
 }
 

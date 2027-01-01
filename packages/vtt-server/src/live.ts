@@ -96,7 +96,7 @@ export class Live {
     const v = s.viewer;
     const all = v.dm ? this.store.handouts() : this.store.handoutsOf(whose(v));
     const now = this.store.before();
-    const m: FromRoom = { type: "handouts", all, showing: now && all.some((h) => h.id === now.id) ? now : null, ...(v.dm ? { folders: this.store.folders() } : {}) };
+    const m: FromRoom = { type: "handouts", all, showing: now && all.some((h) => h.id === now.id) ? now : null, ...(v.dm ? { folders: this.store.folders() } : {}), ...(v.screen ? {} : { notes: this.store.notes(v.dm ? null : v.email) }) };
     // The DM's writing is saved every few seconds: a player hears only of what's theirs.
     const text = JSON.stringify(m);
     if (!always && this.papers.get(this.keyOf(s)) === text) return;

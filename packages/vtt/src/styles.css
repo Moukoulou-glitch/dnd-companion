@@ -2448,3 +2448,9 @@ span.to-page {
   font-size: 1.2rem;
   line-height: 1.55;
 }
+
+/* Whose notes these are. */
+.library .whose {
+  margin: 4px 0;
+  font-size: 1rem;
+}

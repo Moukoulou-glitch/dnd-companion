@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Bridge } from "@dnd/vtt-contract";
 import { FromRoom } from "../../vtt/src/shared/live.js";
-import { HANDOUTS_MAX, HandoutsBackup, PICTURE_BYTES, TRASH_DAYS, type Handout, type NewHandout } from "../../vtt/src/shared/handouts.js";
+import { HANDOUTS_MAX, HandoutsBackup, NOTES_MAX, PICTURE_BYTES, TRASH_DAYS, type Handout, type NewHandout } from "../../vtt/src/shared/handouts.js";
 import { handle, type Env } from "../src/index.js";
 import { Live, type Seat, type Viewer } from "../src/live.js";
 import { RoomStore } from "../src/room.js";
@@ -38,13 +38,13 @@ describe("6c: handouts", () => {
     const t = table();
     const h = t.add({ name: "The baron is the killer", doc: docOf("Burn this"), picture: t.picture() });
     const [lyra, borin, screen, dm] = [t.sit({ characters: ["lyra"] }), t.sit({ characters: ["borin"] }), t.sit({ screen: true }), t.sit({ dm: true })];
-    expect([lyra, borin, screen].map((p) => t.last(p))).toEqual(Array(3).fill({ type: "handouts", all: [], showing: null }));
+    expect([lyra, borin, screen].map((p) => t.last(p))).toEqual([{ type: "handouts", all: [], showing: null, notes: [] }, { type: "handouts", all: [], showing: null, notes: [] }, { type: "handouts", all: [], showing: null }]);
     expect(t.last(dm).all).toEqual([h]);
     expect(t.s.putBefore(h.id)).toEqual({ ok: false, error: "not-found" });
     value(t.s.changeHandout(h.id, { to: ["lyra"] }));
     value(t.s.putBefore(h.id));
     t.live.handed();
-    expect(t.last(lyra)).toEqual({ type: "handouts", all: [{ id: h.id, name: h.name, words: true, edition: 1, picture: h.picture, given: 1000, links: [] }], showing: { id: h.id, at: 1000 } });
+    expect(t.last(lyra)).toEqual({ type: "handouts", all: [{ id: h.id, name: h.name, words: true, edition: 1, picture: h.picture, given: 1000, links: [] }], showing: { id: h.id, at: 1000 }, notes: [] });
     for (const p of [borin, screen]) expect(p.got.join("")).not.toContain(h.id);
     expect(t.last(borin).showing).toBeNull();
     const gets = (who: string[] | "screen") => !!t.s.image(h.picture!.id, false, who);
@@ -152,6 +152,40 @@ describe("6c: handouts", () => {
     const late = await save(1, { doc: docOf("y") });
     expect([late.status, ((await late.json()) as { code: string }).code]).toEqual([409, "changed"]);
     expect((await save(2, { doc: { v: 1, content: [{ type: "image", attrs: { src: "x" } }] } })).status).toBe(400);
+  });
+
+  it("a player's own notes: theirs to write, the DM's to read, nobody else's to know of", async () => {
+    const made = await ask("p@x.gr", "POST", "notes", { name: "Υποψίες" });
+    expect(made.status).toBe(201);
+    const { id } = (await made.json()) as { id: string };
+    expect((await ask("p@x.gr", "PUT", `notes/${id}/page`, { edition: 0, doc: docOf("Ο βαρόνος λέει ψέματα") })).status).toBe(200);
+    expect((await ask("p@x.gr", "PUT", `notes/${id}/page`, { edition: 0, doc: docOf("older") })).status).toBe(409);
+    expect((await ask("p@x.gr", "PUT", `notes/${id}/page`, { edition: 1, doc: { v: 1, content: [{ type: "script" }] } })).status).toBe(400);
+    const read = async (who: string, path: string) => { const r = await ask(who, "GET", path); return [r.status, await r.text()] as const; };
+    expect((await read("p@x.gr", `notes/${id}/page`))[1]).toContain("ψέματα");
+    expect((await read("dm@x.gr", `notes/${id}/page`))[1]).toContain("ψέματα");
+    expect((await read("p@x.gr", "handouts/search?q=ψεματα"))[1]).toContain(id);
+    expect((await read("dm@x.gr", "handouts/search?q=ψεματα"))[1]).toContain(id);
+    // Another player, and the screen they share.
+    expect((await read("q@x.gr", `notes/${id}/page`))[0]).toBe(404);
+    for (const [who, path] of [["q@x.gr", "handouts/search?q=ψεματα"], ["dm@x.gr", "screen/handouts/search?q=ψεματα"]] as const) expect(await read(who, path)).toEqual([200, '{"hits":[]}']);
+    for (const path of ["notes/all", "notes"]) expect((await read("q@x.gr", path))[0]).toBe(405);
+    expect((await read("dm@x.gr", `screen/notes/${id}/page`))[0]).toBe(400);
+    for (const [m, path, b] of [["PUT", `notes/${id}/page`, { edition: 1, doc: docOf("x") }], ["PATCH", `notes/${id}`, { name: "x" }]] as const) expect((await ask("q@x.gr", m, path, b)).status).toBe(404);
+    await ask("q@x.gr", "DELETE", `notes/${id}`);
+    // The DM only reads.
+    for (const [m, path, b] of [["PUT", `notes/${id}/page`, { edition: 1, doc: docOf("x") }], ["PATCH", `notes/${id}`, { name: "x" }], ["DELETE", `notes/${id}`], ["POST", "notes", { name: "x" }]] as const) expect((await ask("dm@x.gr", m, path, b)).status).toBe(405);
+    const kept = JSON.parse((await read("dm@x.gr", "notes/all"))[1]) as { notes: { id: string; who: string; by: string }[] };
+    expect(kept.notes).toMatchObject([{ id, who: "p@x.gr", by: "Lyra", name: "Υποψίες" }]);
+    expect(await (await ask("dm@x.gr", "PUT", "notes/back", kept.notes[0])).json()).toEqual({ made: false });
+    expect((await ask("p@x.gr", "PUT", "notes/back", kept.notes[0])).status).toBe(405);
+    // Thrown away, the DM can't read it either.
+    expect((await ask("p@x.gr", "DELETE", `notes/${id}`)).status).toBe(400);
+    expect((await ask("p@x.gr", "PATCH", `notes/${id}`, { trashed: true })).status).toBe(200);
+    expect((await read("dm@x.gr", `notes/${id}/page`))[0]).toBe(404);
+    expect((await ask("p@x.gr", "DELETE", `notes/${id}`)).status).toBe(200);
+    expect(await (await ask("dm@x.gr", "PUT", "notes/back", kept.notes[0])).json()).toEqual({ made: true });
+    expect((await read("p@x.gr", `notes/${id}/page`))[1]).toContain("ψέματα");
   });
 });
 
@@ -328,5 +362,34 @@ describe("J2: links between pages", () => {
     expect(w.s.handouts()[0]!.links).toEqual(["old"]);
     value(w.s.changeHandout("old", { name: "New" }));
     expect(w.s.handouts()[0]!.links).toEqual(["old"]);
+  });
+});
+
+describe("N1: players' notes", () => {
+  it("over the live line only to whoever wrote them, and the DM, who's told whose they are", () => {
+    const t = table();
+    const [lyra, borin, screen, dm] = [t.sit({ email: "l@x.gr", characters: ["lyra"] }), t.sit({ email: "b@x.gr", characters: ["borin"] }), t.sit({ screen: true, email: "dm@x.gr" }), t.sit({ dm: true, email: "dm@x.gr" })];
+    const n = value(t.s.addNote("l@x.gr", "Lyra", "PLAN"));
+    value(t.s.saveNote(n.id, "l@x.gr", "Lyra, Kes", { edition: 0, doc: docOf("run") }));
+    const before = [borin.got.length, screen.got.length];
+    t.live.handed();
+    expect([borin.got.length, screen.got.length]).toEqual(before);
+    for (const p of [borin, screen]) expect(p.got.join()).not.toMatch(/PLAN|l@x/);
+    expect(t.last(lyra).notes).toEqual([{ id: n.id, name: "PLAN", edition: 1, edited: 1000, words: true, links: [], trashed: null }]);
+    expect(t.last(dm).notes).toMatchObject([{ id: n.id, by: "Lyra, Kes" }]);
+    expect(t.last(screen).notes).toBeUndefined();
+    value(t.s.changeNote(n.id, "l@x.gr", { trashed: true }));
+    t.live.handed();
+    expect([t.last(lyra).notes!.length, t.last(dm).notes!.length]).toEqual([1, 0]);
+    t.pass((TRASH_DAYS + 1) * 86_400_000);
+    value(t.s.addNote("b@x.gr", "", "other"));
+    expect(t.s.notes("l@x.gr")).toEqual([]);
+    expect(t.s.notes(null)).toMatchObject([{ by: "b@x.gr" }]);
+  });
+  it("as many as there's room for, each player's apart", () => {
+    const t = table();
+    for (let i = 0; i < NOTES_MAX; i++) value(t.s.addNote("a", "", "n"));
+    expect(t.s.addNote("a", "", "n")).toEqual({ ok: false, error: "too-many" });
+    value(t.s.addNote("b", "", "n"));
   });
 });

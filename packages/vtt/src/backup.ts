@@ -5,7 +5,7 @@ import { makeMinis } from "./minis";
 import { saveCover } from "./saveCover";
 import { Backup, FORMAT, allTiles, imageName, safeName, scenesIn, tileName } from "./shared/backup";
 import { BATCH_BYTES, BATCH_TILES, packTiles, tileCount, type Scene, type TileOf } from "./shared/table";
-import { HANDOUTS_FILE, HandoutsBackup, pathOf, pictureName, type Filed, type HandoutsKept, type Page } from "./shared/handouts";
+import { HANDOUTS_FILE, HandoutsBackup, NOTES_FILE, NotesBackup, type NoteKept, pathOf, pictureName, type Filed, type HandoutsKept, type Page } from "./shared/handouts";
 import type { z } from "zod";
 import { unzip, zip, type Entry } from "./shared/zip";
 import { tileBytes } from "./tiles";
@@ -79,6 +79,15 @@ export async function backUp(campaign: string, scenes: Scene[], progress: Progre
       entries.push({ name: pictureName(id), body: new Uint8Array(await res.arrayBuffer()) });
     }
   }
+  if (handouts) {
+    const notes: NoteKept[] = [];
+    for (let from: number | null = 0; from !== null; ) {
+      const r: Awaited<ReturnType<typeof api.notesFrom>> = await api.notesFrom(campaign, from, signal);
+      notes.push(...r.notes);
+      from = r.next;
+    }
+    if (notes.length) entries.push({ name: NOTES_FILE, body: new TextEncoder().encode(JSON.stringify({ format: "tabletop-notes", version: 1, notes }, null, 1)) });
+  }
   return new Blob(zip(entries) as Uint8Array<ArrayBuffer>[], { type: "application/zip" });
 }
 
@@ -96,6 +105,8 @@ async function firmly<T>(signal: AbortSignal, go: () => Promise<T>): Promise<T> 
 export interface Restored {
   scenes: string[];
   handouts: number;
+  /** Players' own pages that were gone, and are theirs again. */
+  notes: number;
   /** Tokens whose character isn't in this campaign: kept, by name only. */
   strangers: number;
 }
@@ -131,9 +142,15 @@ export async function restore(campaign: string, file: File, progress: Progress, 
     if (!read.success || read.data.handouts.some((h) => h.picture && !inside.has(pictureName(h.picture.id)))) throw refuse("The backup isn't whole: its handouts can't be read.");
     papers = read.data.handouts as Filed[];
   }
+  let notes: NoteKept[] = [];
+  if (inside.has(NOTES_FILE)) {
+    const read = NotesBackup.safeParse(await get(NOTES_FILE).then((b) => JSON.parse(new TextDecoder().decode(b)) as unknown).catch(() => undefined));
+    if (!read.success) throw refuse("The backup isn't whole: the players' notes can't be read.");
+    notes = read.data.notes as NoteKept[];
+  }
   const { characters } = await api.campaign(campaign, signal);
   const all = plans.reduce((n, p) => n + tileCount(p.about.map.width, p.about.map.height), 0);
-  const out: Restored = { scenes: [], strangers: 0, handouts: 0 };
+  const out: Restored = { scenes: [], strangers: 0, handouts: 0, notes: 0 };
   let sent = 0;
   for (const { folder, about } of plans) {
     const { map } = await api.startMap(campaign, { name: about.name, ...about.map }, signal);
@@ -215,6 +232,13 @@ export async function restore(campaign: string, file: File, progress: Progress, 
       // Saved, though the answer was lost.
       if (!(e instanceof ApiError) || e.code !== "changed") throw e;
     });
+  }
+  // Each to whoever wrote it, unless they still have it. Links to pages that are gone go to those just made.
+  const still = new Set(notes.length ? (await api.handouts(campaign, signal)).handouts.map((h) => h.id) : []);
+  for (const n of notes) {
+    signal.throwIfAborted();
+    const doc = relinked(n.doc, (l) => ({ ...l, id: still.has(l.id) ? l.id : (now.get(l.id) ?? l.id) }));
+    if ((await firmly(signal, () => api.noteBack(campaign, { ...n, doc }))).made) out.notes++;
   }
   progress(1);
   return out;

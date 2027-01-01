@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "./api";
+import type { ApiError } from "./api";
 import type { Doc } from "./shared/doc";
-import type { Page } from "./shared/handouts";
+import type { Page, PageSave } from "./shared/handouts";
 import { asError } from "./useLoaded";
 
 /** Saved so long after the last letter; or, for one who doesn't stop, so long after the first. */
@@ -9,6 +9,11 @@ const REST_MS = 1500;
 const MOST_MS = 10_000;
 const AGAIN_MS = 5000;
 
+/** Where its words come from and go. The same one for as long as it's the same page. */
+export interface PageIo {
+  load(signal?: AbortSignal): Promise<Page>;
+  save(p: PageSave): Promise<{ edition: number }>;
+}
 export interface PageDesk {
   page?: Page;
   /** Another number for other words than were being written: the place they're written in starts anew. */
@@ -26,8 +31,8 @@ export interface PageDesk {
   again(): void;
 }
 
-/** A document's words as the DM writes them: saved by themselves, never over what another window saved. `edition`: the newest the room has told of. */
-export function usePage(campaign: string, id: string, edition: number): PageDesk {
+/** A document's words as they're written: saved by themselves, never over what another window saved. `edition`: the newest the room has told of. */
+export function usePage(io: PageIo, edition: number): PageDesk {
   const [page, setPage] = useState<Page>();
   const [round, setRound] = useState(0);
   const [state, setState] = useState<PageDesk["state"]>("loading");
@@ -40,7 +45,7 @@ export function usePage(campaign: string, id: string, edition: number): PageDesk
   const load = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const p = await api.page(campaign, id, signal);
+        const p = await io.load(signal);
         if (signal?.aborted) return;
         // Something was written meanwhile: it isn't thrown away.
         if (Object.keys(now.current.mine).length && p.edition !== now.current.edition && now.current.edition >= 0) return void ((now.current.stuck = true), setOther(p), setState("waiting"));
@@ -56,7 +61,7 @@ export function usePage(campaign: string, id: string, edition: number): PageDesk
         setState("failed");
       }
     },
-    [campaign, id],
+    [io],
   );
   useEffect(() => {
     const stop = new AbortController();
@@ -76,7 +81,7 @@ export function usePage(campaign: string, id: string, edition: number): PageDesk
     setState("saving");
     const go = (async () => {
       try {
-        n.edition = (await api.savePage(campaign, id, { edition: n.edition, ...mine })).edition;
+        n.edition = (await io.save({ edition: n.edition, ...mine })).edition;
         setError(undefined);
         setState(Object.keys(n.mine).length ? "waiting" : "saved");
         return true;
@@ -85,7 +90,7 @@ export function usePage(campaign: string, id: string, edition: number): PageDesk
         n.mine = { ...mine, ...n.mine };
         const why = asError(e);
         if (why.code === "changed") {
-          const theirs = await api.page(campaign, id).catch(() => undefined);
+          const theirs = await io.load().catch(() => undefined);
           if (theirs) {
             n.stuck = true;
             setOther(theirs);
@@ -106,7 +111,7 @@ export function usePage(campaign: string, id: string, edition: number): PageDesk
     const ok = await go;
     n.going = undefined;
     return ok;
-  }, [campaign, id]);
+  }, [io]);
 
   const write = useCallback(
     (part: "doc" | "secret", d: Doc) => {

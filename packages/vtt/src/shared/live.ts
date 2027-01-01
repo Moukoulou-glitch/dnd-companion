@@ -4,7 +4,7 @@ import { Fx } from "./fx";
 import { Fight, Landed } from "@dnd/vtt-contract";
 import { z } from "zod";
 import { Ambient } from "./lights";
-import { Folder, SeenHandout, Handout, Showing } from "./handouts";
+import { Folder, SeenHandout, Handout, Note, Showing } from "./handouts";
 import { Looked } from "./look";
 import { SeenArea } from "./areas";
 import { SeenZone } from "./ground";
@@ -15,7 +15,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 33;
+export const LIVE_VERSION = 34;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -121,7 +121,7 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fx"), fx: Fx }),
   z.object({ type: z.literal("ping"), by: z.string(), x: z.number(), y: z.number(), focus: z.boolean().optional() }),
   /** What they have to look at, and what's before them now. The DM's: all there is, and who has it. */
-  z.object({ type: z.literal("handouts"), all: z.array(z.union([Handout, SeenHandout])), showing: Showing.nullable(), /** The DM's alone. */ folders: z.array(Folder).optional() }),
+  z.object({ type: z.literal("handouts"), all: z.array(z.union([Handout, SeenHandout])), showing: Showing.nullable(), /** The DM's alone. */ folders: z.array(Folder).optional(), /** A player's own; the DM's: everyone's. */ notes: z.array(Note).optional() }),
   /** A player's: what of a scene they've seen so far (blocks.ts), told when there's more of it. */
   z.object({ type: z.literal("seen"), scene: z.string(), bits: z.string() }),
   /** The DM's: what a player has marked of their turn, to be written on the sheet. Told to one page of the DM's alone. */

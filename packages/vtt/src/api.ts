@@ -6,7 +6,7 @@ import { Ground, type GroundChange } from "./shared/ground";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
-import { Folder, Handout, Hits, Page, PictureKept, SeenPage, type Contents, type FolderChange, type HandoutChange, type NewFolder, type NewHandout, type PageSave } from "./shared/handouts";
+import { Folder, Handout, Hits, Note, NoteKept, type NoteChange, type NoteSave, Page, PictureKept, SeenPage, type Contents, type FolderChange, type HandoutChange, type NewFolder, type NewHandout, type PageSave } from "./shared/handouts";
 import type { Diagonals } from "./shared/measure";
 import { z } from "zod";
 
@@ -97,6 +97,13 @@ export const api = {
   savePage: (c: string, id: string, p: PageSave) => call("PUT", `${of(c)}/handouts/${id}/page`, z.object({ edition: z.number() }), undefined, p),
   pagesFrom: (c: string, from: number, s?: AbortSignal) => get(`${of(c)}/handouts/pages?from=${from}`, z.object({ pages: z.array(z.object({ id: z.string(), page: Page })), next: z.number().nullable() }), s),
   searchHandouts: (c: string, q: string, s?: AbortSignal) => get(`${of(c)}/handouts/search?q=${encodeURIComponent(q)}`, Hits, s),
+  notePage: (c: string, id: string, s?: AbortSignal) => get(`${of(c)}/notes/${id}/page`, SeenPage, s),
+  addNote: (c: string, name: string) => call("POST", `${of(c)}/notes`, Note, undefined, { name }),
+  saveNote: (c: string, id: string, n: NoteSave) => call("PUT", `${of(c)}/notes/${id}/page`, z.object({ edition: z.number() }), undefined, n),
+  changeNote: (c: string, id: string, n: NoteChange) => call("PATCH", `${of(c)}/notes/${id}`, Note, undefined, n),
+  deleteNote: (c: string, id: string) => call("DELETE", `${of(c)}/notes/${id}`, Ok),
+  notesFrom: (c: string, from: number, s?: AbortSignal) => get(`${of(c)}/notes/all?from=${from}`, z.object({ notes: z.array(NoteKept), next: z.number().nullable() }), s),
+  noteBack: (c: string, n: NoteKept) => call("PUT", `${of(c)}/notes/back`, z.object({ made: z.boolean() }), undefined, n),
   addFolder: (c: string, f: NewFolder) => call("POST", `${of(c)}/handouts/folders`, Folder, undefined, f),
   changeFolder: (c: string, id: string, f: FolderChange) => call("PATCH", `${of(c)}/handouts/folders/${id}`, Folder, undefined, f),
   deleteFolder: (c: string, id: string, contents: Contents) => call("DELETE", `${of(c)}/handouts/folders/${id}?contents=${contents}`, Ok),

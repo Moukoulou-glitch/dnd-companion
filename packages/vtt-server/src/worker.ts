@@ -5,7 +5,7 @@ import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../
 import type { AreasChange } from "../../vtt/src/shared/areas";
 import type { GroundChange } from "../../vtt/src/shared/ground";
 import type { LightsChange } from "../../vtt/src/shared/lights";
-import type { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, PageSave } from "../../vtt/src/shared/handouts";
+import type { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, NoteChange, NoteKept, NoteSave, PageSave } from "../../vtt/src/shared/handouts";
 import type { Diagonals } from "../../vtt/src/shared/measure";
 import { CLOSED, LIVE_VERSION, type Screen, type Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
@@ -270,8 +270,29 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async pagesFrom(from: number) {
     return this.store.pagesFrom(from);
   }
-  async search(q: string, whose: Whose | null) {
-    return this.store.search(q, whose);
+  async search(q: string, whose: Whose | null, who?: string | null) {
+    return this.store.search(q, whose, who);
+  }
+  async note(id: string, who: string | null) {
+    return this.store.note(id, who);
+  }
+  async addNote(who: string, names: string, name: string) {
+    return this.handed(() => this.store.addNote(who, names, name));
+  }
+  async saveNote(id: string, who: string, names: string, n: NoteSave) {
+    return this.handed(() => this.store.saveNote(id, who, names, n));
+  }
+  async changeNote(id: string, who: string, c: NoteChange) {
+    return this.handed(() => this.store.changeNote(id, who, c));
+  }
+  async deleteNote(id: string, who: string) {
+    return this.handed(() => this.store.deleteNote(id, who));
+  }
+  async notesFrom(from: number) {
+    return this.store.notesFrom(from);
+  }
+  async noteBack(n: NoteKept) {
+    return this.handed(() => this.store.noteBack(n));
   }
   async savePage(id: string, p: PageSave) {
     return this.handed(() => this.store.savePage(id, p));

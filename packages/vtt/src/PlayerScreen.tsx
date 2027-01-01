@@ -10,8 +10,9 @@ import { FightList } from "./FightList";
 import { TokenHeight } from "./TokenHeight";
 import { HEIGHT_MAX, HEIGHT_MIN } from "./shared/table";
 import { HandoutView } from "./HandoutView";
+import { NotesPanel } from "./NotesPanel";
 import { Thumb } from "./HandoutsPanel";
-import type { SeenHandout, Showing } from "./shared/handouts";
+import type { Note, SeenHandout, Showing } from "./shared/handouts";
 import type { SeenDoor, SeenFight, SeenScene, SeenToken } from "./shared/live";
 import type { Drawn } from "./TokenLayer";
 import type { SeenArea } from "./shared/areas";
@@ -56,6 +57,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   /** The handout open here, and the list of them. */
   const [reading, setReading] = useState<string>();
   const [listed, setListed] = useState(false);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [noting, setNoting] = useState(false);
   const [sought, setSought] = useState("");
   const hits = useSearch(campaign, listed ? sought : "", handouts.all);
   const [choosing, setChoosing] = useState(true);
@@ -87,6 +90,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     else if (m.type === "order") setFight(m.fight);
     else if (m.type === "handouts") {
       setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [] : [h])), showing: m.showing });
+      setNotes(m.notes ?? []);
       const was = before.current;
       before.current = m.showing;
       // Put before them: it opens; put away: it closes, unless they've gone on to another.
@@ -283,8 +287,13 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         {shared && fight && <span className="scene-name">{seeing}</span>}
         {mine.length > 0 && <button onClick={find}>{mine.length === 1 ? "Find my token" : "Find my tokens"}</button>}
         {handouts.all.length > 0 && (
-          <button aria-expanded={listed} onClick={() => (ruler.setOn(false), setListed(!listed))}>
+          <button aria-expanded={listed} onClick={() => (ruler.setOn(false), setNoting(false), setListed(!listed))}>
             Handouts ({handouts.all.length})
+          </button>
+        )}
+        {!shared && (
+          <button aria-expanded={noting} onClick={() => (ruler.setOn(false), setListed(false), setNoting(!noting))}>
+            Notes
           </button>
         )}
       </div>
@@ -399,6 +408,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           <TokenHeight token={own} set={fly} label="You, over the ground (ft)" />
         </section>
       )}
+      {noting && <NotesPanel campaign={campaign} notes={notes} handouts={handouts.all} read={setReading} close={() => setNoting(false)} />}
       {listed && handouts.all.length > 0 && (
         <section className="panel" aria-label="Handouts">
           <div className="panel-head">

@@ -7,17 +7,17 @@ import { makePicture } from "./makePicture";
 import type { Linking } from "./LinkPick";
 import { headingsOf, isEmpty, linksIn, relinked, type Doc } from "./shared/doc";
 import { HANDOUT_NAME, pathOf, type Folder, type For, type Handout, type HandoutChange } from "./shared/handouts";
-import { usePage, type PageDesk } from "./usePage";
+import { PageName, PageTrouble } from "./PageBits";
+import { usePage, type PageIo } from "./usePage";
 
 const WordsEditor = lazy(() => import("./WordsEditor"));
 export type Run = (go: () => Promise<unknown>, quiet?: boolean) => Promise<void>;
 export const names = (to: string[], characters: BridgeCharacter[]) => to.map((id) => characters.find((c) => c.id === id)?.name ?? "someone who left").join(", ");
 
-const SAYS: Record<PageDesk["state"], string> = { loading: "", saved: "Saved", waiting: "Writing…", saving: "Saving…", failed: "Not saved" };
-
 /** One document as the DM has it: its name, picture and words, the notes only they read, and who it's shown to. The same on the map's panel and in the journal. */
 export function HandoutPage({ campaign, handout: h, all, folders, at, follow, showing, characters, busy, run }: { campaign: string; handout: Handout; /** Those in the trash too. */ all: Handout[]; folders: Folder[]; /** Opened at this heading. */ at?: string | undefined; follow: Follow; showing: boolean; characters: BridgeCharacter[]; busy: boolean; run: Run }) {
-  const desk = usePage(campaign, h.id, h.edition);
+  const io = useMemo((): PageIo => ({ load: (signal) => api.page(campaign, h.id, signal), save: (p) => api.savePage(campaign, h.id, p) }), [campaign, h.id]);
+  const desk = usePage(io, h.edition);
   const [name, setName] = useState(h.name);
   const [look, setLook] = useState<Doc>();
   const pick = useRef<HTMLInputElement>(null);
@@ -25,31 +25,11 @@ export function HandoutPage({ campaign, handout: h, all, folders, at, follow, sh
   const words = useRef<Doc>();
   if (desk.page && !words.current) words.current = desk.page.doc;
   useEffect(() => void (words.current = desk.page?.doc), [desk.round]);
-  // Renamed from elsewhere, while nobody's at it here.
-  const naming = useRef(false);
-  useEffect(() => {
-    if (!naming.current) setName(h.name);
-  }, [h.name]);
-  const keepName = () => {
-    naming.current = false;
-    const n = name.trim();
-    if (!n) setName(h.name);
-    else if (n !== h.name) void run(() => api.changeHandout(campaign, h.id, { name: n }), true);
-  };
-  const last = useRef({ name, had: h.name });
-  last.current = { name, had: h.name };
-  useEffect(
-    () => () => {
-      const { name, had } = last.current;
-      if (naming.current && name.trim() && name.trim() !== had) void api.changeHandout(campaign, h.id, { name: name.trim() }).catch(() => undefined);
-    },
-    [],
-  );
   const binned = h.trashed !== null;
   const live = useMemo(() => all.filter((x) => x.trashed === null), [all]);
   const linking: Linking = {
-    // The ones written last are the likeliest.
-    pages: useMemo(() => [...live].sort((a, b) => b.edited - a.edited).map((x) => ({ id: x.id, name: x.name, where: pathOf(x.folder, folders).join(" / ") })), [live, folders]),
+    // The ones written last are the likeliest, and itself the least.
+    pages: useMemo(() => [...live].sort((a, b) => Number(a.id === h.id) - Number(b.id === h.id) || b.edited - a.edited).map((x) => ({ id: x.id, name: x.name, where: pathOf(x.folder, folders).join(" / ") })), [live, folders, h.id]),
     follow,
     headings: async (id) => headingsOf((await api.page(campaign, id)).doc),
     make: async (name) => {
@@ -73,48 +53,8 @@ export function HandoutPage({ campaign, handout: h, all, folders, at, follow, sh
   const theirs = (d: Doc | undefined, to: For) => d && relinked(d, (l) => (live.some((x) => x.id === l.id && hasToo(x.to, to)) ? l : undefined));
   return (
     <div className="sheet" ref={box}>
-      <label className="stack">
-        <span className="sheet-top">
-          Name (players read it)
-          <span role="status" className={desk.state === "failed" ? "problem" : "muted small"}>
-            {SAYS[desk.state]}
-          </span>
-        </span>
-        <input className="field name" value={name} maxLength={HANDOUT_NAME} disabled={binned} onFocus={() => (naming.current = true)} onChange={(e) => setName(e.target.value)} onBlur={keepName} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-      </label>
-      {desk.state === "failed" && desk.error && (
-        <p className="problem" role="alert">
-          {desk.error.message}{" "}
-          <button className="plain" onClick={desk.again}>
-            Try again
-          </button>
-        </p>
-      )}
-      {desk.other && (
-        <section className="other" role="alert">
-          <p>
-            <strong>It was saved from another window since.</strong> Nothing more is saved here till you choose.
-          </p>
-          <div className="row">
-            <button className="btn" onClick={desk.keepMine}>
-              Keep what's here
-            </button>
-            <button className="plain" onClick={desk.takeOther}>
-              Take the other
-            </button>
-          </div>
-          <details>
-            <summary>What the other says</summary>
-            <DocView doc={desk.other.doc} />
-            {!isEmpty(desk.other.secret) && (
-              <div className="secret">
-                <p className="secret-head">Secret notes</p>
-                <DocView doc={desk.other.secret} />
-              </div>
-            )}
-          </details>
-        </section>
-      )}
+      <PageName label="Name (players read it)" name={h.name} desk={desk} off={binned} keep={(name) => run(() => api.changeHandout(campaign, h.id, { name }), true)} writing={setName} />
+      <PageTrouble desk={desk} />
       {h.picture && (
         <button className="handout-look" onClick={() => setLook(words.current)} aria-label="See it as they will" title="See it as they will">
           <img src={imageUrl(campaign, h.picture.id)} alt="" />

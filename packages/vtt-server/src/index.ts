@@ -14,7 +14,7 @@ import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
 import { DOC_LENGTH } from "../../vtt/src/shared/doc";
-import { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, PageSave, PICTURE_BYTES, SEARCH_LENGTH, type For } from "../../vtt/src/shared/handouts";
+import { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, NewNote, NoteChange, NoteKept, NoteSave, PageSave, PICTURE_BYTES, SEARCH_LENGTH, type For } from "../../vtt/src/shared/handouts";
 import { z } from "zod";
 import { Diagonals } from "../../vtt/src/shared/measure";
 import { LIVE_VERSION, Screen, Sight } from "../../vtt/src/shared/live";
@@ -55,7 +55,9 @@ async function isCampaign(env: Env, email: string, campaign: string): Promise<bo
 /** Scenes, maps and tokens: the DM's. A player may only fetch a tile or a picture, and the room says which. */
 async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string, screen = false): Promise<Response> {
   const fetches = req.method === "GET" && (what === "maps" || what === "images" || (what === "handouts" && /^\/(?:search|[0-9a-f-]{36}\/page)$/.test(rest)));
-  if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
+  // A player's own pages, theirs alone to write.
+  const notes = what === "notes" && !screen;
+  if (!(dm || fetches || notes) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
   const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
   const answer = <T>(r: RoomAnswer<T>, status = 200) =>
     r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "changed" ? fail(409, "It was saved from another window since.", "changed") : r.error === "too-many" ? fail(409, "There are as many of these here as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
@@ -97,6 +99,45 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const d = sent && Diagonals.safeParse(sent.diagonals);
     return d?.success ? answer(await room.setDiagonals(d.data)) : fail(400, "That can't be set.", "bad-request");
   }
+  /** A document's JSON, unless it's far too long. */
+  const long = async () => {
+    const sent = await bytes(DOC_LENGTH * 4 + 2000);
+    try {
+      return sent && (JSON.parse(new TextDecoder().decode(sent)) as unknown);
+    } catch {
+      return undefined;
+    }
+  };
+  const TOO_LONG = () => fail(400, "Those words can't be kept: they're too long, or something in them isn't allowed.", "bad-request");
+  if (what === "notes") {
+    const [, one, page] = /^\/([0-9a-f-]{36})(\/page)?$/.exec(rest) ?? [];
+    // The DM reads them; only to bring back a lost one from a backup does the DM write any.
+    if (dm) {
+      if (one && page && req.method === "GET") return answer(await room.note(one, null));
+      if (at === "GET /all") return json(await room.notesFrom(Math.max(0, Number(new URL(req.url).searchParams.get("from")) || 0)));
+      if (at !== "PUT /back") return fail(405, "Not allowed.", "bad-request");
+      const n = NoteKept.safeParse(await long());
+      return n.success ? answer(await room.noteBack(n.data)) : TOO_LONG();
+    }
+    if (one && page && req.method === "GET") return answer(await room.note(one, email));
+    const r = await env.COMPANION.characters(email, campaign);
+    if (!r.ok) return fail(404, "That campaign isn't one of yours.", "not-found");
+    const names = r.value.characters.filter((c) => c.mine).map((c) => c.name).join(", ");
+    if (at === "POST ") {
+      const n = NewNote.safeParse(await body());
+      return n.success ? answer(await room.addNote(email, names, n.data.name), 201) : fail(400, "That name can't be kept.", "bad-request");
+    }
+    if (one && page && req.method === "PUT") {
+      const n = NoteSave.safeParse(await long());
+      return n.success ? answer(await room.saveNote(one, email, names, n.data)) : TOO_LONG();
+    }
+    if (one && !page && req.method === "PATCH") {
+      const c = NoteChange.safeParse(await body());
+      return c.success ? answer(await room.changeNote(one, email, c.data)) : fail(400, "That name can't be kept.", "bad-request");
+    }
+    if (one && !page && req.method === "DELETE") return answer(await room.deleteNote(one, email));
+    return fail(405, "Not allowed.", "bad-request");
+  }
   if (what === "handouts") {
     const paper = /^\/([0-9a-f-]{36})\/page$/.exec(rest)?.[1];
     if (req.method === "GET" && (paper || rest === "/search")) {
@@ -105,13 +146,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
       if (whose === undefined) return fail(404, "That campaign isn't one of yours.", "not-found");
       if (paper) return dm ? answer(await room.page(paper)) : answer(await room.words(paper, whose));
       const q = (new URL(req.url).searchParams.get("q") ?? "").slice(0, SEARCH_LENGTH);
-      return json({ hits: q.trim() ? await room.search(q, whose) : [] });
+      return json({ hits: q.trim() ? await room.search(q, whose, screen ? undefined : dm ? null : email) : [] });
     }
     if (at === "GET /pages") return json(await room.pagesFrom(Math.max(0, Number(new URL(req.url).searchParams.get("from")) || 0)));
     if (paper && req.method === "PUT") {
-      const sent = await bytes(DOC_LENGTH * 4 + 1000);
-      const p = PageSave.safeParse(sent && (() => { try { return JSON.parse(new TextDecoder().decode(sent)) as unknown; } catch { return undefined; } })());
-      return p.success ? answer(await room.savePage(paper, p.data)) : fail(400, "Those words can't be kept: they're too long, or something in them isn't allowed.", "bad-request");
+      const p = PageSave.safeParse(await long());
+      return p.success ? answer(await room.savePage(paper, p.data)) : TOO_LONG();
     }
     const folder = /^\/folders(?:\/([0-9a-f-]{36}))?$/.exec(rest);
     if (folder) {
@@ -300,7 +340,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
       path = shared[1]! + shared[2]!;
     }
     const screen = !!shared;
-    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|links|shown|screen|handouts|measure)(\/.*)?$/.exec(path);
+    const room = /^\/api\/campaigns\/([0-9a-f-]{36})\/(scenes|maps|tokens|images|links|shown|screen|handouts|notes|measure)(\/.*)?$/.exec(path);
     const live = /^\/api\/campaigns\/([0-9a-f-]{36})\/live$/.exec(path);
     if (live) {
       // The page asks here the ordinary way too, to learn why a socket was refused: the reasons come first.

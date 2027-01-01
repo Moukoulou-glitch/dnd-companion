@@ -24,7 +24,7 @@ import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
 import { EMPTY, docOf, findIn, headingsOf, isEmpty, linksIn, plain, readDoc, relinked, type Doc } from "../../vtt/src/shared/doc";
-import { FOLDERS_MAX, HANDOUTS_MAX, HANDOUT_TEXT, HandoutData, PICTURE_BYTES, Showing, TRASH_DAYS, foldersIn, type Contents, type Folder, type FolderChange, type Handout, type HandoutChange, type Hit, type NewFolder, type NewHandout, type Page, type PageSave, type Picture, type SeenHandout, type SeenPage } from "../../vtt/src/shared/handouts";
+import { FOLDERS_MAX, HANDOUTS_MAX, HANDOUT_TEXT, HandoutData, NOTES_MAX, PICTURE_BYTES, Showing, TRASH_DAYS, foldersIn, type Contents, type Folder, type FolderChange, type Handout, type HandoutChange, type Hit, type NewFolder, type NewHandout, type Note, type NoteChange, type NoteKept, type NoteSave, type Page, type PageSave, type Picture, type SeenHandout, type SeenPage } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
@@ -88,7 +88,14 @@ export interface RoomApi {
   page(id: string): Promise<RoomAnswer<Page>>;
   pagesFrom(from: number): Promise<{ pages: { id: string; page: Page }[]; next: number | null }>;
   savePage(id: string, p: PageSave): Promise<RoomAnswer<{ edition: number }>>;
-  search(q: string, whose: Whose | null): Promise<Hit[]>;
+  search(q: string, whose: Whose | null, who?: string | null): Promise<Hit[]>;
+  note(id: string, who: string | null): Promise<RoomAnswer<SeenPage>>;
+  addNote(who: string, names: string, name: string): Promise<RoomAnswer<Note>>;
+  saveNote(id: string, who: string, names: string, n: NoteSave): Promise<RoomAnswer<{ edition: number }>>;
+  changeNote(id: string, who: string, c: NoteChange): Promise<RoomAnswer<Note>>;
+  deleteNote(id: string, who: string): Promise<RoomAnswer<{ ok: true }>>;
+  notesFrom(from: number): Promise<{ notes: NoteKept[]; next: number | null }>;
+  noteBack(n: NoteKept): Promise<RoomAnswer<{ made: boolean }>>;
   addFolder(f: NewFolder): Promise<RoomAnswer<Folder>>;
   changeFolder(id: string, c: FolderChange): Promise<RoomAnswer<Folder>>;
   deleteFolder(id: string, contents: Contents): Promise<RoomAnswer<{ ok: true }>>;
@@ -170,6 +177,8 @@ export class RoomStore {
     // J2: the pages each links to; and when one was given out.
     for (const [table, column, type] of [["pages", "links", "TEXT"], ["pages", "given_at", "INTEGER"], ["secrets", "links", "TEXT"]] as const)
       if (!this.rows<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    // N1: the players' own pages. `who`: the sign-in it belongs to; `names`: their characters when they last wrote.
+    sql.exec("CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, who TEXT NOT NULL, names TEXT NOT NULL, name TEXT NOT NULL, doc TEXT NOT NULL, plain TEXT NOT NULL, links TEXT NOT NULL, edition INTEGER NOT NULL, edited_at INTEGER NOT NULL, trashed_at INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
@@ -1380,11 +1389,12 @@ export class RoomStore {
     if (isEmpty(doc)) this.sql.exec("DELETE FROM secrets WHERE id = ?", id);
     else this.sql.exec("INSERT OR REPLACE INTO secrets (id, doc, plain, links) VALUES (?, ?, ?, ?)", id, JSON.stringify(doc), plain(doc), JSON.stringify(linksIn(doc)));
   }
-  /** Those with every word of `q`: in the name first, then in the words. `whose` (none: the DM): only among their own, and never in the DM's notes. */
-  search(q: string, whose: Whose | null): Hit[] {
+  /** Those with every word of `q`: in the name first, then in the words. `whose` (none: the DM): only among their own, and never in the DM's notes. `who`: that player's own pages too (null: every player's, for the DM). */
+  search(q: string, whose: Whose | null, who?: string | null): Hit[] {
     const list: (Pick<Handout, "id" | "name"> & { tags?: string[] })[] = whose === null ? this.handouts().filter((h) => h.trashed === null) : this.handoutsOf(whose);
     const words = new Map(this.rows<{ id: string; plain: string }>("SELECT id, plain FROM pages").map((r) => [r.id, r.plain]));
     const notes = whose === null ? new Map(this.rows<{ id: string; plain: string }>("SELECT id, plain FROM secrets").map((r) => [r.id, r.plain])) : undefined;
+    const own = who === undefined ? [] : this.rows<{ id: string; name: string; plain: string }>("SELECT id, name, plain FROM notes WHERE trashed_at IS NULL AND (?1 IS NULL OR who = ?1) ORDER BY edited_at DESC", who);
     const ORDER = ["name", "tag", "words", "secret"];
     return list
       .flatMap((h): Hit[] => {
@@ -1394,8 +1404,78 @@ export class RoomStore {
         }
         return [];
       })
+      .concat(
+        own.flatMap((n): Hit[] => {
+          if (findIn(n.name, q) !== undefined) return [{ id: n.id, where: "name", bit: "" }];
+          const bit = findIn(n.plain, q);
+          return bit === undefined ? [] : [{ id: n.id, where: "words", bit }];
+        }),
+      )
       .sort((a, b) => ORDER.indexOf(a.where) - ORDER.indexOf(b.where))
       .slice(0, 100);
+  }
+  /** A player's own pages, those in their trash too; `who` null, for the DM: everyone's but those, and whose each is. */
+  notes(who: string | null): Note[] {
+    return this.rows<{ id: string; who: string; names: string; name: string; links: string; edition: number; edited_at: number; trashed_at: number | null; words: number }>(
+      "SELECT id, who, names, name, links, edition, edited_at, trashed_at, edition > 0 AS words FROM notes WHERE who = ?1 OR (?1 IS NULL AND trashed_at IS NULL) ORDER BY edited_at DESC",
+      who,
+    ).map((n) => ({ id: n.id, name: n.name, edition: n.edition, edited: n.edited_at, words: !!n.words, links: JSON.parse(n.links) as string[], trashed: n.trashed_at, ...(who === null ? { by: n.names || n.who } : {}) }));
+  }
+  /** Its words: for whoever wrote it, or for the DM (`who` null) while it isn't thrown away. */
+  note(id: string, who: string | null): RoomAnswer<SeenPage> {
+    const n = this.rows<{ doc: string; edition: number }>("SELECT doc, edition FROM notes WHERE id = ?1 AND (who = ?2 OR (?2 IS NULL AND trashed_at IS NULL))", id, who)[0];
+    return n ? { ok: true, value: { edition: n.edition, doc: readDoc(JSON.parse(n.doc)) ?? EMPTY } } : { ok: false, error: "not-found" };
+  }
+  addNote(who: string, names: string, name: string): RoomAnswer<Note> {
+    this.sql.exec("DELETE FROM notes WHERE trashed_at < ?", this.now() - TRASH_DAYS * DAY);
+    if (this.notes(who).length >= NOTES_MAX) return { ok: false, error: "too-many" };
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO notes (id, who, names, name, doc, plain, links, edition, edited_at) VALUES (?, ?, ?, ?, ?, '', '[]', 0, ?)", id, who, names, name, JSON.stringify(EMPTY), this.now());
+    return this.ownNote(id, who);
+  }
+  private ownNote(id: string, who: string): RoomAnswer<Note> {
+    const n = this.notes(who).find((x) => x.id === id);
+    return n ? { ok: true, value: n } : { ok: false, error: "not-found" };
+  }
+  saveNote(id: string, who: string, names: string, { edition, doc }: NoteSave): RoomAnswer<{ edition: number }> {
+    const had = this.ownNote(id, who);
+    if (!had.ok) return had;
+    if (had.value.edition !== edition) return { ok: false, error: "changed" };
+    this.sql.exec("UPDATE notes SET doc = ?, plain = ?, links = ?, names = ?, edition = ?, edited_at = ? WHERE id = ?", JSON.stringify(doc), plain(doc), JSON.stringify(linksIn(doc)), names, edition + 1, this.now(), id);
+    return { ok: true, value: { edition: edition + 1 } };
+  }
+  changeNote(id: string, who: string, { name, trashed }: NoteChange): RoomAnswer<Note> {
+    const had = this.ownNote(id, who);
+    if (!had.ok) return had;
+    if (name !== undefined) this.sql.exec("UPDATE notes SET name = ? WHERE id = ?", name, id);
+    if (trashed !== undefined) this.sql.exec("UPDATE notes SET trashed_at = ? WHERE id = ?", trashed ? (had.value.trashed ?? this.now()) : null, id);
+    return this.ownNote(id, who);
+  }
+  /** For good: only one that's in the trash. */
+  deleteNote(id: string, who: string): RoomAnswer<{ ok: true }> {
+    const had = this.ownNote(id, who);
+    if (had.ok && had.value.trashed === null) return { ok: false, error: "bad-request" };
+    this.sql.exec("DELETE FROM notes WHERE id = ? AND who = ?", id, who);
+    return { ok: true, value: { ok: true } };
+  }
+  /** All of them whole, some at a time: for a backup. */
+  notesFrom(from: number): { notes: NoteKept[]; next: number | null } {
+    const ids = this.rows<{ id: string }>("SELECT id FROM notes WHERE trashed_at IS NULL ORDER BY id").slice(from);
+    const notes: NoteKept[] = [];
+    let size = 0;
+    for (const { id } of ids) {
+      const n = this.rows<{ who: string; names: string; name: string; doc: string; edited_at: number }>("SELECT who, names, name, doc, edited_at FROM notes WHERE id = ?", id)[0]!;
+      notes.push({ id, who: n.who, by: n.names, name: n.name, doc: readDoc(JSON.parse(n.doc)) ?? EMPTY, edited: n.edited_at });
+      size += n.doc.length;
+      if (notes.length >= 100 || size > 2_000_000) break;
+    }
+    return { notes, next: notes.length < ids.length ? from + notes.length : null };
+  }
+  /** One from a backup, to whoever wrote it: only if it's gone, never over what they have now. */
+  noteBack(n: NoteKept): RoomAnswer<{ made: boolean }> {
+    if (this.rows("SELECT id FROM notes WHERE id = ?", n.id).length) return { ok: true, value: { made: false } };
+    this.sql.exec("INSERT INTO notes (id, who, names, name, doc, plain, links, edition, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)", n.id, n.who, n.by, n.name, JSON.stringify(n.doc), plain(n.doc), JSON.stringify(linksIn(n.doc)), n.edited);
+    return { ok: true, value: { made: true } };
   }
   addFolder({ name, parent }: NewFolder): RoomAnswer<Folder> {
     const all = this.folders();
