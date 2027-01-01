@@ -1,11 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { imageUrl } from "./api";
+import { api, imageUrl } from "./api";
+import { DocView } from "./DocView";
+import type { Doc } from "./shared/doc";
 import type { SeenHandout } from "./shared/handouts";
 
-/** A handout over the map: its picture, as big as there's room for, and its words. */
-export function HandoutView({ campaign, handout: h, close }: { campaign: string; handout: SeenHandout; close: () => void }) {
+/** A handout over the map: its picture, as big as there's room for, and its words. `doc`: as the DM is writing them; else they're asked for. */
+export function HandoutView({ campaign, handout: h, doc, close }: { campaign: string; handout: SeenHandout; doc?: Doc; close: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(0);
+  const [read, setRead] = useState<Doc>();
+  const [lost, setLost] = useState(0);
+  const words = doc ?? read;
+  useEffect(() => {
+    if (doc || !h.words) return;
+    const stop = new AbortController();
+    setLost(0);
+    // Saved again while it's before them: read again, what's there staying till then.
+    api.seenPage(campaign, h.id, stop.signal).then((p) => setRead(p.doc), () => !stop.signal.aborted && setLost((n) => n + 1));
+    return () => stop.abort();
+  }, [campaign, h.id, h.edition, h.words, !doc]);
+  const again = () => void api.seenPage(campaign, h.id).then((p) => (setRead(p.doc), setLost(0)), () => setLost((n) => n + 1));
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
@@ -41,7 +55,12 @@ export function HandoutView({ campaign, handout: h, close }: { campaign: string;
           ) : (
             <img key={`${h.picture.id} ${failed}`} src={imageUrl(campaign, h.picture.id)} width={h.picture.width} height={h.picture.height} alt={h.name} onError={() => setFailed(failed + 1)} />
           ))}
-        {h.text && <p className="handout-text">{h.text}</p>}
+        {!words && h.words && (lost ? <button className="plain" onClick={again}>Its words didn't load. Try again</button> : <p className="muted handout-text">…</p>)}
+        {words && words.content.length > 0 && (
+          <div className="handout-text">
+            <DocView doc={words} />
+          </div>
+        )}
       </div>
     </div>
   );

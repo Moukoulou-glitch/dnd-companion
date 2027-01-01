@@ -8,12 +8,13 @@ import { Scenes } from "./Scenes";
 // The drawing engine comes only with the first map opened.
 const SceneScreen = lazy(() => import("./SceneScreen"));
 const PlayerScreen = lazy(() => import("./PlayerScreen"));
+const Journal = lazy(() => import("./Journal"));
 
-/** What's open is in the address (#/c/<campaign>, its /table, the DM's /s/<scene>): links to it and the Back button work. */
-function usePlace(): { campaign?: string; scene?: string; table?: true; screen?: true } {
+/** What's open is in the address (#/c/<campaign>, its /table, the DM's /s/<scene> and /journal/<page>): links to it and the Back button work. */
+function usePlace(): { campaign?: string; scene?: string; table?: true; screen?: true; journal?: true; page?: string } {
   const read = () => {
-    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36})|(\/table)|(\/screen))?$/.exec(location.hash);
-    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}), ...(m?.[3] ? { table: true as const } : {}), ...(m?.[4] ? { screen: true as const } : {}) };
+    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36})|(\/table)|(\/screen)|(\/journal)(?:\/([0-9a-f-]{36}))?)?$/.exec(location.hash);
+    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}), ...(m?.[3] ? { table: true as const } : {}), ...(m?.[4] ? { screen: true as const } : {}), ...(m?.[5] ? { journal: true as const } : {}), ...(m?.[6] ? { page: m[6] } : {}) };
   };
   const [place, setPlace] = useState(read);
   useEffect(() => {
@@ -82,6 +83,13 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
           </a>
         </p>
       )}
+      {dm && (
+        <p>
+          <a className="btn join" href={`#/c/${campaign.id}/journal`}>
+            Journal
+          </a>
+        </p>
+      )}
       {dm && <Scenes campaign={campaign.id} />}
       <h2>{dm ? "Characters" : "The party"}</h2>
       <ul className="characters">
@@ -98,7 +106,7 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
 
 export function App() {
   const [me, again] = useLoaded<VttMe>((s) => api.me(s), "me");
-  const { campaign: id, scene, table, screen } = usePlace();
+  const { campaign: id, scene, table, screen, journal, page } = usePlace();
   if (id && scene && me.is === "ready" && me.value.dm)
     return (
       <Suspense fallback={<p className="page muted">Opening the scene…</p>}>
@@ -109,6 +117,12 @@ export function App() {
     return (
       <Suspense fallback={<p className="page muted">Joining the table…</p>}>
         <PlayerScreen key={id} campaign={id} />
+      </Suspense>
+    );
+  if (id && journal && me.is === "ready" && me.value.dm)
+    return (
+      <Suspense fallback={<p className="page muted">Opening the journal…</p>}>
+        <Journal key={id} campaign={id} one={page} />
       </Suspense>
     );
   if (id && screen && me.is === "ready" && me.value.dm)

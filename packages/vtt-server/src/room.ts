@@ -23,7 +23,8 @@ import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
-import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
+import { EMPTY, docOf, findIn, isEmpty, plain, readDoc, type Doc } from "../../vtt/src/shared/doc";
+import { FOLDERS_MAX, HANDOUTS_MAX, HANDOUT_TEXT, HandoutData, PICTURE_BYTES, Showing, TRASH_DAYS, foldersIn, type Contents, type Folder, type FolderChange, type Handout, type HandoutChange, type Hit, type NewFolder, type NewHandout, type Page, type PageSave, type Picture, type SeenHandout, type SeenPage } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
@@ -32,7 +33,7 @@ export interface Sql {
 }
 /** Whose view: a player's characters, or the screen they share round a table. */
 export type Whose = string[] | "screen";
-export type RoomAnswer<T> = { ok: true; value: T } | { ok: false; error: "not-found" | "bad-request" | "incomplete" | "too-many" };
+export type RoomAnswer<T> = { ok: true; value: T } | { ok: false; error: "not-found" | "bad-request" | "incomplete" | "too-many" | "changed" };
 
 /** What the Worker asks of a room. `dm`: whether the DM asks; a player gets only what they may see. */
 export interface RoomApi {
@@ -82,7 +83,16 @@ export interface RoomApi {
   keepLink(l: NewLink): Promise<RoomAnswer<{ ok: true }>>;
   handouts(): Promise<Handout[]>;
   addPicture(body: ArrayBuffer): Promise<RoomAnswer<{ picture: string }>>;
-  addHandout(h: HandoutData): Promise<RoomAnswer<Handout>>;
+  folders(): Promise<Folder[]>;
+  words(id: string, whose: Whose | null): Promise<RoomAnswer<SeenPage>>;
+  page(id: string): Promise<RoomAnswer<Page>>;
+  pagesFrom(from: number): Promise<{ pages: { id: string; page: Page }[]; next: number | null }>;
+  savePage(id: string, p: PageSave): Promise<RoomAnswer<{ edition: number }>>;
+  search(q: string, whose: Whose | null): Promise<Hit[]>;
+  addFolder(f: NewFolder): Promise<RoomAnswer<Folder>>;
+  changeFolder(id: string, c: FolderChange): Promise<RoomAnswer<Folder>>;
+  deleteFolder(id: string, contents: Contents): Promise<RoomAnswer<{ ok: true }>>;
+  addHandout(h: NewHandout): Promise<RoomAnswer<Handout>>;
   changeHandout(id: string, change: HandoutChange): Promise<RoomAnswer<Handout>>;
   deleteHandout(id: string): Promise<RoomAnswer<{ ok: true }>>;
   putBefore(id: string | null): Promise<RoomAnswer<{ ok: true }>>;
@@ -153,6 +163,11 @@ export class RoomStore {
     // 3a: which scene the players see; characters' names and numbers as last told (the companion's, never changed here).
     // Their pictures apart from the tokens': those go when no token has them.
     sql.exec("CREATE TABLE IF NOT EXISTS handouts (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL)");
+    // J1, beside them, so that an older version still reads what it knows: their formatted words and how they're filed;
+    // and the DM's own notes, in a table no player's route reads.
+    sql.exec("CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, doc TEXT NOT NULL, plain TEXT NOT NULL, edition INTEGER NOT NULL, read_edition INTEGER NOT NULL, edited_at INTEGER NOT NULL, folder TEXT, tags TEXT, starred INTEGER, template INTEGER, trashed_at INTEGER)");
+    sql.exec("CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, doc TEXT NOT NULL, plain TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS people (character TEXT PRIMARY KEY, name TEXT, vitals TEXT)");
@@ -194,8 +209,8 @@ export class RoomStore {
     }
   }
   private rows<T>(query: string, ...values: unknown[]): T[] {
-    // Pictures aren't kept, only what's asked for all the time.
-    if (!query.startsWith("SELECT") || /\b(body|bits)\b/.test(query)) return this.sql.exec(query, ...values).toArray() as T[];
+    // Pictures and documents aren't kept, only what's asked for all the time.
+    if (!query.startsWith("SELECT") || /\b(body|bits|doc|plain)\b/.test(query)) return this.sql.exec(query, ...values).toArray() as T[];
     const key = JSON.stringify([query, values]);
     let r = this.lately.get(key) as T[] | undefined;
     if (!r) {
@@ -1261,16 +1276,143 @@ export class RoomStore {
     if (!dm && !this.table(whose).tokens.some((t) => t.image === id)) return null;
     return this.rows<{ type: string; body: ArrayBuffer }>("SELECT type, body FROM images WHERE id = ?", id)[0] ?? null;
   }
-  /** All of them, the newest first. */
+  /** All of them, the newest first, without their words. Those in the trash too: nobody has one of those. */
   handouts(): Handout[] {
-    return this.rows<{ id: string; data: string }>("SELECT id, data FROM handouts ORDER BY created_at DESC, rowid DESC").flatMap((r) => {
+    return this.rows<{ id: string; data: string; created_at: number; folder: string | null; tags: string | null; starred: number | null; template: number | null; edition: number | null; edited_at: number | null; trashed_at: number | null; secret: string | null }>(
+      "SELECT h.id, h.data, h.created_at, p.folder, p.tags, p.starred, p.template, p.edition, p.edited_at, p.trashed_at, s.id AS secret FROM handouts h LEFT JOIN pages p ON p.id = h.id LEFT JOIN secrets s ON s.id = h.id ORDER BY h.created_at DESC, h.rowid DESC",
+    ).flatMap((r) => {
       const h = HandoutData.safeParse(JSON.parse(r.data));
-      return h.success ? [{ id: r.id, ...h.data }] : [];
+      if (!h.success) return [];
+      const { text, ...of } = h.data;
+      return [{ id: r.id, ...of, words: !!text.trim(), folder: r.folder, tags: r.tags ? (JSON.parse(r.tags) as string[]) : [], starred: !!r.starred, template: !!r.template, edition: r.edition ?? 0, edited: r.edited_at ?? r.created_at, trashed: r.trashed_at, secret: !!r.secret }];
     });
   }
-  /** Those a player has to look at; the shared screen, only what's everyone's. */
+  /** Those a player has to look at; the shared screen, only what's everyone's. Named one by one: nothing else of it goes along. */
   handoutsOf(whose: Whose): SeenHandout[] {
-    return this.handouts().flatMap(({ to, ...h }) => (to === "all" || (to && whose !== "screen" && to.some((c) => whose.includes(c))) ? [h] : []));
+    // Their edition counts the words they may read: that the DM's writing secret notes doesn't show either.
+    const read = new Map(this.rows<{ id: string; read_edition: number }>("SELECT id, read_edition FROM pages").map((r) => [r.id, r.read_edition]));
+    return this.handouts().flatMap(({ id, name, picture, words, to, trashed }) => (trashed === null && (to === "all" || (to && whose !== "screen" && to.some((c) => whose.includes(c)))) ? [{ id, name, picture, words, edition: read.get(id) ?? 0 }] : []));
+  }
+  folders(): Folder[] {
+    return this.rows<Folder>("SELECT id, name, parent FROM folders ORDER BY name, id");
+  }
+  private textOf(id: string): string | undefined {
+    const r = this.rows<{ data: string }>("SELECT data FROM handouts WHERE id = ?", id)[0];
+    const h = r && HandoutData.safeParse(JSON.parse(r.data));
+    return h?.success ? h.data.text : undefined;
+  }
+  /** Its words, for a player who has it or for the DM. The secret notes aren't even read here. */
+  words(id: string, whose: Whose | null): RoomAnswer<SeenPage> {
+    if (whose !== null && !this.handoutsOf(whose).some((h) => h.id === id)) return { ok: false, error: "not-found" };
+    const text = this.textOf(id);
+    if (text === undefined) return { ok: false, error: "not-found" };
+    const r = this.rows<{ doc: string; edition: number; read_edition: number }>("SELECT doc, edition, read_edition FROM pages WHERE id = ?", id)[0];
+    const doc = r && readDoc(JSON.parse(r.doc));
+    // Written before the journal, or by an older version since: its plain words are what counts.
+    return { ok: true, value: { edition: (whose === null ? r?.edition : r?.read_edition) ?? 0, doc: doc && plain(doc).slice(0, HANDOUT_TEXT) === text ? doc : docOf(text) } };
+  }
+  /** The DM's alone. */
+  page(id: string): RoomAnswer<Page> {
+    const w = this.words(id, null);
+    if (!w.ok) return w;
+    const s = this.rows<{ doc: string }>("SELECT doc FROM secrets WHERE id = ?", id)[0];
+    return { ok: true, value: { ...w.value, secret: (s && readDoc(JSON.parse(s.doc))) ?? EMPTY } };
+  }
+  /** Every one that isn't in the trash, whole, some at a time: for a backup. */
+  pagesFrom(from: number): { pages: { id: string; page: Page }[]; next: number | null } {
+    const ids = this.handouts().filter((h) => h.trashed === null).map((h) => h.id);
+    const pages: { id: string; page: Page }[] = [];
+    let size = 0;
+    for (const id of ids.slice(from)) {
+      const p = this.page(id);
+      if (p.ok) pages.push({ id, page: p.value });
+      size += p.ok ? JSON.stringify(p.value).length : 0;
+      if (pages.length >= 100 || size > 2_000_000) break;
+    }
+    return { pages, next: from + pages.length < ids.length && pages.length ? from + pages.length : null };
+  }
+  /** Keeps its words, unless they've been saved from somewhere else since. */
+  savePage(id: string, { edition, doc, secret }: PageSave): RoomAnswer<{ edition: number }> {
+    const had = this.words(id, null);
+    if (!had.ok) return had;
+    if (had.value.edition !== edition) return { ok: false, error: "changed" };
+    this.ownPage(id, had.value);
+    this.keepPage(id, doc ?? had.value.doc, edition + 1);
+    if (doc) {
+      const { data } = this.rows<{ data: string }>("SELECT data FROM handouts WHERE id = ?", id)[0]!;
+      this.sql.exec("UPDATE handouts SET data = ? WHERE id = ?", JSON.stringify({ ...(JSON.parse(data) as HandoutData), text: plain(doc).slice(0, HANDOUT_TEXT) }), id);
+    }
+    if (secret) this.keepSecret(id, secret);
+    return { ok: true, value: { edition: edition + 1 } };
+  }
+  /** One of before the journal has no row of its own yet. */
+  private ownPage(id: string, { doc, edition }: SeenPage) {
+    if (!this.rows("SELECT id FROM pages WHERE id = ?", id).length) this.keepPage(id, doc, edition);
+  }
+  private keepPage(id: string, doc: Doc, edition: number) {
+    this.sql.exec("INSERT INTO pages (id, doc, plain, edition, read_edition, edited_at) VALUES (?1, ?2, ?3, ?4, ?4, ?5) ON CONFLICT (id) DO UPDATE SET read_edition = read_edition + (doc <> excluded.doc), doc = excluded.doc, plain = excluded.plain, edition = excluded.edition, edited_at = excluded.edited_at", id, JSON.stringify(doc), plain(doc), edition, this.now());
+  }
+  private keepSecret(id: string, doc: Doc) {
+    if (isEmpty(doc)) this.sql.exec("DELETE FROM secrets WHERE id = ?", id);
+    else this.sql.exec("INSERT OR REPLACE INTO secrets (id, doc, plain) VALUES (?, ?, ?)", id, JSON.stringify(doc), plain(doc));
+  }
+  /** Those with every word of `q`: in the name first, then in the words. `whose` (none: the DM): only among their own, and never in the DM's notes. */
+  search(q: string, whose: Whose | null): Hit[] {
+    const list: (SeenHandout & { tags?: string[] })[] = whose === null ? this.handouts().filter((h) => h.trashed === null) : this.handoutsOf(whose);
+    const words = new Map(this.rows<{ id: string; plain: string }>("SELECT id, plain FROM pages").map((r) => [r.id, r.plain]));
+    const notes = whose === null ? new Map(this.rows<{ id: string; plain: string }>("SELECT id, plain FROM secrets").map((r) => [r.id, r.plain])) : undefined;
+    const ORDER = ["name", "tag", "words", "secret"];
+    return list
+      .flatMap((h): Hit[] => {
+        for (const [where, text] of [["name", h.name], ["tag", h.tags?.join(" ") ?? ""], ["words", words.get(h.id) ?? this.textOf(h.id) ?? ""], ["secret", notes?.get(h.id) ?? ""]] as const) {
+          const bit = findIn(text, q);
+          if (bit !== undefined) return [{ id: h.id, where, bit: where === "words" || where === "secret" ? bit : "" }];
+        }
+        return [];
+      })
+      .sort((a, b) => ORDER.indexOf(a.where) - ORDER.indexOf(b.where))
+      .slice(0, 100);
+  }
+  addFolder({ name, parent }: NewFolder): RoomAnswer<Folder> {
+    const all = this.folders();
+    if (all.length >= FOLDERS_MAX) return { ok: false, error: "too-many" };
+    if (parent !== null && !all.some((f) => f.id === parent)) return { ok: false, error: "not-found" };
+    const f = { id: crypto.randomUUID(), name, parent };
+    this.sql.exec("INSERT INTO folders (id, name, parent) VALUES (?, ?, ?)", f.id, name, parent);
+    return { ok: true, value: f };
+  }
+  changeFolder(id: string, change: FolderChange): RoomAnswer<Folder> {
+    const all = this.folders();
+    const had = all.find((f) => f.id === id);
+    if (!had || (change.parent && !all.some((f) => f.id === change.parent))) return { ok: false, error: "not-found" };
+    // Not into itself, nor into one of its own.
+    if (change.parent && foldersIn(id, all).includes(change.parent)) return { ok: false, error: "bad-request" };
+    const f = { ...had, ...change };
+    this.sql.exec("UPDATE folders SET name = ?, parent = ? WHERE id = ?", f.name, f.parent, id);
+    return { ok: true, value: f };
+  }
+  /** What was in it goes one up, folders and all; or into the trash, with everything deeper. */
+  deleteFolder(id: string, contents: Contents): RoomAnswer<{ ok: true }> {
+    const all = this.folders();
+    const had = all.find((f) => f.id === id);
+    if (!had) return { ok: false, error: "not-found" };
+    if (contents === "up") {
+      this.sql.exec("UPDATE pages SET folder = ? WHERE folder = ?", had.parent, id);
+      this.sql.exec("UPDATE folders SET parent = ? WHERE parent = ?", had.parent, id);
+      this.sql.exec("DELETE FROM folders WHERE id = ?", id);
+      return { ok: true, value: { ok: true } };
+    }
+    const gone = foldersIn(id, all);
+    for (const h of this.handouts()) if (h.folder && gone.includes(h.folder)) this.changeHandout(h.id, { ...(h.trashed === null ? { trashed: true } : {}), folder: null });
+    for (const f of gone) this.sql.exec("DELETE FROM folders WHERE id = ?", f);
+    return { ok: true, value: { ok: true } };
+  }
+  /** What's been in the trash for long enough goes for good. */
+  private emptyTrash() {
+    for (const h of this.handouts()) if (h.trashed !== null && h.trashed < this.now() - TRASH_DAYS * DAY) this.forgetHandout(h.id);
+  }
+  private forgetHandout(id: string) {
+    for (const t of ["handouts", "pages", "secrets"]) this.sql.exec(`DELETE FROM ${t} WHERE id = ?`, id);
   }
   /** What's before the players now. */
   before(): Showing | null {
@@ -1294,31 +1436,50 @@ export class RoomStore {
   private dropPictures() {
     this.sql.exec("DELETE FROM pictures WHERE created_at < ? AND id NOT IN (SELECT json_extract(data, '$.picture.id') FROM handouts WHERE json_extract(data, '$.picture.id') IS NOT NULL)", this.now() - DAY);
   }
-  private hasPicture(h: HandoutData): boolean {
+  private hasPicture(h: { picture: Picture | null }): boolean {
     return !h.picture || this.rows("SELECT id FROM pictures WHERE id = ?", h.picture.id).length > 0;
   }
-  addHandout(h: HandoutData): RoomAnswer<Handout> {
-    if (this.rows<{ n: number }>("SELECT COUNT(*) AS n FROM handouts")[0]!.n >= HANDOUTS_MAX) return { ok: false, error: "too-many" };
-    if (!this.hasPicture(h)) return { ok: false, error: "bad-request" };
-    const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO handouts (id, data, created_at) VALUES (?, ?, ?)", id, JSON.stringify(h), this.now());
-    this.dropPictures();
-    return { ok: true, value: { id, ...h } };
+  private entry(id: string): Handout {
+    return this.handouts().find((h) => h.id === id)!;
   }
-  changeHandout(id: string, change: HandoutChange): RoomAnswer<Handout> {
+  addHandout({ doc = EMPTY, secret, folder = null, tags = [], starred = false, template = false, ...h }: NewHandout): RoomAnswer<Handout> {
+    this.emptyTrash();
+    if (this.rows<{ n: number }>("SELECT COUNT(*) AS n FROM handouts")[0]!.n >= HANDOUTS_MAX) return { ok: false, error: "too-many" };
+    if (!this.hasPicture(h) || (folder !== null && !this.folders().some((f) => f.id === folder))) return { ok: false, error: "bad-request" };
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO handouts (id, data, created_at) VALUES (?, ?, ?)", id, JSON.stringify({ ...h, text: plain(doc).slice(0, HANDOUT_TEXT) } satisfies HandoutData), this.now());
+    this.keepPage(id, doc, 1);
+    this.file(id, { folder, tags, starred, template });
+    if (secret) this.keepSecret(id, secret);
+    this.dropPictures();
+    return { ok: true, value: this.entry(id) };
+  }
+  private file(id: string, f: { folder: string | null; tags: string[]; starred: boolean; template: boolean }) {
+    this.sql.exec("UPDATE pages SET folder = ?, tags = ?, starred = ?, template = ? WHERE id = ?", f.folder, JSON.stringify([...new Set(f.tags)]), f.starred ? 1 : 0, f.template ? 1 : 0, id);
+  }
+  changeHandout(id: string, { folder, tags, starred, template, trashed, ...change }: HandoutChange): RoomAnswer<Handout> {
     const had = this.handouts().find((h) => h.id === id);
     if (!had) return { ok: false, error: "not-found" };
-    const { id: _, ...was } = had;
-    const h = HandoutData.safeParse({ ...was, ...change });
-    if (!h.success || !this.hasPicture(h.data)) return { ok: false, error: "bad-request" };
+    const binned = trashed ?? had.trashed !== null;
+    // In the trash it's nobody's.
+    if (binned && change.to) return { ok: false, error: "bad-request" };
+    const h = HandoutData.safeParse({ name: had.name, picture: had.picture, to: had.to, text: this.textOf(id)!, ...change, ...(binned ? { to: null } : {}) });
+    if (!h.success || !this.hasPicture(h.data) || (folder && !this.folders().some((f) => f.id === folder))) return { ok: false, error: "bad-request" };
     this.sql.exec("UPDATE handouts SET data = ? WHERE id = ?", JSON.stringify(h.data), id);
+    if ([folder, tags, starred, template, trashed].some((x) => x !== undefined)) {
+      this.ownPage(id, { doc: docOf(h.data.text), edition: had.edition });
+      this.file(id, { folder: folder === undefined ? had.folder : folder, tags: tags ?? had.tags, starred: starred ?? had.starred, template: template ?? had.template });
+      if (trashed !== undefined) this.sql.exec("UPDATE pages SET trashed_at = ? WHERE id = ?", trashed ? (had.trashed ?? this.now()) : null, id);
+    }
     if ("picture" in change) this.dropPictures();
     if (!h.data.to && this.before()?.id === id) this.putBefore(null);
-    return { ok: true, value: { id, ...h.data } };
+    return { ok: true, value: this.entry(id) };
   }
+  /** For good: only one that's in the trash. */
   deleteHandout(id: string): RoomAnswer<{ ok: true }> {
-    this.sql.exec("DELETE FROM handouts WHERE id = ?", id);
-    if (this.before()?.id === id) this.putBefore(null);
+    const had = this.handouts().find((h) => h.id === id);
+    if (had && had.trashed === null) return { ok: false, error: "bad-request" };
+    this.forgetHandout(id);
     this.dropPictures();
     return { ok: true, value: { ok: true } };
   }

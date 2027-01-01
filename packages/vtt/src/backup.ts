@@ -4,7 +4,7 @@ import { makeMinis } from "./minis";
 import { saveCover } from "./saveCover";
 import { Backup, FORMAT, allTiles, imageName, safeName, scenesIn, tileName } from "./shared/backup";
 import { BATCH_BYTES, BATCH_TILES, packTiles, tileCount, type Scene, type TileOf } from "./shared/table";
-import { HANDOUTS_FILE, HandoutsBackup, pictureName } from "./shared/handouts";
+import { HANDOUTS_FILE, HandoutsBackup, pathOf, pictureName, type Filed, type HandoutsKept, type Page } from "./shared/handouts";
 import type { z } from "zod";
 import { unzip, zip, type Entry } from "./shared/zip";
 import { tileBytes } from "./tiles";
@@ -61,8 +61,17 @@ export async function backUp(campaign: string, scenes: Scene[], progress: Progre
     before += mine;
   }
   if (handouts) {
-    const all = (await api.handouts(campaign, signal)).handouts;
-    if (all.length) entries.push({ name: HANDOUTS_FILE, body: new TextEncoder().encode(JSON.stringify({ format: "tabletop-handouts", version: 1, handouts: all.map(({ id: _, to: _to, ...h }) => h) } satisfies z.infer<typeof HandoutsBackup>, null, 1)) });
+    const { handouts: every, folders } = await api.handouts(campaign, signal);
+    const all = every.filter((h) => h.trashed === null);
+    const pages = new Map<string, Page>();
+    for (let from: number | null = 0; from !== null; ) {
+      const r: Awaited<ReturnType<typeof api.pagesFrom>> = await api.pagesFrom(campaign, from, signal);
+      for (const p of r.pages) pages.set(p.id, p.page);
+      from = r.next;
+    }
+    if (all.some((h) => !pages.has(h.id))) throw new ApiError("The journal changed meanwhile. Try again.", "error");
+    const kept = all.map((h): Filed => ({ name: h.name, picture: h.picture, tags: h.tags, starred: h.starred, template: h.template, folder: pathOf(h.folder, folders), doc: pages.get(h.id)!.doc, ...(h.secret ? { secret: pages.get(h.id)!.secret } : {}) }));
+    if (all.length) entries.push({ name: HANDOUTS_FILE, body: new TextEncoder().encode(JSON.stringify({ format: "tabletop-handouts", version: 2, handouts: kept } satisfies HandoutsKept, null, 1)) });
     for (const id of new Set(all.flatMap((h) => h.picture?.id ?? []))) {
       const res = await fetch(imageUrl(campaign, id), { credentials: "same-origin", redirect: "manual", signal });
       if (!res.ok) throw new ApiError("A handout's picture didn't load. Try again.", "error");
@@ -115,11 +124,11 @@ export async function restore(campaign: string, file: File, progress: Progress, 
     if (allTiles(about.data.map).some((t) => !inside.has(folder + tileName(t)))) throw refuse(`The backup isn't whole: some of ${about.data.name}'s map is missing.`);
     plans.push({ folder, about: about.data });
   }
-  let papers: z.infer<typeof HandoutsBackup>["handouts"] = [];
+  let papers: Filed[] = [];
   if (inside.has(HANDOUTS_FILE)) {
     const read = HandoutsBackup.safeParse(await get(HANDOUTS_FILE).then((b) => JSON.parse(new TextDecoder().decode(b)) as unknown).catch(() => undefined));
     if (!read.success || read.data.handouts.some((h) => h.picture && !inside.has(pictureName(h.picture.id)))) throw refuse("The backup isn't whole: its handouts can't be read.");
-    papers = read.data.handouts;
+    papers = read.data.handouts as Filed[];
   }
   const { characters } = await api.campaign(campaign, signal);
   const all = plans.reduce((n, p) => n + tileCount(p.about.map.width, p.about.map.height), 0);
@@ -173,12 +182,24 @@ export async function restore(campaign: string, file: File, progress: Progress, 
       throw e;
     }
   }
-  // The oldest first, as they were made. Nobody has them till they're shown again.
-  for (const h of papers.reverse()) {
+  // Into the folders of those names, made where there aren't any. The oldest first, as they were made. Nobody has them
+  // till they're shown again.
+  const there = papers.length ? (await api.handouts(campaign, signal)).folders : [];
+  const into = async (path: string[]) => {
+    let at: string | null = null;
+    for (const name of path) {
+      let f = there.find((x) => x.parent === at && x.name === name);
+      if (!f) there.push((f = await firmly(signal, () => api.addFolder(campaign, { name, parent: at }))));
+      at = f.id;
+    }
+    return at;
+  };
+  for (const { folder, ...h } of papers.reverse()) {
     signal.throwIfAborted();
     const body = h.picture && (await get(pictureName(h.picture.id)));
+    const at = await into(folder);
     const picture = h.picture && { ...h.picture, id: (await firmly(signal, () => api.addPicture(campaign, body!))).picture };
-    await firmly(signal, () => api.addHandout(campaign, { ...h, picture, to: null }));
+    await firmly(signal, () => api.addHandout(campaign, { ...h, picture, to: null, folder: at }));
     out.handouts++;
   }
   progress(1);

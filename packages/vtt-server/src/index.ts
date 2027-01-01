@@ -6,14 +6,15 @@
 import { CONTRACT_VERSION, CharacterOps, FightDo, HazardAsk, PictureLink, ownerOf, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
-import { imageType, type RoomAnswer, type RoomApi } from "./room";
+import { imageType, type RoomAnswer, type RoomApi, type Whose } from "./room";
 import type { Viewer } from "./live";
 import { AreasChange } from "../../vtt/src/shared/areas";
 import { GroundChange } from "../../vtt/src/shared/ground";
 import { LightsChange } from "../../vtt/src/shared/lights";
 import { WallsChange } from "../../vtt/src/shared/walls";
 import { FogChange } from "../../vtt/src/shared/fog";
-import { HandoutChange, HandoutData, PICTURE_BYTES, type For } from "../../vtt/src/shared/handouts";
+import { DOC_LENGTH } from "../../vtt/src/shared/doc";
+import { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, PageSave, PICTURE_BYTES, SEARCH_LENGTH, type For } from "../../vtt/src/shared/handouts";
 import { z } from "zod";
 import { Diagonals } from "../../vtt/src/shared/measure";
 import { LIVE_VERSION, Screen, Sight } from "../../vtt/src/shared/live";
@@ -53,11 +54,11 @@ async function isCampaign(env: Env, email: string, campaign: string): Promise<bo
 
 /** Scenes, maps and tokens: the DM's. A player may only fetch a tile or a picture, and the room says which. */
 async function inRoom(req: Request, env: Env, email: string, dm: boolean, campaign: string, what: string, rest: string, screen = false): Promise<Response> {
-  const fetches = req.method === "GET" && (what === "maps" || what === "images");
+  const fetches = req.method === "GET" && (what === "maps" || what === "images" || (what === "handouts" && /^\/(?:search|[0-9a-f-]{36}\/page)$/.test(rest)));
   if (!(dm || fetches) || !(await isCampaign(env, email, campaign))) return fail(404, "That campaign isn't one of yours.", "not-found");
   const room = env.ROOMS.get(env.ROOMS.idFromName(campaign) as never);
   const answer = <T>(r: RoomAnswer<T>, status = 200) =>
-    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "too-many" ? fail(409, "This scene has as many of these as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
+    r.ok ? json(r.value, status) : r.error === "not-found" ? fail(404, "It isn't here any more.", "not-found") : r.error === "incomplete" ? fail(409, "Some of the map didn't arrive.", "incomplete") : r.error === "changed" ? fail(409, "It was saved from another window since.", "changed") : r.error === "too-many" ? fail(409, "There are as many of these here as it can hold.", "too-many") : fail(400, "That can't be read.", "bad-request");
   const body = async () => (await req.json().catch(() => undefined)) as unknown;
   const at = `${req.method} ${rest}`;
   /** A file kept here never changes, but for a tile cut at the cover's edge: kept by this browser too (never by anything in between). */
@@ -73,6 +74,12 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     if (!character) return true;
     const r = await env.COMPANION.characters(email, campaign);
     return r.ok && r.value.characters.some((c) => c.id === ownerOf(character));
+  };
+  /** Whose eyes a player's request has: their characters'. (None: the companion can't say.) */
+  const theirEyes = async (): Promise<Whose | undefined> => {
+    if (screen) return "screen";
+    const r = await env.COMPANION.characters(email, campaign);
+    return r.ok ? r.value.characters.filter((c) => c.mine).map((c) => c.id) : undefined;
   };
   if (what === "shown") {
     if (at !== "PUT ") return fail(405, "Not allowed.", "bad-request");
@@ -91,7 +98,32 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     return d?.success ? answer(await room.setDiagonals(d.data)) : fail(400, "That can't be set.", "bad-request");
   }
   if (what === "handouts") {
-    if (at === "GET ") return json({ handouts: await room.handouts() });
+    const paper = /^\/([0-9a-f-]{36})\/page$/.exec(rest)?.[1];
+    if (req.method === "GET" && (paper || rest === "/search")) {
+      // A player's, or the shared screen's: their own copies, and nothing of what's kept from them.
+      const whose = dm ? null : await theirEyes();
+      if (whose === undefined) return fail(404, "That campaign isn't one of yours.", "not-found");
+      if (paper) return dm ? answer(await room.page(paper)) : answer(await room.words(paper, whose));
+      const q = (new URL(req.url).searchParams.get("q") ?? "").slice(0, SEARCH_LENGTH);
+      return json({ hits: q.trim() ? await room.search(q, whose) : [] });
+    }
+    if (at === "GET /pages") return json(await room.pagesFrom(Math.max(0, Number(new URL(req.url).searchParams.get("from")) || 0)));
+    if (paper && req.method === "PUT") {
+      const sent = await bytes(DOC_LENGTH * 4 + 1000);
+      const p = PageSave.safeParse(sent && (() => { try { return JSON.parse(new TextDecoder().decode(sent)) as unknown; } catch { return undefined; } })());
+      return p.success ? answer(await room.savePage(paper, p.data)) : fail(400, "Those words can't be kept: they're too long, or something in them isn't allowed.", "bad-request");
+    }
+    const folder = /^\/folders(?:\/([0-9a-f-]{36}))?$/.exec(rest);
+    if (folder) {
+      const sent = req.method === "DELETE" ? undefined : await body();
+      const made = req.method === "POST" && !folder[1] ? NewFolder.safeParse(sent) : undefined;
+      if (made?.success) return answer(await room.addFolder(made.data), 201);
+      const changed = req.method === "PATCH" && folder[1] ? FolderChange.safeParse(sent) : undefined;
+      if (changed?.success) return answer(await room.changeFolder(folder[1]!, changed.data));
+      const contents = req.method === "DELETE" && folder[1] ? Contents.safeParse(new URL(req.url).searchParams.get("contents")) : undefined;
+      return contents?.success ? answer(await room.deleteFolder(folder[1]!, contents.data)) : fail(400, "That folder can't be kept.", "bad-request");
+    }
+    if (at === "GET ") return json({ handouts: await room.handouts(), folders: await room.folders() });
     if (at === "POST /pictures") {
       const picture = await bytes(PICTURE_BYTES);
       return picture ? answer(await room.addPicture(picture), 201) : fail(413, "That picture is too big.", "bad-request");
@@ -107,7 +139,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     };
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
     if (at === "POST ") {
-      const h = HandoutData.safeParse(await body());
+      const h = NewHandout.safeParse(await body());
       return h.success && (await theirs(h.data.to)) ? answer(await room.addHandout(h.data), 201) : fail(400, "That handout can't be kept.", "bad-request");
     }
     if (one && req.method === "PATCH") {
@@ -205,8 +237,7 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     const one = /^\/([0-9a-f-]{36})$/.exec(rest)?.[1];
     if (one && req.method === "GET") {
       // A player's own token shows under the cover too, so whose characters they are counts.
-      const r = dm || screen ? undefined : await env.COMPANION.characters(email, campaign);
-      return file(await room.image(one, dm, screen ? "screen" : r?.ok ? r.value.characters.filter((c) => c.mine).map((c) => c.id) : []));
+      return file(await room.image(one, dm, dm ? [] : ((await theirEyes()) ?? [])));
     }
   } else {
     if (at === "POST ") {
@@ -263,7 +294,7 @@ export async function handle(req: Request, env: Env, ctx?: AccessContext, fetche
     // An older companion than this tabletop needs: said, never guessed around.
     if ((await env.COMPANION.contract()) < CONTRACT_VERSION) return fail(503, "The companion is being updated. Try again in a few minutes.", "version-mismatch");
     // The screen the players share round a table: the DM's to open, and it gets no more than a player would.
-    const shared = /^(\/api\/campaigns\/[0-9a-f-]{36})\/screen(\/(?:live|maps|images)(?:\/.*)?)$/.exec(path);
+    const shared = /^(\/api\/campaigns\/[0-9a-f-]{36})\/screen(\/(?:live|maps|images|handouts)(?:\/.*)?)$/.exec(path);
     if (shared) {
       if (!me.admin || req.method !== "GET") return fail(404, "That campaign isn't one of yours.", "not-found");
       path = shared[1]! + shared[2]!;

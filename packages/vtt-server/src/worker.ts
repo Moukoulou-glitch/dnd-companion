@@ -5,7 +5,7 @@ import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../
 import type { AreasChange } from "../../vtt/src/shared/areas";
 import type { GroundChange } from "../../vtt/src/shared/ground";
 import type { LightsChange } from "../../vtt/src/shared/lights";
-import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts";
+import type { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, PageSave } from "../../vtt/src/shared/handouts";
 import type { Diagonals } from "../../vtt/src/shared/measure";
 import { CLOSED, LIVE_VERSION, type Screen, type Sight } from "../../vtt/src/shared/live";
 import type { WallsChange } from "../../vtt/src/shared/walls";
@@ -258,7 +258,34 @@ export class Room extends DurableObject<Env> implements RoomApi {
     this.live.handed();
     return r;
   }
-  async addHandout(h: HandoutData) {
+  async folders() {
+    return this.store.folders();
+  }
+  async words(id: string, whose: Whose | null) {
+    return this.store.words(id, whose);
+  }
+  async page(id: string) {
+    return this.store.page(id);
+  }
+  async pagesFrom(from: number) {
+    return this.store.pagesFrom(from);
+  }
+  async search(q: string, whose: Whose | null) {
+    return this.store.search(q, whose);
+  }
+  async savePage(id: string, p: PageSave) {
+    return this.handed(() => this.store.savePage(id, p));
+  }
+  async addFolder(f: NewFolder) {
+    return this.handed(() => this.store.addFolder(f));
+  }
+  async changeFolder(id: string, c: FolderChange) {
+    return this.handed(() => this.store.changeFolder(id, c));
+  }
+  async deleteFolder(id: string, contents: Contents) {
+    return this.handed(() => this.store.deleteFolder(id, contents));
+  }
+  async addHandout(h: NewHandout) {
     return this.handed(() => this.store.addHandout(h));
   }
   async changeHandout(id: string, change: HandoutChange) {

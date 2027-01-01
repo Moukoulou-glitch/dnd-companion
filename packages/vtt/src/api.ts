@@ -6,7 +6,7 @@ import { Ground, type GroundChange } from "./shared/ground";
 import { Lights, type LightsChange } from "./shared/lights";
 import { Walls, WallsKept, type WallsChange } from "./shared/walls";
 import { LIVE_VERSION, Sight, type Screen } from "./shared/live";
-import { Handout, PictureKept, type HandoutChange, type HandoutData } from "./shared/handouts";
+import { Folder, Handout, Hits, Page, PictureKept, SeenPage, type Contents, type FolderChange, type HandoutChange, type NewFolder, type NewHandout, type PageSave } from "./shared/handouts";
 import type { Diagonals } from "./shared/measure";
 import { z } from "zod";
 
@@ -90,9 +90,18 @@ export const api = {
   takeBack: (c: string, id: string, ops: string[]) => call("DELETE", `${of(c)}/characters/${encodeURIComponent(id)}/changes`, Changed, undefined, ops),
   hazard: (c: string, what: HazardAsk) => call("POST", `${of(c)}/hazard`, HazardAnswers, undefined, what),
   fight: (c: string, fight: string, what: FightDo) => call("POST", `${of(c)}/fight/${encodeURIComponent(fight)}`, FightDone, undefined, what),
-  handouts: (c: string, s?: AbortSignal) => get(`${of(c)}/handouts`, z.object({ handouts: z.array(Handout) }), s),
+  handouts: (c: string, s?: AbortSignal) => get(`${of(c)}/handouts`, z.object({ handouts: z.array(Handout), folders: z.array(Folder) }), s),
+  /** Its words: for the DM, with the secret notes. */
+  page: (c: string, id: string, s?: AbortSignal) => get(`${of(c)}/handouts/${id}/page`, Page, s),
+  seenPage: (c: string, id: string, s?: AbortSignal) => get(`${of(c)}/handouts/${id}/page`, SeenPage, s),
+  savePage: (c: string, id: string, p: PageSave) => call("PUT", `${of(c)}/handouts/${id}/page`, z.object({ edition: z.number() }), undefined, p),
+  pagesFrom: (c: string, from: number, s?: AbortSignal) => get(`${of(c)}/handouts/pages?from=${from}`, z.object({ pages: z.array(z.object({ id: z.string(), page: Page })), next: z.number().nullable() }), s),
+  searchHandouts: (c: string, q: string, s?: AbortSignal) => get(`${of(c)}/handouts/search?q=${encodeURIComponent(q)}`, Hits, s),
+  addFolder: (c: string, f: NewFolder) => call("POST", `${of(c)}/handouts/folders`, Folder, undefined, f),
+  changeFolder: (c: string, id: string, f: FolderChange) => call("PATCH", `${of(c)}/handouts/folders/${id}`, Folder, undefined, f),
+  deleteFolder: (c: string, id: string, contents: Contents) => call("DELETE", `${of(c)}/handouts/folders/${id}?contents=${contents}`, Ok),
   addPicture: (c: string, picture: Uint8Array) => call("POST", `${of(c)}/handouts/pictures`, PictureKept, undefined, picture),
-  addHandout: (c: string, h: HandoutData) => call("POST", `${of(c)}/handouts`, Handout, undefined, h),
+  addHandout: (c: string, h: NewHandout) => call("POST", `${of(c)}/handouts`, Handout, undefined, h),
   changeHandout: (c: string, id: string, h: HandoutChange) => call("PATCH", `${of(c)}/handouts/${id}`, Handout, undefined, h),
   deleteHandout: (c: string, id: string) => call("DELETE", `${of(c)}/handouts/${id}`, Ok),
   putBefore: (c: string, handout: string | null) => call("PUT", `${of(c)}/handouts/before`, Ok, undefined, { handout }),

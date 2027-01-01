@@ -1,3 +1,4 @@
+import { useSearch } from "./useSearch";
 import { FALLEN } from "./shared/signs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "./api";
@@ -55,6 +56,8 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   /** The handout open here, and the list of them. */
   const [reading, setReading] = useState<string>();
   const [listed, setListed] = useState(false);
+  const [sought, setSought] = useState("");
+  const hits = useSearch(campaign, listed ? sought : "", handouts.all);
   const [choosing, setChoosing] = useState(true);
   const before = useRef<Showing | null>(null);
   const [seen, setSeen] = useState<{ scene: string; bits: string }>();
@@ -404,8 +407,10 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
               Close
             </button>
           </div>
+          {handouts.all.length > 5 && <input className="field" type="search" placeholder="Search names and words" aria-label="Search the handouts" value={sought} onChange={(e) => setSought(e.target.value)} />}
+          {hits?.length === 0 && <p>Nothing has all of these words.</p>}
           <ul className="who-list handout-list">
-            {handouts.all.map((h) => (
+            {(hits?.map((x) => x.handout) ?? handouts.all).map((h) => (
               <li key={h.id}>
                 <button className="who-pick" onClick={() => setReading(h.id)}>
                   <Thumb campaign={campaign} handout={h} />

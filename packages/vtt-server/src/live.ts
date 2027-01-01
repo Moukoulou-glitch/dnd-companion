@@ -91,11 +91,17 @@ export class Live {
     this.tell(s, m);
   }
   /** What there is to look at beside the map. */
-  private handout(s: Seat) {
+  private readonly papers = new WeakMap<object, string>();
+  private handout(s: Seat, always = false) {
     const v = s.viewer;
     const all = v.dm ? this.store.handouts() : this.store.handoutsOf(whose(v));
     const now = this.store.before();
-    this.tell(s, { type: "handouts", all, showing: now && all.some((h) => h.id === now.id) ? now : null });
+    const m: FromRoom = { type: "handouts", all, showing: now && all.some((h) => h.id === now.id) ? now : null, ...(v.dm ? { folders: this.store.folders() } : {}) };
+    // The DM's writing is saved every few seconds: a player hears only of what's theirs.
+    const text = JSON.stringify(m);
+    if (!always && this.papers.get(this.keyOf(s)) === text) return;
+    this.papers.set(this.keyOf(s), text);
+    this.tell(s, m);
   }
   handed() {
     for (const s of this.seats()) this.handout(s);
@@ -126,7 +132,7 @@ export class Live {
 
   /** Someone sat down, or something changed: everyone's view, as it is for them now. */
   joined(s: Seat) {
-    this.handout(s);
+    this.handout(s, true);
     this.seen(s, true);
     const view = this.view(s.viewer);
     this.fight(s, view, true);

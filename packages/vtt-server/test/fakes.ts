@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table.js";
-import type { HandoutChange, HandoutData } from "../../vtt/src/shared/handouts.js";
+import type { Contents, FolderChange, HandoutChange, NewFolder, NewHandout, PageSave } from "../../vtt/src/shared/handouts.js";
 import type { Diagonals } from "../../vtt/src/shared/measure.js";
 import type { Screen, Sight } from "../../vtt/src/shared/live.js";
 import type { AreasChange } from "../../vtt/src/shared/areas.js";
@@ -67,7 +67,16 @@ export function rooms() {
           keepLink: async (l: NewLink) => s.keepLink(l),
           handouts: async () => s.handouts(),
           addPicture: async (b: ArrayBuffer) => s.addPicture(new Uint8Array(b)),
-          addHandout: async (h: HandoutData) => s.addHandout(h),
+          addHandout: async (h: NewHandout) => s.addHandout(h),
+          folders: async () => s.folders(),
+          words: async (id: string, w: Whose | null) => s.words(id, w),
+          page: async (id: string) => s.page(id),
+          pagesFrom: async (n: number) => s.pagesFrom(n),
+          savePage: async (id: string, p: PageSave) => s.savePage(id, p),
+          search: async (q: string, w: Whose | null) => s.search(q, w),
+          addFolder: async (f: NewFolder) => s.addFolder(f),
+          changeFolder: async (id: string, c: FolderChange) => s.changeFolder(id, c),
+          deleteFolder: async (id: string, c: Contents) => s.deleteFolder(id, c),
           changeHandout: async (id: string, c: HandoutChange) => s.changeHandout(id, c),
           deleteHandout: async (id: string) => s.deleteHandout(id),
           putBefore: async (id: string | null) => s.putBefore(id),

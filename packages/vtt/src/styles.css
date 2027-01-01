@@ -1244,7 +1244,6 @@ textarea.field {
   padding: 16px 24px 24px;
   font-size: 1.2rem;
   line-height: 1.55;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -1867,4 +1866,462 @@ kbd {
 }
 .drifts strong.over {
   color: #ff8f8f;
+}
+
+/* A document's words, read or written. */
+.doc {
+  overflow-wrap: anywhere;
+}
+.doc > :first-child {
+  margin-top: 0;
+}
+.doc > :last-child {
+  margin-bottom: 0;
+}
+.doc p,
+.panel .doc p {
+  margin: 0 0 0.55em;
+  font-size: inherit;
+  color: inherit;
+}
+.doc :is(h1, h2, h3, h4, h5) {
+  margin: 1.1em 0 0.35em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.doc h1,
+.handout-text .doc h3,
+.other .doc h3 {
+  font-size: 1.45em;
+}
+.doc h2,
+.doc h4 {
+  font-size: 1.22em;
+}
+.writer .doc h3,
+.doc h5 {
+  font-size: 1.05em;
+}
+.doc :is(ul, ol) {
+  margin: 0 0 0.55em;
+  padding-left: 1.4em;
+}
+.doc ul {
+  list-style: disc;
+}
+.doc ol {
+  list-style: decimal;
+}
+.doc :is(td, th) > :last-child {
+  margin-bottom: 0;
+}
+.doc li p {
+  margin-bottom: 0.15em;
+}
+.doc blockquote {
+  margin: 0 0 0.55em;
+  padding-left: 1em;
+  font-style: italic;
+  border-left: 3px solid var(--gold);
+}
+.doc hr {
+  margin: 1.2em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.doc-table,
+.doc .tableWrapper {
+  margin: 0 0 0.8em;
+  overflow-x: auto;
+}
+.doc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc :is(th, td) {
+  min-width: 60px;
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--line);
+}
+.doc th {
+  background: var(--panel-raised);
+}
+.doc .selectedCell {
+  background: var(--teal-soft);
+}
+.writer {
+  margin-bottom: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.writer:focus-within {
+  border-color: var(--teal);
+}
+.writer .doc {
+  min-height: 140px;
+  padding: 12px 16px;
+  line-height: 1.5;
+  outline: none;
+}
+.writer .doc .is-editor-empty:first-child::before {
+  float: left;
+  height: 0;
+  color: var(--muted);
+  pointer-events: none;
+  content: attr(data-placeholder);
+}
+.writer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.writer-bar button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.writer-bar button:hover {
+  background: var(--panel-raised);
+}
+.writer-bar button[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--teal);
+}
+.writer-bar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.writer-bar .gap {
+  width: 8px;
+}
+.secret {
+  margin: 0 0 16px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--hp) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--hp) 55%, var(--line));
+  border-radius: 6px;
+}
+.secret .writer {
+  margin: 0;
+}
+.secret .writer .doc {
+  min-height: 84px;
+}
+.secret-head,
+.panel .secret-head {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.secret-head .small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.other {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+}
+.other p {
+  margin: 0 0 8px;
+}
+.other .row {
+  flex-wrap: wrap;
+}
+.row.between {
+  justify-content: space-between;
+}
+.stack > .sheet-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* The journal: the library at the side, the page beside it. */
+.journal {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  height: 100dvh;
+}
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.library p {
+  margin: 0;
+}
+.library-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.library-head a {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+  text-decoration: none;
+}
+.library h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.new-menu {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  top: 48px;
+  left: 0;
+  z-index: 2;
+  min-width: 220px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(4, 6, 10, 0.6);
+}
+.menu button {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.menu button:hover {
+  background: var(--panel);
+}
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.views button {
+  min-height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  cursor: pointer;
+}
+.views button[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--teal);
+  border-color: var(--teal);
+}
+.papers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.papers .papers {
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.shelf {
+  flex: 1;
+  min-height: 120px;
+}
+.shelf,
+.folder {
+  border-radius: 6px;
+  outline: 2px dashed transparent;
+  outline-offset: -1px;
+}
+.shelf.over,
+.folder.over {
+  outline-color: var(--teal);
+}
+.paper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+}
+.paper:hover,
+.folder-head:hover {
+  background: var(--panel-raised);
+}
+.paper.on {
+  background: var(--teal-soft);
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+.paper .grow {
+  flex: 1;
+}
+.paper .mark {
+  flex: none;
+  font-size: 14px;
+  color: var(--muted);
+}
+.paper .mark.gold,
+.star.on {
+  color: var(--gold);
+}
+.paper .mark.good {
+  color: var(--good);
+}
+.block {
+  display: block;
+}
+.folder-head {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.folder-name {
+  flex: 1;
+  min-height: 40px;
+  padding: 0 6px;
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.plain.tiny {
+  min-width: 32px;
+  min-height: 36px;
+  padding: 0 6px;
+}
+.folder-head .tiny {
+  opacity: 0;
+}
+.folder-head:hover .tiny,
+.folder-head:focus-within .tiny {
+  opacity: 1;
+}
+@media (hover: none) {
+  .folder-head .tiny {
+    opacity: 1;
+  }
+}
+.desk {
+  padding: 24px 32px 64px;
+  overflow-y: auto;
+}
+.desk-page {
+  max-width: 860px;
+  margin: 0 auto;
+}
+.desk-empty {
+  margin-top: 20vh;
+  text-align: center;
+}
+.desk .name {
+  min-height: 52px;
+  font-size: 1.45rem;
+  font-weight: 700;
+}
+.desk .handout-look img {
+  max-height: 360px;
+}
+.desk .writer .doc {
+  min-height: 260px;
+  font-size: 1.1rem;
+}
+.desk .secret .writer .doc {
+  min-height: 120px;
+}
+.desk fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.desk legend {
+  padding: 0;
+  font-weight: 700;
+}
+.show-to {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.filing {
+  margin-bottom: 16px;
+}
+.filing .row {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.filing select.field {
+  width: auto;
+  max-width: 260px;
+}
+.star {
+  font-size: 24px;
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding-left: 10px;
+  font-size: 16px;
+  background: var(--panel-raised);
+  border-radius: 18px;
+}
+.tag button {
+  min-width: 32px;
+  min-height: 32px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.field.tag-new {
+  width: 120px;
+  min-height: 36px;
+}
+@media (max-width: 800px) {
+  .journal {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .library {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .desk {
+    padding: 16px;
+  }
 }
