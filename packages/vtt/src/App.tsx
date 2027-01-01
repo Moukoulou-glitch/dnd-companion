@@ -127,7 +127,7 @@ export function App() {
   if (id && table && me.is === "ready" && !me.value.dm)
     return (
       <Suspense fallback={<p className="page muted">Joining the table…</p>}>
-        <PlayerScreen key={id} campaign={id} />
+        <PlayerScreen key={id} campaign={id} companion={me.value.companion} />
       </Suspense>
     );
   if (id && journal && me.is === "ready")

@@ -34,6 +34,8 @@ import { useGroundShown } from "./useGroundShown";
 import { pinger, useMapKeys } from "./useMapKeys";
 import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
+import { CompanionWindows } from "./CompanionWindows";
+import { useWindows } from "./useWindows";
 
 const NONE: SeenArea[] = [];
 /** Not over and over, when a reload doesn't help. */
@@ -48,7 +50,7 @@ const mayReload = () => {
 };
 /** A player's table: the scene the DM shows, and their own token to move. */
 const NO_WAYS = {};
-export default function PlayerScreen({ campaign, shared = false }: { campaign: string; /** The one screen the players share round a table: it only shows. */ shared?: boolean }) {
+export default function PlayerScreen({ campaign, companion, shared = false }: { campaign: string; /** The companion's address, for their own sheets in windows. */ companion?: string; /** The one screen the players share round a table: it only shows. */ shared?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>();
@@ -74,6 +76,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const [moved, setMoved] = useState<Record<string, { x?: number; y?: number; height?: number; ground?: number }>>({});
   const [selected, setSelected] = useState<string>();
   const [zoom, setZoom] = useState(100);
+  const windows = useWindows(false);
   const [missing, setMissing] = useState(false);
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
@@ -82,6 +85,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   const { feet } = land;
   const room = useRoom(campaign, (m) => {
     ruler.heard(m);
+    if (m.type === "asked") windows.news("asks");
     if (m.type === "table") {
       setTable(m);
       setMoved({});
@@ -108,7 +112,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
   }, [room.error]);
   const tokens = useMemo(
     () =>
-      (table?.tokens ?? []).map((t): Drawn & { mine: boolean } => {
+      (table?.tokens ?? []).map((t): Drawn & { mine: boolean; sheet?: string | undefined } => {
         const i = fight?.order.findIndex((f) => f.token === t.id) ?? -1;
         const f = fight?.order[i];
         return { ...t, ...moved[t.id], hidden: false, ...(t.vitals ? { numbers: t.vitals, signs: t.vitals.signs ?? t.vitals.conditions } : t.clings ? { signs: t.clings } : {}), ...(f && i === fight!.turn ? { turn: true } : {}), ...(f && fight!.begun && !f.out && !f.monster && t.vitals ? { marks: marksOf(t.vitals.turn, i === fight!.turn, fight!.round) } : {}), ...(f?.health ? { health: f.health, ...(f.health === "down" ? { down: true, signs: FALLEN } : {}) } : {}) };
@@ -125,8 +129,18 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     return !!own;
   };
   const ping = pinger(view, room.say, false);
-  const latest = useRef({ tokens, room, raise, ping, feet });
-  latest.current = { tokens, room, raise, ping, feet };
+  /** Their own sheet, or a companion's of theirs, over the map. */
+  const showSheet = (id: string) => {
+    const t = tokens.find((x) => x.id === id);
+    if (companion && t?.sheet) windows.open(`character:${t.sheet}`, t.name);
+  };
+  // Something of theirs changed, by the DM's hand or their phone's; or somebody moved.
+  const theirs = JSON.stringify([table?.tokens.filter((t) => t.mine).map((t) => t.vitals), fight]);
+  useEffect(() => windows.news(), [theirs]);
+  const places = table?.tokens.map((t) => `${t.id} ${t.x} ${t.y} ${t.height ?? 0}`).join();
+  useEffect(() => windows.news("moved"), [places]);
+  const latest = useRef({ tokens, room, raise, ping, feet, showSheet });
+  latest.current = { tokens, room, raise, ping, feet, showSheet };
   const map = table?.scene?.map;
   useEffect(() => {
     if (!map) return;
@@ -147,6 +161,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       },
       raise: (by) => latest.current.raise(by),
       remove: () => undefined,
+      twice: (id) => latest.current.showSheet(id),
       ...(shared ? {} : { ping: (x: number, y: number) => latest.current.ping(x, y, false) }),
       door: (d) => void (shared || latest.current.room.say({ type: "door", door: d.id, open: !d.open })),
     }));
@@ -315,7 +330,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
         )}
         {!shared && map && (
           <button
-            aria-expanded={ruler.on}
+            aria-pressed={ruler.on}
             title="Measure (M)"
             onClick={() => {
               setListed(false);
@@ -406,8 +421,14 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
       {own && !ruler.on && !listed && !shared && (
         <section className="panel slim" aria-label={`Your token: ${own.name}`}>
           <TokenHeight token={own} set={fly} label="You, over the ground (ft)" />
+          {companion && own.sheet && (
+            <button className="btn plainer block" title="Also with Shift and a double click on the token" onClick={() => showSheet(own.id)}>
+              Open the sheet
+            </button>
+          )}
         </section>
       )}
+      {companion && !shared && <CompanionWindows hand={windows} url={companion} />}
       {noting && <NotesPanel campaign={campaign} notes={notes} handouts={handouts.all} read={setReading} close={() => setNoting(false)} />}
       {listed && handouts.all.length > 0 && (
         <section className="panel" aria-label="Handouts">

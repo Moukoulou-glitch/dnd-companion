@@ -56,6 +56,12 @@ describe("3a: what each one at the table gets", () => {
     r.live.asked();
     expect(r.last(dm)).toEqual({ type: "asked" });
     expect([p.got.length, screen.got.length]).toEqual(had);
+    // Of their own they hear that there's something, and not what; of anyone else's, nothing.
+    const [lyra, bo] = [r.sit({ characters: ["lyra"] }), r.sit({ characters: ["bo"] })];
+    const before = bo.got.length;
+    r.live.asked(landed, ["lyra~c.wolf"]);
+    expect(r.last(lyra)).toEqual({ type: "asked" });
+    expect(bo.got.length).toBe(before);
   });
   it("a player: the scene shown, without what the DM keeps", () => {
     const r = room();

@@ -15,7 +15,7 @@ export type Diagonals = z.infer<typeof Diagonals>;
 
 const At = z.number().min(-MAP_SIDE).max(2 * MAP_SIDE);
 /** A place measured from or to: a point, or all the room a creature takes (`size` squares across). */
-export const Spot = z.object({ x: At, y: At, size: z.number().min(0.25).max(20).optional(), /** Feet over the ground. */ height: Height.optional() }).strict();
+export const Spot = z.object({ x: At, y: At, size: z.number().min(0.25).max(20).optional(), /** Feet over the scene's ground. */ height: Height.optional(), /** How high the ground beneath them is, when they aren't on it (they fly, or are down in something). */ ground: Height.optional() }).strict();
 export type Spot = z.infer<typeof Spot>;
 export const SPOTS_MAX = 24;
 /** `range`: a circle of so many feet round the first. */
@@ -104,6 +104,18 @@ export function measure(grid: Grid, how: Diagonals, spots: readonly Spot[]): Mea
   const total = feet.at(-1) ?? 0;
   const up = spots.length > 1 ? rise(spots[0]!, spots.at(-1)!) : 0;
   return { feet, total, up, whole: together(total, up), ...(counts(grid, how) ? { squares } : {}) };
+}
+/**
+ * To someone who isn't on the ground there are two distances: to them, and to the place on the ground beneath them.
+ * These are the second: of who stands where it ends, and of who stands where it starts.
+ */
+export function beneath(grid: Grid, how: Diagonals, spots: readonly Spot[]): { last?: Measured; first?: Measured } {
+  if (spots.length < 2) return {};
+  const [a, b] = [spots[0]!, spots.at(-1)!];
+  const m = measure(grid, how, spots);
+  const down = (s: Spot): Spot => ({ x: s.x, y: s.y, height: s.ground ?? 0 });
+  const as = (p: Spot, q: Spot): Measured => ((up) => ({ ...m, up, whole: together(m.total, up) }))(rise(p, q));
+  return { ...(b.ground === undefined ? {} : { last: as(a, down(b)) }), ...(a.ground === undefined ? {} : { first: as(down(a), b) }) };
 }
 /** "36 ft (30 across, 20 up)". */
 export const inWords = (m: Measured) => (m.up ? `${m.whole} ft (${m.total} across, ${Math.abs(m.up)} ${m.up > 0 ? "up" : "down"})` : `${m.total} ft`);

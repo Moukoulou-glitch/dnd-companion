@@ -3,7 +3,7 @@
  * server only while it's used or when the tabletop says something changed. Alone, nothing here changes a thing.
  */
 /** `warm`: made ready before it's needed, and told later what to open. */
-export type Frame = { open: "warm" } | { open: "character"; id: string } | { open: "monster"; enc: string; key: string } | { open: "creature"; id: string };
+export type Frame = { open: "warm" } | { open: "character"; id: string; /** A companion ("c.<id>") or a summoned creature ("s.<id>") of theirs, opened over the sheet. */ beside?: string } | { open: "monster"; enc: string; key: string } | { open: "creature"; id: string };
 
 /** From "?window=warm", "?window=character:<id>", "?window=monster:<combat>:<key>" or "?window=creature:<id>". */
 export function frameOf(search: string): Frame | undefined {
@@ -13,6 +13,10 @@ export function frameFrom(text: string): Frame | undefined {
   if (text === "warm") return { open: "warm" };
   const [, open, rest] = /^(character|monster|creature):(.+)$/.exec(text) ?? [];
   if (!open || !rest) return undefined;
+  if (open === "character") {
+    const [id, beside] = rest.split("~", 2) as [string, string?];
+    return { open, id, ...(beside ? { beside } : {}) };
+  }
   if (open !== "monster") return { open, id: rest } as Frame;
   const cut = rest.indexOf(":");
   return cut > 0 && cut < rest.length - 1 ? { open, enc: rest.slice(0, cut), key: rest.slice(cut + 1) } : undefined;

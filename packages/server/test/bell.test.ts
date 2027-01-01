@@ -30,7 +30,7 @@ describe("the tabletop's bell", () => {
     const VTT = { saved: async () => void heard.push(["saved"]), asked: async (...a: unknown[]) => void heard.push(a) };
     const go = (path: string, ask: object | undefined, status = 200, bells: object = VTT) => rings(env(rows, bells as Env["VTT"]), new Request(`https://c.example${path}`, { method: "POST" }), new Response(JSON.stringify({ ask }), { status }));
     for (const p of ["/api/asks", "/api/asks/a1/answer", "/api/asks/a1/move", "/api/asks/a1/start"]) await go(p, { fromId: "m:1", targetId: "lyra" });
-    expect(heard).toEqual(Array(4).fill(["c1"]));
+    expect(heard).toEqual(Array(4).fill(["c1", undefined, undefined, ["lyra"]]));
     await go("/api/asks/a1/seen", undefined);
     await go("/api/asks", { fromId: "lyra", targetId: "m:1" }, 403);
     await go("/api/asks", { fromId: "m:1", targetId: "m:2" });
@@ -44,7 +44,7 @@ describe("the tabletop's bell", () => {
     const VTT = { saved: async () => undefined, asked: async (...a: unknown[]) => void heard.push(a) };
     const ask = { id: "a1", kind: "save", fromId: "lyra", targetId: "m:1", body: { kind: "save", what: "Thunderwave", ability: "con", dc: 15, spell: { id: "spell:thunderwave", name: "Thunderwave", level: 1 }, damage: [{ amount: 9 }] }, answer: { success: false } };
     await rings(env(rows, VTT as unknown as Env["VTT"]), new Request("https://c.example/api/asks/a1/move", { method: "POST" }), new Response(JSON.stringify({ ask, accepted: true })));
-    expect(heard).toEqual([["c1", { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", ability: "con" }, { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", well: true }]]);
+    expect(heard).toEqual([["c1", { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", ability: "con" }, { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Thunderwave", spell: "spell:thunderwave", well: true }, ["lyra"]]]);
     const by = (over: object, accepted = true) => landedBy({ ask: { ...ask, ...over }, accepted });
     expect(by({ kind: "attack", body: { what: "Thorn Whip" }, answer: { hit: true } })).toEqual({ id: "a1", from: "lyra", to: "m:1", kind: "attack", what: "Thorn Whip" });
     for (const no of [by({}, false), by({ answer: undefined }), by({ answer: { success: true } }), by({ answer: {} }), by({ answer: { success: false, countered: true } }), by({ answer: { success: false, skipped: true } }), by({ kind: "attack", answer: { hit: false } }), by({ kind: "damage", answer: { hit: true } }), by({ body: {} }), landedBy({})]) expect(no).toBeUndefined();

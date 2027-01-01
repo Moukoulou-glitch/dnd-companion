@@ -31,14 +31,14 @@ export function savedBy(req: Request, res: Response): string | undefined {
  * Tells the tabletop that a character of a campaign was saved, so its token shows it now and not at the next round.
  * After the answer has gone; whatever happens here, the save stands.
  */
-export async function ring(env: Env, character: string, bell: "saved" | "asked" = "saved", landed?: Landed, struck?: Struck): Promise<void> {
+export async function ring(env: Env, character: string, bell: "saved" | "asked" = "saved", landed?: Landed, struck?: Struck, to?: string[]): Promise<void> {
   if (!env.VTT) return;
   try {
     const tags = await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(character).first<{ tags: string }>();
     const name = campaignOf(tags?.tags ?? null);
     // A campaign the tabletop has never opened has no id yet, and nobody to tell.
     const c = name ? await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(name).first<{ id: string }>() : undefined;
-    if (c) await (bell === "asked" && struck ? env.VTT.asked?.(c.id, landed, struck) : bell === "asked" && landed ? env.VTT.asked?.(c.id, landed) : env.VTT[bell]?.(c.id));
+    if (c) await (bell === "asked" ? env.VTT.asked?.(c.id, landed, struck, to) : env.VTT[bell]?.(c.id));
   } catch (e) {
     console.warn("tabletop's bell", e);
   }
@@ -111,8 +111,8 @@ export function rung(env: Env, req: Request, res: Response): Promise<void> | und
     return (async () => {
       const said = (await copy.json().catch(() => ({}))) as { ask?: Asked; accepted?: boolean };
       const a = said.ask;
-      const who = [a?.targetId, a?.fromId].find((x) => x && !x.startsWith("m:"));
-      if (who) await ring(env, who, "asked", landedBy(said), struckBy(said, path === "/api/asks"));
+      const all = [a?.targetId, a?.fromId].flatMap((x) => (x && !x.startsWith("m:") ? [x] : []));
+      if (all[0]) await ring(env, all[0], "asked", landedBy(said), struckBy(said, path === "/api/asks"), all);
     })();
   }
   if (!env.VTT || !res.ok || req.method !== "POST" || !/^\/api\/(admin\/)?combat(\/|$)/.test(path)) return undefined;

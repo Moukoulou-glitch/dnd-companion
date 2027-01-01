@@ -1,6 +1,6 @@
 import { over } from "./shared/ground";
 import { useState } from "react";
-import { scaleFrom, type Diagonals } from "./shared/measure";
+import { inWords, scaleFrom, type Diagonals } from "./shared/measure";
 import type { Grid } from "./shared/table";
 import type { RulerHand } from "./useRuler";
 
@@ -27,9 +27,20 @@ export function RulerPanel({ hand, grid, count, scale, close }: { hand: RulerHan
       <p className="muted small">From a token it counts from its nearest side. Alt: exactly there. Esc clears it. The M key takes it up and puts it away.</p>
       {measured && (
         <p className="fits" role="status">
+          {measured.beneath.last && `${measured.to ?? "Up there"}: `}
           <strong>{measured.whole} ft</strong>
           {measured.up !== 0 && ` (${measured.total} across, ${Math.abs(measured.up)} ${measured.up > 0 ? "up" : "down"})`}
           {!measured.up && measured.squares !== undefined && measured.straight !== measured.total && ` (${measured.straight} ft in a straight line)`}
+        </p>
+      )}
+      {measured?.beneath.last && (
+        <p className="fits">
+          The ground there: <strong>{inWords(measured.beneath.last)}</strong>
+        </p>
+      )}
+      {measured?.beneath.first && (
+        <p className="fits">
+          From the ground under {measured.from ?? "the start"}: <strong>{inWords(measured.beneath.first)}</strong>
         </p>
       )}
       {(["first", "last"] as const).map((which) => {

@@ -37,9 +37,10 @@ export class RulerTool implements Tool {
   }
   private spot(p: Corner, how: How): Spot {
     const [x, y] = p;
-    const who = how.free ? undefined : this.on.token(x, y);
-    if (who) return who;
     const at = how.free ? { x, y } : spotAt(this.grid, this.diagonals, x, y);
+    // Anywhere in the square someone stands in is them: a token is round, and its square's corners are theirs too.
+    const who = how.free ? undefined : (this.on.token(x, y) ?? this.on.token(at.x, at.y));
+    if (who) return who;
     const height = this.on.feet?.(at.x, at.y);
     return { ...at, ...(height ? { height } : {}) };
   }
@@ -78,7 +79,7 @@ export class RulerTool implements Tool {
     }
     if (!press && !this.going) return;
     const to = this.spot(p, how);
-    if (this.pointer && this.pointer.x === to.x && this.pointer.y === to.y) return;
+    if (this.pointer && (["x", "y", "size", "height", "ground"] as const).every((k) => this.pointer![k] === to[k])) return;
     this.pointer = to;
     this.tell();
   }

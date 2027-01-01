@@ -22,8 +22,8 @@ export class Bell extends WorkerEntrypoint<Env> {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).saved();
   }
   /** Someone's asked something of someone, or answered: a save, a reaction. */
-  async asked(campaign: string, landed?: Landed, struck?: Struck) {
-    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).askedOf(landed, struck);
+  async asked(campaign: string, landed?: Landed, struck?: Struck, to?: string[]) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).askedOf(landed, struck, to);
   }
   /** How far everyone is from someone, for the companion's own pages. */
   async near(campaign: string, from: string, characters: string[] | null) {
@@ -146,8 +146,8 @@ export class Room extends DurableObject<Env> implements RoomApi {
   async caught(from: string, spell: string, characters: string[] | null) {
     return this.store.caught(from, spell, characters);
   }
-  async askedOf(landed?: Landed, struck?: Struck) {
-    this.live.asked(landed);
+  async askedOf(landed?: Landed, struck?: Struck, to?: string[]) {
+    this.live.asked(landed, to);
     if (struck) this.live.struck(struck);
   }
   async saved() {

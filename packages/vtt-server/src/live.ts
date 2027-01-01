@@ -3,6 +3,7 @@
  * to: that was settled when it opened, by the companion.
  */
 import type { Landed, Struck } from "@dnd/vtt-contract";
+import { ownerOf } from "@dnd/vtt-contract";
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
 import { PING_GAP_MS } from "../../vtt/src/shared/ping";
 import type { Ruler } from "../../vtt/src/shared/measure";
@@ -145,7 +146,8 @@ export class Live {
     this.dms();
   }
   /** The companion saved a character: the DM's browser asks for it now, not at its next round. */
-  asked(landed?: Landed) {
+  asked(landed?: Landed, /** Whom it's of: their players hear that there's something, and nothing more. */ to: readonly string[] = []) {
+    for (const s of this.seats()) if (!s.viewer.dm && !s.viewer.screen && to.some((c) => s.viewer.characters.includes(ownerOf(c)))) this.tell(s, { type: "asked" });
     for (const s of this.seats()) if (s.viewer.dm && !s.viewer.screen) this.tell(s, { type: "asked", ...(landed ? { landed } : {}) });
   }
   private readonly casts: string[] = [];

@@ -233,7 +233,9 @@ describe("5a: what each one at the table is told of it", () => {
     t.now({ ...F, turn: "s:lyra:g", order });
     expect(t.order(eleni)).toMatchObject({ turn: 1, order: [{}, { name: "Wolf ×2", mine: true, beside: true, after: true, monster: false, token: a!.id, pack: [a!.id, b!.id] }, {}, {}] });
     expect(t.order(kostas)!.order[1]).toMatchObject({ mine: false, beside: true });
-    expect(eleni.got.join("") + kostas.got.join("")).not.toContain("lyra~");
+    // Its own player's page knows whose sheet to open; nobody else's does.
+    expect(kostas.got.join("")).not.toContain("lyra~");
+    expect(kostas.got.join("")).not.toContain('"sheet"');
     expect(t.store.mayMove(eleni.viewer, a!.id)).toBe(true);
     expect(t.store.mayMove(kostas.viewer, a!.id)).toBe(false);
     t.store.setVitals({ "lyra~s.g-1": { hp: 5, max: 37, temp: 0, ac: 14, conditions: [], size: 2 } });

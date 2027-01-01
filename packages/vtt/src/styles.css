@@ -2481,3 +2481,11 @@ span.to-page {
   flex: 0 0 auto;
   width: auto;
 }
+
+/* What's on, on a player's bar: seen at a glance, not only said. */
+.bar button:not(.tool, .fold)[aria-pressed="true"],
+.bar.left button[aria-expanded="true"] {
+  color: #fff;
+  background: #1f6f63;
+  box-shadow: inset 0 -3px 0 var(--teal);
+}

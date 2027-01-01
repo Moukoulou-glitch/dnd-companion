@@ -16,7 +16,7 @@ function size() {
   return { w: 440, h: Math.min(720, window.innerHeight - 170) };
 }
 
-export function useWindows() {
+export function useWindows(/** One kept ready before it's asked for: quicker to open, and the companion running once more. */ ahead = true) {
   const [all, setAll] = useState<Win[]>([]);
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   useEffect(() => {
@@ -28,7 +28,7 @@ export function useWindows() {
   // One's made ready while nothing's waited for: opening it is then only telling it on what.
   const cold = !all.some((w) => w.of === "warm");
   useEffect(() => {
-    if (!cold) return;
+    if (!cold || !ahead) return;
     const t = setTimeout(() => setAll((a) => warmed(a, crypto.randomUUID())), READY_MS);
     return () => clearTimeout(t);
   }, [cold, all.length]);

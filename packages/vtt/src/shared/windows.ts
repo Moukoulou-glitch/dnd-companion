@@ -1,5 +1,5 @@
 /** The companion's windows over the map: which are open, and where. Kept nowhere but in this page. */
-import { ownerOf } from "@dnd/vtt-contract";
+import { isThing, ownerOf } from "@dnd/vtt-contract";
 export interface Win {
   /** Its own, whatever it's opened on. */
   id: string;
@@ -57,7 +57,7 @@ export const front = (all: readonly Win[], of: string): Win[] => (all.find((w) =
 
 /** What the companion opens for a token: its sheet, its place in the combat, or its stat block (none: there's nothing). */
 export function sheetOf(t: { character?: string | null | undefined; monster?: string | null | undefined; creature?: string | undefined }, fight: { id: string; order: readonly { key: string; creature?: string | undefined }[] } | null): { of: string; what: "Sheet" | "Stat block" } | undefined {
-  if (t.character) return { of: `character:${ownerOf(t.character)}`, what: "Sheet" };
+  if (t.character) return { of: `character:${isThing(t.character) ? ownerOf(t.character) : t.character}`, what: "Sheet" };
   const its = fight?.order.find((f) => f.key === t.monster);
   if (fight && its) return { of: `monster:${fight.id}:${its.key}`, what: "Stat block" };
   return t.creature ? { of: `creature:${t.creature}`, what: "Stat block" } : undefined;

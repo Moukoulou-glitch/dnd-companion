@@ -51,12 +51,16 @@ describe("E5: the companion's windows", () => {
     const fight = { id: "f1", order: [{ key: "m:1", creature: "creature:ogre" }] };
     expect(sheetOf({ character: "a", monster: null }, fight)).toEqual({ of: "character:a", what: "Sheet" });
     expect(sheetOf({ character: null, monster: "m:1", creature: "creature:ogre" }, fight)?.of).toBe("monster:f1:m:1");
+    // A companion's own; what only floats there is its caster's.
+    expect(sheetOf({ character: "a~c.wolf" }, null)?.of).toBe("character:a~c.wolf");
+    expect(sheetOf({ character: "a~f.spiritual-weapon" }, null)?.of).toBe("character:a");
     // Its combat is over: its stat block still.
     expect(sheetOf({ character: null, monster: "m:1", creature: "creature:ogre" }, null)?.of).toBe("creature:creature:ogre");
     expect(sheetOf({ character: null }, fight)).toBeUndefined();
   });
   it("the companion reads the same from its address, and nothing else", () => {
     const of = (o: string) => frameOf(`?window=${encodeURIComponent(o)}`);
+    expect(of("character:a~c.wolf")).toEqual({ open: "character", id: "a", beside: "c.wolf" });
     expect(of("warm")).toEqual({ open: "warm" });
     expect(of("character:p3-0")).toEqual({ open: "character", id: "p3-0" });
     expect(of("monster:f1:m:1")).toEqual({ open: "monster", enc: "f1", key: "m:1" });

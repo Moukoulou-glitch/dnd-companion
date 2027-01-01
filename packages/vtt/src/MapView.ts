@@ -116,7 +116,7 @@ export class MapView {
   private blocks?: BlockSource | undefined;
   private veil?: Veil | undefined;
   private readonly doorSigns = new Graphics();
-  private readonly rulers = new RulerLayer(() => this.app.renderer.resolution);
+  private readonly rulers = new RulerLayer(() => this.app.renderer.resolution, (s) => this.nameAt(s));
   /** How high the ground is at a point, as far as it's known here. */
   feet: Feet = FLAT;
   private readonly hills = new GroundLayer(() => this.app.renderer.resolution);
@@ -433,6 +433,10 @@ export class MapView {
     else this.rulers.set(by, ruler);
     this.ask();
   }
+  /** Who a place measured from or to is, when they're to be seen here. */
+  nameAt(s: Spot): string | undefined {
+    return s.size === undefined ? undefined : this.tokens.all(s.x, s.y).find((t) => t.x === s.x && t.y === s.y && t.size === s.size && (t.height ?? 0) === (s.height ?? 0))?.name;
+  }
   setDiagonals(how: Diagonals) {
     this.rulers.diagonals = how;
     this.ask();
@@ -440,7 +444,7 @@ export class MapView {
   /** Who stands at a point, as a place to measure from. */
   standing(x: number, y: number): Spot | undefined {
     const t = this.tokenAt(x, y);
-    return t && { x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
+    return t && { x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}), ...((t.height ?? 0) === (t.ground ?? 0) ? {} : { ground: t.ground ?? 0 }) };
   }
   /** All who stand at a point, to pick one of. */
   allAt(x: number, y: number): (Bearer & { id: string; name: string })[] {
@@ -448,7 +452,7 @@ export class MapView {
   }
   tokenAt(x: number, y: number): (Bearer & { id: string }) | undefined {
     const t = this.tokens.at(x, y);
-    return t && { id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) };
+    return t && { id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}), ...(t.ground ? { ground: t.ground } : {}) };
   }
   /** Something that stays moves by itself. */
   private alive = false;

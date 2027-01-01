@@ -1,6 +1,6 @@
 import { Container, Graphics, Text } from "pixi.js";
 import { reach } from "./shared/lights";
-import { inWords, measure, type Diagonals, type Ruler } from "./shared/measure";
+import { beneath, inWords, measure, type Diagonals, type Ruler, type Spot } from "./shared/measure";
 import type { Grid } from "./shared/table";
 
 const MINE = 0xf2d27a;
@@ -15,7 +15,7 @@ export class RulerLayer {
   private readonly texts: Text[] = [];
   private used = 0;
   diagonals: Diagonals = "five";
-  constructor(private readonly resolution: () => number) {}
+  constructor(private readonly resolution: () => number, private readonly who: (s: Spot) => string | undefined = () => undefined) {}
 
   set(by: string, ruler: Ruler | undefined) {
     if (ruler) this.rulers.set(by, ruler);
@@ -67,7 +67,12 @@ export class RulerLayer {
         // Each corner: how far it is till there.
         r.spots.slice(1, -1).forEach((s, i) => this.say(`${m.feet[i]}`, ...at(s.x, s.y), color, false));
         const unit = grid.type.startsWith("hex") ? "hex" : "square";
-        this.say(`${inWords(m)}${m.squares === undefined || m.up ? "" : ` · ${m.squares} ${unit}${m.squares === 1 ? "" : unit === "hex" ? "es" : "s"}`}${by ? ` (${by})` : ""}`, ...at(last.x, last.y), color, true);
+        const low = beneath(grid, this.diagonals, r.spots);
+        const below = [...(low.last ? [`The ground there: ${inWords(low.last)}`] : []), ...(low.first ? [`From the ground under ${this.who(first) ?? "the start"}: ${inWords(low.first)}`] : [])];
+        const [x, y] = at(last.x, last.y);
+        below.forEach((t, i) => this.say(t, x, y - (below.length - 1 - i) * 20, color, false));
+        const up = y - below.length * 20 - (below.length ? 4 : 0);
+        this.say(`${low.last ? `${this.who(last) ?? "Up there"}: ` : ""}${inWords(m)}${m.squares === undefined || m.up ? "" : ` · ${m.squares} ${unit}${m.squares === 1 ? "" : unit === "hex" ? "es" : "s"}`}${by ? ` (${by})` : ""}`, x, up, color, true);
       }
     }
     for (const t of this.texts.slice(this.used)) t.visible = false;

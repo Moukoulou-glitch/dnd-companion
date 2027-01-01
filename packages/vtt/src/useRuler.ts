@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { MapView } from "./MapView";
 import { RulerTool } from "./RulerTool";
 import type { FromRoom, ToRoom } from "./shared/live";
-import { measure, type Diagonals, type Ruler, type Spot } from "./shared/measure";
+import { beneath, measure, type Diagonals, type Ruler, type Spot } from "./shared/measure";
 import type { Grid } from "./shared/table";
 
 /** The ruler in someone's hand, and what the others measure. `scene`: another one, and it's all put away. */
@@ -57,9 +57,9 @@ export function useRuler(view: RefObject<MapView | undefined>, scene: string | u
   const ends = still ? { first: end(ruler.spots[0], "first"), last: ruler.spots.length > 1 ? end(ruler.spots.at(-1), "last") : undefined } : {};
   return {
     ends,
-    swap: (which: "first" | "last", { id, x, y, size, height }: Spot & { id: string }) => {
+    swap: (which: "first" | "last", { id, x, y, size, height, ground }: Spot & { id: string }) => {
       setPicked((was) => ({ ...was, [which]: id }));
-      tool.swap(which, { x, y, ...(size === undefined ? {} : { size }), ...(height ? { height } : {}) });
+      tool.swap(which, { x, y, ...(size === undefined ? {} : { size }), ...(height ? { height } : {}), ...((height ?? 0) === (ground ?? 0) ? {} : { ground: ground ?? 0 }) });
     },
     on,
     setOn,
@@ -71,7 +71,7 @@ export function useRuler(view: RefObject<MapView | undefined>, scene: string | u
     shared,
     setShared,
     ruler,
-    measured: ruler && ruler.spots.length > 1 && grid ? { ...measure(grid, diagonals, ruler.spots), straight: measure(grid, "true", [ruler.spots[0]!, ruler.spots.at(-1)!]).total } : undefined,
+    measured: ruler && ruler.spots.length > 1 && grid ? { ...measure(grid, diagonals, ruler.spots), straight: measure(grid, "true", [ruler.spots[0]!, ruler.spots.at(-1)!]).total, beneath: beneath(grid, diagonals, ruler.spots), from: view.current?.nameAt(ruler.spots[0]!), to: view.current?.nameAt(ruler.spots.at(-1)!) } : undefined,
     clear: () => tool.clear(),
     /** What the room says of others' rulers, and of how squares are counted. */
     heard: (m: FromRoom) => {

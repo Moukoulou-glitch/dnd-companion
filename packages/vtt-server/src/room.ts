@@ -43,7 +43,7 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
-  askedOf(landed?: Landed, struck?: Struck): Promise<void>;
+  askedOf(landed?: Landed, struck?: Struck, to?: string[]): Promise<void>;
   caught(from: string, spell: string, characters: string[] | null): Promise<CaughtIn | null>;
   near(from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
   /** The companion's combat changed: asked for, and told. */
@@ -840,7 +840,7 @@ export class RoomStore {
       const auras = auraTo(t) !== "all" ? [] : t.character ? (this.vitals(t.character)?.auras ?? []) : aurasOfSpells([...(monster?.effects ?? []), monster?.concentration]);
       const clings = t.hidden || form ? [] : clingSigns(monster?.effects, false);
       sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
-      return [{ id: t.id, ...(isThing(t.character) ? { floats: driftFor(t.character)!.feet } : {}), x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}), ...(clings.length ? { clings } : {}) }];
+      return [{ id: t.id, ...(isThing(t.character) ? { floats: driftFor(t.character)!.feet } : {}), x: t.x, y: t.y, size: t.size, rotation: t.rotation, ...(mine ? { sheet: isThing(t.character) ? ownerOf(t.character!) : t.character! } : {}), image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}), ...(clings.length ? { clings } : {}) }];
     });
     const things = new Set((all.ok ? all.value.tokens : []).flatMap((t) => (isThing(t.character) ? [t.id] : [])));
     const inside = seen.some((t) => t.auras) ? within(seen.filter((t) => !things.has(t.id)).map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};

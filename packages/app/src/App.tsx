@@ -1116,9 +1116,10 @@ export function App() {
   const [framed, setFramed] = useState<"opening" | "open" | string>("opening");
   const online = s.account.kind === "cloud" && s.account.online;
   const openFramed = async (id: string) => {
-    const err = await s.openPlayers(id);
+    // One's own is here already; someone else's is fetched, for the DM.
+    const err = s.has(id) && !isDm ? void s.select(id) : await s.openPlayers(id);
     if (!err) {
-      setFrame({ open: "character", id });
+      setFrame((f) => (f?.open === "character" && f.id === id ? f : { open: "character", id }));
       setFramed("open");
     }
     return err;
@@ -1127,8 +1128,19 @@ export function App() {
     if (!frame || !s.ready) return;
     if (s.account.kind !== "cloud" || s.account.signedOut) return tellTable("signed-out");
     tellTable("ready");
+    if (frame.open === "character" && framed !== "open" && !isDm && !s.has(frame.id)) {
+      // Theirs, on its way from their account.
+      const t = setTimeout(() => setFramed("This character isn't on your account."), 12_000);
+      return () => clearTimeout(t);
+    }
     if (frame.open === "character" && framed !== "open") void openFramed(frame.id).then((err) => err && setFramed(err));
-  }, [frame, s.ready, s.account.kind, online]);
+  }, [frame, s.ready, s.account.kind, online, s.roster.length]);
+  /** Opens a companion or a summoned creature of theirs: made further down, once there's a sheet. */
+  const openBeside = useRef<(ref: string) => void>();
+  const beside = frame?.open === "character" && framed === "open" && s.character?.id === frame.id && !!s.sheet ? frame.beside : undefined;
+  useEffect(() => {
+    if (beside) openBeside.current?.(beside);
+  }, [beside]);
   if (!s.ready) return null;
 
   if (s.account.kind === "signed-out") return <AccountGate title="Sign in again" text="Your sign-in has run out. Sign in again to get to your characters." action="Sign in" onAction={signInAgain} />;
@@ -4352,6 +4364,7 @@ export function App() {
     ));
   };
 
+  openBeside.current = (ref) => (ref.startsWith("s.") ? openSummonMember(ref.slice(2)) : ref.startsWith("c.") ? openCompanion(ref.slice(2)) : undefined);
   const openCompanion = (id: string) =>
     open(sheet.companions.find((x) => x.id === id)?.name ?? "Companion", () => {
       const comp = live.current.sheet?.companions.find((x) => x.id === id);

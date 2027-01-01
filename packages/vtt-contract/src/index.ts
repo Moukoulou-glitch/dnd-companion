@@ -319,7 +319,7 @@ export interface Bell {
   /** 5a: its combat changed, began or ended. */
   fight(campaignId: string): Promise<void>;
   /** An ask of a character's was made, answered or moved on (none: an older tabletop). `landed`: with that, it hit, or its save failed. */
-  asked?(campaignId: string, landed?: Landed, struck?: Struck): Promise<void>;
+  asked?(campaignId: string, landed?: Landed, struck?: Struck, /** The characters it's of: their players hear of it too. */ to?: string[]): Promise<void>;
   /** Who's in the area of this one's spell (`characters` as in `near`). Null: they aren't on a map. */
   caught?(campaignId: string, from: string, spell: string, characters: string[] | null): Promise<CaughtIn | null>;
   /** E6: how far everyone on the map is from someone there, by a character's id or a monster's key. `characters`: only those these see (none: the DM's, all). Null: they aren't on a map. */

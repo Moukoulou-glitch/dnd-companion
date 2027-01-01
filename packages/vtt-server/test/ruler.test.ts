@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Bridge } from "@dnd/vtt-contract";
 import { FromRoom } from "../../vtt/src/shared/live.js";
-import { measure, scaleFrom, type Ruler, type Spot } from "../../vtt/src/shared/measure.js";
+import { beneath, inWords, measure, scaleFrom, type Ruler, type Spot } from "../../vtt/src/shared/measure.js";
 import { NO_GRID, hexStep, snap, type Grid } from "../../vtt/src/shared/table.js";
 import { RulerTool } from "../../vtt/src/RulerTool.js";
 import { handle, type Env } from "../src/index.js";
@@ -13,6 +13,38 @@ const grid = (type: Grid["type"], more: Partial<Grid> = {}): Grid => ({ ...NO_GR
 const SQUARES = grid("square");
 /** The middle of a square; or of a creature whose top left square it is. */
 const sq = (c: number, r: number, size?: number): Spot => ({ x: (c + (size ?? 1) / 2) * 100, y: (r + (size ?? 1) / 2) * 100, ...(size ? { size } : {}) });
+
+describe("to one who flies, and to the ground beneath them", () => {
+  const up = (s: Spot, height: number, ground = 0): Spot => ({ ...s, ...(height ? { height } : {}), ...(height === ground ? {} : { ground }) });
+  it("his: ten feet across and ten up is 14 ft to them, 10 to the floor; from the other end as well", () => {
+    const [elf, never] = [sq(1, 0, 1), up(sq(0, 2, 1), 10)];
+    expect(inWords(measure(SQUARES, "alternate", [elf, never]))).toBe("14 ft (10 across, 10 up)");
+    expect(inWords(beneath(SQUARES, "alternate", [elf, never]).last!)).toBe("10 ft");
+    expect(beneath(SQUARES, "alternate", [elf, never]).first).toBeUndefined();
+    expect(inWords(beneath(SQUARES, "alternate", [never, elf]).first!)).toBe("10 ft");
+  });
+  it("who stands on the ground, be it a hill, has one distance; the ground under one over a hill is the hill's", () => {
+    expect(beneath(SQUARES, "five", [sq(0, 0, 1), up(sq(3, 0, 1), 20, 20)])).toEqual({});
+    expect(beneath(SQUARES, "five", [sq(0, 0, 1), up(sq(3, 0, 1), 40, 20)]).last).toMatchObject({ total: 15, up: 20, whole: 25 });
+    // A big one doesn't make the floor beneath it any nearer.
+    expect(beneath(SQUARES, "five", [up(sq(0, 0, 1), 20, 20), up(sq(3, 0, 3), 30)]).last).toMatchObject({ up: -20 });
+    expect(beneath(SQUARES, "five", [sq(0, 0)])).toEqual({});
+  });
+  it("the same however the pointer came into their square, and wherever in it", () => {
+    const never = up(sq(2, 0, 1), 10);
+    let last: Ruler | undefined;
+    const tool = new RulerTool({ token: (x, y) => (Math.hypot(x - never.x, y - never.y) <= 50 ? never : undefined), changed: (r) => (last = r) });
+    tool.grid = SQUARES;
+    const how = { free: false, straight: false };
+    tool.down([50, 50], how, true);
+    for (const p of [[203, 3], [250, 50], [297, 97]] as [number, number][]) {
+      tool.move(p, how);
+      expect(last!.spots.at(-1), String(p)).toEqual(never);
+    }
+    tool.up([297, 3], how);
+    expect(last!.spots.at(-1)).toEqual(never);
+  });
+});
 
 describe("D1: how far, on squares", () => {
   const total = (how: "five" | "alternate" | "true", ...s: Spot[]) => measure(SQUARES, how, s).total;
