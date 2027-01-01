@@ -25,6 +25,7 @@ import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
 import { EMPTY, docOf, findIn, headingsOf, isEmpty, linksIn, plain, readDoc, relinked, type Doc } from "../../vtt/src/shared/doc";
 import { FOLDERS_MAX, HANDOUTS_MAX, HANDOUT_TEXT, HandoutData, NOTES_MAX, PICTURE_BYTES, Showing, TRASH_DAYS, foldersIn, type Contents, type Folder, type FolderChange, type Handout, type HandoutChange, type Hit, type NewFolder, type NewHandout, type Note, type NoteChange, type NoteKept, type NoteSave, type Page, type PageSave, type Picture, type SeenHandout, type SeenPage } from "../../vtt/src/shared/handouts";
+import { clingSigns } from "../../vtt/src/shared/clings";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
 /** The part of a Durable Object's SQL it uses (a stand-in in the tests). */
@@ -492,7 +493,7 @@ export class RoomStore {
   /** Those the DM lets players see; one that goes with a token they aren't told of would give it away. */
   private seenAreas(scene: string, tokens: SeenToken[], whose: Whose): SeenArea[] {
     const all = this.areas(scene);
-    return (all.ok ? all.value.areas : []).flatMap(({ shown, rule, by: _by, ...a }) => (seenBy({ shown, rule }, whose === "screen" ? undefined : whose) && (!a.on || tokens.some((t) => t.id === a.on)) ? [{ ...a, ...(rule?.trap ? { trap: true } : {}) }] : []));
+    return (all.ok ? all.value.areas : []).flatMap(({ shown, rule, by: _by, lit: _lit, spreads: _spreads, ...a }) => (seenBy({ shown, rule }, whose === "screen" ? undefined : whose) && (!a.on || tokens.some((t) => t.id === a.on)) ? [{ ...a, ...(rule?.trap ? { trap: true } : {}) }] : []));
   }
 
   // ---- Sight ----
@@ -837,8 +838,9 @@ export class RoomStore {
       const form = real && !own && t.truly?.as === "form" ? t.truly : undefined;
       const faint: Faint | undefined = t.hidden ? "hidden" : t.ethereal ? "ethereal" : real && t.truly?.as === "illusion" ? "illusion" : invisible && !(look && !own && tokenInSight(look.feels, grid.size, it)) ? "invisible" : undefined;
       const auras = auraTo(t) !== "all" ? [] : t.character ? (this.vitals(t.character)?.auras ?? []) : aurasOfSpells([...(monster?.effects ?? []), monster?.concentration]);
+      const clings = t.hidden || form ? [] : clingSigns(monster?.effects, false);
       sides.set(t.id, { side: t.character ? "hero" : monster ? "foe" : undefined, down: monster?.hp === 0 });
-      return [{ id: t.id, ...(isThing(t.character) ? { floats: driftFor(t.character)!.feet } : {}), x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}) }];
+      return [{ id: t.id, ...(isThing(t.character) ? { floats: driftFor(t.character)!.feet } : {}), x: t.x, y: t.y, size: t.size, rotation: t.rotation, image: form?.image ?? t.image, color: t.color, shape: t.shape, ...(t.height ? { height: t.height } : {}), ...(feet(t.x, t.y, t.size) ? { ground: feet(t.x, t.y, t.size) } : {}), name: (form && (form.name || monster?.trueName)) || t.label || who?.name || "Creature", mine, ...(vitals?.success ? { vitals: vitals.data } : {}), ...(faint ? { faint } : {}), ...(t.shares && t.character ? { shares: true } : {}), ...(auras.length ? { auras } : {}), ...(clings.length ? { clings } : {}) }];
     });
     const things = new Set((all.ok ? all.value.tokens : []).flatMap((t) => (isThing(t.character) ? [t.id] : [])));
     const inside = seen.some((t) => t.auras) ? within(seen.filter((t) => !things.has(t.id)).map((t) => ({ ...t, ...sides.get(t.id) })), grid, this.diagonals()) : {};
@@ -1113,7 +1115,8 @@ export class RoomStore {
     if (s.kind === "cast") return a && { group: s.id, act: "cast", look: known.look, from: a };
     if (s.kind === "power") return a && { group: s.id, act: "power", ...powerOf(s.what), from: a };
     if (s.kind === "heal") return a && { group: s.id, act: "land", look: "heal", to: a };
-    if (!b) return undefined;
+    // The blow itself was seen already.
+    if (!b || s.kind === "burn") return undefined;
     const target = { ...b, ...(s.well === false ? { off: true } : {}) };
     if (s.kind === "flair") return { group: s.id, act: s.flair ?? "sneak", look: s.flair === "smite" ? (known.look === "blade" || known.look === "arrow" || known.look === "magic" ? "radiant" : known.look) : "dark", tier: s.tier ?? 1, ...(a ? { from: a } : {}), to: target };
     if (s.kind === "darts") return { group: s.id, act: "bolt", look: "force", ...(a ? { from: a } : {}), to: target, many: s.many ?? 3 };

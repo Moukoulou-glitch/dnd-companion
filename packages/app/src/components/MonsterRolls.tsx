@@ -426,6 +426,7 @@ export function modsText(m: EffectMods | undefined): string {
   if (m.checkMode) bits.push(`its checks: ${m.checkMode}`);
   if (m.dexSaveMode) bits.push(`Dex saves: ${m.dexSaveMode}`);
   if (m.attackers) bits.push(`attacks against it: ${m.attackers}`);
+  if (m.speed) bits.push(`speed ${m.speed > 0 ? "+" : "−"}${Math.abs(m.speed)} ft`);
   return bits.join(" · ");
 }
 

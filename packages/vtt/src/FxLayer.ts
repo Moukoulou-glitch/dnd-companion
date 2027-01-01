@@ -1,3 +1,4 @@
+import type { Cling } from "./shared/clings";
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { COLORS, gather, spanOf, staysAs, stirsAs, type Fx, type Look, type Mark, type Playing } from "./shared/fx";
 import type { Lain } from "./AreaLayer";
@@ -74,7 +75,8 @@ function spread(l: Lain, n: number): P[] {
   if (l.circle !== undefined) {
     for (let i = 0; i < n; i++) {
       const [r, a] = [l.circle * Math.sqrt((i + 0.5) / n), i * 2.39996 + seed];
-      pts.push({ x: l.from.x + r * Math.cos(a), y: l.from.y + r * Math.sin(a) });
+      const p = { x: l.from.x + r * Math.cos(a), y: l.from.y + r * Math.sin(a) };
+      if (!l.gone?.(p)) pts.push(p);
     }
     return pts;
   }
@@ -82,7 +84,7 @@ function spread(l: Lain, n: number): P[] {
   const [x0, x1, y0, y1] = [Math.min(...c.map((p) => p.x)), Math.max(...c.map((p) => p.x)), Math.min(...c.map((p) => p.y)), Math.max(...c.map((p) => p.y))];
   for (let i = 0; i < n * 8 && pts.length < n; i++) {
     const p = { x: x0 + even(i + seed, 2) * (x1 - x0), y: y0 + even(i + seed, 3) * (y1 - y0) };
-    if (inside(c, p)) pts.push(p);
+    if (inside(c, p) && !l.gone?.(p)) pts.push(p);
   }
   return pts;
 }
@@ -91,6 +93,9 @@ function inside(c: readonly P[], p: P) {
   for (let i = 0, j = c.length - 1; i < c.length; j = i++) if (c[i]!.y > p.y !== c[j]!.y > p.y && p.x < ((c[j]!.x - c[i]!.x) * (p.y - c[i]!.y)) / (c[j]!.y - c[i]!.y) + c[i]!.x) is = !is;
   return is;
 }
+
+/** Somebody with something of a spell's on them. */
+export interface Clinging { id: string; x: number; y: number; size: number; all: Cling[] }
 
 /**
  * E8: what happens, seen on the map: bolts, blows, blasts, healing; and what stays there, moving as long as it does.
@@ -108,6 +113,9 @@ export class FxLayer {
   private readonly lines = new Graphics();
   private playing: Playing[] = [];
   private readonly spots = new Map<string, { key: string; pts: P[] }>();
+  /** Squares that burn, by area: where, and since when; and those that have just burnt away. */
+  private readonly fires = new Map<string, Map<string, P & { at: number }>>();
+  private ashes: (P & { at: number })[] = [];
   /** Whether any of it is shown (each one's own choice). */
   on = true;
   /** Fewer sparks where frames come slowly: 1 is all of them. */
@@ -125,7 +133,7 @@ export class FxLayer {
     if (this.on && document.visibilityState === "visible") this.playing = gather(this.playing, fx, performance.now());
   }
   /** `bursting`: frames as fast as they come; `alive`: something lies there and moves, slowly. */
-  draw(cell: number, areas: readonly Lain[], still: boolean): { bursting: boolean; alive: boolean } {
+  draw(cell: number, areas: readonly Lain[], still: boolean, clinging: readonly Clinging[] = []): { bursting: boolean; alive: boolean } {
     const now = performance.now();
     const took = now - this.last;
     this.last = now;
@@ -135,10 +143,12 @@ export class FxLayer {
     let alive = false;
     if (this.on) {
       for (const a of areas) alive = this.stay(a, cell, still ? 0 : now / 1000) || alive;
+      alive = this.burning(areas, cell, now, still) || alive;
+      for (const c of clinging) for (const k of c.all) alive = this.cling(c, k, cell, still ? 0.6 : now / 1000) || alive;
       this.playing = this.playing.filter((p) => this.play(p, cell, now - p.at, still));
     } else this.playing = [];
     for (const s of [this.mist, this.embers, this.glow]) s.done();
-    return { bursting: this.playing.length > 0, alive: alive && !still };
+    return { bursting: this.playing.length > 0 || this.ashes.length > 0, alive: alive && !still };
   }
 
   // ---- What happens ----
@@ -644,6 +654,147 @@ export class FxLayer {
     }
     return true;
   }
+  /** What a spell left on somebody: round their token, never over their face. */
+  private cling(t: Clinging, k: Cling, cell: number, s: number): boolean {
+    const [c, bright] = COLORS[k.look];
+    const seed = seedOf(t.id + k.way);
+    const r = (t.size * cell) / 2;
+    const u = Math.min(cell, r * 2);
+    const rim = (a: number, d = 0.98) => ({ x: t.x + Math.cos(a) * r * d, y: t.y + Math.sin(a) * r * d });
+    const n = Math.round((7 + 5 * t.size) * Math.max(0.6, this.plenty));
+    const beat = 0.5 + 0.5 * Math.sin(s * 2.2 + seed);
+    const halo = (color: number, alpha: number) => {
+      this.lines.circle(t.x, t.y, r * 1.02).stroke({ color, width: u * 0.045, alpha: alpha * (0.5 + 0.5 * beat) });
+      for (let i = 0; i < 12; i++) ((p) => this.glow.put(p.x, p.y, u * 0.5, color, alpha * 0.28 * (0.6 + 0.4 * beat)))(rim((i / 12) * Math.PI * 2));
+    };
+    if (k.way === "glitter" || k.way === "blessed") {
+      const calm = k.way === "blessed" ? 0.5 : 1;
+      halo(c, 0.8 * calm);
+      for (let i = 0; i < n * 2 * calm; i++) {
+        const a = i * 2.39996 + seed + s * 0.25;
+        const tw = Math.max(0, Math.sin(s * (1.6 + rand(seed, i)) + i * 1.7)) ** 3;
+        const p = rim(a, 0.82 + 0.34 * rand(seed, i + 7));
+        const z = u * (0.05 + 0.07 * rand(seed, i + 3)) * (0.4 + tw);
+        this.glow.put(p.x, p.y, u * 0.3, bright, 0.8 * tw * calm);
+        this.lines.moveTo(p.x - z, p.y).lineTo(p.x + z, p.y).moveTo(p.x, p.y - z).lineTo(p.x, p.y + z).stroke({ color: 0xffffff, width: u * 0.022, alpha: 0.95 * tw, cap: "round" });
+      }
+    } else if (k.way === "frost") {
+      halo(c, 0.6);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + rand(seed, i) * 0.3;
+        const [p, q] = [rim(a, 1.04), rim(a + (rand(seed, i + 5) - 0.5) * 0.16, 0.74 + 0.12 * rand(seed, i + 9))];
+        this.lines.moveTo(p.x, p.y).lineTo(q.x, q.y).stroke({ color: bright, width: u * 0.035, alpha: 0.75, cap: "round" });
+        const d = (s * 0.25 + rand(seed, i + 30)) % 1;
+        const f = rim(a + 0.3, 0.7 + 0.4 * rand(seed, i + 12));
+        this.glow.put(f.x, f.y + (d - 0.5) * u * 0.5, u * 0.14, bright, 0.9 * Math.sin(Math.PI * d));
+      }
+    } else if (k.way === "hand") {
+      // Fingers of bone, holding on.
+      halo(c, 0.5);
+      const a = seed + Math.sin(s * 0.8) * 0.08;
+      for (let i = 0; i < 5; i++) {
+        const b = a + (i - 2) * 0.27;
+        const [p, m, q] = [rim(b, 1.18), rim(b + 0.03, 0.96), rim(b + 0.06, 0.7 + (i === 0 || i === 4 ? 0.12 : 0) - 0.03 * beat)];
+        this.lines.moveTo(p.x, p.y).lineTo(m.x, m.y).lineTo(q.x, q.y).stroke({ color: 0x10180f, width: u * 0.095, alpha: 0.55, cap: "round", join: "round" }).moveTo(p.x, p.y).lineTo(m.x, m.y).lineTo(q.x, q.y).stroke({ color: bright, width: u * 0.055, alpha: 0.9, cap: "round", join: "round" });
+      }
+      for (let i = 0; i < n; i++) ((d, p) => this.mist.put(p.x, p.y - d * u * 0.35, u * 0.35, c, 0.35 * Math.sin(Math.PI * d)))((s * 0.3 + rand(seed, i)) % 1, rim(rand(seed, i + 4) * 6.28));
+    } else if (k.way === "arcs") {
+      const beatAt = Math.floor(s * 7);
+      for (let i = 0; i < 4; i++) {
+        if (rand(seed + beatAt, i) < 0.35) continue;
+        const a = rand(seed + beatAt, i + 9) * Math.PI * 2;
+        for (let j = 0; j <= 5; j++) {
+          const p = rim(a + j * 0.13, 0.95 + (rand(seed + beatAt, i * 9 + j) - 0.5) * 0.24);
+          if (j) this.lines.lineTo(p.x, p.y);
+          else this.lines.moveTo(p.x, p.y);
+          if (j === 2) this.glow.put(p.x, p.y, u * 0.55, c, 0.7);
+        }
+        this.lines.stroke({ color: bright, width: u * 0.035, alpha: 0.95, cap: "round", join: "round" });
+      }
+    } else if (k.way === "mind") {
+      for (let i = 0; i < 3; i++) {
+        const a = seed + s * 0.7 + (i * Math.PI * 2) / 3;
+        const p = rim(a, 0.98);
+        for (let j = 0; j <= 14; j++) {
+          const [b, d] = [j * 0.62 - s * 2, u * 0.011 * j];
+          const q = { x: p.x + Math.cos(b) * d, y: p.y + Math.sin(b) * d };
+          if (j) this.lines.lineTo(q.x, q.y);
+          else this.lines.moveTo(q.x, q.y);
+        }
+        this.lines.stroke({ color: bright, width: u * 0.03, alpha: 0.85, cap: "round" });
+        this.glow.put(p.x, p.y, u * 0.6, c, 0.5);
+      }
+    } else if (k.way === "drip" || k.way === "flames" || k.way === "shadow") {
+      if (k.way !== "drip") halo(c, 0.5);
+      for (let i = 0; i < n * 1.6; i++) {
+        const d = (s * (0.35 + 0.35 * rand(seed, i)) + rand(seed, i + 8)) % 1;
+        const p = rim(rand(seed, i + 15) * Math.PI * 2, 0.9 + 0.14 * rand(seed, i + 25));
+        const a = Math.sin(Math.PI * d);
+        if (k.way === "drip") (this.glow.put(p.x, p.y + d * u * 0.28, u * 0.17, d < 0.5 ? bright : c, a), i % 3 ? undefined : this.mist.put(p.x, p.y - d * u * 0.3, u * 0.3, c, 0.3 * a));
+        else if (k.way === "flames") this.glow.put(p.x, p.y - d * u * 0.4, u * (0.36 - 0.22 * d), d < 0.3 ? 0xffe08a : d < 0.65 ? 0xff7a1f : 0xc02a10, 0.9 * a, 1.5, Math.PI / 2);
+        else this.mist.put(p.x, p.y - d * u * 0.25, u * 0.4, i % 2 ? 0x2a1640 : c, 0.5 * a);
+      }
+    } else {
+      // Slow: the hands of a clock that hardly go.
+      for (let i = 0; i < 12; i++) ((p, q) => this.lines.moveTo(p.x, p.y).lineTo(q.x, q.y).stroke({ color: bright, width: u * 0.03, alpha: 0.35 + 0.5 * Math.max(0, Math.cos(s * 0.5 - (i * Math.PI) / 6)), cap: "round" }))(rim((i * Math.PI) / 6, 1.06), rim((i * Math.PI) / 6, 0.92));
+    }
+    return true;
+  }
+  /** Squares on fire: they flare up as they catch, burn, and leave ash as they go. */
+  private burning(areas: readonly Lain[], cell: number, now: number, still: boolean): boolean {
+    const s = still ? 0 : now / 1000;
+    for (const [id, had] of this.fires) {
+      const a = areas.find((x) => x.id === id);
+      const on = new Set(a?.fire?.map((f) => f.key));
+      // Out, and not because it was put out: what was there is gone.
+      for (const [k, p] of had)
+        if (!on.has(k)) {
+          had.delete(k);
+          if (!still && (!a || a.gone?.(p))) this.ashes.push({ x: p.x, y: p.y, at: now });
+        }
+      if (!had.size) this.fires.delete(id);
+    }
+    let any = false;
+    for (const a of areas) {
+      if (!a.fire?.length) continue;
+      any = true;
+      const had = this.fires.get(a.id) ?? new Map<string, P & { at: number }>();
+      this.fires.set(a.id, had);
+      for (const f of a.fire) {
+        if (!had.has(f.key)) had.set(f.key, { x: f.x, y: f.y, at: now });
+        const seed = seedOf(f.key + a.id);
+        const since = still ? 9999 : now - had.get(f.key)!.at;
+        const up = part(since, 0, 500);
+        const flare = still ? 0 : 1 - part(since, 0, 700);
+        this.ground.rect(f.x - cell / 2, f.y - cell / 2, cell, cell).fill({ color: 0x1a0b04, alpha: 0.42 * up });
+        this.ground.rect(f.x - cell * 0.46, f.y - cell * 0.46, cell * 0.92, cell * 0.92).stroke({ color: 0xff8a2a, width: cell * 0.05, alpha: (0.55 + 0.25 * Math.sin(s * 5 + seed)) * up });
+        this.embers.put(f.x, f.y, cell * (1.7 + 0.15 * Math.sin(s * 7 + seed)), 0xff6a1f, 0.5 * up);
+        if (flare > 0) this.glow.put(f.x, f.y, cell * 2.6, 0xffc060, 0.9 * flare);
+        const n = Math.max(6, Math.round((a.fire.length > 30 ? 8 : 16) * this.plenty));
+        for (let i = 0; i < n; i++) {
+          const k = (s * (0.7 + 0.5 * rand(seed, i)) + rand(seed, i + 9)) % 1;
+          const [x, y] = [f.x + (rand(seed, i + 20) - 0.5) * cell * 0.85, f.y + (rand(seed, i + 40) - 0.35) * cell * 0.8];
+          this.embers.put(x + Math.sin(k * 6 + i) * cell * 0.07, y - k * cell * 0.85, cell * (0.62 - k * 0.45) * (0.5 + 0.5 * up), k < 0.25 ? 0xffe08a : k < 0.6 ? 0xff7a1f : 0xc02a10, 0.95 * Math.sin(Math.PI * Math.min(1, k + 0.12)) * up, 1.5, Math.PI / 2);
+          // Some of it licks over whoever stands there, lower down: they're in it, not on it.
+          if (i % 3 === 0) this.glow.put(x, f.y + cell * 0.46 - k * cell * 0.55, cell * (0.42 - k * 0.3), k < 0.3 ? 0xffd070 : 0xff7a1f, 0.7 * Math.sin(Math.PI * k) * up, 1.6, Math.PI / 2);
+        }
+      }
+    }
+    this.ashes = this.ashes.filter((p) => {
+      const t = (now - p.at) / 1500;
+      if (t >= 1) return false;
+      const seed = seedOf(`${p.x} ${p.y}`);
+      this.glow.put(p.x, p.y, cell * 1.6 * (1 - t), 0xff5a1a, 0.6 * (1 - t) ** 3);
+      for (let i = 0; i < this.count(20); i++) {
+        const [a, d] = [rand(seed, i) * Math.PI * 2, cell * (0.15 + 0.6 * out(t) * rand(seed, i + 30))];
+        const y = p.y + Math.sin(a) * d - t * cell * (0.3 + 0.8 * rand(seed, i + 60));
+        if (i % 3) this.mist.put(p.x + Math.cos(a) * d, y, cell * (0.35 + 0.5 * t), 0x3a3634, 0.5 * (1 - t));
+        else this.glow.put(p.x + Math.cos(a) * d, y, cell * 0.14, 0xff8a3a, 1 - t);
+      }
+      return true;
+    });
+    return any;
+  }
   /** An area with a name that says how it moves. `s`: seconds, always the same when nothing may move. */
   private stay(l: Lain, cell: number, s: number): boolean {
     const how = staysAs(l.label);
@@ -653,7 +804,7 @@ export class FxLayer {
     const cells = (Math.PI * wide * wide) / (cell * cell);
     const pts = (each: number, most: number) => {
       const n = Math.round(Math.min(most, Math.max(6, cells * each)));
-      const key = `${n} ${l.from.x} ${l.from.y} ${l.circle} ${l.corners?.map((p) => `${p.x},${p.y}`).join()}`;
+      const key = `${l.broken ?? ""} ${n} ${l.from.x} ${l.from.y} ${l.circle} ${l.corners?.map((p) => `${p.x},${p.y}`).join()}`;
       const had = this.spots.get(l.id);
       if (had?.key === key) return had.pts;
       if (this.spots.size > 60) this.spots.clear();
@@ -712,14 +863,25 @@ export class FxLayer {
         });
         const on = (r: P, k: number) => ({ x: mid.x + (r.x - mid.x) * k, y: mid.y + (r.y - mid.y) * k });
         const rings = Math.max(3, Math.min(9, Math.round((wide / cell) * 2)));
+        // Where squares of it are gone, its threads are cut.
+        const { gone } = l;
+        const thread = (from: P, to: P, via?: P) => {
+          if (!gone) return void (via ? this.ground.moveTo(from.x, from.y).quadraticCurveTo(via.x, via.y, to.x, to.y) : this.ground.moveTo(from.x, from.y).lineTo(to.x, to.y));
+          const n = Math.max(2, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (cell / 7)));
+          const at = (k: number) => (via ? { x: (1 - k) ** 2 * from.x + 2 * k * (1 - k) * via.x + k * k * to.x, y: (1 - k) ** 2 * from.y + 2 * k * (1 - k) * via.y + k * k * to.y } : { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+          for (let i = 0; i < n; i++) {
+            const [p, q] = [at(i / n), at((i + 1) / n)];
+            if (!gone(at((i + 0.5) / n))) this.ground.moveTo(p.x, p.y).lineTo(q.x, q.y);
+          }
+        };
         rays.forEach((r, i) => {
-          this.ground.moveTo(mid.x, mid.y).lineTo(r.x, r.y);
+          thread(mid, r);
           const next = rays[(i + 1) % rays.length]!;
           for (let j = 1; j <= rings; j++) {
             const k = (j - 0.3 * rand(seed + j, 1)) / (rings + 0.4);
             const [a, b] = [on(r, k), on(next, k)];
             const sag = on({ x: (r.x + next.x) / 2, y: (r.y + next.y) / 2 }, k * 0.84);
-            this.ground.moveTo(a.x, a.y).quadraticCurveTo(sag.x, sag.y, b.x, b.y);
+            thread(a, b, sag);
           }
         });
         this.ground.stroke({ color: 0xf2f4f8, width: cell * 0.028, alpha: 0.7 * within });

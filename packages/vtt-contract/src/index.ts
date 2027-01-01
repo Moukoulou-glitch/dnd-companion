@@ -77,6 +77,8 @@ export const Fighter = z.object({
   /** What characters' concentration holds on a monster: whose, and the effect's name. */
   held: z.array(z.object({ by: z.string(), name: z.string(), from: z.string().optional() })).optional(),
   concentration: z.string().optional(),
+  /** Feet its effects add to its speeds, or take from them (Ray of Frost: -10). */
+  speed: z.number().optional(),
   /** E2: what a monster has used since its turn began. */
   used: z.object({ action: z.boolean().optional(), bonus: z.boolean().optional(), reaction: z.boolean().optional() }).optional(),
   /** How hurt it looks: what players are told of a monster, in the companion's words. */
@@ -98,7 +100,7 @@ const Amount = z.number().int().min(1).max(5000);
 /** 5c: a change to one monster. `set`: back to what it was, if it's still as this change left it (`now`): an undo. */
 const Points = z.object({ hp: z.number().int().min(0).max(5000), temp: z.number().int().min(0).max(5000) }).strict();
 /** `held`: a character's spell gave the newest of them, and keeps it on as long as it's kept up. */
-const Conditions = z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20), held: z.object({ by: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), name: z.string().min(1).max(60), gives: z.string().max(40) }).strict().optional() }).strict();
+const Conditions = z.object({ do: z.literal("conditions"), key: Key, conditions: z.array(z.string().max(40)).max(20), held: z.object({ by: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), name: z.string().min(1).max(60), gives: z.string().max(40) }).strict().optional(), /** What held it is gone: that spell's effect goes too. */ freed: z.string().min(1).max(60).optional() }).strict();
 export const MonsterChange = z.discriminatedUnion("do", [
   z.object({ do: z.literal("hurt"), key: Key, amount: Amount }).strict(),
   z.object({ do: z.literal("heal"), key: Key, amount: Amount }).strict(),
@@ -271,13 +273,21 @@ export function against(e: { conditions?: readonly string[] | undefined; effects
   const [near, far] = [[...new Set([...all, ...(down ? (["advantage"] as const) : [])])], [...new Set([...all, ...(down ? (["disadvantage"] as const) : [])])]];
   return near.length || far.length ? { near, far } : undefined;
 }
+/** What gives each of them, by name: "restrained", "Guiding Bolt", "prone, from more than 5 feet away". */
+export function againstWhy(e: { conditions?: readonly string[] | undefined; effects?: readonly { name?: string | undefined; mods?: { attackers?: AttackMode | undefined } | undefined }[] | undefined }, near: boolean): Record<AttackMode, string[]> {
+  const has = new Set((e.conditions ?? []).map((c) => c.toLowerCase()));
+  const out: Record<AttackMode, string[]> = { advantage: ["blinded", "restrained", "paralyzed", "stunned", "unconscious", "petrified"].filter((c) => has.has(c)), disadvantage: has.has("invisible") ? ["invisible"] : [] };
+  for (const x of e.effects ?? []) if (x.mods?.attackers) out[x.mods.attackers].push(x.name ?? "an effect");
+  if (has.has("prone") || has.has("unconscious")) out[near ? "advantage" : "disadvantage"].push(near ? "prone, from within 5 feet" : "prone, from more than 5 feet away");
+  return out;
+}
 
 /** E8: something to be seen on the map: a save asked for (`made`: its spell has gone off), a save or an attack answered. No numbers. `well`: it hit, or the save failed. */
 export const Struck = z.object({
   id: z.string().max(100),
   from: z.string().max(100),
   to: z.string().max(100),
-  kind: z.enum(["save", "attack", "darts", "flair"]),
+  kind: z.enum(["save", "attack", "darts", "flair", "burn"]),
   made: z.boolean().optional(),
   well: z.boolean().optional(),
   what: z.string().max(200),
@@ -292,6 +302,8 @@ export const Struck = z.object({
   /** The damage of a hit had one of these in it, and how grand it was (`tierOf`; not how much). */
   flair: z.enum(["sneak", "smite"]).optional(),
   tier: z.number().int().min(1).max(7).optional(),
+  /** Fire touched its target: the damage of a hit, or of a save as it's asked for. What's there may catch. */
+  fire: z.boolean().optional(),
 });
 export type Struck = z.infer<typeof Struck>;
 

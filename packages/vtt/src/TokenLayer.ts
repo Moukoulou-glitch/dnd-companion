@@ -7,6 +7,8 @@ import { hpColour, type Numbers } from "./shared/numbers";
 import type { Aura, Within } from "./shared/auras";
 import type { Orbit } from "./shared/circling";
 import { RINGS, signOf } from "./shared/signs";
+import { ON_IT, clingsIn } from "./shared/clings";
+import type { Clinging } from "./FxLayer";
 import { peek, piles, under, type Place } from "./shared/stack";
 import type { Token } from "./shared/table";
 import { KINDS, inWords, type Kind, type Marks } from "./shared/turns";
@@ -370,6 +372,13 @@ export class TokenLayer {
     const m = this.made.get(id);
     return m && { x: m.x + m.out * m.token.size * this.cell, y: m.y, size: m.token.size };
   }
+  /** Those with something of a spell's round them, where they're drawn. */
+  clinging(): Clinging[] {
+    return [...this.made.values()].flatMap((m): Clinging[] => {
+      const all = m.token.down || m.token.numbers?.hp === 0 ? [] : clingsIn(m.token.signs);
+      return all.length ? [{ id: m.token.id, x: m.x + m.out * m.token.size * this.cell, y: m.y, size: m.token.size, all }] : [];
+    });
+  }
   standing(id: string): { x: number; y: number; name: string; size: number; height?: number; ground?: number } | undefined {
     const m = this.made.get(id);
     return m && { x: m.x, y: m.y, name: m.token.name, size: m.token.size, ...(m.token.height ? { height: m.token.height } : {}), ...(m.token.ground ? { ground: m.token.ground } : {}) };
@@ -650,7 +659,7 @@ export class TokenLayer {
   }
   /** What the signs over it say, and what it carries round it. */
   private wordsOf(t: Drawn): string {
-    const big = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
+    const big = (s: string) => (s.startsWith(ON_IT) ? s.slice(ON_IT.length) : s).replace(/^./, (c) => c.toUpperCase());
     return [t.signs?.map(big).join(", "), t.auras?.length ? `Around it: ${t.auras.map((a) => `${a.name} (${a.feet} ft)`).join(", ")}` : "", t.within?.length ? `In: ${t.within.map((w) => w.name).join(", ")}` : ""].filter(Boolean).map((l) => `\n${l}`).join("");
   }
   /** A token's bar and armor class, `side` pixels wide on the screen; in words for the one pointed at or selected. */

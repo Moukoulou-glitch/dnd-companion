@@ -152,6 +152,7 @@ export class Live {
   /** E8: something to be seen on the map, to each as far as they see those in it. */
   struck(s: Struck | { id: string; from: string; kind: "cast" | "heal" | "power"; what: string; spell?: string }) {
     for (const seat of this.seats()) {
+      if ("fire" in s && s.fire && seat.viewer.dm && !seat.viewer.screen) this.tell(seat, { type: "burnt", to: s.to, what: s.what, ...(s.spell ? { spell: s.spell } : {}) });
       const fx = this.store.fxFor(seat.viewer, s);
       if (fx) this.tell(seat, { type: "fx", fx });
     }

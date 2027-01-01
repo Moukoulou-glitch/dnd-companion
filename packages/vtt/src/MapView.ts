@@ -647,7 +647,7 @@ export class MapView {
     this.tool?.draw(this.drawing, this.scale);
     const moving = this.tokens.draw(this.scale, this.world.x, this.world.y);
     const more = this.spread.draw(this.grid.size, this.scale, this.world.x, this.world.y, this.calm.matches) || moving;
-    const { bursting, alive } = this.fx.draw(this.grid.size, this.spread.lain, this.calm.matches);
+    const { bursting, alive } = this.fx.draw(this.grid.size, this.spread.lain, this.calm.matches, this.tokens.clinging());
     if (alive && !this.alive) this.ask();
     this.alive = alive;
     const on = this.ways.way && this.tokens.heading(this.ways.way.token);

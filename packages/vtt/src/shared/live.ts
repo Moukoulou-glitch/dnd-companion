@@ -15,7 +15,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 34;
+export const LIVE_VERSION = 35;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -89,7 +89,7 @@ export const Screen = z.object({ turn: z.boolean(), who: z.string().max(100), mo
 export type Screen = z.infer<typeof Screen>;
 export const SCREEN: Screen = { turn: true, who: "all", monsters: "last" };
 /** A token as a player gets it: no character's id, no word on who else is hidden. */
-export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true, height: true }).extend({ name: z.string(), mine: z.boolean(), /** It only floats there (a Spiritual Weapon, a Moonbeam): how many feet its caster moves it at a time. */ floats: z.number().optional(), /** How high the ground is beneath it. */ ground: z.number().optional(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional(), /** A character's: it may end its turn where others are. */ shares: z.boolean().optional(), /** What surrounds it, when they may see it. */ auras: z.array(Aura).optional(), /** The auras of those they see that it stands in, when they're for it. */ within: z.array(Within).optional() });
+export const SeenToken = Token.pick({ id: true, x: true, y: true, size: true, rotation: true, image: true, color: true, shape: true, height: true }).extend({ name: z.string(), mine: z.boolean(), /** It only floats there (a Spiritual Weapon, a Moonbeam): how many feet its caster moves it at a time. */ floats: z.number().optional(), /** How high the ground is beneath it. */ ground: z.number().optional(), vitals: Vitals.optional(), /** Not quite there to those who see it: why. */ faint: Faint.optional(), /** A character's: it may end its turn where others are. */ shares: z.boolean().optional(), /** What a spell left on a monster, for all to see: Guiding Bolt's light. */ clings: z.array(z.string().max(60)).max(40).optional(), /** What surrounds it, when they may see it. */ auras: z.array(Aura).optional(), /** The auras of those they see that it stands in, when they're for it. */ within: z.array(Within).optional() });
 export type SeenToken = z.infer<typeof SeenToken>;
 /** Not its name: "Ambush at the mill" tells too much. */
 export const SeenScene = z.object({ id: z.string(), map: SceneMap, grid: Grid, /** What of it is open (fog.ts); none: all of it. */ cover: z.string().nullable(), /** What their characters see of it (look.ts); none: no eyes needed, all of it. */ sight: Looked.nullable(), memory: z.boolean() });
@@ -142,6 +142,8 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("saved") }),
   /** The DM's: something was asked of someone in the companion, or answered. For its windows here. `landed`: it hit, or its save failed. */
   z.object({ type: z.literal("asked"), landed: Landed.optional() }),
+  /** Fire touched someone, by a character's id or a monster's key: for the DM's page, which knows what catches. */
+  z.object({ type: z.literal("burnt"), to: z.string().max(210), what: z.string().max(200), spell: z.string().max(100).optional() }),
   z.object({ type: z.literal("drag"), token: z.string(), x: z.number(), y: z.number() }),
 ]);
 export type FromRoom = z.infer<typeof FromRoom>;

@@ -25,3 +25,4 @@ export { glance, type Glance } from "./glance.js";
 export { besideLines, besideOf, combatLines, type Beside, type BesideLine, type BesideTurn, type CombatLine } from "./beside.js";
 export { missingRefs, referencesOf, standInPack, type ContentRef } from "./standIns.js";
 export * from "./hovering.js";
+export { riderOf, type Rider } from "./riders.js";

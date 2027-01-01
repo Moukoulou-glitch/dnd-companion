@@ -1,4 +1,4 @@
-import { against } from "@dnd/vtt-contract";
+import { against, againstWhy } from "@dnd/vtt-contract";
 import { ABILITIES, type Ability } from "@dnd/schema";
 import type { Reach } from "./near";
 import type { EffectMods, MonsterEffect } from "./cloud";
@@ -16,10 +16,25 @@ export type Mode = "normal" | "advantage" | "disadvantage";
 /** The conditions a sheet has, those that come with a spell or another condition too. */
 export const conditionsOn = (sheet: { effects: readonly { id: string; includes?: readonly { id: string }[] }[] }) =>
   sheet.effects.flatMap((e) => [e, ...(e.includes ?? [])]).flatMap((e) => (e.id.startsWith("condition:") ? [e.id.slice(10)] : []));
-const FAERIE_FIRE = "effect:faerie-fire";
+/** What's on a sheet that changes attacks against it, besides conditions. `far`: only ranged ones. */
+const AGAINST: Record<string, { name: string; mode: "advantage" | "disadvantage"; far?: true }> = {
+  "effect:faerie-fire": { name: "Faerie Fire", mode: "advantage" },
+  "effect:guiding-bolt": { name: "Guiding Bolt", mode: "advantage" },
+  "effect:irresistible-dance": { name: "Irresistible Dance", mode: "advantage" },
+  "effect:blur": { name: "Blur", mode: "disadvantage" },
+  "effect:holy-aura": { name: "Holy Aura", mode: "disadvantage" },
+  "effect:foresight": { name: "Foresight", mode: "disadvantage" },
+  "effect:investiture-of-wind": { name: "Investiture of Wind", mode: "disadvantage", far: true },
+};
+const onSheet = (sheet: { effects: readonly { id: string; includes?: readonly { id: string }[] }[] }, near: boolean) => ({
+  conditions: conditionsOn(sheet),
+  effects: sheet.effects.flatMap((e) => ((a) => (a && !(a.far && near) ? [{ name: a.name, mods: { attackers: a.mode } }] : []))(AGAINST[e.id])),
+});
+/** What gives it, by name. */
+export const againstSheetWhy = (sheet: Parameters<typeof onSheet>[0], near: boolean) => againstWhy(onSheet(sheet, near), near);
 /** What attacks against a character have by what's on their sheet. */
 export const againstSheet = (sheet: { effects: readonly { id: string; includes?: readonly { id: string }[] }[] }) =>
-  against({ conditions: conditionsOn(sheet), effects: sheet.effects.some((e) => e.id === FAERIE_FIRE) ? [{ mods: { attackers: "advantage" } }] : [] });
+  ((near, far) => (near || far ? { near: near?.near ?? [], far: far?.far ?? [] } : undefined))(against(onSheet(sheet, true)), against(onSheet(sheet, false)));
 /** What the target does or has on it that changes attacks against it: Reckless Attack (advantage), Dodge (disadvantage), its conditions. `near`: from within 5 feet. */
 export function targetModes(sheet: { toggles?: string[]; effects?: readonly { id: string; includes?: readonly { id: string }[] }[] }, near = true): Mode[] {
   const t = sheet.toggles ?? [];
@@ -541,6 +556,15 @@ export function effectDefense(entry: { effects?: MonsterEffect[]; conditions?: s
   why.push(...c.why.filter((w) => !w.includes("its attacks")));
   const m = modes.length ? combineModes(...modes) : "normal";
   return { ac, acWhy, ...(m !== "normal" ? { attackers: m as "advantage" | "disadvantage" } : {}), why };
+}
+
+/** What an attack against it should have had, and why, by how near it was made: an advantage and a disadvantage cancel, however many of each (PHB p. 173). */
+export function attackShouldHave(entry: { effects?: MonsterEffect[]; conditions?: string[] }, near: boolean): string | undefined {
+  const why = againstWhy(entry, near);
+  const [up, down] = [why.advantage.join(", "), why.disadvantage.join(", ")];
+  if (!up && !down) return undefined;
+  if (up && down) return `Advantage (${up}) and disadvantage (${down}) cancel: a plain roll.`;
+  return `The attack should have had ${up ? `advantage: ${up}` : `disadvantage: ${down}`}.`;
 }
 
 /* ───────────────────────── L1: a save's roll changed after it was made; Legendary Resistance on any failure ───────────────────────── */

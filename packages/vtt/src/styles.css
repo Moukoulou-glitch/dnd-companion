@@ -2454,3 +2454,30 @@ span.to-page {
   margin: 4px 0;
   font-size: 1rem;
 }
+
+/* Fire, in few lines: the map under it is what matters. */
+.ended.hazards .blaze {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  position: relative;
+  padding-right: 40px;
+}
+.ended.hazards .blaze > p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.ended.hazards .blaze > .row {
+  flex: 1 1 auto;
+  margin: 0;
+}
+.ended.hazards .blaze > .plain:last-child {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.ended.hazards .blaze > .btn {
+  flex: 0 0 auto;
+  width: auto;
+}

@@ -1,4 +1,4 @@
-import { durationTimer } from "@dnd/engine";
+import { durationTimer, riderOf } from "@dnd/engine";
 import type { Ability, CreatureDef, EffectDef, SpellDef } from "@dnd/schema";
 import type { EffectMods, MonsterEffect } from "./cloud";
 import { EFFECT_PRESETS } from "./monsterAsks";
@@ -71,6 +71,17 @@ export interface OnMonster {
   creature?: Pick<CreatureDef, "abilities">;
 }
 
+/** What a spell that hit (or a save that failed) leaves on a monster for a moment, with who cast it: see `riderOf`. */
+export function leftBy(spell: { id: string; name: string; text?: readonly string[] | undefined }, by: string, target: string, from?: string): { effect: MonsterEffect; reaction?: true } | undefined {
+  const r = riderOf(spell);
+  if (!r) return undefined;
+  return {
+    effect: { id: spell.id.replace(/^spell:/, "").slice(0, 60), name: spell.name.slice(0, 60), mods: r.mods, by, until: { key: r.until.who === "caster" ? (by.startsWith("m:") ? by : `pc:${by}`) : target, when: r.until.when }, ...(r.next ? { next: r.next } : {}), ...(from ? { from: from.slice(0, 60) } : {}) },
+    ...(r.reaction ? { reaction: true as const } : {}),
+  };
+}
+/** Without those that this one use spends. */
+export const spent = (effects: readonly MonsterEffect[] | undefined, by: NonNullable<MonsterEffect["next"]>): MonsterEffect[] => (effects ?? []).filter((e) => e.next !== by);
 const idOf = (id: string) => id.replace(/^effect:/, "");
 /** The app's effect behind one on a monster (its id without "effect:"), when there is one. */
 export const effectIds = (id: string): string[] => [`effect:${id}`, id];
@@ -91,6 +102,10 @@ export function effectOnMonster(def: EffectDef, on: OnMonster = {}): MonsterEffe
   // One the app has in its own words for monsters (Slow, Faerie Fire).
   const preset = EFFECT_PRESETS.find((p) => p.id === id);
   if (preset && !on.choice) return { ...base, mods: preset.mods, ...(preset.condition ? { condition: preset.condition } : {}), ...(base.rounds ? {} : preset.rounds ? { rounds: preset.rounds } : {}) };
+
+  // One that lasts a moment, put on by hand: what it does, as when it lands by itself.
+  const brief = riderOf({ id });
+  if (brief && !on.choice) return { ...base, mods: brief.mods, ...(brief.next ? { next: brief.next } : {}) };
 
   const mods: EffectMods = {};
   const add = (k: "attack" | "save" | "check" | "damage" | "dexSave", v: string | number | undefined) => {
@@ -130,6 +145,7 @@ export function effectOnMonster(def: EffectDef, on: OnMonster = {}): MonsterEffe
   }
   const theirs = /attacks? (?:rolls? )?against (?:you|it) ha(?:ve|s) (advantage|disadvantage)/i.exec(words.join(" "));
   if (theirs && !conditions.length) mods.attackers = theirs[1]!.toLowerCase() as Mode;
+  else if (id === "blur") mods.attackers = "disadvantage";
   const all = words.reduce((t, w) => (t && repeats(w, t) ? t : `${t} ${w}`.trim()), "");
   // A spell known only by its own text speaks to whoever cast it.
   const text = def.id.startsWith("spell:") ? aboutIt(all, "the caster") : aboutIt(all);

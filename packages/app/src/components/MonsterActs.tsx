@@ -4,8 +4,9 @@ import { Distance } from "./Distance";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ABILITIES, ABILITY_NAMES, type Ability, type Character, type CreatureDef, type Operation } from "@dnd/schema";
 import { AdminApi, Cloud, type EncounterEntry, type Encounter, type MonsterEffect } from "../cloud";
-import { effectOnMonster, formOf } from "../monsterEffects";
+import { effectOnMonster, formOf, leftBy, spent } from "../monsterEffects";
 import { registry } from "../content";
+import { riderOf } from "@dnd/engine";
 import { ASK_GRACE_MS, beforeMoves, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
 import { SaveChange } from "./SaveChange";
 import { diceOf, multiattackCount, thrownRng } from "../monsterDice";
@@ -19,6 +20,7 @@ import {
   hitsBack,
   effectRoll,
   effectDefense,
+  attackShouldHave,
   rollTerms,
   combineModes,
   targetModes,
@@ -63,6 +65,8 @@ export interface DmTools {
 interface Kept {
   attack?: MonsterAttack;
   mode?: Mode;
+  /** What its own effects and conditions gave it as it attacked: still so when the roll comes later. */
+  fx?: { terms: { name: string; value: string }[]; modes: ("advantage" | "disadvantage")[] };
   /** It strikes from within 5 feet. */
   near?: boolean;
   rollText?: string;
@@ -174,6 +178,14 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [],
   );
+  /** Guiding Bolt's light on a character: this attack against them was the one with advantage. */
+  const spendOn = useCallback(
+    (id: string, sheet: TargetSheet) => {
+      const gone = (sheet.effects as { id: string; instanceId?: string }[]).flatMap((e) => (e.id === "effect:guiding-bolt" && e.instanceId ? [{ type: "removeEffect", payload: { instanceId: e.instanceId } }] : []));
+      if (gone.length && tools) void tools.send([id], gone as never);
+    },
+    [tools],
+  );
   const step = useCallback(
     async (a: Ask, now: number) => {
       const what = dmStep(a, now, ASK_GRACE_MS);
@@ -191,8 +203,9 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         const dis = before.some((m) => m.disadvantage);
         // Disadvantage from their reaction: with advantage too, the two cancel out.
         const mode: Mode = dis ? (k.mode === "advantage" ? "normal" : "disadvantage") : (k.mode ?? "normal");
-        const md = combineModes(mode, ...targetModes(sheet, k.near ?? k.attack.kind === "melee"));
-        const r = rollAttack(k.attack.toHit, md, await thrownRng(portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), portent);
+        const md = combineModes(mode, ...(k.fx?.modes ?? []), ...targetModes(sheet, k.near ?? k.attack.kind === "melee"));
+        const r = rollAttack(k.attack.toHit, md, await thrownRng(portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), portent, rollTerms(k.fx?.terms ?? []));
+        spendOn(a.targetId, sheet);
         keep(a.id, { rollText: r.text });
         const rm = rollMove(r.roll, sheet);
         // After the roll the player may still answer it (Shield); the DM's own side has nothing more.
@@ -217,7 +230,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         if (ops.length) await tools.send([a.targetId], ops as never);
       }
     },
-    [keep, move, sheetOf, tools],
+    [keep, move, sheetOf, tools, spendOn],
   );
   const refresh = useCallback(async (): Promise<void> => {
     if (busy.current) return void (again.current = true);
@@ -389,7 +402,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [sheetOf],
   );
-  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release, helpers };
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release, helpers, spendOn };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -498,10 +511,21 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     const picked = targets.length ? targets : [OTHER];
     setSaid(targets.length ? `${at.name}…` : "");
     const lines: string[] = targets.length ? [] : ["No one picked: rolled against someone not in the app (pick a character to ask them)."];
+    // What its next attack spends (Vicious Mockery) is on the first of these alone.
+    let now = m;
+    const fxOf = () => {
+      const fx = effectRoll(now, "attack");
+      const left = spent(now.effects, "by");
+      if (left.length !== (now.effects?.length ?? 0)) {
+        now = { ...now, effects: left };
+        void patch?.({ effects: left });
+      }
+      return fx;
+    };
     for (const id of picked) {
       if (id === OTHER) {
         // Someone not in the app: the roll against the AC given (or for the DM to read), and the damage on a hit.
-        const fx = effectRoll(m, "attack");
+        const fx = fxOf();
         const md = combineModes(mode, ...fx.modes);
         const r = rollAttack(at.toHit, md, await thrownRng(md === "normal" ? [20] : [20, 20]), undefined, rollTerms(fx.terms));
         const ac = otherAc.trim() ? Math.trunc(Number(otherAc)) : undefined;
@@ -532,15 +556,16 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
         // Something of their own for before the roll: they answer first; the roll comes once they have.
         const made = await ma.create(m.key, id, body, firstMoves.length ? firstMoves : undefined);
         if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
-        else ma.keep(made.id, { attack: at, mode, near: close(id, at) });
+        else ma.keep(made.id, { attack: at, mode, near: close(id, at), fx: (({ terms, modes }) => ({ terms, modes }))(fxOf()) });
         continue;
       }
       const modeNow: Mode = hb?.use.disadvantage ? (mode === "advantage" ? "normal" : "disadvantage") : mode;
       // M2: its effects and conditions (Bless +1d4, Bane −1d4; poisoned or prone: disadvantage).
-      const fx = effectRoll(m, "attack");
+      const fx = fxOf();
       // The target's own doing: reckless (advantage), dodging (disadvantage).
       const md = combineModes(modeNow, ...fx.modes, ...targetModes(sheet, close(id, at)));
       const r = rollAttack(at.toHit, md, await thrownRng(hb?.use.portent !== undefined ? [] : md === "normal" ? [20] : [20, 20]), hb?.use.portent, rollTerms(fx.terms));
+      ma.spendOn(id, sheet);
       // It would hit: a party member may still step in (Glorious Defense, Cutting Words, Sentinel at Death's Door).
       const plain = rollMove(r.roll, sheet);
       const acNow = sheet.ac.total + (plain.cover ?? 0);
@@ -593,6 +618,10 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     const total = parts.reduce((n, p) => n + p.amount, 0);
     const text = `${rolls.map((r) => `${r.text} = ${r.amount}${r.type ? ` ${r.type}` : ""}`).join("; ")}${fxDamage.text ? `; ${fxDamage.text}` : ""}${o.halve ? `; halved: ${total} of ${raw}` : ""}`;
     ma.keep(a.id, { damageText: text, damaged: true });
+    // A spell's own after-effect (a priest's Guiding Bolt), on the sheet of whoever it hit.
+    const cast = registry.list("spell").find((s) => s.name.toLowerCase() === k.attack!.name.toLowerCase());
+    const leaves = cast && riderOf(cast) ? registry.find(cast.id.replace(/^spell:/, "effect:"), "effect") : undefined;
+    if (leaves) void ma.send(a.targetId, [{ type: "addEffect", payload: { instanceId: crypto.randomUUID(), effect: leaves.id, from: `${m.name}'s ${cast!.name}` } }]);
     const sheet = await ma.sheetOf(a.targetId, true);
     const kind = k.attack.kind;
     // A melee hit on someone whose magic hits back (Armor of Agathys, Fire Shield): its damage comes to the DM to settle.
@@ -1019,6 +1048,8 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const def = m.creature ? registry.find(m.creature, "creature") : undefined;
   const ms = monsterSheet(m as never, def as never);
   const b = a.body;
+  /** How far whoever attacks it is, by the map. */
+  const away = useNear(b.kind === "attack" ? m.key : undefined)[a.fromId];
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   // Careful Spell: it succeeds, no roll. Heightened Spell: disadvantage on the roll.
@@ -1116,12 +1147,20 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     const cover = st.ac - b.ac;
     // M2: its effects on its AC (Slow −2, Shield of Faith +2), and what attacks against it have (Faerie Fire, prone).
     const def2 = effectDefense(m);
+    const should = attackShouldHave(m, away ? away.feet <= 5 : !!b.melee);
     const ac = ms.ac + cover + def2.ac + (react?.ac ?? 0);
     const hits = (with_: number) => attackHits(st, with_);
     const suggests = hits(ac);
     const reactions = monsterReactions(def as never);
     const used = (react ? [{ id: "monster-reaction", name: react.name }] : []) as { id: string; name: string }[];
-    const extra = react ? { reactionUsed: true } : {};
+    // What this attack spends of what was on it (Guiding Bolt's advantage), and what it leaves there as it hits.
+    const cast = b.spell ? registry.find(b.spell.id, "spell") : undefined;
+    const left = b.spell ? leftBy(cast ?? { id: b.spell.id, name: b.spell.name }, a.fromId, m.key, `${a.fromName}'s ${b.spell.name}`) : undefined;
+    const kept = spent(m.effects, "against");
+    const extraFor = (hit: boolean) => {
+      const effects = hit && left ? [...kept.filter((x) => x.id !== left.effect.id), left.effect] : kept;
+      return { ...(react || (hit && left?.reaction) ? { reactionUsed: true } : {}), ...(effects.length !== (m.effects?.length ?? 0) || (hit && left) ? { effects } : {}) };
+    };
     const line = (hit: boolean) => ({ dmText: `Roll ${st.total} vs AC ${ac}${react ? ` (${react.name})` : ""}: ${hit ? "hit" : "miss"}`, data: { ...(hit && st.crit ? { crit: true } : {}), ...(st.natural === 1 ? { nat1: true } : {}) } });
     return (
       <li className="ask-line incoming">
@@ -1134,12 +1173,8 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
           {react?.ac ? ` +${react.ac} ${react.name}` : ""}
           {cover || react?.ac || def2.ac ? ` = ${ac}` : ""}: {suggests ? "it hits" : "it misses"}.
         </small>
-        {def2.why.length > 0 && (
-          <small className="note">
-            {def2.attackers ? `The attack should have had ${def2.attackers}: ` : ""}
-            {def2.why.join("; ")}.
-          </small>
-        )}
+        {should && <small className="note">{should}</small>}
+        {left && <small className="note">If it hits: {left.effect.mods?.note}</small>}
         {reactions.length > 0 && (
           <div className="chips react-chips" role="group" aria-label="Its reaction">
             {reactions.map((r) => {
@@ -1158,10 +1193,10 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
         )}
         {err && <small className="warn">{err}</small>}
         <div className="enc-actions">
-          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true, ...(used.length ? { used } : {}) }, undefined, extra, line(true))}>
+          <button className={`big${suggests ? " primary" : ""}`} disabled={busy} onClick={() => void settle(0, { hit: true, ...(used.length ? { used } : {}) }, undefined, extraFor(true), line(true))}>
             Hit
           </button>
-          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false, ...(used.length ? { used } : {}) }, undefined, extra, line(false))}>
+          <button className={`big${suggests ? "" : " primary"}`} disabled={busy} onClick={() => void settle(0, { hit: false, ...(used.length ? { used } : {}) }, undefined, extraFor(false), line(false))}>
             Miss
           </button>
         </div>
@@ -1218,11 +1253,17 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
       : fxDef
         ? effectOnMonster(fxDef, { ...how, ...(bfx.choice ? { choice: bfx.choice } : {}), ac: m.ac ?? 10, ...(def ? { creature: def } : {}) })
         : { id: `named:${bfx.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 60), name: bfx.name, from: how.from.slice(0, 60), by: a.fromId, ...(bfx.concentration ? { concentration: true } : {}), ...(rounds && rounds <= 1000 ? { rounds } : {}), ...(bfx.custom?.text ? { mods: { note: bfx.custom.text.slice(0, 300) } } : {}) };
+    // One that lasts a moment (Vicious Mockery, Mind Sliver): till its own time, not by rounds.
+    const brief = b.spell ? leftBy(registry.find(b.spell.id, "spell") ?? { id: b.spell.id, name: b.spell.name }, a.fromId, m.key, `${a.fromName}'s ${b.spell.name}`) : undefined;
+    // This save was its next one.
+    const before = spent(m.effects, "save");
     const cond = isCondition ? conditionFrom(bfx, ms) : made?.condition ? conditionFrom({ effect: `condition:${made.condition}`, name: made.condition }, ms) : {};
     const turned = made && bfx?.form ? registry.find(bfx.form.creature, "creature") : undefined;
     if (made?.condition && !cond.chip) delete made.condition;
-    const fxOn = made ? { effects: [...(m.effects ?? []).filter((x) => x.id !== made.id), made], ...(turned ? { form: formOf(turned, made.id) } : {}) } : {};
-    const fxName = made ? `${made.name}${turned ? `: ${turned.name}` : ""}` : "";
+    const landsOn = brief && !made?.condition ? brief.effect : made;
+    const was = before.length !== (m.effects?.length ?? 0) ? { effects: before } : {};
+    const fxOn = landsOn ? { effects: [...before.filter((x) => x.id !== landsOn.id), landsOn], ...(brief?.reaction ? { reactionUsed: true } : {}), ...(turned && made ? { form: formOf(turned, made.id) } : {}) } : was;
+    const fxName = landsOn ? `${landsOn.name}${turned ? `: ${turned.name}` : ""}` : "";
     const label = (success: boolean) => {
       const n = land(success);
       return `${success ? "Saved" : "Failed"}${b.damage?.length ? `: ${n} damage` : ""}${!success && cond.chip ? `, ${cond.chip}` : ""}${!success && fxName ? `, ${fxName}` : ""}`;
@@ -1230,7 +1271,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
     // C5, L1: Legendary Resistance turns a failure into a success: asked whenever it fails (the roll, a changed roll, the DM's say).
     const lrLeft = lrLeftOf(m);
     const fail = () => void settle(land(false), { success: false }, cond.chip, fxOn, { dmText: `${save.text}: failed` });
-    const resist = () => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { lrUsed: (m.lrUsed ?? 0) + 1 }, { dmText: `${save.text}: failed; Legendary Resistance (${lrLeft - 1} of ${m.lrMax} left)` });
+    const resist = () => void settle(land(true), { success: true, used: [{ id: "legendary-resistance", name: "Legendary Resistance" }] }, undefined, { ...was, lrUsed: (m.lrUsed ?? 0) + 1 }, { dmText: `${save.text}: failed; Legendary Resistance (${lrLeft - 1} of ${m.lrMax} left)` });
     return (
       <li className="ask-line incoming">
         {head}
@@ -1269,7 +1310,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
               <button className={`big${save.success ? "" : " primary"}`} disabled={busy} onClick={() => (lrLeft > 0 ? setLrAsk(true) : fail())}>
                 {label(false)}
               </button>
-              <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true }, undefined, {}, { dmText: `${save.text}: saved` })}>
+              <button className={`big${save.success ? " primary" : ""}`} disabled={busy} onClick={() => void settle(land(true), { success: true }, undefined, was, { dmText: `${save.text}: saved` })}>
                 {label(true)}
               </button>
               <button className="link" disabled={busy} onClick={() => setSave(rollSave())}>

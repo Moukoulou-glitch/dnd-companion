@@ -56,7 +56,7 @@ interface Asked {
   kind?: string;
   fromId?: string;
   targetId?: string;
-  body?: { what?: string; ability?: string; spell?: { id?: string }; damage?: { type?: string }[]; ranged?: boolean; melee?: boolean; missile?: boolean; darts?: number; flair?: "sneak" | "smite"; parts?: { amount?: number }[] };
+  body?: { what?: string; ability?: string; spell?: { id?: string }; damage?: { amount?: number; type?: string }[]; ranged?: boolean; melee?: boolean; missile?: boolean; darts?: number; flair?: "sneak" | "smite"; parts?: { amount?: number; type?: string }[] };
   moves?: { roll?: { crit?: boolean; natural?: number } }[];
   answer?: { success?: boolean; hit?: boolean; skipped?: boolean; countered?: boolean };
 }
@@ -77,7 +77,8 @@ export function struckBy(said: { ask?: Asked; accepted?: boolean }, made: boolea
   // The damage of a hit with Sneak Attack or a smite in it: seen as it's dealt.
   const flair = made && a.kind === "damage" && (b.flair === "sneak" || b.flair === "smite") ? b.flair : undefined;
   // Magic Missile has no roll: its darts fly as they're cast, or once the target had its say (Shield).
-  const now = flair || made ? flair || a.kind === "save" || (darts && a.kind === "damage") : !!accepted && !!r && !r.skipped && !r.countered && (a.kind === "save" ? r.success !== undefined : a.kind === "attack" && r.hit !== undefined);
+  const burns = [...(b.damage ?? []), ...(b.parts ?? [])].some((d) => d?.type === "fire" && (d.amount ?? 0) > 0);
+  const now = flair || made ? flair || a.kind === "save" || (burns && a.kind === "damage") || (darts && a.kind === "damage") : !!accepted && !!r && !r.skipped && !r.countered && (a.kind === "save" ? r.success !== undefined : a.kind === "attack" && r.hit !== undefined);
   if (!now) return undefined;
   const roll = [...(a.moves ?? [])].reverse().find((m) => m.roll)?.roll;
   const types = [...new Set((b.damage ?? []).flatMap((d) => (d?.type ? [d.type] : [])))].slice(0, 6);
@@ -85,8 +86,8 @@ export function struckBy(said: { ask?: Asked; accepted?: boolean }, made: boolea
     id: a.id,
     from: a.fromId,
     to: a.targetId,
-    kind: flair ? "flair" : darts ? "darts" : a.kind,
-    ...(made ? (darts || flair ? { well: true } : { made: true }) : { well: a.kind === "save" ? !r!.success : !!r!.hit }),
+    kind: flair ? "flair" : darts ? "darts" : a.kind === "damage" ? "burn" : a.kind,
+    ...(made ? (a.kind === "damage" || darts || flair ? { well: true } : { made: true }) : { well: a.kind === "save" ? !r!.success : !!r!.hit }),
     what: b.what,
     ...(b.spell?.id ? { spell: b.spell.id } : {}),
     ...(types.length ? { types } : {}),
@@ -95,6 +96,7 @@ export function struckBy(said: { ask?: Asked; accepted?: boolean }, made: boolea
     ...(flair ? { flair, tier: tierOf((b.parts ?? []).reduce((n, p) => n + (p.amount ?? 0), 0)) } : {}),
     ...(!made && roll?.crit ? { crit: true } : !made && roll?.natural === 1 ? { fumble: true } : {}),
     ...(darts && b.darts ? { many: Math.min(12, b.darts) } : {}),
+    ...(made && burns ? { fire: true } : {}),
   });
   return s.success ? s.data : undefined;
 }
@@ -320,7 +322,7 @@ export function bridge(env: Env): Bridge {
         if (e.kind === "pc") return { ...who, ...(e.characterId ? { characterId: e.characterId } : {}) };
         const size = e.creature ? sizes.get(e.creature) : undefined;
         const own = e.creature ? defenses.get(e.creature) : e.custom ? defensesOf(e.custom) : undefined;
-        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), ...((held) => (held.length ? { held } : {}))((e.effects ?? []).flatMap((x) => (x.by && x.concentration ? [{ by: x.by, name: x.name, ...(x.from ? { from: x.from } : {}) }] : []))), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}), ...(e.used || e.reactionUsed ? { used: { ...e.used, ...(e.reactionUsed ? { reaction: true } : {}) } } : {}) };
+        return { ...who, ac: e.ac ?? 10, hp: e.hp ?? 0, maxHp: e.maxHp ?? 1, temp: e.temp ?? 0, conditions: e.conditions ?? [], effects: (e.effects ?? []).map((x) => x.name), ...((held) => (held.length ? { held } : {}))((e.effects ?? []).flatMap((x) => (x.by && x.concentration ? [{ by: x.by, name: x.name, ...(x.from ? { from: x.from } : {}) }] : []))), health: healthState(e), ...(e.creature ? { creature: e.creature } : {}), ...(size ? { size } : {}), ...(own ? { defenses: own } : {}), ...(e.concentration ? { concentration: e.concentration } : {}), ...((ft) => (ft ? { speed: ft } : {}))((e.effects ?? []).reduce((n, x) => n + (Number(x.mods?.speed) || 0), 0)), ...(e.used || e.reactionUsed ? { used: { ...e.used, ...(e.reactionUsed ? { reaction: true } : {}) } } : {}) };
       });
       return { ok: true, value: { id: f.id, round: f.round, turn: f.turn, seq: f.seq, order: out } satisfies Fight };
     },
@@ -351,7 +353,8 @@ export function bridge(env: Env): Bridge {
           const to = e && settled(e, c);
           const spell = c.do === "conditions" ? c.held : undefined;
           const kept = spell && { effects: [...(e?.effects ?? []).filter((x) => x.name !== spell.name), { id: `named:${spell.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 60), name: spell.name, from: spell.name, by: spell.by, concentration: true, condition: spell.gives }] };
-          const res = to ? await ask({ action: "monster", key: c.key, ...to, ...kept, ...(c.do === "hurt" && e?.form ? { over: Math.max(0, c.amount - (e.temp ?? 0) - (e.hp ?? 0)) } : {}) }) : undefined;
+          const freed = c.do === "conditions" && c.freed ? { effects: (e?.effects ?? []).filter((x) => x.name.toLowerCase() !== c.freed!.toLowerCase()) } : {};
+          const res = to ? await ask({ action: "monster", key: c.key, ...to, ...kept, ...freed, ...(c.do === "hurt" && e?.form ? { over: Math.max(0, c.amount - (e.temp ?? 0) - (e.hp ?? 0)) } : {}) }) : undefined;
           if (res?.ok) order = ((await res.json()) as { order: CombatEntry[] }).order;
           else missed++;
         }

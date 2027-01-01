@@ -441,7 +441,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
       {setEyes && (
         <label className="row check">
           <input type="checkbox" checked={!!eyes} onChange={(e) => setEyes(e.target.checked)} />
-          <span>Try out what it sees (only on your screen)</span>
+          <span>Try out what it sees (only on your screen). Ctrl+L</span>
         </label>
       )}
       <div className="ask-do">

@@ -1,3 +1,5 @@
+import { ON_IT, clingOf, type Way } from "./clings";
+
 /** The sign of each condition: the same on the map and on the buttons. Lines on a 24 by 24 field, drawn by us. */
 export const SIGNS: Record<string, { d: string; color: number }> = {
   blinded: { color: 0x5d6678, d: "M3 12C6 7.500 9 6 12 6S18 7.500 21 12C18 16.500 15 18 12 18S6 16.500 3 12ZM4.500 19.500 19.500 4.500" },
@@ -35,6 +37,19 @@ const ON: [RegExp, { d: string; color: number }][] = [
   [/shadow|hidden|hide|cloak|veil|umbral|ghost|night/, { color: 0x43386e, d: "M16.500 4.500A8 8 0 1 0 19.500 15.500 7 7 0 0 1 16.500 4.500Z" }],
 ];
 const ON_OTHER = { color: 0x9a6d12, d: "M12 3.500V8M12 16V20.500M3.500 12H8M16 12H20.500M6 6 9 9M15 15 18 18M18 6 15 9M9 15 6 18" };
+/** What a spell left on it, by how that looks. */
+const LEFT: Record<Way, { d: string; color: number }> = {
+  glitter: { color: 0xc9971a, d: "M12 3.500 13.800 10.200 20.500 12 13.800 13.800 12 20.500 10.200 13.800 3.500 12 10.200 10.200ZM18.500 4V7M17 5.500H20M5.500 17V20M4 18.500H7" },
+  frost: { color: 0x3c8fc4, d: "M12 3.500V20.500M4.600 7.700 19.400 16.300M19.400 7.700 4.600 16.300M9.500 5 12 7.500 14.500 5M9.500 19 12 16.500 14.500 19" },
+  hand: { color: 0x4f6b57, d: "M7.500 20V14L5 11M7.500 14V6M10.500 12V4M13.500 12V4.500M16.500 13V7M16.500 13V16L14.500 20" },
+  arcs: { color: 0x4a6fd6, d: "M13 3.500 7 12.500H12L10 20.500 17.500 10H12.500Z" },
+  mind: { color: 0xa03aa8, d: "M12 12A1.500 1.500 0 0 1 13.500 13.500 3.500 3.500 0 0 1 8.500 12 5 5 0 0 1 17 9.500 7 7 0 0 1 16 18" },
+  drip: { color: 0x6b9a1e, d: "M9 4C12 8 13 10 13 12.500A4 4 0 0 1 5 12.500C5 10 6.500 8 9 4ZM17 12C18.500 14.500 19.500 15.500 19.500 17A2.500 2.500 0 0 1 14.500 17C14.500 15.500 15.500 14.500 17 12Z" },
+  flames: { color: 0xcf4a17, d: "M12 3.500C13 8 18 10 18 15A6 6 0 0 1 6 15C6 12.500 7.500 11 8.500 9.500 9 11 9.500 12 10.500 12 11.500 9.500 11 6 12 3.500Z" },
+  blessed: { color: 0xa9841f, d: "M12 4V8M12 12V20M9 15H15M7 7 9 9M17 7 15 9M4.500 11.500H7.500M16.500 11.500H19.500" },
+  shadow: { color: 0x54306e, d: "M12 4A8 8 0 0 1 12 20 8 8 0 0 1 12 4ZM12 8V16M8 12H16M12 2.500V4M12 20V21.500M2.500 12H4M20 12H21.500" },
+  slow: { color: 0x6a6f8c, d: "M7 4H17M7 20H17M8 4C8 9 11 10 12 12 13 10 16 9 16 4M8 20C8 15 11 14 12 12 13 14 16 15 16 20" },
+};
 /** Said before the name of what's switched on. */
 export const ON_NOW = "on: ";
 export const KEEPING = "concentrating: ";
@@ -48,6 +63,7 @@ export function statesOf(n: { hp: number; max: number; concentration?: string | 
 /** "Exhaustion 3" and "exhaustion" are the same sign. */
 export const signOf = (sign: string) => {
   const s = sign.toLowerCase();
+  if (s.startsWith(ON_IT)) return ((c) => (c ? LEFT[c.way] : ON_OTHER))(clingOf(s.slice(ON_IT.length)));
   if (s.startsWith(ON_NOW)) return ON.find(([r]) => r.test(s.slice(ON_NOW.length)))?.[1] ?? ON_OTHER;
   const first = s.split(/[\s(:]/)[0]!;
   return SIGNS[first] ?? STATES[first] ?? OTHER;

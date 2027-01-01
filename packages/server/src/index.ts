@@ -362,6 +362,10 @@ interface MonsterEffect {
   /** R1: the character who cast it, and whether it lasts only while they concentrate (the DM is told when they stop). */
   by?: string;
   concentration?: boolean;
+  /** It ends as this line of the combat starts or ends a turn, for the `n`th time from now (Guiding Bolt: its caster's next turn). */
+  until?: { key: string; when: "start" | "end"; n?: number };
+  /** Spent by the next attack against it, the next it makes, or its next save: the DM's app takes it off. */
+  next?: "against" | "by" | "save";
 }
 const CREATURE_ID = /^creature:[A-Za-z0-9:_-]{1,100}$/;
 const MOD_ABILITIES = ["str", "dex", "con", "int", "wis", "cha"];
@@ -376,7 +380,7 @@ function effectIn(v: unknown): MonsterEffect | undefined {
   const mods: Record<string, unknown> = {};
   if (o.mods && typeof o.mods === "object" && !Array.isArray(o.mods)) {
     for (const [k, x] of Object.entries(o.mods as Record<string, unknown>)) {
-      if (!/^(ac|attack|damage|save|check|dexSave|attackMode|saveMode|checkMode|dexSaveMode|saveModes|checkModes|attackers|resist|immune|vulnerable|note)$/.test(k)) continue;
+      if (!/^(ac|attack|damage|save|check|dexSave|attackMode|saveMode|checkMode|dexSaveMode|saveModes|checkModes|attackers|resist|immune|vulnerable|speed|note)$/.test(k)) continue;
       // R1: a mode for some abilities' saves or checks (Enlarge: Strength), and damage it resists, is immune or vulnerable to.
       if (k === "saveModes" || k === "checkModes") {
         const by = x && typeof x === "object" && !Array.isArray(x) ? Object.entries(x as Record<string, unknown>).filter(([a, v2]) => MOD_ABILITIES.includes(a) && typeof v2 === "string" && MOD_MODES.has(v2)) : [];
@@ -387,6 +391,9 @@ function effectIn(v: unknown): MonsterEffect | undefined {
       } else if (k === "ac") {
         const n = int(x, -10, 10);
         if (n !== undefined) mods.ac = n;
+      } else if (k === "speed") {
+        const n = int(x, -120, 120);
+        if (n) mods.speed = n;
       } else if (k.endsWith("Mode") || k === "attackers") {
         if (typeof x === "string" && MOD_MODES.has(x)) mods[k] = x;
       } else if (k === "note") {
@@ -395,7 +402,11 @@ function effectIn(v: unknown): MonsterEffect | undefined {
     }
   }
   const rounds = int(o.rounds, 0, 1000);
-  return { id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}), ...(short(o.by, 100) ? { by: short(o.by, 100)! } : {}), ...(o.concentration === true ? { concentration: true } : {}) };
+  const u = o.until && typeof o.until === "object" ? (o.until as Record<string, unknown>) : undefined;
+  const key = short(u?.key, 120);
+  const times = int(u?.n, 1, 10);
+  const until = key && (u!.when === "start" || u!.when === "end") ? { key, when: u!.when as "start" | "end", ...(times ? { n: times } : {}) } : undefined;
+  return { ...(until ? { until } : {}), ...(o.next === "against" || o.next === "by" || o.next === "save" ? { next: o.next } : {}), id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}), ...(short(o.by, 100) ? { by: short(o.by, 100)! } : {}), ...(o.concentration === true ? { concentration: true } : {}) };
 }
 /** A character stopped keeping a spell up: its effects on monsters end, with the conditions and forms they gave. Whose, of what. */
 export function letGo(entries: CombatEntry[], character: string, keep: string | undefined): { name: string; what: string[] }[] {
@@ -424,6 +435,29 @@ interface LogRow {
   data: string | null;
 }
 const logOut = (r: LogRow, dm: boolean) => ({ id: r.id, at: r.at, kind: r.kind, text: r.text, ...(dm && r.dm_text ? { dmText: r.dm_text } : {}), ...(dm && r.data ? { data: JSON.parse(r.data) as unknown } : {}) });
+/** One just put on: how many of those turns from now it ends. One whose turn it is now ends this one first. None of that line here: a round. */
+function dated(x: MonsterEffect, entries: CombatEntry[], turn: string | null): MonsterEffect {
+  if (!x.until || x.until.n) return x;
+  if (entries.some((e) => e.key === x.until!.key)) return { ...x, until: { ...x.until, n: x.until.when === "end" && turn === x.until.key ? 2 : 1 } };
+  const { until: _, ...rest } = x;
+  return { rounds: 1, ...rest };
+}
+/** The turn has passed from one to another: what lasted till then ends, and the next one's turn starts. */
+function turnPassed(entriesJson: string, from: string | null, to: string | null): string {
+  const entries = JSON.parse(entriesJson) as CombatEntry[];
+  for (const e of entries) {
+    if (!e.effects?.some((x) => x.until)) continue;
+    const had = e.effects;
+    e.effects = had.flatMap((x) => {
+      if (!x.until || x.until.key !== (x.until.when === "end" ? from : to)) return [x];
+      const n = (x.until.n ?? 1) - 1;
+      return n > 0 ? [{ ...x, until: { ...x.until, n } }] : [];
+    });
+    const gone = had.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition] : []));
+    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c));
+  }
+  return startTurnOf(JSON.stringify(entries), to);
+}
 /** C5: a monster's turn starts: its reaction and its legendary actions come back. */
 function startTurnOf(entriesJson: string, key: string | null): string {
   const entries = JSON.parse(entriesJson) as CombatEntry[];
@@ -1237,7 +1271,7 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
         const key = body.value.key;
         if (row.turn !== (typeof key === "string" && entries.some((x) => x.key === key && x.kind === "summon" && x.summoner === cid) ? key : e.key)) return json({ ok: false });
         const next = stepTurn(row, 1);
-        if (await writeCombat(env, row, { ...next, entries: startTurnOf(row.entries, next.turn) })) {
+        if (await writeCombat(env, row, { ...next, entries: turnPassed(row.entries, row.turn, next.turn) })) {
           if (next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
           return json({ ok: true });
         }
@@ -1259,7 +1293,7 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
         const next = without(row, entries.map((x) => now2.find((y) => y.key === x.key) ?? x), (x) => its(x) && !now2.includes(x));
         const all = [...next.entries.filter((x) => !its(x)), ...now2];
         const moved = next.turn !== row.turn;
-        if (await writeCombat(env, row, { turn: next.turn, round: next.round, entries: moved ? startTurnOf(JSON.stringify(all), next.turn) : JSON.stringify(all) })) {
+        if (await writeCombat(env, row, { turn: next.turn, round: next.round, entries: moved ? turnPassed(JSON.stringify(all), row.turn, next.turn) : JSON.stringify(all) })) {
           for (const x of now2) if (!had.some((y) => y.key === x.key)) await logLine(env, row.id, now, "note", `${x.name} joins the combat beside ${e.name}.`);
           for (const x of had) if (!now2.some((y) => y.key === x.key)) await logLine(env, row.id, now, "note", `${x.name} is out of the combat.`);
           if (next.round !== row.round) await logLine(env, row.id, now, "round", `Round ${next.round}.`);
@@ -1375,7 +1409,7 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
         // The turn the DM saw has ended already (its player ended it, or Next was pressed twice): it moves on once.
         if (action !== "begin" && ((typeof body.value.from === "string" && body.value.from !== row.turn) || (typeof body.value.round === "number" && body.value.round !== row.round))) return json(encounterOut(row));
         const next = action === "begin" ? stepTurn({ ...row, turn: null }, 1) : stepTurn(row, action === "next" ? 1 : -1);
-        wrote = await writeCombat(env, row, { turn: next.turn, round: action === "begin" ? 1 : next.round, entries: action === "prev" ? row.entries : startTurnOf(row.entries, next.turn) });
+        wrote = await writeCombat(env, row, { turn: next.turn, round: action === "begin" ? 1 : next.round, entries: action === "prev" ? row.entries : action === "begin" ? startTurnOf(row.entries, next.turn) : turnPassed(row.entries, row.turn, next.turn) });
         if (action === "begin") lines.push(["round", "Round 1: the fight begins."]);
         else if (action === "next" && next.round !== row.round) lines.push(["round", `Round ${next.round}.`]);
       } else if (action === "init") {
@@ -1458,7 +1492,7 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             // At 0 hit points it drops prone, unconscious (PHB p. 197; the DM may take them off). Up again it wakes, still prone.
             if (hp !== undefined && was > 0 && e.hp === 0) e.conditions = [...(e.conditions ?? []), ...["prone", "unconscious"].filter((c) => !e.conditions?.some((x) => x.toLowerCase() === c))].slice(-20);
             if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) e.conditions = (e.conditions ?? []).filter((c) => c.toLowerCase() !== "unconscious");
-            if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [effectIn(x)!] : [])).slice(0, 20);
+            if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [dated(effectIn(x)!, entries, row.turn)] : [])).slice(0, 20);
             // R1: into a form, or out of it; the effect that holds it ended: out of it too.
             if (p.form && typeof p.form === "object" && !Array.isArray(p.form)) {
               if (!takeForm(e, p.form as Record<string, unknown>)) return fail(400, "That form can't be used.");

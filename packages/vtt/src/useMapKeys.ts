@@ -12,14 +12,19 @@ export function pinger(view: RefObject<MapView | undefined>, say: (m: ToRoom) =>
   };
 }
 /** Q: a ping where the pointer is; with Shift, a focus one. Ctrl+Z: the last move back (none given: not now). By where the keys are, as on a Greek keyboard. */
-export function useMapKeys(view: RefObject<MapView | undefined>, ping: ((x: number, y: number, focus: boolean) => void) | undefined, back: (() => void) | undefined) {
-  const now = useRef({ ping, back });
-  now.current = { ping, back };
+export function useMapKeys(view: RefObject<MapView | undefined>, ping: ((x: number, y: number, focus: boolean) => void) | undefined, back: (() => void) | undefined, /** Ctrl+L: the map as the one picked sees it, and back. */ look?: () => void) {
+  const now = useRef({ ping, back, look });
+  now.current = { ping, back, look };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.altKey || e.repeat || e.defaultPrevented || typing(e)) return;
       const ctrl = e.ctrlKey || e.metaKey;
-      const { ping, back } = now.current;
+      const { ping, back, look } = now.current;
+      if (e.code === "KeyL" && ctrl && !e.shiftKey && look) {
+        // Not the browser's: it would go to the address.
+        e.preventDefault();
+        return look();
+      }
       if (e.code === "KeyQ" && !ctrl && ping) {
         const p = view.current?.pointed();
         if (!p) return;

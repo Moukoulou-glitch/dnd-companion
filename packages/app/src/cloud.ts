@@ -655,6 +655,10 @@ export interface MonsterEffect {
   /** R1: who cast it (a character's id), and that it lasts only while they concentrate. */
   by?: string;
   concentration?: boolean;
+  /** It ends as this one (a line of the combat) starts or ends a turn, `n` times from now. */
+  until?: { key: string; when: "start" | "end"; n?: number };
+  /** Spent by the next attack against it, the next it makes, or its next save. */
+  next?: "against" | "by" | "save";
 }
 export interface EffectMods {
   /** AC up or down (Shield of Faith +2, Slow −2). */
@@ -679,5 +683,7 @@ export interface EffectMods {
   dexSaveMode?: "advantage" | "disadvantage";
   /** Attacks against it (Faerie Fire: advantage). */
   attackers?: "advantage" | "disadvantage";
+  /** Feet more or less of its speeds. */
+  speed?: number;
   note?: string;
 }

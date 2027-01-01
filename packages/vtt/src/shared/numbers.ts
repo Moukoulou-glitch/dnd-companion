@@ -51,6 +51,8 @@ export interface Numbers extends Glance {
   dusk?: string;
   /** What charms or frightens it, by its own id on the sheet (none: a condition by its name). */
   spooked?: { id?: string; name: string }[];
+  /** What restrains it, by its effect: it ends as what holds it is gone. */
+  netted?: { id: string; name: string }[];
   /** Conditions something gave it, and what. */
   given?: { name: string; from: string }[];
   /** What it uses that isn't on this device (book content): the numbers may be off. */

@@ -3,6 +3,7 @@ import { useSanctuary } from "./useSanctuary";
 import { useHeld } from "./useHeld";
 import { ofWhom } from "./shared/casts";
 import { statesOf } from "./shared/signs";
+import { clingSigns } from "./shared/clings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBesides, type Away } from "./useBesides";
 import { besideRef, dmName, isOf, isThing, ownerOf, type BridgeCharacter, type Fight, type Fighter } from "@dnd/vtt-contract";
@@ -30,12 +31,15 @@ import { HandoutsPanel } from "./HandoutsPanel";
 import type { Folder, Handout, Showing } from "./shared/handouts";
 import { AreaTool } from "./AreaTool";
 import { AreasPanel } from "./AreasPanel";
-import { aimed, aims, onGround, tidy, toGround, touched, type Area, type SpellArea } from "./shared/areas";
+import { aimed, aims, cellKey, onGround, tidy, toGround, touched, type Area, type Cell, type SpellArea } from "./shared/areas";
 import { inside } from "./shared/blocks";
 import { Eyes } from "./shared/eyes";
 import { under } from "./shared/stack";
 import { HazardNote } from "./HazardNote";
 import { useHazards } from "./useHazards";
+import { useFire } from "./useFire";
+import { FireNote } from "./FireNote";
+import { SquareTool, type Work } from "./SquareTool";
 import { EndedNote } from "./EndedNote";
 import { PushForm } from "./PushForm";
 import { PlaceNote } from "./PlaceNote";
@@ -208,6 +212,13 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   /** Tokens selected together. */
   const [group, setGroup] = useState<ReadonlySet<string>>(new Set());
   const [eyes, setEyes] = useState(false);
+  /** A word on what was just asked for. */
+  const [said, setSaid] = useState<string>();
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(undefined), 5000);
+    return () => clearTimeout(t);
+  }, [said]);
   const change1 = useRef(wallTools.change);
   change1.current = wallTools.change;
   const [tool] = useState(() => new WallTool({ change: (c) => change1.current(c), pick: pickWalls, redraw: () => view.current?.redraw() }));
@@ -236,6 +247,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     (m) => {
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "fx") return view.current?.happen(m.fx);
+      if (m.type === "burnt") return fire.heard(m);
       if (m.type === "ping") return view.current?.ping(m.by, m.x, m.y, !!m.focus);
       if (m.type === "saved") {
         windows.news();
@@ -292,8 +304,10 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return () => void (gone = true);
   }, [kinds, books.files, facts]);
   const held = mover?.fighter ? heldBy(mover.fighter.conditions) : [];
+  /** Ray of Frost and the like: feet less, never under none. */
+  const slowed = mover?.fighter?.speed ?? 0;
   const base = mover?.character ? mover.numbers?.speeds : mover && (mover.speed != null || (block && blocks[block])) ? { ...(block ? blocks[block]?.speeds : {}), ...(mover.speed != null ? { walk: mover.speed } : {}) } : undefined;
-  const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base;
+  const speeds = base && held.length ? Object.fromEntries(Object.keys(base).map((k) => [k, 0])) : base && slowed ? Object.fromEntries(Object.entries(base).map(([k, v]) => [k, Math.max(0, v + slowed)])) : base;
   const bodies = useMemo(
     () => tokens.map((t): Body => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.floats !== undefined || t.fighter?.hp === 0 || (!!t.numbers?.of && t.numbers.hp === 0), helpless: helplessBy(t.fighter?.conditions ?? (t.numbers?.of ? t.numbers.conditions : undefined)), hidden: t.hidden, shares: !!(t.shares || t.numbers?.shares || blocks[blockOf(t) ?? ""]?.shares) })),
     [tokens, blocks],
@@ -315,6 +329,22 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     [tokens],
   );
   const sanctuary = useSanctuary({ campaign, tokens, carried, grid, how: ruler.diagonals, changes });
+  const fire = useFire({ campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, fight, cell: grid.size, changes, numbers });
+  const [work, setWork] = useState<Work>();
+  const worked = work && areaTools.all.find((a) => a.id === area);
+  const squared = useRef<(cells: Cell[]) => void>(() => undefined);
+  squared.current = (cells) => {
+    if (!worked) return;
+    if (work === "burn") return fire.light(worked.id, cells, "");
+    const is = new Set(cells.map(cellKey));
+    const fires = (worked.fire ?? []).map((c, i) => [c, worked.lit?.[i] ?? { at: Date.now() }] as const).filter(([c]) => !is.has(cellKey(c)));
+    const gone = work === "take" ? [...(worked.gone ?? []), ...cells] : work === "back" ? (worked.gone ?? []).filter((c) => !is.has(cellKey(c))) : worked.gone;
+    areaTools.change({ remove: [], put: [tidy({ ...worked, gone, fire: fires.map(([c]) => c), lit: fires.map(([, l]) => l) })] });
+  };
+  const [squares] = useState(() => new SquareTool({ done: (c) => squared.current(c), cancel: () => setWork(undefined), redraw: () => view.current?.redraw() }));
+  squares.of = worked && work ? { area: worked, work, cell: grid.size, bearer: worked.on ? tokens.find((t) => t.id === worked.on) : undefined } : undefined;
+  useEffect(() => setWork(undefined), [area]);
+  useEffect(() => view.current?.redraw(), [work, worked]);
   const hazards = useHazards({ ended: sanctuary.ended, campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
   const drawnAuras = useMemo(() => {
     const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
@@ -417,7 +447,19 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useToolKeys([...play, ...prepare, ...forPlayers], (letter) => (letter === "W" || letter === "E") && walling);
   const ping = pinger(view, room.say, true);
   // With walls, lights or areas in hand, Ctrl+Z is theirs.
-  useMapKeys(view, ping, undoable && !walling && !lighting && !spreading && !digging ? () => void room.say({ type: "way", token: undoable.id, act: { do: "back" } }) : undefined);
+  /** What one sees, on this screen alone: of the one picked, else of the one whose turn it is. */
+  const lookThrough = () => {
+    const who = chosen ?? its[0];
+    setSaid(!who ? "Pick a token first: then Ctrl+L shows what it sees." : !(walls.length || sight.ambient !== "day") ? "It sees all of it: there are no walls here, and it's day." : undefined);
+    if (!who || !(walls.length || sight.ambient !== "day")) return;
+    if (!chosen) {
+      setPanel(undefined);
+      setSelected(who.id);
+      return setEyes(true);
+    }
+    setEyes(!eyes);
+  };
+  useMapKeys(view, ping, undoable && !walling && !lighting && !spreading && !digging ? () => void room.say({ type: "way", token: undoable.id, act: { do: "back" } }) : undefined, lookThrough);
   const showSheet = (t: (typeof tokens)[number]) => {
     const s = sheetOf(t, fight);
     if (s) windows.open(s.of, t.name);
@@ -425,11 +467,11 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [menu, setMenu] = useState<MenuAt>();
   const menuOf = menu && tokens.find((t) => t.id === menu.id);
   useEffect(() => {
-    view.current?.setTool(placing ? Object.assign(placer, { grid }) : walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? spread : undefined);
+    view.current?.setTool(placing ? Object.assign(placer, { grid }) : walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? (squares.of ? squares : spread) : undefined);
     if (!lighting) setLight(undefined);
     if (!digging) setZone(undefined);
     if (!walling) pickWalls([]);
-  }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene, placing, placer]);
+  }, [walling, lighting, digging, digger, measuring, spreading, tool, lamp, spread, scene, placing, placer, squares, !!worked && !!work]);
   const drawnZones = useMemo(() => new Heights(zones, scene.map).told(), [zones, scene]);
   useEffect(() => view.current?.setFx(lively), [lively, scene]);
   useEffect(() => view.current?.setGround(drawnZones, hills || digging, feet), [drawnZones, feet, hills, digging, scene]);
@@ -509,7 +551,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   }, [campaign, scene]);
   useEffect(() => {
     // A monster's bar and shield: the combat's numbers.
-    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter ? [...(t.fighter.conditions ?? []), ...statesOf({ hp: t.fighter.hp ?? 1, max: t.fighter.maxHp ?? 1, concentration: t.fighter.concentration, fallen: false })] : (t.numbers?.signs ?? []), numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
+    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter ? [...(t.fighter.conditions ?? []), ...clingSigns(t.fighter.effects, true), ...statesOf({ hp: t.fighter.hp ?? 1, max: t.fighter.maxHp ?? 1, concentration: t.fighter.concentration, fallen: false })] : (t.numbers?.signs ?? []), numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
     view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(crowded.some((c) => c.id === t.id) ? { crowded: true } : {}), ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}), auras: drawnAuras.of.get(t.id) as Aura[] | undefined, within: drawnAuras.in[t.id] })), selected, group);
   }, [drawnAuras, tokens, selected, group, fight, crowded.map((c) => c.id).join()]);
   // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
@@ -646,7 +688,13 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       <CompanionWindows hand={windows} url={companion} />
       <div className="notes">
         <PlaceNote offers={asked.offers} now={placing} start={startPlacing} skip={asked.skip} cancel={() => setPlacing(undefined)} />
+        {said && (
+          <p className="ended" role="status">
+            {said}
+          </p>
+        )}
         <PushNote pushes={pushes} />
+        <FireNote fire={fire} areas={areaTools.all} changes={changes} />
         <HazardNote hazards={hazards} changes={changes} />
         <SanctuaryNote sanctuary={sanctuary} changes={changes} />
         <EndedNote crowded={crowded} close={uncrowd} />
@@ -863,6 +911,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         <AreasPanel
           tool={spread}
           things={areaTools}
+          work={work}
+          setWork={setWork}
           characters={characters}
           kept={tokens.flatMap((t) => (t.numbers?.keeps && t.character ? [{ ...t.numbers.keeps, by: castKey(t.character, t.numbers.keeps.name) }] : t.fighter?.concentration ? [{ name: t.fighter.concentration, by: castKey(t.fighter.key, t.fighter.concentration) }] : []))}
           tokens={tokens}

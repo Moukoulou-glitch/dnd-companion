@@ -55,7 +55,7 @@ describe("E8: what's to be seen of an ask", () => {
   const ask = { id: "a1", kind: "save", fromId: "lyra", targetId: "m:1", body: { what: "Fireball", spell: { id: "spell:fireball" }, damage: [{ amount: 28, type: "fire" }] } };
   it("a save as it's asked for, then how it went; no numbers", () => {
     const base = { id: "a1", from: "lyra", to: "m:1", kind: "save", what: "Fireball", spell: "spell:fireball", types: ["fire"] };
-    expect(struckBy({ ask }, true)).toEqual({ ...base, made: true });
+    expect(struckBy({ ask }, true)).toEqual({ ...base, made: true, fire: true });
     expect(struckBy({ ask: { ...ask, answer: { success: true } }, accepted: true }, false)).toEqual({ ...base, well: false });
     expect(struckBy({ ask: { ...ask, answer: { success: false } }, accepted: true }, false)).toEqual({ ...base, well: true });
     for (const no of [struckBy({ ask }, false), struckBy({ ask: { ...ask, answer: { success: true, countered: true } }, accepted: true }, false), struckBy({ ask: { ...ask, answer: { success: true } } }, false), struckBy({}, true)]) expect(no).toBeUndefined();

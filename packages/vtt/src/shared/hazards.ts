@@ -36,6 +36,8 @@ export const Rule = z
     /** Players are asked for the save at once, on their phones. */
     auto: z.boolean().optional(),
     trap: Trap.optional(),
+    /** It catches fire, a square of 5 feet at a time: what that does to who starts a turn there. */
+    burns: Dice.optional(),
   })
   .strict();
 export type Rule = z.infer<typeof Rule>;
@@ -165,6 +167,7 @@ export function spellRule(s: { save?: { ability: string; onSuccess?: string | un
     ...(hurt ? { dice: hurt[1]!.replace(/\s/g, ""), type: hurt[2]!.toLowerCase() } : {}),
     ...(hurt && ability && s.save?.onSuccess === "half" ? { half: true } : {}),
     ...(condition ? { condition } : {}),
+    ...((m) => (m ? { burns: m[1]! } : {}))(/\bburns away in 1 round, dealing (\d{1,2}d\d{1,2}) fire damage/i.exec(words.join(" "))),
     magical: true,
     auto: true,
   };

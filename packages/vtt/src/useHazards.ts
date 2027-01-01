@@ -4,6 +4,7 @@ import { api } from "./api";
 import { covers, lying, touched, type Area, type Bearer } from "./shared/areas";
 import type { Standing } from "./shared/auras";
 import { bare } from "./shared/casts";
+import { burningPart, burnsFor } from "./shared/fire";
 import { acts, along, entered, lands, nearest, roll, save, type Rule, type SaveAbility, type Spot } from "./shared/hazards";
 import type { CreatureFacts, Numbers } from "./shared/numbers";
 import type { Shown } from "./TokenLayer";
@@ -112,6 +113,11 @@ export function useHazards(o: {
   const acting = useMemo(
     () => [
       ...o.things.all.flatMap((a): Acting[] => (acts(a.rule) && !a.rule.trap?.sprung ? [{ ...a, rule: a.rule }] : [])),
+      // What burns in one hurts by itself: once for whoever starts a turn in it, however many squares they stand on.
+      ...o.things.all.flatMap((a): Acting[] => {
+        const dice = a.fire?.length ? (burnsFor(a) ?? "2d4") : undefined;
+        return dice ? [{ ...burningPart(a, o.cell, a.on ? o.tokens.find((t) => t.id === a.on) : undefined), id: `${a.id} fire`, label: `${bare(a.label ?? "") || "It"} on fire`, rule: { start: true, dice, type: "fire" } }] : [];
+      }),
       ...o.carried.flatMap((s) =>
         (s.auras ?? []).flatMap((aura): Acting[] => {
           const n = o.tokens.find((t) => t.id === s.id)?.numbers;
@@ -122,7 +128,7 @@ export function useHazards(o: {
         }),
       ),
     ],
-    [o.things.all, o.carried, o.tokens],
+    [o.things.all, o.carried, o.tokens, o.cell],
   );
   const isIn = (a: Acting, id: string) => {
     const bearer = a.on ? at.current.tokens.find((t) => t.id === a.on) : undefined;

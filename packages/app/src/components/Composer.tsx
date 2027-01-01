@@ -125,7 +125,7 @@ interface Props {
      * `cover`: the cover already on their own sheet (in `ac`), 2 or 5. `options`: roll options ticked on or off
      * when they're picked (Shocking Grasp's metal armor), with `note` saying why.
      */
-    targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string; /** C4: a DM's monster: its AC is the DM's (shown as ?), and the DM says hit or miss. */ foe?: boolean; /** What attacks against it have by what's on it. */ against?: Against }[];
+    targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string; /** C4: a DM's monster: its AC is the DM's (shown as ?), and the DM says hit or miss. */ foe?: boolean; /** What attacks against it have by what's on it. */ against?: Against; /** What gives it, by name, where that's known. */ why?: (near: boolean) => Record<"advantage" | "disadvantage", string[]> }[];
     range?: string;
     /** E6: whose attack it is on the tabletop's map (their character), and how far it goes: each one's distance is shown. */
     from?: string;
@@ -643,7 +643,15 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const tooFar = away ? farther(away.feet, vsTargets?.reach) : undefined;
   // What's on the target changes the roll (restrained: advantage), by how near the attack is made.
   const vsModes = (vsTargetRaw?.against && !healing ? vsTargetRaw.against[(away ? away.feet <= 5 : attack?.mode === "melee") ? "near" : "far"] : undefined) ?? [];
-  const vsWhy = vsTargetRaw ? `what's on ${vsTargetRaw.name}` : "";
+  const vsNear = away ? away.feet <= 5 : attack?.mode === "melee";
+  /** What gives it, by name where it may be known; a player is told only that it's by how far they are. */
+  const vsWhyOf = (mode: "advantage" | "disadvantage") => {
+    if (!vsTargetRaw) return "";
+    const why = vsTargetRaw.why?.(vsNear)[mode] ?? [];
+    const byFar = !vsTargetRaw.against?.[vsNear ? "far" : "near"]?.includes(mode);
+    return `${vsTargetRaw.name}: ${why.length ? why.join(", ") : `what's on it${byFar ? `, from ${vsNear ? "within" : "more than"} 5 feet` : ""}`}`;
+  };
+  const vsWhy = vsModes.length ? `${vsWhyOf("advantage")}|${vsWhyOf("disadvantage")}` : "";
   const inTheWay = beside(near, (vsTargets?.targets ?? []).filter((t) => t.foe), vsTargets?.reach);
   // Local targets already given this roll's damage: their id, with the roll's id and how the save went.
   const [localSent, setLocalSent] = useState<Record<string, { rec: string; saved: boolean }>>({});
@@ -690,7 +698,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [imposedDis, setImposedDis] = useState<string | undefined>();
   const base = useMemo(() => {
     const b = withoutUsedUp(baseIn, usedUp);
-    const own = vsModes.length ? { ...b, advantage: [...b.advantage, ...(vsModes.includes("advantage") ? [vsWhy] : [])], disadvantage: [...b.disadvantage, ...(vsModes.includes("disadvantage") ? [vsWhy] : [])] } : b;
+    const own = vsModes.length ? { ...b, advantage: [...b.advantage, ...(vsModes.includes("advantage") ? [vsWhyOf("advantage")] : [])], disadvantage: [...b.disadvantage, ...(vsModes.includes("disadvantage") ? [vsWhyOf("disadvantage")] : [])] } : b;
     return imposedDis ? { ...own, disadvantage: [...own.disadvantage, imposedDis] } : own;
   }, [baseIn, usedUp, imposedDis, vsModes.join(), vsWhy]);
   // Ticked from the start: what the app was told to (Hex on its target), options that wait for the next hit (a smite), and Riposte or Brace on a reaction attack.

@@ -16,12 +16,20 @@ export type Shape = z.infer<typeof Shape>;
 export const PATCH_MAX = 80;
 const Off = z.number().int().min(-MAP_SIDE).max(MAP_SIDE);
 /** What an area is, wherever it goes. `size`, in feet (a drawn one's says nothing): a sphere's or cylinder's radius, a cone's or line's length, a cube's side. */
+/** One of an area's squares of 5 feet, counted from its top left corner. */
+export const Cell = z.tuple([z.number().int().min(0).max(210), z.number().int().min(0).max(210)]);
+export type Cell = z.infer<typeof Cell>;
+export const CELLS_MAX = 1600;
+const Cells = z.array(Cell).max(CELLS_MAX);
+/** When a square caught fire: in whose turn of which combat, and by the clock. */
+export const Lit = z.object({ at: z.number(), fight: z.string().max(100).optional(), turn: z.string().max(120).optional(), round: z.number().int().optional() }).strict();
+export type Lit = z.infer<typeof Lit>;
 export const AreaKind = z.object({ shape: Shape, size: z.number().int().min(5).max(AREA_FEET), /** A line's. */ width: z.number().int().min(5).max(AREA_FEET).optional(), /** How high a cylinder or a cube reaches from where it starts (a cube, none: its side; a cylinder, none: any height). */ tall: z.number().int().min(5).max(AREA_FEET).optional(), color: z.string().regex(/^#[0-9a-f]{6}$/), label: z.string().max(60).optional(), /** Difficult ground: every foot over it costs one more. */ rough: z.boolean().optional() }).strict();
 export type AreaKind = z.infer<typeof AreaKind>;
 /** `x`, `y`: where it starts (a cube's middle). `direction`: as a light's: 0 is up the map, then clockwise. */
-export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional(), /** It lies round the middle of the one it goes with, as if that had no size (a Moonbeam moved by its token). */ mid: z.literal(true).optional(), /** Whose spell it is (`castKey`): it goes when they stop keeping it up. The DM's alone. */ by: z.string().max(320).optional(), /** E7: what it does by itself to those in it. The DM's alone. */ rule: Rule.optional() }).strict();
+export const Area = AreaKind.extend({ id: z.string().uuid(), x: At, y: At, direction: z.number().min(0).max(360).optional(), /** Feet over the ground where it starts; one that goes with a token starts at that one's. */ height: Height.optional(), /** A cone's or line's, in degrees: how far up it points, or down (less than 0). */ tilt: z.number().int().min(-90).max(90).optional(), /** The token it goes with: it starts at its side. */ on: z.string().max(100).optional(), /** A drawn one's. */ points: z.array(z.tuple([Off, Off])).min(3).max(PATCH_MAX).optional(), /** Players see it. */ shown: z.boolean().optional(), /** It lies round the middle of the one it goes with, as if that had no size (a Moonbeam moved by its token). */ mid: z.literal(true).optional(), /** Whose spell it is (`castKey`): it goes when they stop keeping it up. The DM's alone. */ by: z.string().max(320).optional(), /** E7: what it does by itself to those in it. The DM's alone. */ rule: Rule.optional(), /** Squares of it that aren't there any more: burnt away, or taken out. */ gone: Cells.optional(), /** Squares of it that burn now. */ fire: Cells.optional(), /** When each of those caught, in the same order. The DM's alone. */ lit: z.array(Lit).max(CELLS_MAX).optional(), /** Its fire goes on to the squares beside it as it burns: the DM's own ruling. */ spreads: z.literal(true).optional() }).strict();
 export type Area = z.infer<typeof Area>;
-export const SeenArea = Area.omit({ shown: true, rule: true, by: true }).extend({ /** A trap: noticed, or gone off. */ trap: z.boolean().optional() });
+export const SeenArea = Area.omit({ shown: true, rule: true, by: true, lit: true, spreads: true }).extend({ /** A trap: noticed, or gone off. */ trap: z.boolean().optional() });
 export type SeenArea = z.infer<typeof SeenArea>;
 export const Areas = z.object({ edition: z.number().int(), areas: z.array(Area) });
 export type Areas = z.infer<typeof Areas>;
@@ -43,6 +51,11 @@ export function tidy<K extends Partial<Area> & Pick<AreaKind, "shape">>(a: K): K
   if (a.on || !a.height) delete out.height;
   if (!a.on) delete out.on;
   if (!a.on || !a.mid) delete out.mid;
+  if (!a.gone?.length) delete out.gone;
+  if (!a.fire?.length) {
+    delete out.fire;
+    delete out.lit;
+  }
   return out;
 }
 
@@ -64,6 +77,31 @@ export interface Lying {
   drawn?: true;
   /** Feet over the ground where it starts. */
   up: number;
+  /** Its squares that aren't there, by `cellKey`, and how big one is. */
+  gone?: { cells: ReadonlySet<string>; cell: number; corner: Point };
+}
+export const cellKey = (c: Cell) => `${c[0]} ${c[1]}`;
+/** Its top left corner, whence its squares are counted. */
+export const cornerOf = (l: Pick<Lying, "from" | "circle" | "corners">): Point => (l.circle !== undefined ? { x: l.from.x - l.circle, y: l.from.y - l.circle } : { x: Math.min(...l.corners!.map((p) => p.x)), y: Math.min(...l.corners!.map((p) => p.y)) });
+const cellAt = (l: Lying, p: Point, cell: number): Cell => {
+  const c = l.gone?.corner ?? cornerOf(l);
+  return [Math.floor((p.x - c.x) / cell + 1e-6), Math.floor((p.y - c.y) / cell + 1e-6)];
+};
+/** The square of it at a point (none: it isn't there). */
+export function cellUnder(l: Lying, p: Point, cell: number): Cell | undefined {
+  return covers(l, p) ? cellAt(l, p, cell) : undefined;
+}
+/** The middle of one of its squares. */
+export const cellMiddle = (l: Lying, [i, j]: Cell, cell: number): Point => ((c) => ({ x: c.x + (i + 0.5) * cell, y: c.y + (j + 0.5) * cell }))(cornerOf(l));
+/** All its squares that are there: those whose middle it covers, or more than a little of them. */
+export function cellsOf(l: Lying, cell: number): Cell[] {
+  const [xs, ys] = l.circle !== undefined ? [[l.from.x - l.circle, l.from.x + l.circle], [l.from.y - l.circle, l.from.y + l.circle]] : [l.corners!.map((p) => p.x), l.corners!.map((p) => p.y)];
+  const [n, m] = [xs, ys].map((v) => Math.min(210, Math.ceil((Math.max(...v!) - Math.min(...v!)) / cell - 1e-6))) as [number, number];
+  const c = cornerOf(l);
+  const out: Cell[] = [];
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < m; j++) if ([0.5, 0.15, 0.85].some((u) => [0.5, 0.15, 0.85].some((v) => covers(l, { x: c.x + (i + u) * cell, y: c.y + (j + v) * cell })))) out.push([i, j]);
+  return out.slice(0, CELLS_MAX);
 }
 type Placed = Omit<Area, "id" | "color">;
 const RAD = Math.PI / 180;
@@ -71,7 +109,11 @@ const RAD = Math.PI / 180;
 function loose<A extends Placed>(a: A, bearer: Bearer | undefined): [A, Bearer | undefined] {
   return a.mid && bearer ? [{ ...a, x: bearer.x, y: bearer.y, height: bearer.height }, undefined] : [a, bearer];
 }
-export function lying(a0: Placed, cell: number, bearer0?: Bearer): Lying {
+export function lying(a: Placed, cell: number, bearer?: Bearer): Lying {
+  const l = whole(a, cell, bearer);
+  return a.gone?.length ? { ...l, gone: { cells: new Set(a.gone.map(cellKey)), cell, corner: cornerOf(l) } } : l;
+}
+function whole(a0: Placed, cell: number, bearer0?: Bearer): Lying {
   const [a, bearer] = loose(a0, bearer0);
   const px = (feet: number) => (feet / FEET_A_SQUARE) * cell;
   const turn = ((a.direction ?? 0) - 90) * RAD;
@@ -126,7 +168,7 @@ function solid(a: Placed, l: Lying, cell: number, bearer0?: Bearer): (p: Point, 
     const half = bearer ? (bearer.size / 2) * FEET_A_SQUARE : 0;
     return (p, low, high) => {
       const off = Math.max(0, low - top, l.up - high);
-      return off < a.size && feet(Math.hypot(p.x - l.from.x, p.y - l.from.y)) <= Math.sqrt(a.size ** 2 - off ** 2) + half + 1e-6;
+      return off < a.size && !(l.gone && !covers(l, p)) && feet(Math.hypot(p.x - l.from.x, p.y - l.from.y)) <= Math.sqrt(a.size ** 2 - off ** 2) + half + 1e-6;
     };
   }
   if (!tilts(a.shape)) {
@@ -138,6 +180,7 @@ function solid(a: Placed, l: Lying, cell: number, bearer0?: Bearer): (p: Point, 
   const [flat, steep] = [Math.cos((a.tilt ?? 0) * RAD), Math.sin((a.tilt ?? 0) * RAD)];
   const w = (a.width ?? 5) / 2;
   return (p, low, high) => {
+    if (l.gone && !covers(l, p)) return false;
     const [dx, dy] = [feet(p.x - l.from.x), feet(p.y - l.from.y)];
     const [ahead, side] = [dx * c + dy * s, dy * c - dx * s];
     for (let z = low - l.up; z < high - l.up; z += 1) {
@@ -217,6 +260,9 @@ export function aimed(a: Placed, cell: number, bearer: Bearer | undefined, to: P
   return { direction, tilt: Math.max(-90, Math.min(90, by(tilt))) };
 }
 export function covers(l: Lying, p: Point): boolean {
+  return within(l, p) && !(l.gone && l.gone.cells.has(cellKey(cellAt(l, p, l.gone.cell))));
+}
+function within(l: Lying, p: Point): boolean {
   if (l.circle !== undefined) return Math.hypot(p.x - l.from.x, p.y - l.from.y) <= l.circle;
   const q = l.corners!;
   if (l.drawn) {

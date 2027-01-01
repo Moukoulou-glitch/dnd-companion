@@ -4,6 +4,7 @@
  */
 import { orbitsOf } from "./shared/circling";
 import { statesOf } from "./shared/signs";
+import { clingSigns } from "./shared/clings";
 import packs from "virtual:content-packs";
 import { ContentRegistry, type Beside, besideOf, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
@@ -68,10 +69,11 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
     ...(ch.shape && sheet.shape ? { form: ch.shape.creature } : {}),
     // One that brings others with it (Unconscious: prone too) is said once.
-    signs: [...new Set([...sheet.effects.flatMap((e) => (e.id.startsWith("condition:") ? [e.exhaustion ? `${e.name} ${e.exhaustion}` : e.name] : e.includes.filter((i) => i.id.startsWith("condition:")).map((i) => i.name))).map((n) => n.toLowerCase().slice(0, 60)), ...statesOf({ hp: g.hp, max: g.max, concentration: g.concentration, on: lit, ...(zealous ? { fallen: false as const } : {}), ...(sheet.shape ? {} : { saves: { failures: ch.deathSaves.failures, stable: ch.effects.some((e) => e.effect === "other:stable") } }) })])].slice(0, 40),
+    signs: [...new Set([...sheet.effects.flatMap((e) => (e.id.startsWith("condition:") ? [e.exhaustion ? `${e.name} ${e.exhaustion}` : e.name] : e.includes.filter((i) => i.id.startsWith("condition:")).map((i) => i.name))).map((n) => n.toLowerCase().slice(0, 60)), ...clingSigns(sheet.effects.map((e) => e.name), true), ...statesOf({ hp: g.hp, max: g.max, concentration: g.concentration, on: lit, ...(zealous ? { fallen: false as const } : {}), ...(sheet.shape ? {} : { saves: { failures: ch.deathSaves.failures, stable: ch.effects.some((e) => e.effect === "other:stable") } }) })])].slice(0, 40),
     ...((o) => (o.length ? { orbits: o } : {}))(orbitsOf(ch.inventory.map((i) => ({ names: [i.name ?? "", registry.find(i.item, "item")?.name ?? i.item], equipped: i.equipped, attuned: i.attuned })), ch.toggles)),
     ...((o) => (o.length ? { given: o } : {}))(ch.effects.flatMap((e) => (e.effect.startsWith("condition:") && e.from ? [{ name: e.effect.slice(10), from: e.from }] : []))),
     ...(dusk?.dice.length ? { dusk: [dusk.dice.join(" + "), ...(dusk.flat ? [String(dusk.flat)] : [])].join(" + ") } : {}),
+    ...((o) => (o.length ? { netted: o } : {}))(sheet.effects.flatMap((e) => (!e.id.startsWith("condition:") && e.includes.some((i) => i.id === "condition:restrained") ? [{ id: e.instanceId, name: e.name.slice(0, 60) }] : []))),
     ...((o) => (o.length ? { spooked: o } : {}))(sheet.effects.flatMap((e) => ([e.id, ...e.includes.map((i) => i.id)].some((i) => i === "condition:charmed" || i === "condition:frightened") ? [{ id: e.instanceId, name: e.name.slice(0, 60) }] : []))),
     auras: aurasOf({ concentration: ch.concentration?.spell, effects: sheet.effects, toggles: ch.toggles, features: sheet.featureTags, paladin: ch.classes.find((x) => x.class === "class:paladin")?.level ?? 0 }),
     ...(blasts.length ? { blasts } : {}),

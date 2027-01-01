@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { AreaTool } from "./AreaTool";
 import type { BridgeCharacter } from "@dnd/vtt-contract";
 import { RuleFields } from "./RuleFields";
+import { burnsFor } from "./shared/fire";
+import type { Work } from "./SquareTool";
 import { acts, inWords, type Rule } from "./shared/hazards";
 import { named } from "./RulerPanel";
 import { HeightField } from "./HeightField";
@@ -70,7 +72,7 @@ function Feet({ text, value, set }: { text: string; value: number | undefined; s
 }
 
 /** Areas of effect: the next one's shape, or the one picked and whom it touches. */
-export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close, characters, kept }: { characters: BridgeCharacter[]; /** The spells kept up now, as their casters do. */ kept: { by?: string | undefined; name: string; rule?: Rule }[]; tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
+export function AreasPanel({ work, setWork, tool, things, tokens, touched, grounded, aims: at, aimAt, walls, spells, picked, pick, select, close, characters, kept }: { /** What a press on one of its squares does. */ work: Work | undefined; setWork: (w: Work | undefined) => void; characters: BridgeCharacter[]; /** The spells kept up now, as their casters do. */ kept: { by?: string | undefined; name: string; rule?: Rule }[]; tool: AreaTool; things: Things<Area>; tokens: Shown[]; touched: Touched[]; /** Where the one picked touches the ground. */ grounded: ReturnType<typeof onGround> | undefined; /** Those where it was last pointed, when there are several, and which one it's pointed at. */ aims: { all: { id: string; name: string; height?: number | undefined }[]; of: string | undefined } | undefined; aimAt: (id: string) => void; walls: boolean; spells: SpellArea[]; picked: string | undefined; pick: (id: string | undefined) => void; select: (ids: string[]) => void; close: () => void }) {
   const [next, setNext] = useState<AreaKind & { self?: boolean; rule?: Rule; by?: string }>({ shape: "sphere", size: 20, color: "#ff7a45" });
   const [spell, setSpell] = useState("");
   const { all, change, undo } = things;
@@ -92,7 +94,9 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
   }, [undo]);
   const put = (c: Partial<Area>) => {
     if (!one) return;
-    const next = { ...one, ...c };
+    // Another shape has other squares.
+    const anew = "shape" in c || "size" in c || "width" in c || "direction" in c;
+    const next = { ...one, ...(anew ? { gone: undefined, fire: undefined, lit: undefined } : {}), ...c };
     change({ remove: [], put: [tidy({ ...next, ...(aims(next.shape) ? { direction: next.direction ?? 90 } : {}) })] });
   };
   /** A spell's rule as whoever keeps it up casts it now: their DC, their slot. */
@@ -180,6 +184,7 @@ export function AreasPanel({ tool, things, tokens, touched, grounded, aims: at, 
             <input type="checkbox" checked={!!one.shown} onChange={(e) => put({ shown: e.target.checked })} />
             <span>{one.rule?.trap ? "All players see it" : "Players see it"}{one.shown ? ", also where it's dark" : ""}</span>
           </label>
+          <Squares area={one} work={work} setWork={setWork} put={put} />
           <RuleFields rule={one.rule} characters={characters} set={(rule) => put({ rule })} />
           {grounded === "none" && <p className="muted small">Dashed: it doesn't touch the ground anywhere. Nobody standing there is in it.</p>}
           {typeof grounded === "object" && <p className="muted small">Filled: where it reaches someone standing on the ground. Dashed: the rest, up in the air or below.</p>}
@@ -283,5 +288,34 @@ function Named({ area, put }: { area: Area; put: (c: Partial<Area>) => void }) {
       <span>Name (whoever sees it reads it)</span>
       <input className="field" value={name} maxLength={60} placeholder="None" onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() !== (area.label ?? "") && put({ label: name.trim() || undefined })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
     </label>
+  );
+}
+const WORKS: Record<Work, string> = { burn: "Set fire", out: "Put out", take: "Take away", back: "Put back" };
+/** Its squares, one by one: on fire, or gone. */
+function Squares({ area, work, setWork, put }: { area: Area; work: Work | undefined; setWork: (w: Work | undefined) => void; put: (c: Partial<Area>) => void }) {
+  const may: Work[] = [...(burnsFor(area) ? (["burn"] as const) : []), ...(area.fire?.length ? (["out"] as const) : []), "take", ...(area.gone?.length ? (["back"] as const) : [])];
+  return (
+    <fieldset>
+      <legend>Its squares</legend>
+      <div className="chips" role="group" aria-label="Its squares">
+        {may.map((w) => (
+          <button key={w} type="button" className="chip" aria-pressed={work === w} onClick={() => setWork(work === w ? undefined : w)}>
+            {WORKS[w]}
+          </button>
+        ))}
+      </div>
+      {work && <p className="small">Press a square of it on the map, or drag over several. Esc when you're done.</p>}
+      {(area.fire?.length || area.gone?.length) && (
+        <p className="muted small">
+          {[area.fire?.length ? `${area.fire.length} on fire` : "", area.gone?.length ? `${area.gone.length} gone` : ""].filter(Boolean).join(", ")}
+        </p>
+      )}
+      {burnsFor(area) && (
+        <label className="row check">
+          <input type="checkbox" checked={!!area.spreads} onChange={(e) => put({ spreads: e.target.checked ? true : undefined })} />
+          <span>Its fire spreads each round</span>
+        </label>
+      )}
+    </fieldset>
   );
 }

@@ -2,7 +2,7 @@ import { bare, ofWhom } from "./shared/casts";
 import { Container, Graphics, Text } from "pixi.js";
 import type { Aura } from "./shared/auras";
 import { FLAT, type Feet } from "./shared/ground";
-import { lying, onGround, toGround, type Bearer, type SeenArea } from "./shared/areas";
+import { cellKey, cellMiddle, cellsOf, cornerOf, lying, onGround, toGround, type Bearer, type Cell, type Lying, type SeenArea } from "./shared/areas";
 
 const ring = (at: { x: number; y: number }, r: number) => Array.from({ length: 96 }, (_, i) => ({ x: at.x + r * Math.cos((i * Math.PI) / 48), y: at.y + r * Math.sin((i * Math.PI) / 48) }));
 /** So long a stroke, so long a gap, round a shape. */
@@ -41,6 +41,44 @@ function hatch(g: Graphics, points: { x: number; y: number }[], apart: number) {
   }
 }
 
+type P = { x: number; y: number };
+/** What of a shape lies over one square. */
+function clipped(shape: readonly P[], x0: number, y0: number, side: number): P[] {
+  let out = [...shape];
+  for (const [axis, at, sign] of [["x", x0, 1], ["x", x0 + side, -1], ["y", y0, 1], ["y", y0 + side, -1]] as const) {
+    const had = out;
+    out = [];
+    had.forEach((a, i) => {
+      const b = had[(i + 1) % had.length]!;
+      const [u, v] = [(a[axis] - at) * sign, (b[axis] - at) * sign];
+      if (u >= 0) out.push(a);
+      if (u >= 0 !== v >= 0) out.push({ x: a.x + ((b.x - a.x) * u) / (u - v), y: a.y + ((b.y - a.y) * u) / (u - v) });
+    });
+  }
+  return out;
+}
+/** What's left of one with squares gone: a piece for each, and the lines round them all. */
+function pieces(l: Lying, outline: readonly P[], cell: number): { of: P[][]; edges: [P, P][]; cells: Cell[] } {
+  const c = cornerOf(l);
+  const cells = cellsOf(l, cell);
+  const there = new Set(cells.map(cellKey));
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  const of: P[][] = [];
+  const edges: [P, P][] = [];
+  for (const [i, j] of cells) {
+    const [x, y] = [c.x + i * cell, c.y + j * cell];
+    const p = clipped(outline, x, y, cell);
+    if (p.length < 3) continue;
+    of.push(p);
+    p.forEach((a, k) => {
+      const b = p[(k + 1) % p.length]!;
+      const side: Cell | undefined = near(a.x, x) && near(b.x, x) ? [i - 1, j] : near(a.x, x + cell) && near(b.x, x + cell) ? [i + 1, j] : near(a.y, y) && near(b.y, y) ? [i, j - 1] : near(a.y, y + cell) && near(b.y, y + cell) ? [i, j + 1] : undefined;
+      if (!side || !there.has(cellKey(side))) edges.push([a, b]);
+    });
+  }
+  return { of, edges, cells };
+}
+
 /** One as it lies on the ground now, for what moves in it. */
 export interface Lain {
   /** One that goes with a token by itself: its colour. */
@@ -52,6 +90,12 @@ export interface Lain {
   corners?: { x: number; y: number }[] | undefined;
   /** How far it has come: 1 is all of it. */
   at?: number | undefined;
+  /** Whether a point of it isn't there any more. */
+  gone?: ((p: P) => boolean) | undefined;
+  /** Another for each way it's been broken. */
+  broken?: string | undefined;
+  /** The middles of its squares that burn, by which they are. */
+  fire?: { key: string; x: number; y: number }[] | undefined;
 }
 /** Areas of effect as they lie on the map, under the tokens; their names over it. */
 export class AreaLayer {
@@ -74,10 +118,20 @@ export class AreaLayer {
   private readonly texts: Text[] = [];
   constructor(private readonly resolution: () => number, private readonly bearer: (id: string) => Bearer | undefined, /** Where a token is seen, for its ring. */ private readonly seen: (id: string) => Bearer | undefined) {}
 
+  private readonly broken = new Map<string, { key: string; is: ReturnType<typeof pieces> }>();
+  private left(a: SeenArea, l: Lying, outline: P[], cell: number) {
+    const key = JSON.stringify([a.gone, a.shape, a.size, l.from, l.corners?.[0], cell]);
+    const had = this.broken.get(a.id);
+    if (had?.key === key) return had.is;
+    if (this.broken.size > 60) this.broken.clear();
+    const is = pieces(l, outline, cell);
+    this.broken.set(a.id, { key, is });
+    return is;
+  }
   /** Worked out once for each as it is. */
   private readonly grounds = new Map<string, { key: string; is: ReturnType<typeof onGround> }>();
   private ground(a: SeenArea, cell: number, who: Bearer | undefined) {
-    const key = JSON.stringify([a.shape, a.size, a.width, a.tall, a.height, a.tilt, a.direction, a.x, a.y, a.points, cell, who?.x, who?.y, who?.size, who?.height]);
+    const key = JSON.stringify([a.gone, a.shape, a.size, a.width, a.tall, a.height, a.tilt, a.direction, a.x, a.y, a.points, cell, who?.x, who?.y, who?.size, who?.height]);
     const had = this.grounds.get(a.id);
     if (had?.key === key) return had.is;
     const is = onGround(a, cell, who);
@@ -127,13 +181,26 @@ export class AreaLayer {
       }
       if (down !== "none") {
         const on = down === "all" ? l : down;
-        this.lain.push({ id: a.id, label: own ? a.id.slice(a.on!.length + 1) : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at, ...(own ? { color } : {}) });
+        this.lain.push({ id: a.id, label: own ? a.id.slice(a.on!.length + 1) : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at, ...(own ? { color } : {}), ...(l.gone ? { broken: a.gone!.join(";"), gone: (p: P) => l.gone!.cells.has(cellKey([Math.floor((p.x - l.gone!.corner.x) / cell + 1e-6), Math.floor((p.y - l.gone!.corner.y) / cell + 1e-6)])) } : {}), ...(a.fire?.length ? { fire: a.fire.map((c) => ({ key: cellKey(c), ...cellMiddle(l, c, cell) })) } : {}) });
+        if (l.gone) {
+          const { of, edges } = this.left(a, l, on.corners ?? ring(l.from, on.circle!), cell);
+          for (const p of of) g.poly(p).fill({ color, alpha: 0.24 * at });
+          for (const [width, c, alpha] of [[5, 0x0c1018, 0.55], [2.5, color, 1]] as const) {
+            for (const [p, q] of edges) g.moveTo(p.x, p.y).lineTo(q.x, q.y);
+            g.stroke({ color: c, width: width * px, alpha: alpha * at, cap: "round" });
+          }
+          if (a.rough) {
+            for (const p of of) hatch(g, p, cell / 3);
+            g.stroke({ color, width: 1.5 * px, alpha: 0.75 });
+          }
+        } else {
         const shape = () => (on.circle !== undefined ? g.circle(l.from.x, l.from.y, on.circle * at) : g.poly(on.corners!));
         shape().fill({ color, alpha: (quiet ? 0.07 : 0.24) * at }).stroke({ color: 0x0c1018, width: (quiet ? 3 : 5) * px, alpha: (quiet ? 0.3 : 0.55) * at, join: "round" });
         shape().stroke({ color, width: (quiet ? 1.5 : 2.5) * px, alpha: (quiet ? 0.7 : 1) * at, join: "round" });
         if (a.rough) {
           hatch(g, on.corners ?? ring(l.from, on.circle!), cell / 3);
           g.stroke({ color, width: 1.5 * px, alpha: 0.75 });
+        }
         }
       }
       if (quiet) continue;

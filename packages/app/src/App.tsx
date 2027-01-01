@@ -109,8 +109,8 @@ import { AttackResumeContext, type AttackResume, type AttackResumeSlot } from ".
 import { noteTurns } from "./legendaryTurns";
 import { useMonsterAsks, type DmTools, type MonsterAsks } from "./components/MonsterActs";
 import { DmAlerts } from "./components/DmAlerts";
-import { againstSheet, type TargetSheet } from "./monsterAsks";
-import { against, type Against } from "@dnd/vtt-contract";
+import { againstSheet, againstSheetWhy, type TargetSheet } from "./monsterAsks";
+import { against, againstWhy, type Against } from "@dnd/vtt-contract";
 import { DmSend } from "./components/DmSend";
 import { PartyInfo, SaveTargets } from "./components/Party";
 import { messagesAdminApi, messagesPlayerApi, useInbox, type Inbox } from "./messages";
@@ -7079,9 +7079,9 @@ export function App() {
   }
 
   /** What attacks against one of the DM's monsters have: as the server tells a player, or by its own conditions on the DM's page. */
-  function againstFoe(f: { against?: Against; conditions?: string[]; effects?: { mods?: { attackers?: "advantage" | "disadvantage" } }[] }): { against?: Against } {
+  function againstFoe(f: { against?: Against; conditions?: string[]; effects?: { name?: string; mods?: { attackers?: "advantage" | "disadvantage" } }[] }): { against?: Against; why?: (near: boolean) => Record<"advantage" | "disadvantage", string[]> } {
     const is = f.against ?? against(f);
-    return is ? { against: is } : {};
+    return is ? { against: is, ...(f.against ? {} : { why: (near: boolean) => againstWhy(f, near) }) } : {};
   }
   /** An attack's party targets: read against their AC, their player gets to react, and the damage goes to their sheet. */
   function vsFor(attack: WeaponAttack & { note?: string }, spell?: { id: string; name: string; level: number; range?: string }, by?: { name: string; summon?: string; companion?: string }) {
@@ -7101,7 +7101,7 @@ export function App() {
     return {
       targets: [
         ...fs.map((f) => ({ id: f.key, name: f.name, ac: 0, foe: true, sub: f.health ?? "the DM's", ...againstFoe(f) })),
-        ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(againstSheet(m.sheet) ? { against: againstSheet(m.sheet)! } : {}), ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
+        ...mates.map((m) => ({ id: m.id, name: m.character.name, ac: m.sheet.ac.total, ...(againstSheet(m.sheet) ? { against: againstSheet(m.sheet)!, why: (near: boolean) => againstSheetWhy(m.sheet, near) } : {}), ...(coverOn(m.sheet) ? { cover: coverOn(m.sheet) } : {}), ...metalFor(m.sheet) })),
       ],
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attackReach(attack).range,
       // A creature of yours attacks from where it stands, by its own token.

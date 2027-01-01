@@ -1378,3 +1378,41 @@ describe("S1: those who fight beside a character", () => {
     for (const bad of [undefined, "x", [{}], [line("a b", "x")], [{ ...line("a", "x"), members: [] }], Array(21).fill(line("a", "x"))]) expect((await tell(id, bad)).status).toBe(400);
   });
 });
+
+describe("E8e: what a hit leaves for a moment", () => {
+  it("ends with its caster's next turn, not by the target's rounds; a cast in another's turn ends a turn sooner; whoever isn't there, after a round", async () => {
+    await save(ADMIN, "pc-x");
+    await call("PUT", "/api/admin/characters/pc-x/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id as string;
+    const act = async (b: object) => (await call("POST", `/api/admin/combat/${id}`, ADMIN, b)).data;
+    await act({ action: "pc", op: "leave", key: "pc:pc-x" });
+    let e = await act({ action: "add", monsters: [{ name: "Caster", hp: 20, init: 20 }, { name: "Target", hp: 20, init: 10 }, { name: "Last", hp: 20, init: 5 }] });
+    const key = (n: string) => e.order.find((x: { name: string }) => x.name === n).key as string;
+    const on = () => (e.order.find((x: { name: string }) => x.name === "Target").effects ?? []).map((x: { name: string }) => x.name);
+    const put = async (until: object, more: object = {}) => (e = await act({ action: "monster", key: key("Target"), effects: [{ id: "guiding-bolt", name: "GB", until, next: "against", mods: { attackers: "advantage", speed: -10 }, ...more }] }));
+    const next = async () => (e = await act({ action: "next" }));
+    e = await act({ action: "begin" });
+    await put({ key: key("Caster"), when: "end" });
+    expect(e.order.find((x: { name: string }) => x.name === "Target").effects[0]).toMatchObject({ until: { n: 2 }, next: "against", mods: { speed: -10 } });
+    // Sent back as it is, its count stays.
+    await next();
+    e = await act({ action: "monster", key: key("Target"), effects: e.order.find((x: { name: string }) => x.name === "Target").effects });
+    await next();
+    await next();
+    expect([e.turn, on()]).toEqual([key("Caster"), ["GB"]]);
+    await next();
+    expect(on()).toEqual([]);
+    // In the target's turn, till the start of its caster's next.
+    await put({ key: key("Caster"), when: "start" }, { condition: "poisoned" });
+    await act({ action: "monster", key: key("Target"), conditions: ["poisoned"] });
+    await next();
+    expect(on()).toEqual(["GB"]);
+    await next();
+    expect([on(), e.order.find((x: { name: string }) => x.name === "Target").conditions]).toEqual([[], []]);
+    await put({ key: "pc:gone", when: "end" });
+    expect(e.order.find((x: { name: string }) => x.name === "Target").effects[0]).toMatchObject({ rounds: 1 });
+    await next();
+    expect(on()).toEqual([]);
+  });
+});
