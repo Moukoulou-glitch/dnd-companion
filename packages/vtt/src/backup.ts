@@ -1,3 +1,4 @@
+import { EMPTY, relinked, type Doc } from "./shared/doc";
 import { besideRef, type BridgeCharacter } from "@dnd/vtt-contract";
 import { api, ApiError, imageUrl } from "./api";
 import { makeMinis } from "./minis";
@@ -70,7 +71,7 @@ export async function backUp(campaign: string, scenes: Scene[], progress: Progre
       from = r.next;
     }
     if (all.some((h) => !pages.has(h.id))) throw new ApiError("The journal changed meanwhile. Try again.", "error");
-    const kept = all.map((h): Filed => ({ name: h.name, picture: h.picture, tags: h.tags, starred: h.starred, template: h.template, folder: pathOf(h.folder, folders), doc: pages.get(h.id)!.doc, ...(h.secret ? { secret: pages.get(h.id)!.secret } : {}) }));
+    const kept = all.map((h): Filed => ({ id: h.id, name: h.name, picture: h.picture, tags: h.tags, starred: h.starred, template: h.template, folder: pathOf(h.folder, folders), doc: pages.get(h.id)!.doc, ...(h.secret ? { secret: pages.get(h.id)!.secret } : {}) }));
     if (all.length) entries.push({ name: HANDOUTS_FILE, body: new TextEncoder().encode(JSON.stringify({ format: "tabletop-handouts", version: 2, handouts: kept } satisfies HandoutsKept, null, 1)) });
     for (const id of new Set(all.flatMap((h) => h.picture?.id ?? []))) {
       const res = await fetch(imageUrl(campaign, id), { credentials: "same-origin", redirect: "manual", signal });
@@ -194,13 +195,26 @@ export async function restore(campaign: string, file: File, progress: Progress, 
     }
     return at;
   };
-  for (const { folder, ...h } of papers.reverse()) {
+  const now = new Map<string, string>();
+  const linking: { id: string; doc: Doc; secret?: Doc }[] = [];
+  for (const { folder, id, ...h } of papers.reverse()) {
     signal.throwIfAborted();
     const body = h.picture && (await get(pictureName(h.picture.id)));
     const at = await into(folder);
     const picture = h.picture && { ...h.picture, id: (await firmly(signal, () => api.addPicture(campaign, body!))).picture };
-    await firmly(signal, () => api.addHandout(campaign, { ...h, picture, to: null, folder: at }));
+    const made = await firmly(signal, () => api.addHandout(campaign, { ...h, picture, to: null, folder: at }));
+    if (id) now.set(id, made.id);
+    if (made.links.length) linking.push({ id: made.id, doc: h.doc ?? EMPTY, ...(h.secret ? { secret: h.secret } : {}) });
     out.handouts++;
+  }
+  // Their links lead to one another, not to those they were kept from.
+  for (const { id, doc, secret } of linking) {
+    signal.throwIfAborted();
+    const anew = (d: Doc) => relinked(d, (l) => ({ ...l, id: now.get(l.id) ?? l.id }));
+    await firmly(signal, () => api.savePage(campaign, id, { edition: 1, doc: anew(doc), ...(secret ? { secret: anew(secret) } : {}) })).catch((e: unknown) => {
+      // Saved, though the answer was lost.
+      if (!(e instanceof ApiError) || e.code !== "changed") throw e;
+    });
   }
   progress(1);
   return out;

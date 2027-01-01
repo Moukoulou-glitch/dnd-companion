@@ -5,7 +5,7 @@ import { HANDOUTS_MAX, HandoutsBackup, PICTURE_BYTES, TRASH_DAYS, type Handout, 
 import { handle, type Env } from "../src/index.js";
 import { Live, type Seat, type Viewer } from "../src/live.js";
 import { RoomStore } from "../src/room.js";
-import { docOf, EMPTY, findIn, plain, readDoc, type Doc } from "../../vtt/src/shared/doc.js";
+import { docOf, EMPTY, findIn, headingsOf, linksIn, plain, readDoc, relinked, type Doc, type Mark } from "../../vtt/src/shared/doc.js";
 import { rooms, sql } from "./fakes.js";
 
 const PICTURE = new Uint8Array([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1, 2, 3, 4]);
@@ -44,7 +44,7 @@ describe("6c: handouts", () => {
     value(t.s.changeHandout(h.id, { to: ["lyra"] }));
     value(t.s.putBefore(h.id));
     t.live.handed();
-    expect(t.last(lyra)).toEqual({ type: "handouts", all: [{ id: h.id, name: h.name, words: true, edition: 1, picture: h.picture }], showing: { id: h.id, at: 1000 } });
+    expect(t.last(lyra)).toEqual({ type: "handouts", all: [{ id: h.id, name: h.name, words: true, edition: 1, picture: h.picture, given: 1000, links: [] }], showing: { id: h.id, at: 1000 } });
     for (const p of [borin, screen]) expect(p.got.join("")).not.toContain(h.id);
     expect(t.last(borin).showing).toBeNull();
     const gets = (who: string[] | "screen") => !!t.s.image(h.picture!.id, false, who);
@@ -193,7 +193,7 @@ describe("J1: the journal", () => {
     expect([player.got.length, dm.got.length]).toEqual([n[0], n[1]! + 1]);
     value(t.s.savePage(h.id, { edition: 2, doc: docOf("Seen anew") }));
     t.live.handed();
-    expect(t.last(player).all).toEqual([{ id: h.id, name: "Letter", picture: null, words: true, edition: 2 }]);
+    expect(t.last(player).all).toEqual([{ id: h.id, name: "Letter", picture: null, words: true, edition: 2, given: 1000, links: [] }]);
     expect(value(t.s.words(h.id, ["lyra"]))).toEqual({ edition: 2, doc: docOf("Seen anew") });
     for (const q of [player, screen]) expect(q.got.join()).not.toMatch(/HIDDEN|secret|folder|tags/);
     expect(t.last(dm)).toMatchObject({ all: [{ secret: true, edition: 3, tags: ["HIDDEN"] }], folders: [{ name: "HIDDEN" }] });
@@ -259,5 +259,74 @@ describe("J1: the journal", () => {
     value(t.s.savePage(h.id, { edition: 1, doc: long, secret: docOf("s") }));
     expect(value(t.s.page(h.id)).doc).toEqual(long);
     expect(t.s.pagesFrom(0)).toMatchObject({ pages: [{ id: h.id }], next: null });
+  });
+});
+
+describe("J2: links between pages", () => {
+  const t = (text: string, ...marks: Mark[]) => ({ type: "text", text, ...(marks.length ? { marks } : {}) });
+  const p = (...content: object[]) => ({ type: "paragraph", content });
+  const doc = (...content: object[]) => ({ v: 1, content }) as Doc;
+  const to = (id: string, at?: string): Mark => ({ type: "page", attrs: { id, ...(at ? { at } : {}) } });
+  it("kept by id, or a web address of the ordinary kind; nothing else", () => {
+    const web = (href: unknown) => readDoc(doc(p({ type: "text", text: "x", marks: [{ type: "web", attrs: { href } }] })));
+    expect(web("https://example.com/a")?.content[0]!.content![0]!.marks).toEqual([{ type: "web", attrs: { href: "https://example.com/a" } }]);
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "https://me:pw@example.com", "/c/x", "", null, `https://x.gr/${"a".repeat(2000)}`]) expect(web(bad)).toBeUndefined();
+    for (const bad of [{ id: 5 }, { id: "a\"b" }, {}, undefined]) expect(readDoc(doc(p({ type: "text", text: "x", marks: [{ type: "page", attrs: bad }] })))).toBeUndefined();
+    const d = readDoc(doc(p({ type: "text", text: "x", marks: [{ type: "page", attrs: { id: "abc", at: null, name: "SECRET" } }, { type: "bold" }] })))!;
+    expect(d.content[0]!.content![0]!.marks).toEqual([{ type: "page", attrs: { id: "abc" } }, { type: "bold" }]);
+    expect(linksIn(d)).toEqual(["abc"]);
+    expect(headingsOf(doc({ type: "blockquote", content: [{ type: "heading", attrs: { level: 1 }, content: [t("Η "), t("κρύπτη", { type: "bold" })] }] }))).toEqual(["Η κρύπτη"]);
+  });
+  it("a link taken out leaves no seam in the words", () => {
+    const d = doc(p(t("The "), t("baron", to("x")), t(" waits"), t("!", { type: "bold" })));
+    expect(relinked(d, () => undefined)).toEqual(doc(p(t("The baron waits"), t("!", { type: "bold" }))));
+    expect(relinked(d, (l) => l)).toEqual(d);
+  });
+  it("a player follows only to what they have: the rest is plain words, with no id, name or sign of it; it's a link once they have it", () => {
+    const w = table();
+    const lair = w.add({ name: "LAIR", doc: doc({ type: "heading", attrs: { level: 1 }, content: [t("CRYPT")] }) });
+    const key = w.add({ name: "Key", to: ["lyra"] });
+    const quest = w.add({ name: "Quest", to: "all", doc: doc(p(t("Go to "), t("the lake", to(lair.id, "CRYPT")), t(" with "), t("it", to(key.id, "GONE")))), secret: doc(p(t("see", to(lair.id)))) });
+    const [lyra, borin, screen, dm] = [w.sit({ characters: ["lyra"] }), w.sit({ characters: ["borin"] }), w.sit({ screen: true }), w.sit({ dm: true })];
+    const copy = (who: string[] | "screen") => value(w.s.words(quest.id, who)).doc;
+    expect(copy(["borin"])).toEqual(docOf("Go to the lake with it"));
+    expect(copy("screen")).toEqual(docOf("Go to the lake with it"));
+    // Its heading isn't there: to the page.
+    expect(copy(["lyra"])).toEqual(doc(p(t("Go to the lake with "), t("it", to(key.id)))));
+    for (const q of [lyra, borin, screen]) expect(q.got.join()).not.toMatch(new RegExp(`LAIR|CRYPT|${lair.id}`));
+    expect(borin.got.join()).not.toContain(key.id);
+    expect(w.last(lyra).all.find((h) => h.id === quest.id)!.links).toEqual([key.id]);
+    expect(w.last(dm).all.find((h) => h.id === quest.id)!.links.sort()).toEqual([key.id, lair.id].sort());
+    const n = borin.got.length;
+    w.pass(50);
+    value(w.s.changeHandout(lair.id, { to: "all" }));
+    w.live.handed();
+    expect(borin.got.length).toBe(n + 1);
+    expect(w.last(borin).all.find((h) => h.id === quest.id)).toMatchObject({ edition: 1, links: [lair.id], given: 1000 });
+    expect(w.last(borin).all.find((h) => h.id === lair.id)).toMatchObject({ given: 1050 });
+    expect(copy(["borin"])).toEqual(doc(p(t("Go to "), t("the lake", to(lair.id, "CRYPT")), t(" with it"))));
+    // In the trash: plain words again; a link only in the secret notes is never theirs.
+    value(w.s.changeHandout(lair.id, { trashed: true }));
+    expect(copy(["borin"])).toEqual(docOf("Go to the lake with it"));
+    value(w.s.changeHandout(lair.id, { trashed: false, to: "all" }));
+    value(w.s.savePage(quest.id, { edition: 1, doc: docOf("Go") }));
+    w.live.handed();
+    expect(w.last(borin).all.find((h) => h.id === quest.id)!.links).toEqual([]);
+    expect(w.s.handouts().find((h) => h.id === quest.id)!.links).toEqual([lair.id]);
+  });
+  it("another name or folder breaks none; rooms of before links open", () => {
+    const db = sql();
+    const old = { name: "Old", text: "x", picture: null, to: "all" };
+    db.exec("CREATE TABLE handouts (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL)");
+    db.exec("CREATE TABLE pages (id TEXT PRIMARY KEY, doc TEXT NOT NULL, plain TEXT NOT NULL, edition INTEGER NOT NULL, read_edition INTEGER NOT NULL, edited_at INTEGER NOT NULL, folder TEXT, tags TEXT, starred INTEGER, template INTEGER, trashed_at INTEGER)");
+    db.exec("CREATE TABLE secrets (id TEXT PRIMARY KEY, doc TEXT NOT NULL, plain TEXT NOT NULL)");
+    db.exec("INSERT INTO handouts VALUES ('old', ?, 7)", JSON.stringify(old));
+    db.exec("INSERT INTO pages (id, doc, plain, edition, read_edition, edited_at) VALUES ('old', ?, 'x', 3, 2, 9)", JSON.stringify(docOf("x")));
+    const w = table(db);
+    expect(w.s.handoutsOf([])).toEqual([{ id: "old", name: "Old", picture: null, words: true, edition: 2, given: 7, links: [] }]);
+    value(w.s.savePage("old", { edition: 3, secret: doc(p(t("y", to("old")))) }));
+    expect(w.s.handouts()[0]!.links).toEqual(["old"]);
+    value(w.s.changeHandout("old", { name: "New" }));
+    expect(w.s.handouts()[0]!.links).toEqual(["old"]);
   });
 });

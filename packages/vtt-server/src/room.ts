@@ -23,7 +23,7 @@ import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
 import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
-import { EMPTY, docOf, findIn, isEmpty, plain, readDoc, type Doc } from "../../vtt/src/shared/doc";
+import { EMPTY, docOf, findIn, headingsOf, isEmpty, linksIn, plain, readDoc, relinked, type Doc } from "../../vtt/src/shared/doc";
 import { FOLDERS_MAX, HANDOUTS_MAX, HANDOUT_TEXT, HandoutData, PICTURE_BYTES, Showing, TRASH_DAYS, foldersIn, type Contents, type Folder, type FolderChange, type Handout, type HandoutChange, type Hit, type NewFolder, type NewHandout, type Page, type PageSave, type Picture, type SeenHandout, type SeenPage } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
@@ -167,6 +167,9 @@ export class RoomStore {
     // and the DM's own notes, in a table no player's route reads.
     sql.exec("CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, doc TEXT NOT NULL, plain TEXT NOT NULL, edition INTEGER NOT NULL, read_edition INTEGER NOT NULL, edited_at INTEGER NOT NULL, folder TEXT, tags TEXT, starred INTEGER, template INTEGER, trashed_at INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS secrets (id TEXT PRIMARY KEY, doc TEXT NOT NULL, plain TEXT NOT NULL)");
+    // J2: the pages each links to; and when one was given out.
+    for (const [table, column, type] of [["pages", "links", "TEXT"], ["pages", "given_at", "INTEGER"], ["secrets", "links", "TEXT"]] as const)
+      if (!this.rows<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === column)) sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     sql.exec("CREATE TABLE IF NOT EXISTS folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT)");
     sql.exec("CREATE TABLE IF NOT EXISTS pictures (id TEXT PRIMARY KEY, type TEXT NOT NULL, body BLOB NOT NULL, created_at INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
@@ -1278,20 +1281,26 @@ export class RoomStore {
   }
   /** All of them, the newest first, without their words. Those in the trash too: nobody has one of those. */
   handouts(): Handout[] {
-    return this.rows<{ id: string; data: string; created_at: number; folder: string | null; tags: string | null; starred: number | null; template: number | null; edition: number | null; edited_at: number | null; trashed_at: number | null; secret: string | null }>(
-      "SELECT h.id, h.data, h.created_at, p.folder, p.tags, p.starred, p.template, p.edition, p.edited_at, p.trashed_at, s.id AS secret FROM handouts h LEFT JOIN pages p ON p.id = h.id LEFT JOIN secrets s ON s.id = h.id ORDER BY h.created_at DESC, h.rowid DESC",
+    return this.rows<{ id: string; data: string; created_at: number; folder: string | null; tags: string | null; starred: number | null; template: number | null; edition: number | null; edited_at: number | null; trashed_at: number | null; secret: string | null; links: string | null; secret_links: string | null }>(
+      "SELECT h.id, h.data, h.created_at, p.folder, p.tags, p.starred, p.template, p.edition, p.edited_at, p.trashed_at, s.id AS secret, p.links, s.links AS secret_links FROM handouts h LEFT JOIN pages p ON p.id = h.id LEFT JOIN secrets s ON s.id = h.id ORDER BY h.created_at DESC, h.rowid DESC",
     ).flatMap((r) => {
       const h = HandoutData.safeParse(JSON.parse(r.data));
       if (!h.success) return [];
       const { text, ...of } = h.data;
-      return [{ id: r.id, ...of, words: !!text.trim(), folder: r.folder, tags: r.tags ? (JSON.parse(r.tags) as string[]) : [], starred: !!r.starred, template: !!r.template, edition: r.edition ?? 0, edited: r.edited_at ?? r.created_at, trashed: r.trashed_at, secret: !!r.secret }];
+      return [{ id: r.id, ...of, words: !!text.trim(), folder: r.folder, tags: r.tags ? (JSON.parse(r.tags) as string[]) : [], starred: !!r.starred, template: !!r.template, edition: r.edition ?? 0, edited: r.edited_at ?? r.created_at, trashed: r.trashed_at, secret: !!r.secret, links: [...new Set([r.links, r.secret_links].flatMap((l) => (l ? (JSON.parse(l) as string[]) : [])))] }];
     });
   }
   /** Those a player has to look at; the shared screen, only what's everyone's. Named one by one: nothing else of it goes along. */
   handoutsOf(whose: Whose): SeenHandout[] {
     // Their edition counts the words they may read: that the DM's writing secret notes doesn't show either.
-    const read = new Map(this.rows<{ id: string; read_edition: number }>("SELECT id, read_edition FROM pages").map((r) => [r.id, r.read_edition]));
-    return this.handouts().flatMap(({ id, name, picture, words, to, trashed }) => (trashed === null && (to === "all" || (to && whose !== "screen" && to.some((c) => whose.includes(c)))) ? [{ id, name, picture, words, edition: read.get(id) ?? 0 }] : []));
+    // Its links are those of the words alone too, and only to what they have.
+    const own = new Map(this.rows<{ id: string; read_edition: number; links: string | null; given_at: number | null; created_at: number }>("SELECT h.id, h.created_at, p.read_edition, p.links, p.given_at FROM handouts h LEFT JOIN pages p ON p.id = h.id").map((r) => [r.id, r]));
+    const theirs = this.handouts().filter(({ to, trashed }) => trashed === null && (to === "all" || (to && whose !== "screen" && to.some((c) => whose.includes(c)))));
+    const has = new Set(theirs.map((h) => h.id));
+    return theirs.map(({ id, name, picture, words }) => {
+      const o = own.get(id);
+      return { id, name, picture, words, edition: o?.read_edition ?? 0, given: o?.given_at ?? o?.created_at ?? 0, links: o?.links ? (JSON.parse(o.links) as string[]).filter((l) => has.has(l)) : [] };
+    });
   }
   folders(): Folder[] {
     return this.rows<Folder>("SELECT id, name, parent FROM folders ORDER BY name, id");
@@ -1303,13 +1312,28 @@ export class RoomStore {
   }
   /** Its words, for a player who has it or for the DM. The secret notes aren't even read here. */
   words(id: string, whose: Whose | null): RoomAnswer<SeenPage> {
-    if (whose !== null && !this.handoutsOf(whose).some((h) => h.id === id)) return { ok: false, error: "not-found" };
+    const theirs = whose === null ? undefined : this.handoutsOf(whose);
+    if (theirs && !theirs.some((h) => h.id === id)) return { ok: false, error: "not-found" };
     const text = this.textOf(id);
     if (text === undefined) return { ok: false, error: "not-found" };
     const r = this.rows<{ doc: string; edition: number; read_edition: number }>("SELECT doc, edition, read_edition FROM pages WHERE id = ?", id)[0];
     const doc = r && readDoc(JSON.parse(r.doc));
     // Written before the journal, or by an older version since: its plain words are what counts.
-    return { ok: true, value: { edition: (whose === null ? r?.edition : r?.read_edition) ?? 0, doc: doc && plain(doc).slice(0, HANDOUT_TEXT) === text ? doc : docOf(text) } };
+    const as = doc && plain(doc).slice(0, HANDOUT_TEXT) === text ? doc : docOf(text);
+    return { ok: true, value: { edition: (whose === null ? r?.edition : r?.read_edition) ?? 0, doc: theirs ? this.followed(as, new Set(theirs.map((h) => h.id))) : as } };
+  }
+  /** A player's copy: a link to what they haven't got is plain words, and one to a heading that isn't there now leads to the page. */
+  private followed(doc: Doc, has: Set<string>): Doc {
+    const headings = new Map<string, string[]>();
+    const of = (id: string) => {
+      const known = headings.get(id);
+      if (known) return known;
+      const w = this.words(id, null);
+      const found = w.ok ? headingsOf(w.value.doc) : [];
+      headings.set(id, found);
+      return found;
+    };
+    return relinked(doc, ({ id, at }) => (has.has(id) ? { id, ...(at && of(id).includes(at) ? { at } : {}) } : undefined));
   }
   /** The DM's alone. */
   page(id: string): RoomAnswer<Page> {
@@ -1350,15 +1374,15 @@ export class RoomStore {
     if (!this.rows("SELECT id FROM pages WHERE id = ?", id).length) this.keepPage(id, doc, edition);
   }
   private keepPage(id: string, doc: Doc, edition: number) {
-    this.sql.exec("INSERT INTO pages (id, doc, plain, edition, read_edition, edited_at) VALUES (?1, ?2, ?3, ?4, ?4, ?5) ON CONFLICT (id) DO UPDATE SET read_edition = read_edition + (doc <> excluded.doc), doc = excluded.doc, plain = excluded.plain, edition = excluded.edition, edited_at = excluded.edited_at", id, JSON.stringify(doc), plain(doc), edition, this.now());
+    this.sql.exec("INSERT INTO pages (id, doc, plain, edition, read_edition, edited_at, links) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6) ON CONFLICT (id) DO UPDATE SET read_edition = read_edition + (doc <> excluded.doc), doc = excluded.doc, plain = excluded.plain, edition = excluded.edition, edited_at = excluded.edited_at, links = excluded.links", id, JSON.stringify(doc), plain(doc), edition, this.now(), JSON.stringify(linksIn(doc)));
   }
   private keepSecret(id: string, doc: Doc) {
     if (isEmpty(doc)) this.sql.exec("DELETE FROM secrets WHERE id = ?", id);
-    else this.sql.exec("INSERT OR REPLACE INTO secrets (id, doc, plain) VALUES (?, ?, ?)", id, JSON.stringify(doc), plain(doc));
+    else this.sql.exec("INSERT OR REPLACE INTO secrets (id, doc, plain, links) VALUES (?, ?, ?, ?)", id, JSON.stringify(doc), plain(doc), JSON.stringify(linksIn(doc)));
   }
   /** Those with every word of `q`: in the name first, then in the words. `whose` (none: the DM): only among their own, and never in the DM's notes. */
   search(q: string, whose: Whose | null): Hit[] {
-    const list: (SeenHandout & { tags?: string[] })[] = whose === null ? this.handouts().filter((h) => h.trashed === null) : this.handoutsOf(whose);
+    const list: (Pick<Handout, "id" | "name"> & { tags?: string[] })[] = whose === null ? this.handouts().filter((h) => h.trashed === null) : this.handoutsOf(whose);
     const words = new Map(this.rows<{ id: string; plain: string }>("SELECT id, plain FROM pages").map((r) => [r.id, r.plain]));
     const notes = whose === null ? new Map(this.rows<{ id: string; plain: string }>("SELECT id, plain FROM secrets").map((r) => [r.id, r.plain])) : undefined;
     const ORDER = ["name", "tag", "words", "secret"];
@@ -1470,6 +1494,10 @@ export class RoomStore {
       this.ownPage(id, { doc: docOf(h.data.text), edition: had.edition });
       this.file(id, { folder: folder === undefined ? had.folder : folder, tags: tags ?? had.tags, starred: starred ?? had.starred, template: template ?? had.template });
       if (trashed !== undefined) this.sql.exec("UPDATE pages SET trashed_at = ? WHERE id = ?", trashed ? (had.trashed ?? this.now()) : null, id);
+    }
+    if (h.data.to && !had.to) {
+      this.ownPage(id, { doc: docOf(h.data.text), edition: had.edition });
+      this.sql.exec("UPDATE pages SET given_at = ? WHERE id = ?", this.now(), id);
     }
     if ("picture" in change) this.dropPictures();
     if (!h.data.to && this.before()?.id === id) this.putBefore(null);

@@ -4,11 +4,12 @@
  */
 import { z } from "zod";
 
-export type Mark = "bold" | "italic" | "underline" | "strike";
+/** `page`: a link to another page of the journal, by id, so that neither a new name nor another folder breaks it (`at`: to this heading of it). `web`: one out of here. */
+export type Mark = { type: "bold" | "italic" | "underline" | "strike" } | { type: "page"; attrs: { id: string; at?: string } } | { type: "web"; attrs: { href: string } };
 export interface Node {
   type: string;
   text?: string;
-  marks?: { type: Mark }[];
+  marks?: Mark[];
   attrs?: Record<string, number | number[]>;
   content?: Node[];
 }
@@ -20,7 +21,29 @@ export interface Doc {
 /** As JSON: a row of the room's database holds two million bytes, and a letter of Greek takes two. */
 export const DOC_LENGTH = 300_000;
 const DEEP = 24;
-const MARKS: readonly string[] = ["bold", "italic", "underline", "strike"];
+const MARKS: readonly unknown[] = ["bold", "italic", "underline", "strike"];
+export const HEADING_LENGTH = 200;
+/** An address on the web as it may be linked to (none: it isn't one). */
+export function webAddress(s: unknown): string | undefined {
+  if (typeof s !== "string" || s.length > 2000) return undefined;
+  try {
+    const u = new URL(s.trim());
+    return (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function readMark(x: unknown): Mark | undefined {
+  const m = x as { type?: unknown; attrs?: Record<string, unknown> } | null | undefined;
+  if (MARKS.includes(m?.type)) return { type: m!.type as "bold" };
+  if (m?.type === "web") {
+    const href = webAddress(m.attrs?.href);
+    return href ? { type: "web", attrs: { href } } : undefined;
+  }
+  const { id, at } = m?.type === "page" ? (m.attrs ?? {}) : {};
+  if (typeof id !== "string" || !/^[0-9a-z-]{1,100}$/i.test(id)) return undefined;
+  return { type: "page", attrs: { id, ...(typeof at === "string" && at && at.length <= HEADING_LENGTH ? { at } : {}) } };
+}
 const BLOCKS = ["paragraph", "heading", "bulletList", "orderedList", "blockquote", "horizontalRule", "table"];
 /** What each may hold. */
 const HOLDS: Record<string, readonly string[]> = {
@@ -54,9 +77,9 @@ function readNode(x: unknown, may: readonly string[], deep: number): Node | unde
   if (typeof n.type !== "string" || !may.includes(n.type)) return undefined;
   if (n.type === "text") {
     if (typeof n.text !== "string" || !n.text) return undefined;
-    const marks = n.marks === undefined ? [] : n.marks;
-    if (!Array.isArray(marks) || !marks.every((m) => MARKS.includes((m as { type?: string } | null)?.type ?? ""))) return undefined;
-    return { type: "text", text: n.text, ...(marks.length ? { marks: marks.map((m) => ({ type: (m as { type: Mark }).type })) } : {}) };
+    const marks = n.marks === undefined ? [] : Array.isArray(n.marks) ? n.marks.map(readMark) : [undefined];
+    if (marks.some((m) => !m)) return undefined;
+    return { type: "text", text: n.text, ...(marks.length ? { marks: marks as Mark[] } : {}) };
   }
   const attrs = attrsOf(n.type, (n.attrs ?? {}) as Record<string, unknown>);
   if (attrs === null) return undefined;
@@ -91,6 +114,39 @@ export function plain(d: Doc): string {
   };
   d.content.forEach(go);
   return lines.join("\n").trim();
+}
+const words = (n: Node): string => (n.type === "text" ? n.text! : (n.content ?? []).map(words).join(""));
+const everyNode = (d: Doc): Node[] => {
+  const out = [...d.content];
+  for (let i = 0; i < out.length; i++) out.push(...(out[i]!.content ?? []));
+  return out;
+};
+/** The words of its headings, as one may be linked to. */
+export const headingsOf = (d: Doc) => everyNode(d).flatMap((n) => (n.type === "heading" ? [words(n).trim().slice(0, HEADING_LENGTH)] : [])).filter(Boolean);
+/** The pages it links to, each once. */
+export const linksIn = (d: Doc) => [...new Set(everyNode(d).flatMap((n) => (n.marks ?? []).flatMap((m) => (m.type === "page" ? [m.attrs.id] : []))))];
+/**
+ * With each link as `to` has it (none: its words stay, as any others). Words that only a link set apart are one again:
+ * nothing shows that there was one.
+ */
+export function relinked(d: Doc, to: (link: { id: string; at?: string }) => { id: string; at?: string } | undefined): Doc {
+  const go = (nodes: Node[]): Node[] => {
+    const out: Node[] = [];
+    for (const n of nodes) {
+      const marks = n.marks?.flatMap((m): Mark[] => {
+        if (m.type !== "page") return [m];
+        const attrs = to(m.attrs);
+        return attrs ? [{ type: "page", attrs }] : [];
+      });
+      const { marks: _, ...bare } = n;
+      const made: Node = { ...bare, ...(marks?.length ? { marks } : {}), ...(n.content ? { content: go(n.content) } : {}) };
+      const last = out.at(-1);
+      if (made.type === "text" && last?.type === "text" && JSON.stringify(last.marks) === JSON.stringify(made.marks)) out[out.length - 1] = { ...last, text: last.text! + made.text! };
+      else out.push(made);
+    }
+    return out;
+  };
+  return { v: 1, content: go(d.content) };
 }
 /** Plain words as a document: a paragraph for each line. */
 export const docOf = (text: string): Doc => (text.trim() ? { v: 1, content: text.split("\n").map((l) => ({ type: "paragraph", ...(l ? { content: [{ type: "text", text: l }] } : {}) })) } : EMPTY);

@@ -7,6 +7,7 @@ import { EMPTY, type Doc } from "./shared/doc";
 import { FOLDER_NAME, HANDOUT_NAME, TAGS_MAX, TRASH_DAYS, foldersIn, pathOf, type Contents, type Folder, type Handout, type NewHandout, type Showing } from "./shared/handouts";
 import { TEMPLATES } from "./templates";
 import { nameOf } from "./upload";
+import { addressOf } from "./PlayerJournal";
 import { asError } from "./useLoaded";
 import { useRoom } from "./useRoom";
 import { useSearch } from "./useSearch";
@@ -26,7 +27,7 @@ const openFolders = (campaign: string): string[] => {
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
 
 /** The campaign's library: everything written and pictured for it, in folders, with what only the DM knows beside what players may read. */
-export default function Journal({ campaign, one }: { campaign: string; /** The one open, from the address. */ one: string | undefined }) {
+export default function Journal({ campaign, one, at }: { campaign: string; /** The one open, from the address. */ one: string | undefined; at: string | undefined }) {
   const [told, setTold] = useState<{ all: Handout[]; folders: Folder[]; showing: Showing | null }>();
   const [party, setParty] = useState<{ name: string; characters: BridgeCharacter[] }>();
   const [view, setView] = useState<View>("all");
@@ -81,7 +82,7 @@ export default function Journal({ campaign, one }: { campaign: string; /** The o
       if (!quiet) setBusy(false);
     }
   };
-  const open = (id: string | undefined) => void (location.hash = `#/c/${campaign}/journal${id ? `/${id}` : ""}`);
+  const open = (id: string | undefined) => void (location.hash = addressOf(campaign, id));
   const all = told?.all ?? [];
   const folders = told?.folders ?? [];
   const live = useMemo(() => all.filter((h) => h.trashed === null), [told]);
@@ -377,7 +378,7 @@ export default function Journal({ campaign, one }: { campaign: string; /** The o
                 </button>
               </Filing>
             )}
-            <HandoutPage campaign={campaign} handout={chosen} showing={told?.showing?.id === chosen.id} characters={party?.characters ?? []} busy={busy} run={run} />
+            <HandoutPage campaign={campaign} handout={chosen} all={all} folders={folders} at={at} follow={(id, at) => void (location.hash = addressOf(campaign, id, at))} showing={told?.showing?.id === chosen.id} characters={party?.characters ?? []} busy={busy} run={run} />
           </div>
         ) : (
           told && <p className="muted desk-empty">{one ? "That page isn't here any more." : "Pick a page on the left, or make a new one."}</p>

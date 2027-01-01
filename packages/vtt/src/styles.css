@@ -711,7 +711,8 @@ label.row,
   font-size: 1.2rem;
 }
 .join {
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
   text-decoration: none;
 }
 
@@ -809,7 +810,8 @@ label.row,
   font-size: 1.2rem;
 }
 .join {
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
   text-decoration: none;
 }
 
@@ -2324,4 +2326,125 @@ kbd {
   .desk {
     padding: 16px;
   }
+}
+
+/* Links: to another page, and out to the web. */
+.to-page {
+  padding: 0;
+  font: inherit;
+  color: var(--teal);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+span.to-page {
+  cursor: default;
+}
+.to-page:hover {
+  text-decoration-thickness: 2px;
+}
+.to-web {
+  color: var(--gold);
+}
+.to-web::after {
+  content: "\00a0↗";
+}
+.writer .broken .to-page,
+.writer .to-page .broken,
+.writer .to-page.broken {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.writer {
+  position: relative;
+}
+.link-bar {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  align-items: center;
+  font-size: 16px;
+}
+.link-bar .grow {
+  padding-left: 10px;
+  overflow-wrap: anywhere;
+}
+.link-pick {
+  position: absolute;
+  z-index: 3;
+  width: min(320px, 100%);
+  padding: 10px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(4, 6, 10, 0.6);
+}
+.link-pick ul {
+  max-height: 300px;
+  margin: 8px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.link-pick li {
+  display: flex;
+  border-radius: 6px;
+}
+.link-pick li.on {
+  background: var(--teal-soft);
+}
+.link-pick li button {
+  min-height: 44px;
+  padding: 4px 10px;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.link-pick li button + button {
+  flex: none;
+  color: var(--muted);
+}
+.link-pick .nothing {
+  padding: 10px;
+}
+.mentions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.mentions > :is(h2, h3, p) {
+  width: 100%;
+  margin: 0;
+  font-size: 1rem;
+}
+.mentions .to-page {
+  min-height: 36px;
+}
+.reading h1 {
+  margin: 0;
+  font-size: 1.8rem;
+  text-wrap: balance;
+}
+.reading img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 70vh;
+  margin-bottom: 20px;
+  border-radius: 6px;
+}
+.reading .doc {
+  font-size: 1.2rem;
+  line-height: 1.55;
 }

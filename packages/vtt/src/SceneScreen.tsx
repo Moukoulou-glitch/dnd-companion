@@ -27,7 +27,7 @@ import { useThings } from "./useThings";
 import type { Light } from "./shared/lights";
 import type { Wall } from "./shared/walls";
 import { HandoutsPanel } from "./HandoutsPanel";
-import type { Handout, Showing } from "./shared/handouts";
+import type { Folder, Handout, Showing } from "./shared/handouts";
 import { AreaTool } from "./AreaTool";
 import { AreasPanel } from "./AreasPanel";
 import { aimed, aims, onGround, tidy, toGround, touched, type Area, type SpellArea } from "./shared/areas";
@@ -121,7 +121,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [grid, setGrid] = useState<Grid>(scene.grid);
   const [panel, setPanel] = useState<"grid" | "tokens" | "cover" | "walls" | "vision" | "lights" | "screen" | "handouts" | "ruler" | "areas" | "heights">();
   const windows = useWindows();
-  const [handouts, setHandouts] = useState<{ all: Handout[]; showing: Showing | null }>({ all: [], showing: null });
+  const [handouts, setHandouts] = useState<{ all: Handout[]; folders: Folder[]; showing: Showing | null }>({ all: [], folders: [], showing: null });
   const [screen, setScreen] = useState<Screen>();
   const [selected, setSelected] = useState<string>();
   const [asking, setAsking] = useState<string>();
@@ -253,7 +253,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         return setFight(m.fight);
       }
       ruler.heard(m);
-      if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), showing: m.showing });
+      if (m.type === "handouts") return setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [h] : [])), folders: m.folders ?? [], showing: m.showing });
       if (m.type !== "dm") return;
       setShown(m.shown);
       setHere(m.here);
@@ -918,6 +918,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         <HandoutsPanel
           campaign={campaign}
           handouts={handouts.all}
+          folders={handouts.folders}
           showing={handouts.showing}
           characters={characters}
           close={() => {

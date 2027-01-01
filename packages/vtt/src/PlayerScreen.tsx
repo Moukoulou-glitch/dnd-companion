@@ -86,7 +86,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
     else if (m.type === "ground") setGround(m);
     else if (m.type === "order") setFight(m.fight);
     else if (m.type === "handouts") {
-      setHandouts(m);
+      setHandouts({ all: m.all.flatMap((h) => ("to" in h ? [] : [h])), showing: m.showing });
       const was = before.current;
       before.current = m.showing;
       // Put before them: it opens; put away: it closes, unless they've gone on to another.
@@ -409,6 +409,13 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           </div>
           {handouts.all.length > 5 && <input className="field" type="search" placeholder="Search names and words" aria-label="Search the handouts" value={sought} onChange={(e) => setSought(e.target.value)} />}
           {hits?.length === 0 && <p>Nothing has all of these words.</p>}
+          {!shared && (
+            <p>
+              <a href={`#/c/${campaign}/journal`} target="_blank" rel="noreferrer">
+                All of them in your journal ↗
+              </a>
+            </p>
+          )}
           <ul className="who-list handout-list">
             {(hits?.map((x) => x.handout) ?? handouts.all).map((h) => (
               <li key={h.id}>
@@ -421,7 +428,7 @@ export default function PlayerScreen({ campaign, shared = false }: { campaign: s
           </ul>
         </section>
       )}
-      {open && <HandoutView key={open.id} campaign={campaign} handout={open} close={() => setReading(undefined)} />}
+      {open && <HandoutView key={open.id} campaign={campaign} handout={open} all={handouts.all} close={() => setReading(undefined)} />}
       <EndedNote crowded={crowded} {...(shared ? {} : { close: uncrowd })} />
       {alone > 0 && room.live && !locked && (
         <div className="bar note" role="status">

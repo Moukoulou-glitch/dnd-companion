@@ -30,10 +30,10 @@ export type NewHandout = { name: string; picture: Picture | null; to: For; folde
 export const HandoutChange = HandoutData.omit({ text: true }).merge(Filing).extend({ trashed: z.boolean() }).partial().strict();
 export type HandoutChange = z.infer<typeof HandoutChange>;
 /** In the DM's lists, without its words. `edition`: goes up each time they're saved. `secret`: it has notes for the DM alone. */
-export const Handout = Filing.extend({ id: z.string(), name: z.string(), picture: Picture.nullable(), to: For, edition: z.number(), edited: z.number(), trashed: z.number().nullable(), words: z.boolean(), secret: z.boolean() });
+export const Handout = Filing.extend({ id: z.string(), name: z.string(), picture: Picture.nullable(), to: For, edition: z.number(), edited: z.number(), trashed: z.number().nullable(), words: z.boolean(), secret: z.boolean(), /** The pages it links to, from its secret notes too. */ links: z.array(z.string()) });
 export type Handout = z.infer<typeof Handout>;
 /** As a player gets it: not who else has it, where it's filed, nor that there's more to it. */
-export const SeenHandout = z.object({ id: z.string(), name: z.string(), picture: Picture.nullable(), words: z.boolean(), edition: z.number() }).strict();
+export const SeenHandout = z.object({ id: z.string(), name: z.string(), picture: Picture.nullable(), words: z.boolean(), edition: z.number(), /** When it was given out. */ given: z.number(), /** Those of theirs it links to. */ links: z.array(z.string()) }).strict();
 export type SeenHandout = z.infer<typeof SeenHandout>;
 export const Folder = z.object({ id: z.string(), name: z.string(), parent: z.string().nullable() });
 export type Folder = z.infer<typeof Folder>;
@@ -64,8 +64,8 @@ export const HANDOUTS_FILE = "handouts/handouts.json";
 export const pictureName = (id: string) => `handouts/${id}.webp`;
 const Before = z.object({ format: z.literal("tabletop-handouts"), version: z.literal(1), handouts: z.array(HandoutData.omit({ to: true })).max(HANDOUTS_MAX) });
 /** `folder`: the names of those it's in, the outermost first. */
-const Filed = NewHandout.omit({ to: true, folder: true }).extend({ folder: z.array(z.string().trim().min(1).max(FOLDER_NAME)).max(20) });
-export type Filed = Omit<NewHandout, "to" | "folder"> & { folder: string[] };
+const Filed = NewHandout.omit({ to: true, folder: true }).extend({ /** What it was called by links, when it was kept. */ id: Id.optional(),  folder: z.array(z.string().trim().min(1).max(FOLDER_NAME)).max(20) });
+export type Filed = Omit<NewHandout, "to" | "folder"> & { id?: string; folder: string[] };
 const Now = z.object({ format: z.literal("tabletop-handouts"), version: z.literal(2), handouts: z.array(Filed).max(HANDOUTS_MAX) });
 /** Those of before the journal (plain words) are read too. */
 export const HandoutsBackup = z.union([Now, Before.transform((b) => ({ ...b, version: 2 as const, handouts: b.handouts.map(({ text, ...h }): Filed => ({ ...h, folder: [], doc: docOf(text) })) }))]);

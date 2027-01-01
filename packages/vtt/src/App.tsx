@@ -9,12 +9,13 @@ import { Scenes } from "./Scenes";
 const SceneScreen = lazy(() => import("./SceneScreen"));
 const PlayerScreen = lazy(() => import("./PlayerScreen"));
 const Journal = lazy(() => import("./Journal"));
+const PlayerJournal = lazy(() => import("./PlayerJournal"));
 
-/** What's open is in the address (#/c/<campaign>, its /table, the DM's /s/<scene> and /journal/<page>): links to it and the Back button work. */
-function usePlace(): { campaign?: string; scene?: string; table?: true; screen?: true; journal?: true; page?: string } {
+/** What's open is in the address (#/c/<campaign>, its /table, its /journal/<page>~<heading>, the DM's /s/<scene>): links to it and the Back button work. */
+function usePlace(): { campaign?: string; scene?: string; table?: true; screen?: true; journal?: true; page?: string; at?: string } {
   const read = () => {
-    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36})|(\/table)|(\/screen)|(\/journal)(?:\/([0-9a-f-]{36}))?)?$/.exec(location.hash);
-    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}), ...(m?.[3] ? { table: true as const } : {}), ...(m?.[4] ? { screen: true as const } : {}), ...(m?.[5] ? { journal: true as const } : {}), ...(m?.[6] ? { page: m[6] } : {}) };
+    const m = /^#\/c\/([0-9a-f-]{36})(?:\/s\/([0-9a-f-]{36})|(\/table)|(\/screen)|(\/journal)(?:\/([0-9a-f-]{36})(?:~([^/]+))?)?)?$/.exec(location.hash);
+    return { ...(m?.[1] ? { campaign: m[1] } : {}), ...(m?.[2] ? { scene: m[2] } : {}), ...(m?.[3] ? { table: true as const } : {}), ...(m?.[4] ? { screen: true as const } : {}), ...(m?.[5] ? { journal: true as const } : {}), ...(m?.[6] ? { page: m[6] } : {}), ...(m?.[7] ? { at: plainly(m[7]) } : {}) };
   };
   const [place, setPlace] = useState(read);
   useEffect(() => {
@@ -25,6 +26,13 @@ function usePlace(): { campaign?: string; scene?: string; table?: true; screen?:
   return place;
 }
 
+function plainly(s: string) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return "";
+  }
+}
 const count = (n: number) => `${n} ${n === 1 ? "character" : "characters"}`;
 
 function Campaigns({ dm }: { dm: boolean }) {
@@ -80,6 +88,9 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
         <p>
           <a className="btn join" href={`#/c/${campaign.id}/table`}>
             Join the table
+          </a>{" "}
+          <a className="btn plainer join" href={`#/c/${campaign.id}/journal`}>
+            Your journal
           </a>
         </p>
       )}
@@ -106,7 +117,7 @@ function Campaign({ id, dm }: { id: string; dm: boolean }) {
 
 export function App() {
   const [me, again] = useLoaded<VttMe>((s) => api.me(s), "me");
-  const { campaign: id, scene, table, screen, journal, page } = usePlace();
+  const { campaign: id, scene, table, screen, journal, page, at } = usePlace();
   if (id && scene && me.is === "ready" && me.value.dm)
     return (
       <Suspense fallback={<p className="page muted">Opening the scene…</p>}>
@@ -119,10 +130,10 @@ export function App() {
         <PlayerScreen key={id} campaign={id} />
       </Suspense>
     );
-  if (id && journal && me.is === "ready" && me.value.dm)
+  if (id && journal && me.is === "ready")
     return (
       <Suspense fallback={<p className="page muted">Opening the journal…</p>}>
-        <Journal key={id} campaign={id} one={page} />
+        {me.value.dm ? <Journal key={id} campaign={id} one={page} at={at} /> : <PlayerJournal key={id} campaign={id} one={page} at={at} />}
       </Suspense>
     );
   if (id && screen && me.is === "ready" && me.value.dm)

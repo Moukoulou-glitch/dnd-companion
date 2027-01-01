@@ -3,14 +3,15 @@ import { useRef, useState } from "react";
 import { api, imageUrl, type ApiError } from "./api";
 import { HandoutPage, names } from "./HandoutPage";
 import { makePicture } from "./makePicture";
-import { HANDOUT_NAME, type Handout, type Showing } from "./shared/handouts";
+import { HANDOUT_NAME, type Folder, type Handout, type Showing } from "./shared/handouts";
 import { nameOf } from "./upload";
 import { useSearch } from "./useSearch";
 import { asError } from "./useLoaded";
 
 /** The DM's pictures and letters for the players: made here, and put before them. */
-export function HandoutsPanel({ campaign, handouts, showing, characters, close }: { campaign: string; handouts: Handout[]; showing: Showing | null; characters: BridgeCharacter[]; close: () => void }) {
-  const [open, setOpen] = useState<string>();
+export function HandoutsPanel({ campaign, handouts, folders, showing, characters, close }: { campaign: string; handouts: Handout[]; folders: Folder[]; showing: Showing | null; characters: BridgeCharacter[]; close: () => void }) {
+  const [open, show] = useState<{ id: string; at?: string | undefined }>();
+  const setOpen = (id: string | undefined, at?: string) => show(id ? { id, at } : undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError>();
   const [over, setOver] = useState(false);
@@ -37,7 +38,7 @@ export function HandoutsPanel({ campaign, handouts, showing, characters, close }
       }
     });
   const here = handouts.filter((h) => h.trashed === null && !h.template);
-  const chosen = here.find((h) => h.id === open);
+  const chosen = here.find((h) => h.id === open?.id);
   const [q, setQ] = useState("");
   const hits = useSearch(campaign, q, here);
   const says = (h: Handout) => (showing?.id === h.id ? "On their screens now" : h.to === "all" ? "Everyone has it" : h.to ? `Has it: ${names(h.to, characters)}` : "Only you");
@@ -78,7 +79,7 @@ export function HandoutsPanel({ campaign, handouts, showing, characters, close }
               In the journal ↗
             </a>
           </div>
-          <HandoutPage key={chosen.id} campaign={campaign} handout={chosen} showing={showing?.id === chosen.id} characters={characters} busy={busy} run={run} />
+          <HandoutPage key={chosen.id} campaign={campaign} handout={chosen} all={handouts} folders={folders} at={open?.at} follow={setOpen} showing={showing?.id === chosen.id} characters={characters} busy={busy} run={run} />
           <button className="plain" disabled={busy} onClick={() => void run(async () => (await api.changeHandout(campaign, chosen.id, { trashed: true }), setOpen(undefined)))}>
             Move to the trash
           </button>
