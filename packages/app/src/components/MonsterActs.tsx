@@ -229,7 +229,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       if (r.versions) Object.assign(versions.current, { of: r.versions, at: Date.now() });
       // C3: the monsters' own asks; C4: players' on the monsters (the DM settles those).
       // (A helper's ask, Protection for the one attacked, waits on its own: not listed.)
-      const mine = (r.asks as Ask[]).filter((a) => a.kind !== "help" && (a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer)));
+      const mine = (r.asks as Ask[]).filter((a) => a.kind !== "help" && a.kind !== "boon" && (a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer)));
       setAsks((was) => {
         // Kept until the DM clears it, though the server stops sending one both sides have seen.
         const ids = new Set(mine.map((a) => a.id));

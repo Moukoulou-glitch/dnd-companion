@@ -22,7 +22,6 @@ const OTHER = { color: 0x55607a, d: "M12 5.500V13M12 17.500V18.200" };
 const STATES: typeof SIGNS = {
   concentrating: { color: 0x7050d8, d: "M12 3.500 14.300 9.700 20.500 12 14.300 14.300 12 20.500 9.700 14.300 3.500 12 9.700 9.700ZM12 11.500V12.500" },
   dying: { color: 0xb0101e, d: "M5.500 11A6.500 6.500 0 0 1 18.500 11V14.500L16 16.500V20H8V16.500L5.500 14.500ZM9.500 11V12.500M14.500 11V12.500M12 20V17.500" },
-  down: { color: 0x7a1420, d: "M5.500 11A6.500 6.500 0 0 1 18.500 11V14.500L16 16.500V20H8V16.500L5.500 14.500ZM9.500 11V12.500M14.500 11V12.500M12 20V17.500" },
   stable: { color: 0x2f8a57, d: "M3.500 12.500H8L10.300 6.500 13.500 18 15.500 12.500H20.500" },
   dead: { color: 0x23262f, d: "M12 4V20M7 9H17" },
 };
@@ -39,9 +38,11 @@ const ON_OTHER = { color: 0x9a6d12, d: "M12 3.500V8M12 16V20.500M3.500 12H8M16 1
 /** Said before the name of what's switched on. */
 export const ON_NOW = "on: ";
 export const KEEPING = "concentrating: ";
+/** What falling to 0 hit points does: one drops prone, unconscious. */
+export const FALLEN = ["unconscious", "prone"];
 /** What a creature's own numbers say of it, as signs. `saves`: a character's, at 0 hit points. */
-export function statesOf(n: { hp: number; max: number; concentration?: string | undefined; on?: readonly string[] | undefined; saves?: { failures: number; stable: boolean } | undefined }): string[] {
-  const down = n.hp > 0 || n.max <= 0 ? [] : [!n.saves ? "down" : n.saves.failures >= 3 ? "dead" : n.saves.stable ? "stable" : "dying"];
+export function statesOf(n: { hp: number; max: number; concentration?: string | undefined; on?: readonly string[] | undefined; saves?: { failures: number; stable: boolean } | undefined; /** Its conditions are kept elsewhere (a monster's), or it keeps its feet (a raging zealot). */ fallen?: false }): string[] {
+  const down = n.hp > 0 || n.max <= 0 ? [] : [...(n.fallen === false ? [] : FALLEN), ...(!n.saves ? [] : [n.saves.failures >= 3 ? "dead" : n.saves.stable ? "stable" : "dying"])];
   return [...down, ...(n.concentration ? [`${KEEPING}${n.concentration}`] : []), ...(n.on ?? []).map((o) => `${ON_NOW}${o}`)].map((s) => s.slice(0, 60));
 }
 /** "Exhaustion 3" and "exhaustion" are the same sign. */

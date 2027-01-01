@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
-import { coverOn, foretold, HELP_SECONDS, type PartyAura, HELPERS, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, type CastWay, counterable, ELEMENTS, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
+import { coverOn, foretold, HELP_SECONDS, type PartyAura, HELPERS, type AskBoon, type AskHelp, type HelpUse, AFTER_AC, AFTER_MINUS, AFTER_MISS, BEFORE_DISADVANTAGE, DAMAGE_REDUCE, HIT_BACK, ON_DAMAGE_OTHER, damageAfter, damageOptions, rollAmount, SAVE_RESCUE, ASK_SECONDS, attackState, autoSave, castLevels, type CastWay, counterable, ELEMENTS, describeAnswer, exchangeOptions, hasEvasion, saveDamage, withMove, type Ask, type AskAnswer, type AskAttack, type AskSave, type AskUsed, type Move } from "../partyAsks";
 import type { RollRecord } from "../rolls";
 
 /** Seconds left on an ask, by the server's clock. */
@@ -1052,6 +1052,56 @@ export function HelpPrompt({
         >
           Not this time
         </button>}
+      </div>
+    </div>
+  );
+}
+
+/** Twilight Sanctuary: someone ended their turn in your sphere. What they get is yours to pick; the map puts it on them. */
+export function BoonPrompt({ ask, physical, onPick }: { ask: Ask; physical: boolean; onPick: (boon: { temp?: number; end?: string }) => void }) {
+  const b = ask.body as AskBoon;
+  const [n, d, flat] = (/^(\d+)d(\d+)(?: \+ (\d+))?$/.exec(b.dice)?.slice(1) ?? []).map((x) => Number(x ?? 0)) as [number, number, number];
+  const [typed, setTyped] = useState("");
+  const sent = useRef(false);
+  const pick = (boon: { temp?: number; end?: string }) => {
+    if (sent.current) return;
+    sent.current = true;
+    onPick(boon);
+  };
+  const die = Math.floor(Number(typed));
+  const ok = typed.trim() !== "" && die >= n && die <= n * d;
+  const own = () => pick({ temp: Array.from({ length: n }, () => 1 + Math.floor(Math.random() * d)).reduce((x, y) => x + y, 0) + flat });
+  return (
+    <div className="ask-prompt" role="dialog" aria-label={b.what}>
+      <div className="ask-card">
+        <p className="sub-head small">For {ask.targetName}</p>
+        <h3 className="ask-head">{b.forName} ended its turn in your {b.what}.</h3>
+        <p className="note">Grant it one of these, or nothing.</p>
+        {physical && (
+          <label className="row">
+            <span className="row-main">Your {n}d{d}{flat ? ` (the +${flat} is added)` : ""}</span>
+            <input type="number" inputMode="numeric" min={n} max={n * d} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={`Your ${n}d${d}`} />
+          </label>
+        )}
+        <div className="big-actions">
+          {physical && (
+            <button className="big primary" disabled={!ok} onClick={() => pick({ temp: die + flat })}>
+              {ok ? `${die + flat} temporary hit points` : "Type your roll"}
+            </button>
+          )}
+          <button className={`big${physical ? "" : " primary"}`} onClick={own}>
+            {physical ? "Let the app roll" : `${b.dice} temporary hit points`}
+          </button>
+        </div>
+        {b.ends.map((e) => (
+          <button key={e} className="big wide" onClick={() => pick({ end: e })}>
+            End {e}
+          </button>
+        ))}
+        {!b.ends.length && <p className="note">Nothing charms or frightens it now.</p>}
+        <button className="link" onClick={() => pick({})}>
+          Nothing
+        </button>
       </div>
     </div>
   );

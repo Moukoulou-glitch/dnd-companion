@@ -9,10 +9,12 @@ import { lettingGo } from "../../vtt/src/useHeld.js";
 
 describe("how it stands, as signs", () => {
   it("says who's at 0 hit points, and how", () => {
-    expect(statesOf({ hp: 0, max: 7 })).toEqual(["down"]);
-    expect(statesOf({ hp: 0, max: 20, saves: { failures: 1, stable: false } })).toEqual(["dying"]);
-    expect(statesOf({ hp: 0, max: 20, saves: { failures: 0, stable: true } })).toEqual(["stable"]);
-    expect(statesOf({ hp: 0, max: 20, saves: { failures: 3, stable: false } })).toEqual(["dead"]);
+    expect(statesOf({ hp: 0, max: 7 })).toEqual(["unconscious", "prone"]);
+    // A monster's are in its conditions, where the DM may take them off.
+    expect(statesOf({ hp: 0, max: 7, fallen: false })).toEqual([]);
+    expect(statesOf({ hp: 0, max: 20, saves: { failures: 1, stable: false } })).toEqual(["unconscious", "prone", "dying"]);
+    expect(statesOf({ hp: 0, max: 20, saves: { failures: 0, stable: true } })).toEqual(["unconscious", "prone", "stable"]);
+    expect(statesOf({ hp: 0, max: 20, saves: { failures: 3, stable: false } })).toEqual(["unconscious", "prone", "dead"]);
     expect(statesOf({ hp: 3, max: 20, saves: { failures: 0, stable: false } })).toEqual([]);
   });
   it("says what it keeps up and what's switched on, no longer than a sign may be", () => {
@@ -20,7 +22,7 @@ describe("how it stands, as signs", () => {
     expect(statesOf({ hp: 9, max: 9, on: ["x".repeat(90)] })[0]).toHaveLength(60);
   });
   it("gives each a picture of its own", () => {
-    const all = ["down", "stable", "dead", "concentrating: Web", "on: Boots of Speed", "on: Animated Shield", "on: Rage", "on: Winged Boots", "on: Something else"].map((s) => signOf(s).d);
+    const all = ["dying", "stable", "dead", "concentrating: Web", "on: Boots of Speed", "on: Animated Shield", "on: Rage", "on: Winged Boots", "on: Something else"].map((s) => signOf(s).d);
     expect(new Set(all).size).toBe(all.length);
     expect(signOf("Exhaustion 3")).toBe(SIGNS.exhaustion);
     // Not taken for a condition by its name.
@@ -30,11 +32,11 @@ describe("how it stands, as signs", () => {
 
 describe("what goes round it", () => {
   const item = (name: string, more = {}) => ({ names: ["", name], equipped: true, attuned: false, ...more });
-  it("is a dancing sword, an animated shield, ioun stones: those worn", () => {
-    expect(orbitsOf([item("Dancing Sword, longsword"), item("Animated Shield"), item("Longsword"), item("Shield")], ["animated-shield"])).toEqual([{ is: "sword" }, { is: "shield", lit: true }]);
-    expect(orbitsOf([item("Rapier, Dancing"), item("Animated Shield")], [])).toEqual([{ is: "sword" }, { is: "shield" }]);
+  it("is a dancing sword and an animated shield once their word is spoken; ioun stones, worn", () => {
+    expect(orbitsOf([item("Dancing Sword, longsword"), item("Animated Shield"), item("Longsword"), item("Shield")], ["animated-shield", "dancing-sword"])).toEqual([{ is: "sword" }, { is: "shield", lit: true }]);
+    expect(orbitsOf([item("Rapier, Dancing"), item("Animated Shield")], [])).toEqual([]);
     expect(orbitsOf([item("Ioun Stone of Mastery", { equipped: false, attuned: true })], [])).toEqual([{ is: "stone", color: "#7fe0a0" }]);
-    expect(orbitsOf([item("Dancing Sword", { equipped: false })], [])).toEqual([]);
+    expect(orbitsOf([item("Dancing Sword", { equipped: false })], ["dancing-sword"])).toEqual([]);
   });
 });
 

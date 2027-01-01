@@ -95,6 +95,36 @@ export function useNear(from: string | undefined): Near {
   }, [from]);
   return near && near.from === from ? near.of : NOWHERE;
 }
+/** Who stands in a spell of theirs on the map, and who is there to be seen (none: no map, or not known yet), as they move. */
+export function useCaught(from: string | undefined, spell: string): { inside?: string[]; seen: string[] } | undefined {
+  const [caught, setCaught] = useState<{ inside?: string[]; seen: string[] }>();
+  useEffect(() => {
+    if (!from) return;
+    let gone = false;
+    let busy = false;
+    const ask = async () => {
+      if (busy || !awake()) return;
+      busy = true;
+      try {
+        const r = await api.caught(from, spell);
+        const c = "error" in r ? undefined : (r.caught ?? undefined);
+        if (!gone) setCaught((was) => (JSON.stringify(was) === JSON.stringify(c) ? was : c));
+      } finally {
+        busy = false;
+      }
+    };
+    void ask();
+    // Its area may still be on its way to the map.
+    const t = setInterval(() => void ask(), 2500);
+    const off = onNews("moved", () => void ask());
+    return () => {
+      gone = true;
+      clearInterval(t);
+      off();
+    };
+  }, [from, spell]);
+  return caught;
+}
 /** Once, now (none: no map, or no answer). */
 export async function nearNow(from: string): Promise<Near> {
   const r = await api.near(from);

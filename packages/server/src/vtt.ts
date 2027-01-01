@@ -3,7 +3,7 @@
  * says who is asking, and is checked here again. It reads; what it does to a combat goes through the companion's own
  * API, like the DM's phone (fightDo); what it does to a character is added to its log, never written over it (append).
  */
-import { besideId, HazardAsk, type HazardAsked, CONTRACT_VERSION, CharacterOps, FightDo, Landed, Struck, tierOf, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
+import { besideId, Boon, HazardAsk, type HazardAsked, CONTRACT_VERSION, CharacterOps, FightDo, Landed, Struck, tierOf, settled, type BridgeResult, type MonsterChange, SAVED_BYTES, type Fight, type Fighter, type Bridge, type BridgeCampaign, type BridgeMe } from "@dnd/vtt-contract";
 import { activeCampaigns, answer, looksOf, campaignOf, encounterOut, encountersTable, healthState, isAdmin, tagsTable, type CombatEntry, type EncounterRow, type Env } from "./index";
 
 /** Campaigns are names typed as tags; the tabletop's maps need an id that stays. Made when a name is first seen. */
@@ -261,8 +261,9 @@ export function bridge(env: Env): Bridge {
       if (!name) return { ok: false, error: "not-found" };
       const now = Date.now();
       const stands = (a: { id: string; deadline: number; answer?: unknown }): HazardAsked => {
-        const r = (typeof a.answer === "string" ? JSON.parse(a.answer) : a.answer) as { success?: boolean; skipped?: boolean; countered?: boolean } | null | undefined;
-        return { id: a.id, left: Math.max(0, a.deadline - now), over: !!r, ...(r && !r.skipped && typeof r.success === "boolean" ? { success: r.success } : {}) };
+        const r = (typeof a.answer === "string" ? JSON.parse(a.answer) : a.answer) as { success?: boolean; skipped?: boolean; countered?: boolean; boon?: unknown } | null | undefined;
+        const boon = Boon.safeParse(r?.boon);
+        return { id: a.id, left: Math.max(0, a.deadline - now), over: !!r, ...(r && !r.skipped && typeof r.success === "boolean" ? { success: r.success } : {}), ...(r && !r.skipped && boon.success ? { boon: boon.data } : {}) };
       };
       if (q.data.do === "ask") {
         const a = q.data;
@@ -277,6 +278,13 @@ export function bridge(env: Env): Bridge {
           ...(a.condition ? { effect: { instanceId: crypto.randomUUID(), effect: `condition:${a.condition}`, name: a.condition[0]!.toUpperCase() + a.condition.slice(1), from: a.name } } : {}),
         };
         const res = await answer(new Request("https://companion/api/asks", { method: "POST", body: JSON.stringify({ from: `m:hz-${a.area}`, target: a.character, campaign: name, name: a.name, kind: "save", body }) }), env, { email: u.email, admin: true });
+        const said = (await res.json()) as { ask?: { id: string; deadline: number }; error?: string };
+        return { ok: true, value: said.ask ? { asks: [stands(said.ask)] } : { asks: [], why: said.error ?? "The Companion didn't ask." } };
+      }
+      if (q.data.do === "grant") {
+        const a = q.data;
+        const body = { kind: "boon", what: a.name, forName: a.who, dice: a.dice, ends: a.ends };
+        const res = await answer(new Request("https://companion/api/asks", { method: "POST", body: JSON.stringify({ from: `m:hz-${a.area}`, target: a.character, campaign: name, name: a.name, kind: "boon", body }) }), env, { email: u.email, admin: true });
         const said = (await res.json()) as { ask?: { id: string; deadline: number }; error?: string };
         return { ok: true, value: said.ask ? { asks: [stands(said.ask)] } : { asks: [], why: said.error ?? "The Companion didn't ask." } };
       }

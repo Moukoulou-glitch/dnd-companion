@@ -29,6 +29,10 @@ export class Bell extends WorkerEntrypoint<Env> {
   async near(campaign: string, from: string, characters: string[] | null) {
     return this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).near(from, characters);
   }
+  /** Who stands in someone's spell on the map. */
+  async caught(campaign: string, from: string, spell: string, characters: string[] | null) {
+    return this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).caught(from, spell, characters);
+  }
   async fight(campaign: string) {
     await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).fought(campaign);
   }
@@ -138,6 +142,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async near(from: string, characters: string[] | null) {
     return this.store.near(from, characters);
+  }
+  async caught(from: string, spell: string, characters: string[] | null) {
+    return this.store.caught(from, spell, characters);
   }
   async askedOf(landed?: Landed, struck?: Struck) {
     this.live.asked(landed);

@@ -140,7 +140,18 @@ export interface HelpUse {
   take?: "all" | "half";
 }
 
-export type AskBody = AskSave | AskAttack | AskDamage | AskNotice | AskHelp;
+/** A creature ended its turn in this character's Twilight Sanctuary (the map saw it): what it's granted is theirs to pick. */
+export interface AskBoon {
+  kind: "boon";
+  what: string;
+  forName: string;
+  /** "1d6 + 7": temporary hit points. */
+  dice: string;
+  /** What charms or frightens it, by name. */
+  ends: string[];
+}
+
+export type AskBody = AskSave | AskAttack | AskDamage | AskNotice | AskHelp | AskBoon;
 
 /** A reaction or feature used on an ask. */
 export interface AskUsed {
@@ -151,6 +162,8 @@ export interface AskUsed {
 }
 
 export interface AskAnswer {
+  /** What was granted (Twilight Sanctuary): temporary hit points, or the charm or fright that ends. */
+  boon?: { temp?: number; end?: string };
   /** Rolled by the app (the time ran out). */
   auto?: boolean;
   /** The save, as rolled. */
@@ -578,6 +591,7 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
       ? ` ${a.targetName} used ${fmt(ans.used)}.`
       : "";
   if (a.body.kind === "notice") return a.body.text;
+  if (a.body.kind === "boon") return `${a.body.what}: ${a.body.forName}.`;
   // C4: on a DM's monster: hit or miss, saved or not, and how hurt it is; never its AC, its save or its hit points.
   if (a.targetId.startsWith("m:")) {
     const now = ans.health ? ` ${a.targetName} is ${ans.health}.` : "";

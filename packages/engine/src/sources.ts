@@ -1,3 +1,4 @@
+import { commandWord } from "./hovering.js";
 import type { Character, ChoiceDef, ChoiceValues, EffectDef, Grant, Scaling } from "@dnd/schema";
 import { backgroundForBuild, backgroundPicks } from "./backgroundChoices.js";
 import { customFeatureId, withCustom } from "./custom.js";
@@ -190,6 +191,7 @@ export function collectSources(c: Character, baseReg: ContentRegistry, duplicate
     const def = reg.get(inst.item, "item");
     // Most items work while equipped (worn, held); some from your pack (a figurine, a horn): `carried`.
     if (!(inst.equipped || (def.carried && inst.quantity > 0)) || def.category === "ammunition" || (def.requiresAttunement && !inst.attuned)) continue;
+    const word = commandWord([inst.name, def.name], def.grant);
     // The parts picked on it (prayer beads): each kind once, its resources counted once per copy picked.
     if (def.picks && inst.picks?.length) {
       const counts = new Map<string, number>();
@@ -228,11 +230,11 @@ export function collectSources(c: Character, baseReg: ContentRegistry, duplicate
         choices: {},
       });
     }
-    if (!def.grant) continue;
+    if (!word) continue;
     out.push({
       id: def.id,
       label: inst.name ?? def.name,
-      grant: def.grant,
+      grant: word,
       choices: choicesFor(def.id),
       itemInstanceId: inst.id,
     });

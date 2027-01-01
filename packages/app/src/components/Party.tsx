@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ContentRegistry, DerivedSheet } from "@dnd/engine";
 import type { Character } from "@dnd/schema";
+import { useCaught } from "../near";
 
 export interface PartyEntry {
   id: string;
@@ -66,8 +67,26 @@ export function pickHint(max?: number): string {
   return max === undefined ? "" : max === 1 ? "One creature only." : `Up to ${max} creatures.`;
 }
 
-export function SaveTargets({ spell, save, mates, onAsk, onNone, dc, max }: { spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[], dc?: number) => void; onNone: () => void; dc?: { value: number; note?: string }; max?: number }) {
-  const [pick, setPick] = useState<string[]>([]);
+/** Those to pick from, by the map: who stands in it first; monsters nobody sees there left out. */
+export function byMap<T extends { id: string }>(mates: T[], caught: { inside?: string[] | undefined; seen: string[] } | undefined): { inside: T[]; rest: T[] } {
+  const there = caught ? mates.filter((m) => !m.id.startsWith("m:") || caught.seen.includes(m.id)) : mates;
+  const inside = there.filter((m) => caught?.inside?.includes(m.id));
+  return { inside, rest: there.filter((m) => !inside.includes(m)) };
+}
+
+export function SaveTargets({ from, spell, save, mates, onAsk, onNone, dc, max }: { /** Whose spell: for who stands in it on the map. */ from?: string; spell: string; save: string; mates: { id: string; name: string }[]; onAsk: (ids: string[], dc?: number) => void; onNone: () => void; dc?: { value: number; note?: string }; max?: number }) {
+  const caught = useCaught(from, spell);
+  const { inside, rest } = byMap(mates, caught);
+  // Those in it are picked already, as they come and go, till someone picks otherwise.
+  const [own, setOwn] = useState<string[]>();
+  const offered = [...inside, ...rest].map((m) => m.id);
+  const pick = (own ?? inside.map((m) => m.id)).filter((id) => offered.includes(id)).slice(0, max ?? 99);
+  const setPick = (next: (p: string[]) => string[]) => setOwn(next(pick));
+  const row = (m: { id: string; name: string }) => (
+    <button key={m.id} className="tag" aria-pressed={pick.includes(m.id)} disabled={!pick.includes(m.id) && max !== undefined && max > 1 && pick.length >= max} onClick={() => setPick((p) => togglePick(p, m.id, max))}>
+      {m.name}
+    </button>
+  );
   const [dcNow, setDc] = useState(dc?.value ?? 10);
   return (
     <>
@@ -88,13 +107,16 @@ export function SaveTargets({ spell, save, mates, onAsk, onNone, dc, max }: { sp
           </button>
         </div>
       )}
+      {caught?.inside && <p className="sub-head">{inside.length ? "In it now, on the map" : "On the map, nobody seen stands in it now"}</p>}
       <div className="choice-grid">
-        {mates.map((m) => (
-          <button key={m.id} className="tag" aria-pressed={pick.includes(m.id)} disabled={!pick.includes(m.id) && max !== undefined && max > 1 && pick.length >= max} onClick={() => setPick((p) => togglePick(p, m.id, max))}>
-            {m.name}
-          </button>
-        ))}
+        {(caught?.inside ? inside : rest).map(row)}
       </div>
+      {caught?.inside && rest.length > 0 && (
+        <>
+          <p className="sub-head">Not in it</p>
+          <div className="choice-grid">{rest.map(row)}</div>
+        </>
+      )}
       <button className="big primary wide" disabled={!pick.length} onClick={() => onAsk(pick, dc ? dcNow : undefined)}>
         {pick.length ? `Ask ${mates.filter((m) => pick.includes(m.id)).map((m) => m.name).join(", ")} to save` : "Pick who"}
       </button>

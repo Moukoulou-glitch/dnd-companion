@@ -310,7 +310,7 @@ export interface PartyAsk {
   fromName: string;
   targetId: string;
   targetName: string;
-  kind: "save" | "attack" | "damage" | "notice" | "help";
+  kind: "save" | "attack" | "damage" | "notice" | "help" | "boon";
   body: unknown;
   at: number;
   deadline: number;
@@ -459,6 +459,8 @@ export class MessagesApi {
   combats = () => this.call<{ encounters: Encounter[]; session: string[] }>("/api/combat");
   /** E6: how far everyone they see is from a character or a monster, on the tabletop's map (none: no map shows them). */
   near = (from: string) => this.call<{ near: Record<string, { feet: number; up?: number }> | null }>(`/api/combat/near?from=${encodeURIComponent(from)}`);
+  /** Who stands in the area of a spell of theirs on the map. */
+  caught = (from: string, spell: string) => this.call<{ caught: { inside?: string[]; seen: string[] } | null }>(`/api/combat/caught?from=${encodeURIComponent(from)}&spell=${encodeURIComponent(spell)}`);
   combatInit = (id: string, characterId: string, init: number, dex: number) => this.call<{ ok: boolean }>(`/api/combat/${id}`, { method: "POST", body: JSON.stringify({ action: "init", characterId, init, dex }) });
   /** C5b: a combat's log (players: the public lines; the DM: theirs and what the summary counts). */
   combatLog = (id: string) => this.call<{ log: CombatLogLine[] }>(`/api/combat/${id}/log`);

@@ -225,3 +225,24 @@ describe("E7: an area on the map asks a player for a save", () => {
     expect((await direct(DM, { kind: "attack" })).status).toBe(400);
   });
 });
+
+describe("Twilight Sanctuary: whose sphere it is picks", () => {
+  const grant = { do: "grant" as const, area: "22222222-2222-4222-8222-222222222222", name: "Twilight Sanctuary", character: "beren", who: "Goblin friend", dice: "1d6 + 7", ends: ["Frightened"] };
+  it("on their phone, and the map hears what", async () => {
+    await phone(DM, "PUT", "/api/admin/campaigns/Red/active", { active: true });
+    const r = await tabletop.hazard!(DM, red, grant);
+    const id = r.ok ? r.value.asks[0]!.id : "";
+    expect((await phone(ELENI, "GET", "/api/asks")).data.asks).toMatchObject([{ id, kind: "boon", body: { forName: "Goblin friend", dice: "1d6 + 7", ends: ["Frightened"] } }]);
+    expect((await phone(ELENI, "POST", `/api/asks/${id}/answer`, { side: "target", answer: { used: [], boon: { end: "Frightened" } } })).data.accepted).toBe(true);
+    expect(await tabletop.hazard!(DM, red, { do: "look", ids: [id] })).toMatchObject({ value: { asks: [{ over: true, boon: { end: "Frightened" } }] } });
+  });
+  it("settled by the DM first, nothing more is taken; nobody else may ask for it", async () => {
+    await phone(DM, "PUT", "/api/admin/campaigns/Red/active", { active: true });
+    const r = await tabletop.hazard!(DM, red, grant);
+    const id = r.ok ? r.value.asks[0]!.id : "";
+    const shut = await tabletop.hazard!(DM, red, { do: "stop", id });
+    expect(shut.ok && shut.value.asks[0]).not.toHaveProperty("boon");
+    expect((await phone(ELENI, "POST", `/api/asks/${id}/answer`, { side: "target", answer: { used: [], boon: { temp: 9 } } })).data.accepted).toBe(false);
+    expect((await tabletop.hazard!(ELENI, red, grant)).ok).toBe(false);
+  });
+});

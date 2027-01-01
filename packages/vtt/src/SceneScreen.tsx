@@ -1,3 +1,5 @@
+import { SanctuaryNote } from "./SanctuaryNote";
+import { useSanctuary } from "./useSanctuary";
 import { useHeld } from "./useHeld";
 import { ofWhom } from "./shared/casts";
 import { statesOf } from "./shared/signs";
@@ -242,6 +244,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       if (m.type === "asked") {
         if (m.landed) pushes.heard(m.landed);
         hazards.heard();
+        sanctuary.heard();
         return windows.news("asks");
       }
       if (m.type === "use") return void changes.quietly(m.character, characters.find((c) => c.id === m.character)?.name ?? "a character", { do: "use", kind: m.kind, used: m.used });
@@ -304,13 +307,15 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   useEffect(() => view.current?.setPushes(pushes.planned), [pushes.planned, scene]);
   // The windows show how far everyone is.
   const places = tokens.map((t) => `${t.id} ${t.x} ${t.y} ${t.height ?? 0} ${t.size}`).join();
-  useEffect(() => windows.news("moved"), [places]);
+  const laid = areaTools.all.map((a) => `${a.id} ${a.x} ${a.y} ${a.size} ${a.on ?? ""} ${a.by ?? ""}`).join();
+  useEffect(() => windows.news("moved"), [places, laid]);
   /** Who carries which auras, and who stands in them. */
   const carried = useMemo(
     () => tokens.map((t): Standing => ({ id: t.id, name: t.name, x: t.x, y: t.y, size: t.size, height: t.height, side: t.character ? "hero" : t.fighter ? "foe" : undefined, down: t.fighter?.hp === 0, auras: t.character ? t.numbers?.auras : t.fighter ? aurasOfSpells([...(t.fighter.effects ?? []), t.fighter.concentration]) : undefined })),
     [tokens],
   );
-  const hazards = useHazards({ campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
+  const sanctuary = useSanctuary({ campaign, tokens, carried, grid, how: ruler.diagonals, changes });
+  const hazards = useHazards({ ended: sanctuary.ended, campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
   const drawnAuras = useMemo(() => {
     const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
     return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on.filter((_, i) => !isThing(tokens[i]!.character)), grid, ruler.diagonals) };
@@ -504,7 +509,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   }, [campaign, scene]);
   useEffect(() => {
     // A monster's bar and shield: the combat's numbers.
-    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter ? [...(t.fighter.conditions ?? []), ...statesOf({ hp: t.fighter.hp ?? 1, max: t.fighter.maxHp ?? 1, concentration: t.fighter.concentration })] : (t.numbers?.signs ?? []), numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
+    const drawn = tokens.map((t) => ({ ...t, signs: t.fighter ? [...(t.fighter.conditions ?? []), ...statesOf({ hp: t.fighter.hp ?? 1, max: t.fighter.maxHp ?? 1, concentration: t.fighter.concentration, fallen: false })] : (t.numbers?.signs ?? []), numbers: t.fighter ? { hp: t.fighter.hp ?? 0, max: t.fighter.maxHp ?? 1, temp: t.fighter.temp ?? 0, ac: t.fighter.ac ?? 10, conditions: t.fighter.conditions ?? [] } : t.numbers, marks: t.fighter?.hp === 0 || t.numbers?.hp === 0 ? undefined : t.fighter ? (fight?.turn ? monsterMarks(t.fighter.used, t.fighter.key === fight.turn) : undefined) : fight?.turn && fight.order.some((f) => f.characterId && f.characterId === t.character && !f.out) ? marksOf(t.numbers?.turn, up?.characterId === t.character, fight.round) : undefined }));
     view.current?.setTokens(drawn.map(({ numbers, marks, ...t }) => ({ ...t, ...(crowded.some((c) => c.id === t.id) ? { crowded: true } : {}), ...(numbers ? { numbers } : {}), ...(marks ? { marks } : {}), auras: drawnAuras.of.get(t.id) as Aura[] | undefined, within: drawnAuras.in[t.id] })), selected, group);
   }, [drawnAuras, tokens, selected, group, fight, crowded.map((c) => c.id).join()]);
   // A monster given another stat block in the combat (polymorphed, or back): its token goes by that one. One placed
@@ -643,6 +648,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         <PlaceNote offers={asked.offers} now={placing} start={startPlacing} skip={asked.skip} cancel={() => setPlacing(undefined)} />
         <PushNote pushes={pushes} />
         <HazardNote hazards={hazards} changes={changes} />
+        <SanctuaryNote sanctuary={sanctuary} changes={changes} />
         <EndedNote crowded={crowded} close={uncrowd} />
       </div>
       {menu && menuOf && (

@@ -1,3 +1,4 @@
+import { HybridClock } from "./clock.js";
 import { Character, CombatState, type ChoiceDef, type Operation, type ValueExpr } from "@dnd/schema";
 import { NO_TURN_USED, alreadyOwned, componentCount, withCustom, customCompanionId, customItemId, customSpellId, FLEX_COST, castingEconomy, derive, distantRange, extendedTimer, metamagicCost, metamagicName, metamagicTooMany, METAMAGIC_POOLS, timerText, evalFlat, levelGains, defenseCovers, damageAfterDefenses, materialNeed, multiclassIssues, shapeIssues, summonBlock, summonHpBonus, type ContentRegistry } from "@dnd/engine";
 
@@ -72,7 +73,48 @@ const clone = <T>(v: T): T => structuredClone(v);
  * requests (spending a use you don't have) are clamped and explained in
  * `notes`, because the player and DM always have the final say.
  */
+/**
+ * Dropping to 0 hit points is falling prone, unconscious (PHB p. 197), kept as an effect so that it shows. From the
+ * day it came: a log from before is replayed as it was, so nobody finds themselves prone by an old fall.
+ */
+export const FALLS_SINCE = Date.UTC(2027, 0, 1, 15);
+const FELL = "0 hit points";
+const UNTIL_INCAPACITATED: Record<string, string> = { "animated-shield": "Animated Shield", "twilight-sanctuary": "Twilight Sanctuary" };
 export function applyOperation(input: Character, op: Operation, baseReg: ContentRegistry): ApplyResult {
+  const r = applyOne(input, op, baseReg);
+  if (HybridClock.parse(op.at).ms < FALLS_SINCE) return r;
+  const c = r.character;
+  const down = c.hp.current <= 0 && !c.shape;
+  const was = input.hp.current <= 0 && !input.shape;
+  if (down && !was) {
+    const reg = withCustom(baseReg, c);
+    const on = c.effects.some((e) => e.effect !== "custom" && reg.effectId(e.effect) === "condition:unconscious");
+    // Rage Beyond Death keeps them on their feet.
+    const stands = c.toggles.includes("raging") && derive(c, reg).features.some((f) => f.id === "feature:path-of-the-zealot-rage-beyond-death");
+    if (!on && !stands) {
+      c.effects.push({ id: `${op.id}-fell`, effect: "condition:unconscious", from: FELL });
+      r.notes.push("You drop prone and let go of what you're holding, unless a feature says otherwise.");
+    }
+  } else if (!down && was) {
+    const fell = c.effects.some((e) => e.from === FELL && e.effect === "condition:unconscious");
+    c.effects = c.effects.filter((e) => !(e.from === FELL && e.effect === "condition:unconscious"));
+    // Awake in the middle of a fight, still on the ground.
+    if (fell && c.combat && !c.effects.some((e) => e.effect === "condition:prone")) {
+      c.effects.push({ id: `${op.id}-prone`, effect: "condition:prone", from: FELL });
+      r.notes.push("You wake up prone: half your speed to stand.");
+    }
+  }
+  // By their own words these last no longer than one can act. (Switched on all the same: the player's say.)
+  const over = op.type === "toggle" || op.type === "useAction" ? [] : c.toggles.filter((t) => t in UNTIL_INCAPACITATED);
+  if (!over.length) return r;
+  const states = derive(c, withCustom(baseReg, c)).effects.flatMap((e) => [e.id, ...e.includes.map((x) => x.id)]);
+  if (!states.some((id) => /(incapacitated|paralyzed|petrified|stunned|unconscious)$/.test(id))) return r;
+  return over.reduce((was, name) => {
+    const next = applyOne(was.character, { ...op, id: `${op.id}-${name}`, type: "toggle", payload: { name, on: false } } as Operation, baseReg);
+    return { ...was, character: next.character, notes: [...was.notes, `${UNTIL_INCAPACITATED[name]} ends: you're incapacitated.`] };
+  }, r);
+}
+function applyOne(input: Character, op: Operation, baseReg: ContentRegistry): ApplyResult {
   // The character's own actions and spells are content too.
   const reg = withCustom(baseReg, input);
   const c = clone(input);

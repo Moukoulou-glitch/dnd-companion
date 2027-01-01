@@ -90,8 +90,11 @@ describe("5a: the companion's combat, at the tabletop", () => {
     expect(await hp()).toEqual([7, 0]);
     await act({ do: "conditions", key, conditions: ["prone"] });
     await act({ do: "hurt", key, amount: 99 });
-    expect(await monster("Goblin")).toMatchObject({ hp: 0, conditions: ["prone"], health: "down" });
-    expect((await phone(DM, "GET", `/api/combat/${id}/log`)).data.log.map((l: { text: string }) => l.text)).toContain("Goblin is down.");
+    expect(await monster("Goblin")).toMatchObject({ hp: 0, conditions: ["prone", "unconscious"], health: "down" });
+    // Healed, it wakes, and has still to stand up.
+    await act({ do: "heal", key, amount: 3 });
+    expect(await monster("Goblin")).toMatchObject({ hp: 3, conditions: ["prone"] });
+    expect((await phone(DM, "GET", `/api/combat/${id}/log`)).data.log.map((l: { text: string }) => l.text)).toContain("Goblin is down: prone, unconscious, and it drops what it's holding.");
   });
   it("several monsters at once, each its own; undone only where nothing has changed since; one that's gone is passed over", async () => {
     const id = await begun();

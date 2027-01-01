@@ -81,6 +81,8 @@ export function useHazards(o: {
   blocks: Record<string, CreatureFacts>;
   changes: Changes;
   numbers: ReadonlyMap<string, Numbers | "unread">;
+  /** Whose turn has just ended, by their tokens. */
+  ended?: (tokens: Shown[]) => void;
 }): Hazards & { heard(): void } {
   const [caught, setCaught] = useState<Caught[]>([]);
   const [found, setFound] = useState<Hazards["found"]>([]);
@@ -224,6 +226,8 @@ export function useHazards(o: {
     if (had.seen.has(spot) || !first.current) return;
     had.seen.add(spot);
     once.current = { spot, did: new Set() };
+    const line = fight.order.find((f) => f.key === ended);
+    if (line) at.current.ended?.(o.tokens.filter((t) => t.floats === undefined && isOf(line, t)));
     const of = (turn: string | undefined, on: "start" | "end") => {
       const line = fight.order.find((f) => f.key === turn);
       if (!line) return [];

@@ -1,5 +1,5 @@
 import { RichText, TextBlocks } from "./Conditions";
-import { farther, pickedAs, reachIn, useNear } from "../near";
+import { farther, pickedAs, reachIn, useCaught, useNear } from "../near";
 import { Distance } from "./Distance";
 import { spellMatches } from "../spellSearch";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -436,7 +436,7 @@ export function SpellPanel({
   twin,
   onCast,
   companions,
-  foes,
+  foes: everyFoe,
   foesLater,
   nearFrom,
   initialCast,
@@ -510,6 +510,9 @@ export function SpellPanel({
   // Another casting time a feature gives (Untamed Flame: "1 bonus action (Untamed Flame)").
   const times = [...sp.castingTime.split(/\s+or\s+/i).filter(Boolean), ...(sp.altCasts ?? []).map((x) => `${x.time} (${x.label})`)];
   const [time, setTime] = useState(times[0]!);
+  // One that's hidden on the map isn't there to be picked.
+  const there = useCaught(everyFoe?.length ? nearFrom : undefined, sp.name);
+  const foes = there ? everyFoe?.filter((f) => there.seen.includes(f.id)) : everyFoe;
   const near = useNear(companions?.length || foes?.length ? nearFrom : undefined);
   const reach = reachIn(sp.range, true);
   const altNow = (sp.altCasts ?? []).find((x) => time === `${x.time} (${x.label})`);

@@ -118,6 +118,11 @@ export const TOGGLE_REMINDERS: Record<string, string[]> = {
     "Cast a wizard spell through it as if from its space (Cast through Manifest Mind); move it 30 ft as a bonus action.",
     "It ends if it's more than 300 ft from you, or when you dismiss it: tap the switch.",
   ],
+  "dancing-sword": [
+    "It hovers by you. A bonus action: it flies up to 30 ft (within 30 ft of you) and attacks a creature within 5 ft of it, with your attack roll and modifier.",
+    "After its fourth attack it returns to your hand. It also stops if you grasp it or move more than 30 ft from it: tap the switch.",
+  ],
+  "animated-shield": ["It hovers and guards you, your hands free, for 1 minute. A bonus action, or being incapacitated, ends it: tap the switch."],
   "twilight-sanctuary": [
     "A 30-ft sphere of twilight around you for 1 minute.",
     "When a creature of your choice (you too) ends its turn inside, pick one: it gains 1d6 + {cleric} temporary hit points, or one charm or fright on it ends.",

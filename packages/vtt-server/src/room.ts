@@ -12,17 +12,17 @@ import { Ambient, LIGHTS_MAX, Light, reach, towards, type Lights, type LightsCha
 import { Look, glowing, sensesOf } from "../../vtt/src/shared/look";
 import { WALLS_MAX, Wall, type Walls, type WallsChange } from "../../vtt/src/shared/walls";
 import { aurasOfSpells, auraTo, within, type Standing } from "../../vtt/src/shared/auras";
-import { bare, driftFor } from "../../vtt/src/shared/casts";
+import { bare, castKey, driftFor } from "../../vtt/src/shared/casts";
 import { lookOf, powerOf, type Fx } from "../../vtt/src/shared/fx";
 import { seenBy } from "../../vtt/src/shared/hazards";
-import { AREAS_MAX, Area, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
+import { AREAS_MAX, Area, touched, type Areas, type AreasChange, type SeenArea } from "../../vtt/src/shared/areas";
 import { z } from "zod";
 import { Face } from "../../vtt/src/shared/faces";
 import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../../vtt/src/shared/tall";
 import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
-import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type Landed, type Struck } from "@dnd/vtt-contract";
+import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
 import { HANDOUTS_MAX, HandoutData, PICTURE_BYTES, Showing, type Handout, type HandoutChange, type SeenHandout } from "../../vtt/src/shared/handouts";
 import { SCREEN, Screen, Vitals, type Faint, type SeenDoor, type SeenFight, type SeenScene, type SeenToken, type Sight } from "../../vtt/src/shared/live";
 
@@ -42,6 +42,7 @@ export interface RoomApi {
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
   askedOf(landed?: Landed, struck?: Struck): Promise<void>;
+  caught(from: string, spell: string, characters: string[] | null): Promise<CaughtIn | null>;
   near(from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
   /** The companion's combat changed: asked for, and told. */
   fought(campaign: string): Promise<void>;
@@ -856,6 +857,33 @@ export class RoomStore {
       }
     }
     return out;
+  }
+  /**
+   * Who stands in the area of a caster's spell, where they see it: on the scene the players see; for the DM, where the
+   * caster stands. One that's hidden is never told, not even to the DM's pages: a list of targets is no place for it.
+   */
+  caught(from: string, spell: string, characters: string[] | null): CaughtIn | null {
+    const who = (t: Token) => t.character ?? t.monster ?? undefined;
+    const on = (scene: string | null): Token[] => {
+      const all = scene ? this.tokens(scene) : undefined;
+      return all?.ok ? all.value.tokens : [];
+    };
+    const shown = this.shown();
+    const by = castKey(from, spell);
+    const has = (scene: string | null) => on(scene).some((t) => who(t) === from) || (scene !== null && ((a) => a.ok && a.value.areas.some((x) => x.by === by))(this.areas(scene)));
+    const scene = has(shown) ? shown : characters === null ? (this.rows<{ scene: string; data: string; id: string }>("SELECT id, scene, data FROM tokens").find((r) => this.readToken(r).some((t) => who(t) === from))?.scene ?? null) : null;
+    const row = scene ? this.scene(scene) : undefined;
+    if (!scene || !row) return null;
+    const eyes = characters === null ? undefined : new Set(this.table(characters).tokens.map((t) => t.id));
+    const all = on(scene);
+    const here = all.filter((t) => who(t) && !t.hidden && !(t.character && isThing(t.character)) && (!eyes || eyes.has(t.id)));
+    const areas = this.areas(scene);
+    const its = (areas.ok ? areas.value.areas : []).filter((a) => a.by === by);
+    const ids = (list: Token[]) => [...new Set(list.map((t) => who(t)!))];
+    const spot = (t: Token) => ({ id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) });
+    const cell = sceneOut(row).grid.size;
+    const inside = new Set(its.flatMap((a) => touched(a, [...here, ...all.filter((t) => t.id === a.on && !here.includes(t))].map(spot), cell).flatMap((t) => (t.how === "in" ? [t.id] : []))));
+    return { seen: ids(here), ...(its.length ? { inside: ids(here.filter((t) => inside.has(t.id))) } : {}) };
   }
   /** How the players' shared screen sees. */
   screen(): Screen {

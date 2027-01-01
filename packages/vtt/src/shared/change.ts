@@ -37,6 +37,7 @@ export class Opened extends OpenCharacters {
       if (before.hp > 0 && look().hp === 0) for (const r of sheet().resources) if (["relentless-endurance", "undying-sentinel"].includes(r.id) && r.remaining > 0) notes.push(`${r.name} isn't used yet: they may be at 1 instead.`);
     } else if (what.do === "heal") say(log.record("heal", { amount: what.amount }));
     else if (what.do === "temp") say(log.record("setTempHp", { amount: what.amount }));
+    else if (what.do === "endEffect") say(log.record("removeEffect", { instanceId: what.id }));
     else if (what.do === "use") {
       const cb = log.character.combat;
       if (!cb) notes.push("It isn't in the combat in the Companion: its player joins it there.");

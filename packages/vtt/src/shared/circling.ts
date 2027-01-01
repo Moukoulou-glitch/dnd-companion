@@ -1,4 +1,4 @@
-/** What circles a character on the map, by what it carries: a dancing sword, an animated shield, ioun stones. */
+/** What circles a character on the map: a dancing sword and an animated shield once their word is spoken, ioun stones it wears. */
 import { z } from "zod";
 
 export const Orbit = z.object({ is: z.enum(["sword", "shield", "stone"]), color: z.string().regex(/^#[0-9a-f]{6}$/).optional(), /** At work now: brighter. */ lit: z.boolean().optional() });
@@ -18,8 +18,8 @@ export function orbitsOf(items: readonly { names: readonly string[]; equipped: b
     .flatMap((i): Orbit[] => {
       if (!i.equipped && !i.attuned) return [];
       const name = i.names.join(" ").toLowerCase();
-      if (/\bdancing\b.*\b(sword|scimitar|rapier|blade)|\b(sword|scimitar|rapier|blade)\b.*\bdancing\b/.test(name)) return [{ is: "sword" }];
-      if (/animated shield/.test(name)) return [{ is: "shield", ...(on.includes("animated-shield") ? { lit: true } : {}) }];
+      if (/\bdancing\b.*\b(sword|scimitar|rapier|blade)|\b(sword|scimitar|rapier|blade)\b.*\bdancing\b/.test(name)) return on.includes("dancing-sword") ? [{ is: "sword" }] : [];
+      if (/animated shield/.test(name)) return on.includes("animated-shield") ? [{ is: "shield", lit: true }] : [];
       return /ioun stone/.test(name) ? [{ is: "stone", color: stone(name.replace(/ioun stone/g, "")) }] : [];
     })
     .slice(0, ORBITS_MAX);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { packTiles, type NewToken } from "../../vtt/src/shared/table.js";
+import { castKey } from "../../vtt/src/shared/casts.js";
 import { RoomStore } from "../src/room.js";
 import { sql } from "./fakes.js";
 
@@ -59,5 +60,27 @@ describe("E6: how far everyone is, for the companion", () => {
       expect(s.near("lyra", ["lyra"])).toBeNull();
       expect(s.near(M(1), null)).toEqual({ lyra: { feet: 5 } });
     }
+  });
+});
+
+describe("who stands in a spell, for the companion's list of who must save", () => {
+  it("those in it, nobody hidden; for a player, of those they see", () => {
+    const { s, scene, add } = room();
+    const hall = scene();
+    s.show(hall);
+    add(hall, 0, 0, { character: "deos" });
+    add(hall, 4, 4, { monster: M(1) });
+    add(hall, 5, 4, { monster: M(2), hidden: true });
+    add(hall, 4, 5, { character: "borin" });
+    add(hall, 1, 0, { monster: M(3) });
+    // Not set down yet: who's there at all, so that a hidden one isn't listed either.
+    expect(s.caught("deos", "Web", null)).toEqual({ seen: ["deos", M(1), "borin", M(3)] });
+    value(s.changeAreas(hall, { remove: [], put: [{ id: "11111111-1111-4111-8111-111111111111", shape: "sphere", size: 10, x: 4 * 64 + 32, y: 5 * 64, color: "#ffffff", label: "Web - Deos", by: castKey("deos", "Web") } as never] }));
+    const got = s.caught("deos", "Web", null)!;
+    expect([...got.inside!].sort()).toEqual([M(1), "borin"].sort());
+    expect(got.seen).not.toContain(M(2));
+    expect(JSON.stringify(s.caught("deos", "Web", ["deos"]))).not.toContain(M(2));
+    expect(s.caught("deos", "Moonbeam", null)).not.toHaveProperty("inside");
+    expect(s.caught("nobody", "Web", null)).toBeNull();
   });
 });

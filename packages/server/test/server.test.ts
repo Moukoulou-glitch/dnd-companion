@@ -794,7 +794,7 @@ describe("C5b: the combat log and the summaries", () => {
     expect((await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "log", kind: "damage", text: "Thalia: Longsword: it lands.", dmText: "9 slashing · HP 59 → 50", data: { from: "e1", amount: 9 } })).data).toEqual({ ok: true });
     await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: o, hp: 0 });
     const hers = (await call("GET", `/api/combat/${id}/log`, "eleni@gmail.com")).data.log;
-    expect(hers.map((l: { text: string }) => l.text)).toEqual(["Round 1: the fight begins.", "Thalia: Longsword: it lands.", "Ogre is down."]);
+    expect(hers.map((l: { text: string }) => l.text)).toEqual(["Round 1: the fight begins.", "Thalia: Longsword: it lands.", "Ogre is down: prone, unconscious, and it drops what it's holding."]);
     expect(hers[1].dmText).toBeUndefined();
     expect(hers[1].data).toBeUndefined();
     const dms = (await call("GET", `/api/combat/${id}/log`, ADMIN)).data.log;
@@ -1216,7 +1216,7 @@ describe("P2: a monster under another name", () => {
     await act(id, { action: "monster", key: m.key, hp: 0 });
     const down = await call("POST", "/api/asks", P, { from: "e1", target: m.key, kind: "attack", body: { kind: "attack", what: "Longbow", ac: 0 } });
     const seen = JSON.stringify([(await call("GET", "/api/combat", P)).data, (await call("GET", "/api/asks", P)).data, (await call("GET", `/api/combat/${id}/log`, P)).data, down.data]);
-    expect(seen).toContain("Old Marta is down.");
+    expect(seen).toContain("Old Marta is down: prone, unconscious, and it drops what it's holding.");
     expect(seen.toLowerCase()).not.toContain("doppelganger");
   });
   it("given, changed and taken off in the fight; revealing says so, taking it off quietly doesn't", async () => {
@@ -1281,7 +1281,7 @@ describe("R1: a monster in another creature's form", () => {
     expect([m.form, m.hp, m.effects]).toEqual([undefined, 7, []]);
     const log = (await call("GET", `/api/combat/${id}/log`, ADMIN)).data.log.map((l: { text: string }) => l.text);
     expect(log).toContain("Goblin turns into: Giant Toad.");
-    expect(log).toContain("Goblin is down.");
+    expect(log).toContain("Goblin is down: prone, unconscious, and it drops what it's holding.");
   });
   it("players see what it turned into, never its numbers; nonsense is refused", async () => {
     const { mon, id, key } = await fight();

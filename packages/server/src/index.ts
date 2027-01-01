@@ -917,13 +917,14 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     const kind = body.value.kind;
     const ask = body.value.body;
     // A monster asks for an attack's answer, a save, damage's answer, or a party member's help for the one it attacks.
-    if (HAZARD_ID.test(from.id) && (kind !== "save" || target.id.startsWith("m:"))) return fail(400, "An area asks a character for a save, nothing else.");
-    if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage" && kind !== "help") return fail(400, "Only an attack, a save, damage or a helper's reaction goes from a monster.");
+    if (HAZARD_ID.test(from.id) && ((kind !== "save" && kind !== "boon") || target.id.startsWith("m:"))) return fail(400, "An area asks a character for a save, nothing else.");
+    if (kind === "boon" && !HAZARD_ID.test(from.id)) return fail(400, "Only the map asks for that.");
+    if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage" && kind !== "help" && kind !== "boon") return fail(400, "Only an attack, a save, damage or a helper's reaction goes from a monster.");
     if (target.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "Only an attack, a save or damage goes between a character and a monster.");
     // Friendly fire off: an attack or forced save from one character on another is refused, the DM's own characters'
     // too (L2); a monster's isn't, nor one on a monster.
     if ((kind === "attack" || kind === "save") && !from.id.startsWith("m:") && !target.id.startsWith("m:") && (await peacefulCampaigns(env)).has(camp)) return fail(403, NO_FRIENDLY_FIRE, { code: "no-friendly-fire" });
-    if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
+    if ((kind !== "save" && kind !== "attack" && kind !== "damage" && kind !== "notice" && kind !== "help" && kind !== "boon") || !ask || typeof ask !== "object" || Array.isArray(ask) || JSON.stringify(ask).length > MAX_ASK) return fail(400, "That can't be asked.");
     const id = crypto.randomUUID();
     // A helper's moment to step in is short (12 seconds from when their prompt appears), so the attack isn't held up;
     // until it appears, only long enough for their app to fetch it.
@@ -1172,17 +1173,21 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     return json({ encounters: rows.map((r) => encounterOut(r, u.email)), session: mine.filter((m) => m.camp && active.has(m.camp)).map((m) => m.id) });
   }
   // E6: how far everyone is from someone, as the tabletop's map has it. A player is told only of those they see there.
-  if (path === "/api/combat/near" && req.method === "GET") {
+  // With `spell`: who stands in the area of that spell of theirs on the map instead.
+  if ((path === "/api/combat/near" || path === "/api/combat/caught") && req.method === "GET") {
+    const spell = path.endsWith("caught") ? short(url.searchParams.get("spell"), 80) : undefined;
+    if (path.endsWith("caught") && !spell) return fail(400, "Which spell?");
     const from = url.searchParams.get("from") ?? "";
     if (!/^m:[A-Za-z0-9_-]{1,100}$/.test(from) && !BESIDE_ID.test(from)) return fail(400, "From whom?");
-    if (!env.VTT?.near) return json({ near: null });
+    if (spell ? !env.VTT?.caught : !env.VTT?.near) return json(spell ? { caught: null } : { near: null });
     await tagsTable(env);
     const mine = u.admin ? [] : ((await env.DB.prepare("SELECT c.id, t.tags FROM characters c JOIN character_tags t ON t.id = c.id WHERE c.owner = ?").bind(u.email).all<{ id: string; tags: string }>()).results ?? []);
     const camp = from.startsWith("m:") ? (await monsterInCombat(env, from))?.campaign : campaignOf((await env.DB.prepare("SELECT tags FROM character_tags WHERE id = ?").bind(ownerOf(from)).first<{ tags: string }>())?.tags ?? null);
     const theirs = mine.filter((c) => campaignOf(c.tags) === camp).map((c) => c.id);
     if (!camp || (!u.admin && !theirs.length)) return fail(403, "Not in your campaign.");
     const c = await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(camp).first<{ id: string }>().catch(() => null);
-    const near = c ? await env.VTT.near(c.id, from, u.admin ? null : theirs).catch(() => null) : null;
+    if (spell) return json({ caught: c ? await env.VTT!.caught!(c.id, from, spell, u.admin ? null : theirs).catch(() => null) : null });
+    const near = c ? await env.VTT!.near!(c.id, from, u.admin ? null : theirs).catch(() => null) : null;
     return json({ near });
   }
   // C5b: a combat's log: players in it see the public lines; the DM sees theirs too.
@@ -1445,11 +1450,14 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
               endForm(e, int(p.over, 0, 5000) ?? 0);
             }
             // C5b: in the log when it falls (or is back up).
-            if (hp !== undefined && was > 0 && e.hp === 0) lines.push(["down", `${e.name} is down.`]);
+            if (hp !== undefined && was > 0 && e.hp === 0) lines.push(["down", `${e.name} is down: prone, unconscious, and it drops what it's holding.`]);
             if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) lines.push(["up", `${e.name} is back up.`]);
             const temp = int(p.temp, 0, 5000);
             if (temp !== undefined) e.temp = temp;
             if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
+            // At 0 hit points it drops prone, unconscious (PHB p. 197; the DM may take them off). Up again it wakes, still prone.
+            if (hp !== undefined && was > 0 && e.hp === 0) e.conditions = [...(e.conditions ?? []), ...["prone", "unconscious"].filter((c) => !e.conditions?.some((x) => x.toLowerCase() === c))].slice(-20);
+            if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) e.conditions = (e.conditions ?? []).filter((c) => c.toLowerCase() !== "unconscious");
             if (Array.isArray(p.effects)) e.effects = (p.effects as unknown[]).flatMap((x) => (effectIn(x) ? [effectIn(x)!] : [])).slice(0, 20);
             // R1: into a form, or out of it; the effect that holds it ended: out of it too.
             if (p.form && typeof p.form === "object" && !Array.isArray(p.form)) {

@@ -29,6 +29,8 @@ const what = (c: Change | MonsterChange) => {
       return `${c.amount} healing`;
     case "temp":
       return `${c.amount} temporary hit points`;
+    case "endEffect":
+      return `${c.name} ends`;
     case "condition":
       return c.on ? c.name : `no longer ${c.name}`;
     case "conditions":
@@ -93,9 +95,12 @@ export function useChanges(campaign: string, people: CharacterHand, hand: FightH
         if (!to) return;
         const after = { ...t.monster, ...to };
         const c = t.monster.concentration;
+        const falls = t.change.do === "hurt" && (t.monster.hp ?? 0) > 0 && after.hp === 0;
         changes.push(t.change);
         undoing.push(t.change.do === "used" ? { ...t.change, used: !!t.monster.used?.[t.change.what] } : to.conditions ? { do: "conditions", key: t.monster.key, conditions: t.monster.conditions ?? [] } : { do: "set", key: t.monster.key, now: { hp: after.hp ?? 0, temp: after.temp ?? 0 }, to: { hp: t.monster.hp ?? 0, temp: t.monster.temp ?? 0 } });
-        told.push(lineOf(t.name, t.change, hp(t.monster), hp(after), t.change.do === "hurt" && c ? [after.hp === 0 ? `Its concentration on ${c} ends: end it in the Companion.` : `It's concentrating on ${c}: a Constitution save, DC ${Math.max(10, Math.floor(t.change.amount / 2))}. Settle it in the Companion.`] : []));
+        // Undone, it stands again as it did.
+        if (falls) undoing.push({ do: "conditions", key: t.monster.key, conditions: t.monster.conditions ?? [] });
+        told.push(lineOf(t.name, t.change, hp(t.monster), hp(after), [...(falls ? ["It drops prone, unconscious, and lets go of what it's holding."] : []), ...(t.change.do === "hurt" && c ? [after.hp === 0 ? `Its concentration on ${c} ends: end it in the Companion.` : `It's concentrating on ${c}: a Constitution save, DC ${Math.max(10, Math.floor(t.change.amount / 2))}. Settle it in the Companion.`] : [])]));
         return;
       }
       const w = works[i];

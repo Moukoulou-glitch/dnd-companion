@@ -206,13 +206,17 @@ export const HazardAsk = z.discriminatedUnion("do", [
       condition: z.string().regex(/^[a-z]{1,30}$/).optional(),
     })
     .strict(),
+  /** A creature ended its turn in a character's Twilight Sanctuary: its player picks what it gets. `ends`: what charms or frightens it. */
+  z.object({ do: z.literal("grant"), area: z.string().uuid(), name: z.string().trim().min(1).max(60), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), who: z.string().trim().min(1).max(60), dice: z.string().regex(/^\d{1,2}d\d{1,2}( \+ \d{1,2})?$/), ends: z.array(z.string().min(1).max(60)).max(10) }).strict(),
   z.object({ do: z.literal("look"), ids: z.array(Key).min(1).max(40) }).strict(),
   /** Closed without an answer, unless one came first. */
   z.object({ do: z.literal("stop"), id: Key }).strict(),
 ]);
 export type HazardAsk = z.infer<typeof HazardAsk>;
+export const Boon = z.object({ temp: z.number().int().min(0).max(200).optional(), end: z.string().max(60).optional() });
+export type Boon = z.infer<typeof Boon>;
 /** `left`: the player's time, in ms. `success`: the save made (none with `over`: nobody answered, the DM took it). */
-export const HazardAsked = z.object({ id: z.string(), left: z.number(), over: z.boolean(), success: z.boolean().optional() });
+export const HazardAsked = z.object({ id: z.string(), left: z.number(), over: z.boolean(), success: z.boolean().optional(), /** What was granted: temporary hit points, the one of `ends` that ends, or nothing. */ boon: Boon.optional() });
 export type HazardAsked = z.infer<typeof HazardAsked>;
 export const HazardAnswers = z.object({ asks: z.array(HazardAsked), /** Why it wasn't asked, in the companion's words. */ why: z.string().optional() });
 export type HazardAnswers = z.infer<typeof HazardAnswers>;
@@ -291,6 +295,12 @@ export const Struck = z.object({
 });
 export type Struck = z.infer<typeof Struck>;
 
+/** Who stands in a character's spell on the map, by character's id or monster's key (none: it isn't set down), and who's there to be seen at all. Nobody hidden in either. */
+export interface CaughtIn {
+  inside?: string[];
+  seen: string[];
+}
+
 /** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */
 export interface Bell {
   saved(campaignId: string): Promise<void>;
@@ -298,6 +308,8 @@ export interface Bell {
   fight(campaignId: string): Promise<void>;
   /** An ask of a character's was made, answered or moved on (none: an older tabletop). `landed`: with that, it hit, or its save failed. */
   asked?(campaignId: string, landed?: Landed, struck?: Struck): Promise<void>;
+  /** Who's in the area of this one's spell (`characters` as in `near`). Null: they aren't on a map. */
+  caught?(campaignId: string, from: string, spell: string, characters: string[] | null): Promise<CaughtIn | null>;
   /** E6: how far everyone on the map is from someone there, by a character's id or a monster's key. `characters`: only those these see (none: the DM's, all). Null: they aren't on a map. */
   near?(campaignId: string, from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
 }

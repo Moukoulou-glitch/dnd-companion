@@ -24,7 +24,7 @@ import { CombatSummaryPanel } from "./components/CombatSummary";
 import { PartySummary, partyLines } from "./components/PartySummary";
 import type { CombatSummary as PartyFight } from "./fightSummary";
 import { INSCRIBE, InscribePanel, SYMBOLS, type Inscribed } from "./components/Inscribe";
-import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
+import { AskPrompt, AskWait, castReaction, Countdown, DamagePrompt, BoonPrompt, HelpPrompt, wayChoices, type AskRollProps } from "./components/AskPrompt";
 import { ASK_GRACE_MS, beforeMoves, auraSuggestions, partyAuras, damageAfter, helperOptions, type HelpUse, passiveReturns, coverOn, endsOnDamage, castLevels, damageOptions, ELEMENTS, rollAmount, attackAnswer, attackHits, attackState, autoSave, decideNext, describeAnswer, exchangeOptions, hasEvasion, negated, saveDamage, saveDamageRules, effectOps, usePartyAsks, withMove, type Ask, type AskAnswer, type AskBody, type AskSave, type Move } from "./partyAsks";
 import { AddEffectPanel, EffectChips, EffectPanel, tallySave } from "./components/Effects";
 import { FeaturePanel } from "./components/FeaturePanel";
@@ -6506,6 +6506,7 @@ export function App() {
     const save = sp.save!;
     open(sp.name, () => (
       <SaveTargets
+        {...(live.current.character ? { from: live.current.character.id } : {})}
         spell={sp.name}
         save={`DC ${save.dc} ${ABILITY_NAMES[save.ability]} saving throw`}
         mates={saveTargetList()}
@@ -7410,8 +7411,9 @@ export function App() {
         // the one open first.
         const helpHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "help") ?? incoming.find((a) => a.body.kind === "help");
         const helper = helpHere ? (helpHere.targetId === s.selectedId ? { character: c, sheet } : s.sheetOf(helpHere.targetId)) : undefined;
-        const here = incoming.find((a) => a.targetId === s.selectedId && a.body.kind !== "damage" && a.body.kind !== "help") ?? mineTurn;
-        const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId && a.body.kind !== "help");
+        const here = incoming.find((a) => a.targetId === s.selectedId && a.body.kind !== "damage" && a.body.kind !== "help" && a.body.kind !== "boon") ?? mineTurn;
+        const boonHere = incoming.find((a) => a.targetId === s.selectedId && a.body.kind === "boon") ?? incoming.find((a) => a.body.kind === "boon");
+        const elsewhere = incoming.filter((a) => a.targetId !== s.selectedId && a.body.kind !== "help" && a.body.kind !== "boon");
         const side = here && here === mineTurn ? "from" : "target";
         return (
           <>
@@ -7487,6 +7489,20 @@ export function App() {
                       for (const o of ops) s.actOn(helpHere.targetId, o.type, o.payload);
                       s.setToast({ id: Date.now(), text: `${helpHere.targetName}: ${ops.map((o) => o.said).join(" ")}`, canUndo: false });
                     }
+                  });
+                }}
+              />
+            )}
+            {boonHere && !here && !localDamage && !dmgHere && !helpHere && (
+              <BoonPrompt
+                key={boonHere.id}
+                ask={boonHere}
+                physical={s.sheetOf(boonHere.targetId)?.character.settings.physicalDice ?? c.settings.physicalDice ?? true}
+                onPick={(boon) => {
+                  setAskAnswered((x) => [...x, `${boonHere.id}:${boonHere.seq ?? 0}`]);
+                  void pa.answer(boonHere.id, "target", { used: [], boon }).then((r) => {
+                    if (typeof r === "string") s.setToast({ id: Date.now(), text: `Not sent: ${r}`, canUndo: false });
+                    else if (!r.accepted) s.setToast({ id: Date.now(), text: "Your DM has settled it already.", canUndo: false });
                   });
                 }}
               />
