@@ -44,7 +44,8 @@ import { EndedNote } from "./EndedNote";
 import { PushForm } from "./PushForm";
 import { PlaceNote } from "./PlaceNote";
 import { PlaceTool, type Put } from "./PlaceTool";
-import { usePlaces, type Offer } from "./usePlaces";
+import { toPlace, usePlaces, type Offer } from "./usePlaces";
+import type { ToPlace } from "./shared/live";
 import { castKey, driftFor } from "./shared/casts";
 import { DriftBar } from "./DriftBar";
 import { useDrifts } from "./useDrifts";
@@ -248,6 +249,19 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "fx") return view.current?.happen(m.fx);
       if (m.type === "burnt") return fire.heard(m);
+      if (m.type === "went") {
+        const a = asked.went(m.from, m.what);
+        return a && fire.went(a);
+      }
+      // A player set down a spell of theirs, or wants it gone.
+      if (m.type === "put") {
+        const o = asked.offers.find((x) => x.key === m.key && ownerOf(x.who) === m.of);
+        if (!o) return;
+        if (!m.at) return o.placed ? areaTools.change({ remove: [o.placed], put: [] }, true) : asked.skip(o.key);
+        const { x, y, ...way } = m.at;
+        const from = o.placing.from;
+        return putDown(o, { x, y, ...(o.placing.area ? { area: tidy({ ...o.placing.area, x, y, ...way, ...(from ? { on: from.id } : {}) }) } : {}) }, true);
+      }
       if (m.type === "ping") return view.current?.ping(m.by, m.x, m.y, !!m.focus);
       if (m.type === "saved") {
         windows.news();
@@ -467,7 +481,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [menu, setMenu] = useState<MenuAt>();
   const menuOf = menu && tokens.find((t) => t.id === menu.id);
   useEffect(() => {
-    view.current?.setTool(placing ? Object.assign(placer, { grid }) : walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? (squares.of ? squares : spread) : undefined);
+    view.current?.setTool(placing ? Object.assign(placer, { grid, how: ruler.diagonals }) : walling ? tool : lighting ? lamp : digging ? digger : measuring ? ruler.tool : spreading ? (squares.of ? squares : spread) : undefined);
     if (!lighting) setLight(undefined);
     if (!digging) setZone(undefined);
     if (!walling) pickWalls([]);
@@ -597,16 +611,14 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   } });
   useHeld({ campaign, fight, numbers });
   casts.current = asked.heard;
-  put1.current = (p) => {
-    const o = placing;
-    setPlacing(undefined);
-    if (!o) return;
-    asked.placed(o.key);
+  /** `quiet`: by a player's hand, not the DM's: nothing of the DM's own page changes. */
+  const putDown = (o: Offer, p: Put, quiet = false) => {
+    asked.placed(o);
     const id = crypto.randomUUID();
     if (!o.thing) {
-      areaTools.change({ remove: [], put: [{ ...p.area!, id }] });
+      areaTools.change({ remove: o.placed ? [o.placed] : [], put: [{ ...p.area!, id }] }, quiet);
       // One that points somewhere may need turning: it's picked, ready for that.
-      if (aims(p.area!.shape) && p.area!.shape !== "cube" && !o.placing.from) {
+      if (!quiet && aims(p.area!.shape) && p.area!.shape !== "cube" && !o.placing.from) {
         setSelected(undefined);
         setGroup(new Set());
         setPanel("areas");
@@ -618,6 +630,27 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       .then((made) => p.area && areaTools.change({ remove: [], put: [tidy({ ...p.area, id, on: made.id, x: made.x, y: made.y })] }))
       .catch(() => undefined);
   };
+  put1.current = (p) => {
+    const o = placing;
+    setPlacing(undefined);
+    if (o) putDown(o, p);
+  };
+  // Each character's player may set theirs down as well: whoever's first.
+  const theirs = asked.offers.filter((o) => !o.who.startsWith("m:"));
+  const wanted = JSON.stringify([...new Set(theirs.map((o) => ownerOf(o.who)))].map((to) => ({ to, offers: theirs.filter((o) => ownerOf(o.who) === to).slice(0, 12).map(toPlace) })));
+  const offered = useRef<string[]>([]);
+  useEffect(() => {
+    const now = JSON.parse(wanted) as { to: string; offers: ToPlace[] }[];
+    const tell = () => {
+      for (const o of now) room.say({ type: "offer", ...o });
+    };
+    for (const to of offered.current) if (!now.some((o) => o.to === to)) room.say({ type: "offer", to, offers: [] });
+    offered.current = now.map((o) => o.to);
+    tell();
+    // For a page of theirs that has just been opened.
+    const t = now.length ? setInterval(tell, 8000) : undefined;
+    return () => clearInterval(t);
+  }, [wanted, room.live]);
   // Its spell ended meanwhile.
   useEffect(() => {
     if (placing && !asked.offers.some((o) => o.key === placing.key)) setPlacing(undefined);
@@ -629,7 +662,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const placeBeside = async (all: Away[]) => {
     const thing = all.find((a) => isThing(a.id));
     const offer = thing && asked.offers.find((o) => o.thing?.id === thing.id);
-    if (thing) return startPlacing(offer ?? { key: thing.id, name: thing.name, called: ofWhom(thing.name, thing.whose), whose: thing.whose, thing, placing: { thing: thing.size } });
+    if (thing) return startPlacing(offer ?? { key: thing.id, name: thing.name, called: ofWhom(thing.name, thing.whose), whose: thing.whose, who: thing.owner, thing, placing: { thing: thing.size } });
     try {
       for (const a of all) {
         const near = latest.current.find((t) => t.character === a.owner) ?? view.current!.middle();
@@ -687,7 +720,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       />
       <CompanionWindows hand={windows} url={companion} />
       <div className="notes">
-        <PlaceNote offers={asked.offers} now={placing} start={startPlacing} skip={asked.skip} cancel={() => setPlacing(undefined)} />
+        <PlaceNote offers={asked.offers} now={placing} start={startPlacing} skip={(o) => (o.placed ? areaTools.change({ remove: [o.placed], put: [] }, true) : asked.skip(o.key))} cancel={() => setPlacing(undefined)} />
         {said && (
           <p className="ended" role="status">
             {said}

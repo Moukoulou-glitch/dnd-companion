@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Rule, acts, along, entered, inWords, lands, nearest, readsAsDice, roll, save, seenBy, spellRule, stronger, type Rng } from "../../vtt/src/shared/hazards.js";
+import { Rule, acts, along, entered, inWords, lands, nearest, readsAsDice, roll, save, saveMode, seenBy, spellRule, stronger, type Rng } from "../../vtt/src/shared/hazards.js";
 
 const thrown = (...n: number[]): Rng => () => n.shift()!;
 const dir = join(import.meta.dirname, "../../../content/packs");
@@ -85,4 +85,12 @@ describe("E7: areas that act", () => {
     expect(acts({})).toBe(false);
     expect(inWords({ ability: "con", dc: 15, dice: "5d8", type: "poison", half: true })).toBe("DC 15 Constitution save, 5d8 poison damage (half on a success)");
   });
+});
+
+it("what a player rolls for a creature of theirs: another d20, or none at all", () => {
+  expect(saveMode({ ability: "dex" }, { conditions: ["Restrained"] })).toEqual({ mode: "disadvantage", why: "restrained" });
+  expect(saveMode({ ability: "con", magical: true }, { resistsMagic: true })).toEqual({ mode: "advantage", why: "Magic Resistance" });
+  expect(saveMode({ ability: "dex", magical: true }, { conditions: ["restrained"], resistsMagic: true })).toEqual({});
+  expect(saveMode({ ability: "str" }, { conditions: ["stunned"] })).toEqual({ fails: true });
+  expect(saveMode({ ability: "wis" }, { conditions: ["stunned"] })).toEqual({});
 });

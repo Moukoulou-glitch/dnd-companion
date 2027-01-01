@@ -209,13 +209,15 @@ export const HazardAsk = z.discriminatedUnion("do", [
     })
     .strict(),
   /** A creature ended its turn in a character's Twilight Sanctuary: its player picks what it gets. `ends`: what charms or frightens it. */
-  z.object({ do: z.literal("grant"), area: z.string().uuid(), name: z.string().trim().min(1).max(60), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), who: z.string().trim().min(1).max(60), dice: z.string().regex(/^\d{1,2}d\d{1,2}( \+ \d{1,2})?$/), ends: z.array(z.string().min(1).max(60)).max(10) }).strict(),
+  z.object({ do: z.literal("grant"), area: z.string().uuid(), name: z.string().trim().min(1).max(60), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), who: z.string().trim().min(1).max(60), dice: z.string().regex(/^\d{1,2}d\d{1,2}( \+ \d{1,2})?$/), ends: z.array(z.string().min(1).max(60)).max(10), /** Asked of the one who stood in it: whose it is. */ by: z.string().trim().min(1).max(60).optional(), /** Its bearer's id: nobody's asked twice for two characters of theirs. */ bearer: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional() }).strict(),
+  /** One beside a character (a summoned wolf) has to save: its player rolls for it. `bonus`: to the save; `mode`, `why`: what gives it another d20. */
+  z.object({ do: z.literal("roll"), area: z.string().uuid(), name: z.string().trim().min(1).max(60), character: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), who: z.string().trim().min(1).max(60), ability: z.enum(["str", "dex", "con", "int", "wis", "cha"]), dc: z.number().int().min(1).max(40), bonus: z.number().int().min(-20).max(40), mode: z.enum(["advantage", "disadvantage"]).optional(), why: z.string().max(60).optional() }).strict(),
   z.object({ do: z.literal("look"), ids: z.array(Key).min(1).max(40) }).strict(),
   /** Closed without an answer, unless one came first. */
   z.object({ do: z.literal("stop"), id: Key }).strict(),
 ]);
 export type HazardAsk = z.infer<typeof HazardAsk>;
-export const Boon = z.object({ temp: z.number().int().min(0).max(200).optional(), end: z.string().max(60).optional() });
+export const Boon = z.object({ temp: z.number().int().min(0).max(200).optional(), end: z.string().max(60).optional(), /** A save rolled for one of theirs, and how, in words. */ saved: z.boolean().optional(), text: z.string().max(120).optional() });
 export type Boon = z.infer<typeof Boon>;
 /** `left`: the player's time, in ms. `success`: the save made (none with `over`: nobody answered, the DM took it). */
 export const HazardAsked = z.object({ id: z.string(), left: z.number(), over: z.boolean(), success: z.boolean().optional(), /** What was granted: temporary hit points, the one of `ends` that ends, or nothing. */ boon: Boon.optional() });

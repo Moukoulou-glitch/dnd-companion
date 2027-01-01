@@ -416,7 +416,7 @@ export interface EncounterEntry {
     conditionImmune?: string[];
     magicResistance?: boolean;
   };
-  health?: "unhurt" | "hurt" | "bloodied" | "near death" | "down";
+  health?: "unhurt" | "grazed" | "hurt" | "bloodied" | "near death" | "down";
   /** A player's view: what attacks against it have now (why is the DM's to say). */
   against?: Against;
   /** The DM's view: the player's account; a player's: whether it's one of theirs. */

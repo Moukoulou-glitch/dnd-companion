@@ -24,7 +24,8 @@ export interface Grant {
   dice: string;
   /** What charms or frightens it. */
   ends: { id?: string; name: string }[];
-  ask?: string | undefined;
+  /** Whoever answers first: the bearer's player, or the one's who stood in it. */
+  asks?: string[] | undefined;
   said?: string | undefined;
   done?: boolean;
   since: number;
@@ -48,6 +49,7 @@ export function useSanctuary(o: { campaign: string; tokens: Shown[]; carried: re
   now.current = grants;
   const update = (id: string, c: Partial<Grant>) => setGrants((all) => all.map((g) => (g.id === id ? { ...g, ...c } : g)));
   const give = useCallback(async (g: Grant, boon: Boon) => {
+    for (const id of g.asks ?? []) void api.hazard(at.current.campaign, { do: "stop", id }).catch(() => undefined);
     const t = at.current.tokens.find((x) => x.id === g.token);
     const end = boon.end === undefined ? undefined : g.ends.find((e) => e.name === boon.end);
     const temp = boon.temp ?? 0;
@@ -60,7 +62,12 @@ export function useSanctuary(o: { campaign: string; tokens: Shown[]; carried: re
   const ask = useCallback(async (g: Grant) => {
     try {
       const r = await api.hazard(at.current.campaign, { do: "grant", area: crypto.randomUUID(), name: SANCTUARY, character: g.by, who: g.who.slice(0, 60), dice: g.dice, ends: g.ends.map((e) => e.name).slice(0, 10) });
-      update(g.id, r.asks[0] ? { ask: r.asks[0].id } : { said: `${g.of} isn't asked: ${r.why ?? "the Companion didn't say why"}` });
+      // The one who stood in it may roll as well: with a sheet of its own, and a player of its own.
+      const t = at.current.tokens.find((x) => x.id === g.token);
+      const too = t?.character && !besideRef(t.character) ? await api.hazard(at.current.campaign, { do: "grant", area: crypto.randomUUID(), name: SANCTUARY, character: t.character, who: g.who.slice(0, 60), dice: g.dice, ends: g.ends.map((e) => e.name).slice(0, 10), by: g.of.slice(0, 60), bearer: g.by }).catch(() => undefined) : undefined;
+      const asks = [...r.asks, ...(too?.asks ?? [])].map((a) => a.id);
+      const names = [...(r.asks.length ? [g.of] : []), ...(too?.asks.length ? [g.who] : [])];
+      update(g.id, asks.length ? { asks, said: `${names.join(" and ")} ${names.length > 1 ? "are" : "is"} asked: the first answer counts. Or say it here:` } : { said: `${g.of} isn't asked: ${r.why ?? "the Companion didn't say why"}` });
     } catch (e) {
       update(g.id, { said: `${g.of} isn't asked: ${asError(e).message}` });
     }
@@ -73,15 +80,15 @@ export function useSanctuary(o: { campaign: string; tokens: Shown[]; carried: re
     for (const g of list) if (!besideRef(g.by)) void ask(g);
   };
   const look = useCallback(async () => {
-    const waiting = now.current.filter((g) => g.ask && !g.done);
+    const waiting = now.current.filter((g) => g.asks?.length && !g.done);
     if (!waiting.length) return;
-    const r = await api.hazard(at.current.campaign, { do: "look", ids: waiting.map((g) => g.ask!) }).catch(() => undefined);
+    const r = await api.hazard(at.current.campaign, { do: "look", ids: waiting.flatMap((g) => g.asks!).slice(0, 40) }).catch(() => undefined);
     for (const a of r?.asks ?? []) {
-      const g = now.current.find((x) => x.ask === a.id && !x.done);
+      const g = now.current.find((x) => x.asks?.includes(a.id) && !x.done);
       if (g && a.boon) void give(g, a.boon);
     }
   }, [give]);
-  const waiting = grants.some((g) => g.ask && !g.done);
+  const waiting = grants.some((g) => g.asks?.length && !g.done);
   useEffect(() => {
     if (!waiting) return;
     const t = setInterval(() => void look(), LOOK_MS);
@@ -96,8 +103,8 @@ export function useSanctuary(o: { campaign: string; tokens: Shown[]; carried: re
   const settle = async (id: string, boon: "roll" | Boon) => {
     const g = now.current.find((x) => x.id === id);
     if (!g || g.done) return;
-    if (g.ask) {
-      const r = await api.hazard(at.current.campaign, { do: "stop", id: g.ask }).catch(() => undefined);
+    for (const a of g.asks ?? []) {
+      const r = await api.hazard(at.current.campaign, { do: "stop", id: a }).catch(() => undefined);
       if (now.current.find((x) => x.id === id)?.done) return;
       if (r?.asks[0]?.boon) return void give(g, r.asks[0].boon);
     }

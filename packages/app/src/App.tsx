@@ -72,8 +72,9 @@ import { DamageReducePanel } from "./components/Monk";
 import { BackgroundPicker } from "./components/BackgroundPicker";
 import { AddExtraPanel, ExtraEditor, ExtraInline, skillExtra } from "./components/Extras";
 import { AddItemPanel, AmmoRecover, CoinPanel, InventoryTab, ItemPanel, itemDef } from "./components/InventoryTab";
+import { HOUND, hounded, quarryChoice, quarryOf } from "./hound";
 import { awake, FRAME, onOpen, tellTable } from "./frame";
-import { attackReach, reachIn, standsAs, weaponStands } from "./near";
+import { pickedAs, attackReach, reachIn, standsAs, weaponStands } from "./near";
 import { bookReport, registry } from "./content";
 import { BookText, BooksPanel } from "./components/BookText";
 import { DmSendingPanel, SendingPanel, SendingReceivedPanel, receivedNote, sendingNote } from "./components/Sending";
@@ -288,6 +289,16 @@ export function App() {
     const e = ch ? encsLive.current.encounters.find((x) => x.order.some((o) => o.characterId === ch.id)) : undefined;
     return e ? e.order.filter((o) => o.kind === "monster" && o.health !== "down") : [];
   };
+  // Hound of Ill Omen: the one it's after is down, and it's gone.
+  const quarry = s.character && !s.playerOf(s.character.id) ? quarryOf(s.character) : undefined;
+  const fell = !quarry?.id
+    ? false
+    : quarry.id.startsWith("m:")
+      ? encs.encounters.some((x) => x.order.some((o) => o.key === quarry.id && (o.health === "down" || o.hp === 0)))
+      : s.party.find((p) => p.id === quarry.id)?.character.hp.current === 0;
+  useEffect(() => {
+    if (fell && quarry) live.current.act("removeEffect", { instanceId: quarry.effect }, `${quarry.name} is down: the Hound of Ill Omen is gone.`);
+  }, [fell, quarry?.effect]);
   const lastTurn = useRef<Record<string, TurnSeen>>({});
   const sentInit = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -3445,7 +3456,7 @@ export function App() {
                   }),
               }
             : {})}
-          onUse={(rolled, free, check, choice, spend, onMe, target) => {
+          onUse={function use(rolled, free, check, choice, spend, onMe, target): void {
             // A rider spent from Play (Fire Rune's 2d6 rolled now): its own way of being used.
             if (onUseOverride) {
               onUseOverride(rolled);
@@ -3455,6 +3466,8 @@ export function App() {
             if (choice === "Cast a Spell" && current.choose) return openReadySpell();
             if (a.id === "preserve-life") return openPreserveLife(!!free);
             if (a.id === "healer-kit") return openHealer();
+            // Hound of Ill Omen: whom is it after?
+            if (a.id === HOUND && choice === undefined) return openQuarry(current.name, (q) => use(rolled, free, check, q, spend, onMe, target));
             const payload = {
               action: a.id,
               ...(rolled === undefined ? {} : { rolled }),
@@ -3467,7 +3480,9 @@ export function App() {
             const fd = rolled === undefined && !free && !spend && !onUseOverride ? featureDamage(current, choice ?? current.roll?.types?.[0]) : undefined;
             // A spell attack it makes (Tentacle of the Deeps): the use now, the attack and its damage in the roll window.
             const fa = rolled === undefined && !free && !spend && !onUseOverride && current.attack && current.roll ? current : undefined;
-            const label = fa
+            const label = a.id === HOUND && choice
+              ? `${a.name}: it's after ${choice.slice(choice.indexOf("|") + 1)}.`
+              : fa
               ? `${a.name} used: its attack next.`
               : fd
               ? `${a.name}: ${fd.dice} ${fd.type} damage to roll.`
@@ -3572,6 +3587,24 @@ export function App() {
     });
   };
 
+  /** Whom a Hound of Ill Omen is sent after: it's gone when they drop, and they save worse with it beside them. */
+  const openQuarry = (title: string, onPick: (choice: string) => void) =>
+    open(title, () => (
+      <>
+        <p className="question">Whom is it after?</p>
+        <p className="note">One creature you can see within 120 feet of you. While the hound is within 5 feet of it, it has disadvantage on saves against your spells; when it drops to 0 hit points, the hound is gone.</p>
+        <div className="choice-grid">
+          {saveTargetList().map((t) => (
+            <button key={t.id} className="tag" onClick={() => onPick(quarryChoice(t))}>
+              {t.name}
+            </button>
+          ))}
+        </div>
+        <button className="link" onClick={() => onPick(quarryChoice({ id: "", name: "someone the app doesn't know" }))}>
+          Someone else (then the app can't tell when it falls)
+        </button>
+      </>
+    ));
   /** Spells that can be readied: a casting time of 1 action. */
   const openReadySpell = () =>
     open("Ready a spell", () => {
@@ -5648,12 +5681,16 @@ export function App() {
             ...localDamage,
             askSave: {
               targets: asked,
+              spell: sp.name,
+              ...(castMeta.current?.spell === sp.id && !castMeta.current.asked ? { ...(castMeta.current.careful !== undefined ? { careful: castMeta.current.careful } : {}), ...(castMeta.current.heightened ? { heightened: true } : {}) } : {}),
               ...(foesPicked.current?.spell === sp.id ? { picked: foesPicked.current.ids.filter((id) => asked.some((x) => x.id === id)) } : {}),
               ...(targetMax(sp, castAt) !== undefined ? { max: targetMax(sp, castAt)!, reach: reachIn(sp.range, true) } : {}),
               ...(ch ? { from: ch.id } : {}),
               label: `DC ${save.dc} ${ABILITY_NAMES[save.ability]}`,
-              onAsk: (ids: string[], parts: { amount: number; type?: string }[]) =>
-                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...withCaster(SAVE_DAMAGE_RULES[sp.id], ch?.name), ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`),
+              onAsk: (ids: string[], parts: { amount: number; type?: string }[], meta?: { careful: string[]; heightened?: string }) => {
+                if (meta && castMeta.current) castMeta.current.asked = true;
+                void askSaves(ids, { what: sp.name, ability: save.ability, dc: save.dc, spell: { id: sp.id, name: sp.name, level: castAt }, damage: parts, onSuccess: save.onSuccess, magical: true, ...withCaster(SAVE_DAMAGE_RULES[sp.id], ch?.name), ...(spellEffect(sp.id) ? { effect: saveEffect(sp, level) } : {}) }, `${sp.name}: the saves`, meta);
+              },
             },
           };
         })()}
@@ -6438,7 +6475,7 @@ export function App() {
   function localTargets() {
     return allTargets()
       .filter((t) => t.kind !== "party" && (t.kind === "me" || t.hp > 0))
-      .map((t) => ({ id: t.id, name: t.kind === "me" ? `${t.name} (you)` : t.name }));
+      .map((t) => ({ id: t.id, name: t.kind === "me" ? `${t.name} (you)` : t.name, ...(live.current.character ? { at: t.kind === "me" ? live.current.character.id : pickedAs(live.current.character.id, t) } : {}) }));
   }
   /** Damage on you, a companion or a summoned creature, from your own spell or feature (Glyph of Warding's runes). */
   function damageLocal(id: string, parts: { amount: number; type?: string }[], what: string, magical: boolean) {
@@ -7030,7 +7067,7 @@ export function App() {
       what = ax?.name ?? "Wrath of the Storm";
     }
     const amount = rollAmount({ dice: dice.split(/\s*\+\s*/).filter((d) => /d/.test(d)), flat: 0 }).total;
-    const r = await asksLive.current.create(ch.id, toId, { kind: "save", what, ability: "dex", dc, damage: [{ amount, type }], onSuccess: "half", magical: true, ...(spell ? { spell } : {}) });
+    const r = await asksLive.current.create(ch.id, toId, await hounded(ch, toId, { kind: "save", what, ability: "dex", dc, damage: [{ amount, type }], onSuccess: "half", magical: true, ...(spell ? { spell } : {}) }));
     // A party member, or the DM's monster (C4: its save is the DM's to settle).
     const to = live.current.party.find((p) => p.id === toId)?.character.name ?? (typeof r === "string" ? undefined : r.targetName) ?? "the attacker";
     live.current.setToast({ id: Date.now(), text: typeof r === "string" ? `${what}: ${to} wasn't asked (${r}).` : `${what}: ${amount} ${type} damage, ${to} makes a DC ${dc} Dexterity save (half on a success)${toId.startsWith("m:") ? ": your DM rolls it" : ""}.`, canUndo: false });
@@ -7072,16 +7109,17 @@ export function App() {
       return void open(body.what, () => (
         <MetamagicTargets
           spell={body.what}
+          others={cm.careful !== undefined ? names.filter((x) => !x.id.startsWith("m:") && !targets.includes(x.id) && !targets.includes(`party:${x.id}`)) : []}
           targets={targets.map((id) => ({ id, name: names.find((x) => x.id === id)?.name ?? live.current.party.find((p) => p.id === id || `party:${p.id}` === id)?.character.name ?? "them" }))}
           {...(cm.careful !== undefined ? { careful: cm.careful } : {})}
           {...(cm.heightened ? { heightened: true } : {})}
-          onDone={(r) => void askSaves(targets, body, title, r, formLater)}
+          onDone={(r) => void askSaves([...targets, ...r.careful.filter((id) => !targets.includes(id))], body, title, r, formLater)}
         />
       ));
     }
     const made: string[] = [];
     for (const t of targets) {
-      const r = await asksLive.current.create(ch.id, t, { kind: "save", ...body, ...(meta?.careful.includes(t) ? { careful: true } : {}), ...(meta?.heightened === t ? { heightened: true } : {}) });
+      const r = await asksLive.current.create(ch.id, t, await hounded(ch, t, { kind: "save", ...body, ...(meta?.careful.includes(t) ? { careful: true } : {}), ...(meta?.heightened === t ? { heightened: true } : {}) }));
       if (typeof r === "string") live.current.setToast({ id: Date.now(), text: `Not asked: ${r}`, canUndo: false });
       else made.push(r.id);
     }
@@ -7119,6 +7157,7 @@ export function App() {
       range: spell ? (spell.range ? `range (${spell.range})` : "range") : attackReach(attack).range,
       // A creature of yours attacks from where it stands, by its own token.
       from: standsAs(ch.id, by),
+      ...((q) => (by?.companion === HOUND && q && fs.some((f) => f.key === q.id) ? { first: q.id } : {}))(quarryOf(ch)),
       reach: spell ? reachIn(spell.range, attack.mode !== "melee") : attackReach(attack).reach,
       ...(spell?.id === "spell:spiritual-weapon" ? weaponStands(ch.id) : {}),
       onDamage: (id: string, parts: { amount: number; type?: string }[], crit: boolean, flair?: "sneak" | "smite") => {

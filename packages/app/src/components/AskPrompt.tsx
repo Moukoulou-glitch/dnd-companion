@@ -103,7 +103,8 @@ export function AskPrompt({
     const withDice = auraDice.length ? { ...withExtra, dice: [...withExtra.dice, ...auraDice] } : withExtra;
     const withAdv = auraAdv.length ? { ...withDice, advantage: [...withDice.advantage, ...auraAdv] } : withDice;
     // Heightened Spell: disadvantage on this, the first save against the spell.
-    return b.kind === "save" && b.heightened ? { ...withAdv, disadvantage: [...withAdv.disadvantage, `${ask.fromName}'s Heightened Spell`] } : withAdv;
+    const against = b.kind === "save" ? [...(b.heightened ? [`${ask.fromName}'s Heightened Spell`] : []), ...(b.hindered ? [b.hindered] : [])] : [];
+    return against.length ? { ...withAdv, disadvantage: [...withAdv.disadvantage, ...against] } : withAdv;
   };
   // The ones that can count on this save (Watcher's Will: only on Intelligence, Wisdom and Charisma saves).
   const shownAuras = auras.filter((x) => (x.bonus || x.advSaves || x.blocks || x.die) && (!x.advAbilities || (b.kind === "save" && x.advAbilities.includes(b.ability))));
@@ -555,6 +556,7 @@ export function AskPrompt({
                 </>
               )}
               {b.heightened && !b.careful && <p className="note">{ask.fromName}'s Heightened Spell: you have disadvantage on this save.</p>}
+              {b.hindered && !b.careful && <p className="note">{b.hindered}: you have disadvantage on this save.</p>}
               {b.careful ? (
                 <>
                   <p className="note">{ask.fromName}'s Careful Spell: you succeed on this save automatically, no roll.</p>
@@ -1058,16 +1060,17 @@ export function HelpPrompt({
 }
 
 /** Twilight Sanctuary: someone ended their turn in your sphere. What they get is yours to pick; the map puts it on them. */
-export function BoonPrompt({ ask, physical, onPick }: { ask: Ask; physical: boolean; onPick: (boon: { temp?: number; end?: string }) => void }) {
+export function BoonPrompt({ ask, physical, onPick }: { ask: Ask; physical: boolean; onPick: (boon: { temp?: number; end?: string; saved?: boolean; text?: string }) => void }) {
   const b = ask.body as AskBoon;
   const [n, d, flat] = (/^(\d+)d(\d+)(?: \+ (\d+))?$/.exec(b.dice)?.slice(1) ?? []).map((x) => Number(x ?? 0)) as [number, number, number];
   const [typed, setTyped] = useState("");
   const sent = useRef(false);
-  const pick = (boon: { temp?: number; end?: string }) => {
+  const pick = (boon: { temp?: number; end?: string; saved?: boolean; text?: string }) => {
     if (sent.current) return;
     sent.current = true;
     onPick(boon);
   };
+  if (b.save) return <SaveFor ask={ask} save={b.save} physical={physical} onPick={pick} />;
   const die = Math.floor(Number(typed));
   const ok = typed.trim() !== "" && die >= n && die <= n * d;
   const own = () => pick({ temp: Array.from({ length: n }, () => 1 + Math.floor(Math.random() * d)).reduce((x, y) => x + y, 0) + flat });
@@ -1075,8 +1078,8 @@ export function BoonPrompt({ ask, physical, onPick }: { ask: Ask; physical: bool
     <div className="ask-prompt" role="dialog" aria-label={b.what}>
       <div className="ask-card">
         <p className="sub-head small">For {ask.targetName}</p>
-        <h3 className="ask-head">{b.forName} ended its turn in your {b.what}.</h3>
-        <p className="note">Grant it one of these, or nothing.</p>
+        <h3 className="ask-head">{b.by ? `You ended your turn in ${b.by}'s ${b.what}.` : `${b.forName} ended its turn in your ${b.what}.`}</h3>
+        <p className="note">{b.by ? "Roll for what it gives you. (Theirs to give: agree on it first.)" : "Grant it one of these, or nothing."}</p>
         {physical && (
           <label className="row">
             <span className="row-main">Your {n}d{d}{flat ? ` (the +${flat} is added)` : ""}</span>
@@ -1102,6 +1105,52 @@ export function BoonPrompt({ ask, physical, onPick }: { ask: Ask; physical: bool
         <button className="link" onClick={() => pick({})}>
           Nothing
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** A creature of theirs has to save, and has no sheet of its own: they roll for it. */
+function SaveFor({ ask, save, physical, onPick }: { ask: Ask; save: NonNullable<AskBoon["save"]>; physical: boolean; onPick: (boon: { saved: boolean; text: string }) => void }) {
+  const b = ask.body as AskBoon;
+  const [typed, setTyped] = useState("");
+  const settle = (kept: number, how: string) => {
+    const total = kept + save.bonus;
+    onPick({ saved: total >= save.dc, text: `${how} ${save.bonus < 0 ? "−" : "+"} ${Math.abs(save.bonus)} = ${total}` });
+  };
+  const die = Math.floor(Number(typed));
+  const ok = typed.trim() !== "" && die >= 1 && die <= 20;
+  const own = () => {
+    const d = Array.from({ length: save.mode ? 2 : 1 }, () => 1 + Math.floor(Math.random() * 20));
+    const kept = save.mode === "advantage" ? Math.max(...d) : Math.min(...d);
+    settle(kept, d.length > 1 ? `${d.join(" and ")}, ${kept}` : String(kept));
+  };
+  return (
+    <div className="ask-prompt" role="dialog" aria-label={b.what}>
+      <div className="ask-card">
+        <p className="sub-head small">For {b.forName}</p>
+        <h3 className="ask-head">
+          {b.forName}: DC {save.dc} {ABILITY_NAMES[save.ability]} save against {b.what}
+        </h3>
+        <p className="note">
+          Its bonus: {save.bonus < 0 ? `−${-save.bonus}` : `+${save.bonus}`}.{save.mode ? ` It has ${save.mode}${save.why ? ` (${save.why})` : ""}${physical ? `: roll twice, type the ${save.mode === "advantage" ? "higher" : "lower"}` : ""}.` : ""}
+        </p>
+        {physical && (
+          <label className="row">
+            <span className="row-main">Your d20 (the bonus is added)</span>
+            <input type="number" inputMode="numeric" min={1} max={20} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Your d20" />
+          </label>
+        )}
+        <div className="big-actions">
+          {physical && (
+            <button className="big primary" disabled={!ok} onClick={() => settle(die, String(die))}>
+              {ok ? `${die + save.bonus}: ${die + save.bonus >= save.dc ? "saved" : "failed"}` : "Type your roll"}
+            </button>
+          )}
+          <button className={`big${physical ? "" : " primary"}`} onClick={own}>
+            {physical ? "Let the app roll" : "Roll it"}
+          </button>
+        </div>
       </div>
     </div>
   );

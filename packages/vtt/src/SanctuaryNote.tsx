@@ -13,7 +13,7 @@ export function SanctuaryNote({ sanctuary, changes }: { sanctuary: Sanctuary; ch
           <p>
             <strong>{g.who}</strong> ended its turn in {g.of}'s <strong>Twilight Sanctuary</strong>
             {g.done ? `: ${g.said}.` : "."}
-            {!g.done && <span className="small block">{g.said ?? (g.ask ? `${g.of} is asked. Or say it here:` : "Asking…")}</span>}
+            {!g.done && <span className="small block">{g.said ?? "Asking…"}</span>}
           </p>
           {!g.done && (
             <span className="caught-do">

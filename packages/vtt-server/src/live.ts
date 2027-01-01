@@ -154,6 +154,7 @@ export class Live {
   /** E8: something to be seen on the map, to each as far as they see those in it. */
   struck(s: Struck | { id: string; from: string; kind: "cast" | "heal" | "power"; what: string; spell?: string }) {
     for (const seat of this.seats()) {
+      if (s.kind === "save" && "made" in s && s.made && seat.viewer.dm && !seat.viewer.screen) this.tell(seat, { type: "went", from: s.from, what: s.what });
       if ("fire" in s && s.fire && seat.viewer.dm && !seat.viewer.screen) this.tell(seat, { type: "burnt", to: s.to, what: s.what, ...(s.spell ? { spell: s.spell } : {}) });
       const fx = this.store.fxFor(seat.viewer, s);
       if (fx) this.tell(seat, { type: "fx", fx });
@@ -227,6 +228,15 @@ export class Live {
         // One page of the DM's, or it would be written twice.
         const dm = this.seats().find((o) => o.viewer.dm && o.viewer.look);
         return dm ? this.tell(dm, { type: "use", character, kind: m.kind, used: m.used }) : this.tell(s, { type: "alone" });
+      }
+      case "offer":
+        // To its player's pages, and nobody else's.
+        if (v.dm) for (const o of this.seats()) if (!o.viewer.dm && !o.viewer.screen && o.viewer.characters.includes(m.to)) this.tell(o, { type: "offers", of: m.to, offers: m.offers });
+        return;
+      case "put": {
+        if (v.dm || v.screen || !v.characters.includes(m.of)) return;
+        const dm = this.seats().find((o) => o.viewer.dm && o.viewer.look);
+        return dm ? this.tell(dm, { type: "put", of: m.of, key: m.key, at: m.at }) : this.tell(s, { type: "alone" });
       }
       case "door": {
         const r = v.dm || v.screen ? undefined : this.store.tryDoor(v.characters, m.door, m.open);

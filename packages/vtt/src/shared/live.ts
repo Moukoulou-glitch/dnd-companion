@@ -6,7 +6,7 @@ import { z } from "zod";
 import { Ambient } from "./lights";
 import { Folder, SeenHandout, Handout, Note, Showing } from "./handouts";
 import { Looked } from "./look";
-import { SeenArea } from "./areas";
+import { AreaKind, SeenArea } from "./areas";
 import { SeenZone } from "./ground";
 import { Aura, Within } from "./auras";
 import { Diagonals, Ruler } from "./measure";
@@ -15,7 +15,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 36;
+export const LIVE_VERSION = 37;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -49,6 +49,11 @@ export const Vitals = z.object({
 });
 export type Vitals = z.infer<typeof Vitals>;
 
+/** A spell to be set down: what it looks like there, and nothing of what it does. `placed`: it lies there now. */
+export const ToPlace = z.object({ key: z.string().max(330), name: z.string().max(100), placed: z.boolean().optional(), /** Feet from its caster, at most. */ reach: z.number().optional(), /** Its caster's token: where it's measured from, or comes out of. */ token: z.string().max(100).optional(), from: z.boolean().optional(), thing: z.number().optional(), area: AreaKind.extend({ mid: z.literal(true).optional() }).strict().optional() }).strict();
+export type ToPlace = z.infer<typeof ToPlace>;
+export const PutAt = z.object({ x: At, y: At, direction: z.number().min(0).max(360).optional(), tilt: z.number().int().min(-90).max(90).optional(), height: Height.optional() }).strict();
+export type PutAt = z.infer<typeof PutAt>;
 export const ToRoom = z.discriminatedUnion("type", [
   /** Being dragged: shown to the others, kept nowhere. */
   z.object({ type: z.literal("drag"), token: Id, x: At, y: At }).strict(),
@@ -73,6 +78,10 @@ export const ToRoom = z.discriminatedUnion("type", [
   /** E8, the DM's page: a character cast a spell just now, used something (`act`), or (with neither) was healed (`id`: its operation). */
   z.object({ type: z.literal("cast"), id: z.string().max(100), character: z.string().max(210), spell: z.string().max(100).optional(), act: z.string().max(100).optional() }).strict(),
   z.object({ type: z.literal("ping"), x: At, y: At, focus: z.literal(true).optional() }).strict(),
+  /** The DM's page: the spells a character has just cast that want a place on the map: all there are now. */
+  z.object({ type: z.literal("offer"), to: Id, offers: z.array(ToPlace).max(12) }).strict(),
+  /** One of those, set down by its caster's player; none: taken away, or not on the map at all. The DM's page does it. */
+  z.object({ type: z.literal("put"), of: Id, key: z.string().max(330), at: PutAt.nullable() }).strict(),
   /** Still here: the room checks again that this person may be. */
   z.object({ type: z.literal("here") }).strict(),
 ]);
@@ -144,6 +153,12 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("asked"), landed: Landed.optional() }),
   /** Fire touched someone, by a character's id or a monster's key: for the DM's page, which knows what catches. */
   z.object({ type: z.literal("burnt"), to: z.string().max(210), what: z.string().max(200), spell: z.string().max(100).optional() }),
+  /** A spell went off, from a character or a monster: for the DM's page, which puts away where it was aimed. */
+  z.object({ type: z.literal("went"), from: z.string().max(210), what: z.string().max(200) }),
+  /** A player's: their spells that want a place on the map, all there are now. */
+  z.object({ type: z.literal("offers"), of: z.string(), offers: z.array(ToPlace) }),
+  /** One page of the DM's: a player set one of them down, or wants it gone. */
+  z.object({ type: z.literal("put"), of: z.string(), key: z.string(), at: PutAt.nullable() }),
   z.object({ type: z.literal("drag"), token: z.string(), x: z.number(), y: z.number() }),
 ]);
 export type FromRoom = z.infer<typeof FromRoom>;

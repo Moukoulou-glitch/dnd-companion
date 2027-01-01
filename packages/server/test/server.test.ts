@@ -1,7 +1,7 @@
 import { asParty } from "../../store/src/opened.js";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generateKeyPairSync, createSign } from "node:crypto";
-import { handle, type Env } from "../src/index.js";
+import { handle, healthState, type Env } from "../src/index.js";
 import { d1 } from "./d1.js";
 import { clearKeyCache } from "../src/auth.js";
 
@@ -1414,5 +1414,27 @@ describe("E8e: what a hit leaves for a moment", () => {
     expect(e.order.find((x: { name: string }) => x.name === "Target").effects[0]).toMatchObject({ rounds: 1 });
     await next();
     expect(on()).toEqual([]);
+  });
+});
+
+describe("how hurt it looks, with temporary hit points", () => {
+  it("grazed once they take a blow; unhurt again with more of them, or healed; hurt when it gets through", async () => {
+    await save(ADMIN, "pc-x");
+    await call("PUT", "/api/admin/characters/pc-x/tags", ADMIN, { campaign: "Έρω" });
+    await call("PUT", `/api/admin/campaigns/${encodeURIComponent("Έρω")}/active`, ADMIN, { active: true });
+    const id = (await call("POST", "/api/admin/combat", ADMIN, { campaign: "Έρω" })).data.id as string;
+    const act = async (b: object) => (await call("POST", `/api/admin/combat/${id}`, ADMIN, b)).data;
+    let e = await act({ action: "add", monsters: [{ name: "Shielded", hp: 10, init: 5 }] });
+    const key = e.order.find((x: { name: string }) => x.name === "Shielded").key;
+    const is = async (b: object) => ((e = await act({ action: "monster", key, ...b })), healthState(e.order.find((x: { key: string }) => x.key === key)));
+    expect(await is({ temp: 8 })).toBe("unhurt");
+    expect(await is({ hp: 10, temp: 3 })).toBe("grazed");
+    expect(await is({ conditions: ["prone"] })).toBe("grazed");
+    expect(await is({ temp: 9 })).toBe("unhurt");
+    // Put right by hand, not a blow.
+    expect(await is({ temp: 2 })).toBe("unhurt");
+    expect(await is({ hp: 10, temp: 0 })).toBe("grazed");
+    expect(await is({ hp: 9, temp: 0 })).toBe("hurt");
+    expect(await is({ hp: 10, temp: 0 })).toBe("unhurt");
   });
 });

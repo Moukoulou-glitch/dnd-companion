@@ -177,7 +177,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     const spells = registry.list("spell").flatMap((s) => {
       const a = spellArea(s);
       const does = a && spellRuleOf(s.id);
-      return a ? [{ ...a, ...does, id: s.id, ...(s.concentration ? { conc: true } : {}) }] : [];
+      return a ? [{ ...a, ...does, id: s.id, ...(s.concentration ? { conc: true } : {}), ...(s.save || s.damage || /^spell:(sleep|color-spray)$/.test(s.id) ? { strikes: true as const } : {}), ...((ft) => (ft ? { reach: Number(ft) } : {}))(/^(\d+) feet/i.exec(s.range ?? "")?.[1]) }] : [];
     });
     return say({ is: "areas", spells: [...new Map(spells.map((s) => [s.name, s])).values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }

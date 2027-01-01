@@ -181,7 +181,7 @@ export class AreaLayer {
       }
       if (down !== "none") {
         const on = down === "all" ? l : down;
-        this.lain.push({ id: a.id, label: own ? a.id.slice(a.on!.length + 1) : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at, ...(own ? { color } : {}), ...(l.gone ? { broken: a.gone!.join(";"), gone: (p: P) => l.gone!.cells.has(cellKey([Math.floor((p.x - l.gone!.corner.x) / cell + 1e-6), Math.floor((p.y - l.gone!.corner.y) / cell + 1e-6)])) } : {}), ...(a.fire?.length ? { fire: a.fire.map((c) => ({ key: cellKey(c), ...cellMiddle(l, c, cell) })) } : {}) });
+        this.lain.push({ id: a.id, /* Only aimed with: it lies still till it goes off. */ label: own ? a.id.slice(a.on!.length + 1) : a.aim ? undefined : a.label, from: l.from, ...(on.circle !== undefined ? { circle: on.circle * at } : { corners: on.corners! }), at: quiet ? 0.45 * at : at, ...(own ? { color } : {}), ...(l.gone ? { broken: a.gone!.join(";"), gone: (p: P) => l.gone!.cells.has(cellKey([Math.floor((p.x - l.gone!.corner.x) / cell + 1e-6), Math.floor((p.y - l.gone!.corner.y) / cell + 1e-6)])) } : {}), ...(a.fire?.length ? { fire: a.fire.map((c) => ({ key: cellKey(c), ...cellMiddle(l, c, cell) })) } : {}) });
         if (l.gone) {
           const { of, edges } = this.left(a, l, on.corners ?? ring(l.from, on.circle!), cell);
           for (const p of of) g.poly(p).fill({ color, alpha: 0.24 * at });

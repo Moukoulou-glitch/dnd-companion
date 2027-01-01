@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { besideRef, dmName, isOf, type Fight } from "@dnd/vtt-contract";
+import { besideRef, dmName, isOf, isThing, ownerOf, type Fight } from "@dnd/vtt-contract";
 import { api } from "./api";
 import { covers, lying, touched, type Area, type Bearer } from "./shared/areas";
 import type { Standing } from "./shared/auras";
 import { bare } from "./shared/casts";
 import { burningPart, burnsFor } from "./shared/fire";
-import { acts, along, entered, lands, nearest, roll, save, type Rule, type SaveAbility, type Spot } from "./shared/hazards";
+import { acts, along, entered, lands, nearest, roll, save, saveMode, type Rule, type SaveAbility, type Spot } from "./shared/hazards";
 import type { CreatureFacts, Numbers } from "./shared/numbers";
 import type { Shown } from "./TokenLayer";
 import type { Changes, Target } from "./useChanges";
@@ -179,14 +179,25 @@ export function useHazards(o: {
       update(c.id, { is: "open", said: `Not asked: ${asError(e).message}` });
     }
   }, []);
+  /** One beside a character has no sheet to be asked on: its player rolls, or the DM does, whoever's first. */
+  const askBeside = useCallback(async (c: Caught) => {
+    const { rule } = c.area;
+    const t = at.current.tokens.find((x) => x.id === c.token);
+    if (!t?.character || !besideRef(t.character) || isThing(t.character) || !rule.ability || !rule.dc || c.bonus === undefined) return;
+    const how = saveMode(rule, { conditions: t.numbers?.conditions, resistsMagic: t.numbers?.resistsMagic });
+    if ("fails" in how) return;
+    const r = await api.hazard(at.current.campaign, { do: "roll", area: uuid(), name: c.name.slice(0, 60), character: ownerOf(t.character), who: c.who.slice(0, 60), ability: rule.ability, dc: rule.dc, bonus: c.bonus, ...how }).catch(() => undefined);
+    const made = r?.asks[0];
+    if (made) update(c.id, { ask: { id: made.id, until: Date.now() + made.left }, said: "Its player is asked. Or roll it here:" });
+  }, []);
   const hurtBy = (r: Rule) => (r.dice ? roll(r.dice) : undefined);
   const add = useCallback(
     (list: Caught[]) => {
       if (!list.length) return;
       setCaught((all) => [...all.filter((c) => !list.some((n) => n.token === c.token && n.area.id === c.area.id && c.is !== "done" && c.is !== "asked")), ...list].slice(-40));
-      for (const c of list) if (c.is === "open" && c.area.rule.auto) void ask(c);
+      for (const c of list) if (c.is === "open" && c.area.rule.auto) void (c.player ? ask(c) : askBeside(c));
     },
-    [ask],
+    [ask, askBeside],
   );
 
   // ---- Coming in, and turns ----
@@ -283,6 +294,8 @@ export function useHazards(o: {
   // ---- What comes of it ----
 
   const settle = useCallback(async (c: Caught, success: boolean | undefined, text = "") => {
+    // Its player was asked, and the DM was first.
+    if (c.is === "open" && c.ask) void api.hazard(at.current.campaign, { do: "stop", id: c.ask.id }).catch(() => undefined);
     const { rule } = c.area;
     const t = at.current.tokens.find((x) => x.id === c.token);
     if (!t) return update(c.id, { is: "done", said: "It isn't on the map any more.", since: Date.now() });
@@ -312,12 +325,17 @@ export function useHazards(o: {
   };
 
   // Those asked: how they stand, when the companion says something moved, and by the clock in case that's lost.
-  const waiting = caught.filter((c) => c.is === "asked" && c.ask).map((c) => c.ask!.id).join();
+  const waiting = caught.filter((c) => (c.is === "asked" || c.is === "open") && c.ask).map((c) => c.ask!.id).join();
   const look = useCallback(async () => {
-    const ids = now.current.filter((c) => c.is === "asked" && c.ask).map((c) => c.ask!.id);
+    const ids = now.current.filter((c) => (c.is === "asked" || c.is === "open") && c.ask).map((c) => c.ask!.id);
     if (!ids.length) return;
     const r = await api.hazard(at.current.campaign, { do: "look", ids }).catch(() => undefined);
     for (const a of r?.asks ?? []) {
+      const open = now.current.find((x) => x.ask?.id === a.id && x.is === "open");
+      if (open && a.boon?.saved !== undefined) {
+        void settle({ ...open, ask: undefined }, a.boon.saved, a.boon.text);
+        continue;
+      }
       const c = now.current.find((x) => x.ask?.id === a.id && x.is === "asked");
       if (!c || !a.over) continue;
       // Its sheet has it already: the companion put it there.

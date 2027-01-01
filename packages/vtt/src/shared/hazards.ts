@@ -117,6 +117,13 @@ export interface SaveRoll {
   success: boolean;
   text: string;
 }
+/** What gives one another d20 on a save, or fails it outright. */
+export function saveMode(rule: Pick<Rule, "ability" | "magical">, who: { conditions?: readonly string[] | undefined; resistsMagic?: boolean | undefined }): { fails: true } | { mode?: "advantage" | "disadvantage"; why?: string } {
+  const on = new Set((who.conditions ?? []).map((c) => c.toLowerCase()));
+  if ((rule.ability === "str" || rule.ability === "dex") && ["paralyzed", "petrified", "stunned", "unconscious"].some((c) => on.has(c))) return { fails: true };
+  const [up, down] = [!!rule.magical && !!who.resistsMagic, rule.ability === "dex" && on.has("restrained")];
+  return up === down ? {} : up ? { mode: "advantage", why: "Magic Resistance" } : { mode: "disadvantage", why: "restrained" };
+}
 /** A save rolled for one: its bonus; what makes it fail or gives it another d20. */
 export function save(rule: Pick<Rule, "ability" | "dc" | "magical">, who: { bonus: number; conditions?: readonly string[] | undefined; resistsMagic?: boolean | undefined }, r: Rng = rng): SaveRoll {
   const on = new Set((who.conditions ?? []).map((c) => c.toLowerCase()));

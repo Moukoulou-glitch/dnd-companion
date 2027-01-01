@@ -1,7 +1,7 @@
 import type { Against } from "@dnd/vtt-contract";
 import { RichText } from "./Conditions";
 import { HealTargets, type HealTarget } from "./HealTargets";
-import { beside, farther, useNear, type Reach } from "../near";
+import { beside, farther, useNear, type Reach, useCaught } from "../near";
 import { Distance } from "./Distance";
 import { pickHint, togglePick } from "./Party";
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -125,6 +125,8 @@ interface Props {
      * `cover`: the cover already on their own sheet (in `ac`), 2 or 5. `options`: roll options ticked on or off
      * when they're picked (Shocking Grasp's metal armor), with `note` saying why.
      */
+    /** Picked from the start: the one it's sent after. */
+    first?: string;
     targets: { id: string; name: string; ac: number; sub?: string; cover?: number; options?: Record<string, boolean>; note?: string; /** C4: a DM's monster: its AC is the DM's (shown as ?), and the DM says hit or miss. */ foe?: boolean; /** What attacks against it have by what's on it. */ against?: Against; /** What gives it, by name, where that's known. */ why?: (near: boolean) => Record<"advantage" | "disadvantage", string[]> }[];
     range?: string;
     /** E6: whose attack it is on the tabletop's map (their character), and how far it goes: each one's distance is shown. */
@@ -145,8 +147,8 @@ interface Props {
    * You, your companions and your summoned creatures in the area (Glyph of Warding's runes, a Fireball): each one's
    * save is yours to roll; tap how it went and the damage (half on a success, when `half`) goes on their sheet.
    */
-  localDamage?: { targets: { id: string; name: string }[]; label: string; half: boolean; onApply: (id: string, parts: { amount: number; type?: string }[], saved: boolean) => void };
-  askSave?: { targets: { id: string; name: string }[]; /** Picked already, on the spell's page. */ picked?: string[]; label: string; /** How many it can take (Toll the Dead: 1). */ max?: number; /** E6: whose it is on the map, and how far it goes (none for an area: only the distances). */ from?: string; reach?: Reach; onAsk: (ids: string[], parts: { amount: number; type?: string }[]) => void };
+  localDamage?: { targets: { id: string; name: string; /** Who it is on the map. */ at?: string }[]; label: string; half: boolean; onApply: (id: string, parts: { amount: number; type?: string }[], saved: boolean) => void };
+  askSave?: { targets: { id: string; name: string }[]; /** Picked already, on the spell's page. */ picked?: string[]; label: string; /** How many it can take (Toll the Dead: 1). */ max?: number; /** E6: whose it is on the map, and how far it goes (none for an area: only the distances). */ from?: string; reach?: Reach; /** The spell, for who stands in its area on the map. */ spell?: string; /** Careful Spell: so many succeed by themselves. Heightened Spell: one has disadvantage. */ careful?: number; heightened?: boolean; onAsk: (ids: string[], parts: { amount: number; type?: string }[], meta?: { careful: string[]; heightened?: string }) => void };
 }
 
 /**
@@ -623,7 +625,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const resumeSlot = useContext(AttackResumeContext);
   const resumeIn = attack && !damageOnly && resumeSlot?.resume?.attackId === attack.attackId ? (resumeSlot.resume.state as ResumeState) : undefined;
   /** The party member the attack is against (none: someone the app doesn't track), and whether reach and sight were confirmed. */
-  const [vs, setVs] = useState<string | null>(resumeIn?.vs ?? null);
+  const [vs, setVs] = useState<string | null>(resumeIn?.vs ?? vsTargets?.first ?? null);
   const [vsOk, setVsOk] = useState({ reach: false, see: false });
   const [vsSent, setVsSent] = useState<string | null>(null);
   const vsTargetRaw = vsTargets?.targets.find((t) => t.id === vs);
@@ -635,7 +637,22 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   const [lock, setLock] = useState<{ target: string; askId?: string; pending: boolean } | null>(null);
   /** The exchange this attack roll goes on in (by the roll's id). */
   const [vsAsk, setVsAsk] = useState<{ rec: string; id?: string } | null>(resumeIn?.vsAsk ?? null);
-  const [askPick, setAskPick] = useState<string[]>(askSave?.picked ?? []);
+  /** Who stands in its area, when it's on the map: picked already, as they come and go, till someone picks otherwise. */
+  const caught = useCaught(askSave?.spell ? askSave.from : undefined, askSave?.spell ?? "");
+  // It leaves the map as it goes off: who was in it then stays.
+  const lastThere = useRef<string[]>();
+  if (caught?.inside) lastThere.current = caught.inside;
+  const there = lastThere.current;
+  const [askOwn, setAskOwn] = useState<string[]>();
+  const askPick = askOwn ?? (there && askSave ? askSave.targets.filter((t) => there.includes(t.id)).map((t) => t.id) : (askSave?.picked ?? []));
+  const setAskPick = (f: (p: string[]) => string[]) => setAskOwn(f(askPick));
+  /** You and your own creatures: with its area on the map, those in it. */
+  const localIn = (localDamage?.targets ?? []).filter((t) => !there || !t.at || there.includes(t.at));
+  // Careful Spell: of those in it, one's own side first, till picked otherwise.
+  const [safeOwn, setSafeOwn] = useState<string[]>();
+  const [hard, setHard] = useState<string>();
+  const maySafe = askSave?.careful === undefined ? [] : [...localIn, ...askSave.targets.filter((t) => askPick.includes(t.id))];
+  const safe = (safeOwn ?? maySafe.filter((t) => !t.id.startsWith("m:")).map((t) => t.id)).filter((id) => maySafe.some((t) => t.id === id)).slice(0, askSave?.careful ?? 0);
   const [askSent, setAskSent] = useState<string | null>(null);
   /** How far everyone is, by the tabletop's map (nothing with no map). */
   const near = useNear(vsTargets?.from ?? askSave?.from);
@@ -715,17 +732,55 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
   };
   const warningsFor = (enabled: string[]) =>
     enabled.flatMap((l) => (optionInfo?.[l]?.warning ? [{ label: l, warning: optionInfo[l]!.warning! }] : []));
+  const saveTag = (t: { id: string; name: string }) => (
+    <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} disabled={!askPick.includes(t.id) && askSave?.max !== undefined && askSave.max > 1 && askPick.length >= askSave.max} onClick={() => setAskPick((p) => togglePick(p, t.id, askSave?.max))}>
+      {t.name}
+      <Distance of={near[t.id]} reach={askSave?.reach} />
+    </button>
+  );
+  // A monster nobody sees there isn't to be picked at all.
+  const savesSeen = (askSave?.targets ?? []).filter((t) => !caught || !t.id.startsWith("m:") || caught.seen.includes(t.id));
+  const savesIn = there ? savesSeen.filter((t) => there.includes(t.id)) : savesSeen;
+  const savesOut = there ? savesSeen.filter((t) => !there.includes(t.id)) : [];
   /** Who a save is asked of: picked before the damage is rolled, or after it. */
   const savePicks = askSave && askSave.targets.length > 0 && (
     <>
-<div className="choice-grid">
-              {askSave.targets.map((t) => (
-                <button key={t.id} className="tag" aria-pressed={askPick.includes(t.id)} disabled={!askPick.includes(t.id) && askSave.max !== undefined && askSave.max > 1 && askPick.length >= askSave.max} onClick={() => setAskPick((p) => togglePick(p, t.id, askSave.max))}>
-                  {t.name}
-                  <Distance of={near[t.id]} reach={askSave.reach} />
-                </button>
-              ))}
-            </div>
+      {there && <p className="note">{askPick.length || localIn.length ? "On the map: those who stand in it are picked." : "On the map, nobody you see stands in it."}</p>}
+      {caught && !there && askSave.spell && <p className="note">Place it on the map, and those who stand in it are picked by themselves.</p>}
+      <div className="choice-grid">{savesIn.map(saveTag)}</div>
+      {there && savesOut.length > 0 && (
+        <details open={savesOut.some((t) => askPick.includes(t.id))}>
+          <summary className="link">Others, not in it ({savesOut.length})</summary>
+          <div className="choice-grid">{savesOut.map(saveTag)}</div>
+        </details>
+      )}
+      {askSave.careful !== undefined && maySafe.length > 0 && (
+        <div className="careful">
+          <p className="sub-head small">
+            Careful Spell: up to {askSave.careful} succeed by themselves ({safe.length} picked)
+          </p>
+          <div className="choice-grid">
+            {maySafe.map((t) => (
+              <button key={t.id} className="tag" aria-pressed={safe.includes(t.id)} disabled={!safe.includes(t.id) && safe.length >= askSave.careful!} onClick={() => setSafeOwn(safe.includes(t.id) ? safe.filter((x) => x !== t.id) : [...safe, t.id])}>
+                {t.name}
+              </button>
+            ))}
+          </div>
+          <p className="note">They save without a roll: where a save halves the damage, they still take half.</p>
+        </div>
+      )}
+      {askSave.heightened && askPick.length > 0 && (
+        <div className="careful">
+          <p className="sub-head small">Heightened Spell: who has disadvantage?</p>
+          <div className="choice-grid">
+            {askSave.targets.filter((t) => askPick.includes(t.id)).map((t) => (
+              <button key={t.id} className="tag" aria-pressed={hard === t.id} onClick={() => setHard(hard === t.id ? undefined : t.id)}>
+                {t.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {askSave.targets.filter((t) => askPick.includes(t.id) && near[t.id] && farther(near[t.id]!.feet, askSave.reach)).map((t) => (
         <p className="warn" role="alert" key={t.id}>
           {t.name} is {near[t.id]!.feet} ft away on the map: {farther(near[t.id]!.feet, askSave.reach)}. You can still pick them.
@@ -1706,7 +1761,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
             </div>
           );
         })()}
-        {!healing && localDamage && localDamage.targets.length > 0 && (() => {
+        {!healing && localDamage && localIn.length > 0 && (() => {
           const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
           const whole = (byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }]).map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) }));
           const halfParts = whole.map((p) => ({ ...p, amount: Math.floor(p.amount / 2) }));
@@ -1714,7 +1769,8 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
           return (
             <div className="vs-targets local-damage">
               <p className="sub-head small">In the area: you and your creatures ({localDamage.label})</p>
-              {localDamage.targets.map((t) => {
+              {localIn.map((t) => {
+                const careful = safe.includes(t.id);
                 const sent = localSent[t.id]?.rec === stage.record.id ? localSent[t.id] : undefined;
                 const give = (saved: boolean) => {
                   localDamage.onApply(t.id, saved ? (localDamage.half ? halfParts : []) : whole, saved);
@@ -1728,11 +1784,13 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                     </div>
                     {!sent && (
                       <>
-                        <button className="chip damage" onClick={() => give(false)}>
-                          Failed · {stage.record.total}
-                        </button>
+                        {!careful && (
+                          <button className="chip damage" onClick={() => give(false)}>
+                            Failed · {stage.record.total}
+                          </button>
+                        )}
                         <button className="chip" onClick={() => give(true)}>
-                          Saved · {localDamage.half ? halfTotal : 0}
+                          {careful ? "Careful Spell, saved" : "Saved"} · {localDamage.half ? halfTotal : 0}
                         </button>
                       </>
                     )}
@@ -1753,7 +1811,7 @@ export function Composer({ title, base: baseIn, attack, physical, onPhysicalChan
                 onClick={() => {
                   const byType = Object.entries(stage.record.byType ?? {}).filter(([, n]) => n > 0);
                   const parts = byType.length ? byType.map(([type, amount]) => ({ amount, type: type === "damage" ? attack?.damage.type : type })) : [{ amount: stage.record.total, type: attack?.damage.type }];
-                  askSave.onAsk(askPick, parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) })));
+                  askSave.onAsk(askPick, parts.map((p) => ({ amount: p.amount, ...(p.type ? { type: p.type } : {}) })), askSave.careful !== undefined || askSave.heightened ? { careful: safe, ...(hard && askPick.includes(hard) ? { heightened: hard } : {}) } : undefined);
                   setAskSent(stage.record.id);
                 }}
               >

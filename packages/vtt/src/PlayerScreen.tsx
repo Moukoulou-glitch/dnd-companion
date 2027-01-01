@@ -36,6 +36,9 @@ import { useRuler, useRulerKey } from "./useRuler";
 import { useRoom } from "./useRoom";
 import { CompanionWindows } from "./CompanionWindows";
 import { useWindows } from "./useWindows";
+import { PlaceNote } from "./PlaceNote";
+import { PlaceTool, type Put } from "./PlaceTool";
+import type { PutAt, ToPlace } from "./shared/live";
 
 const NONE: SeenArea[] = [];
 /** Not over and over, when a reload doesn't help. */
@@ -77,6 +80,11 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
   const [selected, setSelected] = useState<string>();
   const [zoom, setZoom] = useState(100);
   const windows = useWindows(false);
+  /** Their spells that want a place on the map, by character; and the one in hand. */
+  const [wants, setWants] = useState<Record<string, ToPlace[]>>({});
+  const [inHand, setInHand] = useState<string>();
+  const putting = useRef<(p: Put) => void>(() => undefined);
+  const [placer] = useState(() => new PlaceTool({ feet: (x, y) => view.current?.feet(x, y) ?? 0, put: (p) => putting.current(p), cancel: () => setInHand(undefined), redraw: () => view.current?.redraw() }));
   const [missing, setMissing] = useState(false);
   const [broken, setBroken] = useState<string>();
   const [full, setFull] = useState(false);
@@ -86,6 +94,7 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
   const room = useRoom(campaign, (m) => {
     ruler.heard(m);
     if (m.type === "asked") windows.news("asks");
+    if (m.type === "offers") setWants((was) => ({ ...was, [m.of]: m.offers }));
     if (m.type === "table") {
       setTable(m);
       setMoved({});
@@ -138,7 +147,8 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
   const theirs = JSON.stringify([table?.tokens.filter((t) => t.mine).map((t) => t.vitals), fight]);
   useEffect(() => windows.news(), [theirs]);
   const places = table?.tokens.map((t) => `${t.id} ${t.x} ${t.y} ${t.height ?? 0}`).join();
-  useEffect(() => windows.news("moved"), [places]);
+  const lie = JSON.stringify(table?.areas.map((a) => [a.id, a.x, a.y, a.direction]));
+  useEffect(() => windows.news("moved"), [places, lie]);
   const latest = useRef({ tokens, room, raise, ping, feet, showSheet });
   latest.current = { tokens, room, raise, ping, feet, showSheet };
   const map = table?.scene?.map;
@@ -213,8 +223,21 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
     traps.current = { map: map?.id, ids: new Set(now.map((a) => a.id)) };
     if (was?.map === map?.id && was) for (const a of now) if (!was.ids.has(a.id)) view.current?.ping(a.label || "A trap!", a.x, a.y, false);
   }, [table?.areas, map?.id]);
-  // One hand: the ruler takes the map while it's up, and tokens stay where they are.
-  useEffect(() => view.current?.setTool(ruler.on ? ruler.tool : undefined), [ruler.on, map?.id]);
+  const offers = Object.entries(shared ? {} : wants).flatMap(([of, all]) =>
+    all.map((o) => {
+      const t = tokens.find((x) => x.id === o.token);
+      return { ...o, of, whose: "", placed: o.placed ? "yes" : undefined, placing: { ...(o.area ? { area: o.area } : {}), ...(o.thing ? { thing: o.thing } : {}), ...(o.from && t ? { from: { id: t.id, x: t.x, y: t.y, size: t.size, height: t.height } } : {}), ...(o.reach && t ? { reach: { x: t.x, y: t.y, feet: o.reach } } : {}) } };
+    }),
+  );
+  const held = offers.find((o) => o.key === inHand);
+  Object.assign(placer, { what: held?.placing, how: ruler.diagonals, ...(table?.scene ? { grid: table.scene.grid } : {}) });
+  const put = (o: (typeof offers)[number], at: PutAt | null) => void room.say({ type: "put", of: o.of, key: o.key, at });
+  putting.current = (p) => {
+    setInHand(undefined);
+    if (held) put(held, { x: p.x, y: p.y, ...(p.area?.direction !== undefined ? { direction: p.area.direction } : {}), ...(p.area?.tilt ? { tilt: p.area.tilt } : {}), ...(p.area?.height ? { height: p.area.height } : {}) });
+  };
+  // One hand: a spell to set down, or the ruler, takes the map while it's up, and tokens stay where they are.
+  useEffect(() => view.current?.setTool(held ? placer : ruler.on ? ruler.tool : undefined), [!!held, ruler.on, map?.id]);
   useRulerKey(host, () => !shared && ruler.setOn(!ruler.on));
   const cover = table?.scene?.cover;
   useEffect(() => {
@@ -268,7 +291,8 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
     host.current?.focus({ preventScroll: true });
   };
   useEsc(full, () => {
-    if (ruler.on) ruler.setOn(false);
+    if (held) setInHand(undefined);
+    else if (ruler.on) ruler.setOn(false);
     else if (listed) setListed(false);
     else if (selected) setSelected(undefined);
     else return false;
@@ -460,6 +484,11 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
         </section>
       )}
       {open && <HandoutView key={open.id} campaign={campaign} handout={open} all={handouts.all} close={() => setReading(undefined)} />}
+      {!shared && (
+        <div className="notes over">
+          <PlaceNote mine offers={offers} now={held} start={(o) => (setInHand(o.key), host.current?.focus({ preventScroll: true }))} skip={(o) => put(o, null)} cancel={() => setInHand(undefined)} />
+        </div>
+      )}
       <EndedNote crowded={crowded} {...(shared ? {} : { close: uncrowd })} />
       {alone > 0 && room.live && !locked && (
         <div className="bar note" role="status">

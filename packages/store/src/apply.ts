@@ -2095,6 +2095,11 @@ function applyOne(input: Character, op: Operation, baseReg: ContentRegistry): Ap
         else if (d.minutes) entry.minutes = d.minutes;
         if (a.toggles.length || a.choiceToggles) entry.toggles = [...a.toggles, ...Object.values(a.choiceToggles ?? {}).flat()];
         if (a.summons) entry.companion = a.summons.companion;
+        // Hound of Ill Omen: whom it's after.
+        if (a.summons && op.payload.choice?.includes("|")) {
+          entry.choice = op.payload.choice;
+          entry.custom!.text = `It's after ${op.payload.choice.slice(op.payload.choice.indexOf("|") + 1)}.`;
+        }
         // Using it again restarts the timer instead of stacking a second one.
         removeEffects(c.effects.filter((e) => e.effect === "custom" && e.custom?.name === a.name));
         c.effects.push(entry);

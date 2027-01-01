@@ -283,9 +283,15 @@ export function bridge(env: Env): Bridge {
         const said = (await res.json()) as { ask?: { id: string; deadline: number }; error?: string };
         return { ok: true, value: said.ask ? { asks: [stands(said.ask)] } : { asks: [], why: said.error ?? "The Companion didn't ask." } };
       }
-      if (q.data.do === "grant") {
+      if (q.data.do === "grant" || q.data.do === "roll") {
         const a = q.data;
-        const body = { kind: "boon", what: a.name, forName: a.who, dice: a.dice, ends: a.ends };
+        if (a.do === "grant" && a.bearer) {
+          const own = (await env.DB.prepare("SELECT id, owner FROM characters WHERE id IN (?, ?)").bind(a.character, a.bearer).all<{ id: string; owner: string }>()).results ?? [];
+          const who = own.find((x) => x.id === a.character)?.owner;
+          // The DM has it on the map already.
+          if (!who || who === u.email || own.some((x) => x.id === a.bearer && x.owner === who)) return { ok: true, value: { asks: [], why: "" } };
+        }
+        const body = a.do === "grant" ? { kind: "boon", what: a.name, forName: a.who, dice: a.dice, ends: a.ends, ...(a.by ? { by: a.by } : {}) } : { kind: "boon", what: a.name, forName: a.who, dice: "1d20", ends: [], save: { ability: a.ability, dc: a.dc, bonus: a.bonus, ...(a.mode ? { mode: a.mode } : {}), ...(a.why ? { why: a.why } : {}) } };
         const res = await answer(new Request("https://companion/api/asks", { method: "POST", body: JSON.stringify({ from: `m:hz-${a.area}`, target: a.character, campaign: name, name: a.name, kind: "boon", body }) }), env, { email: u.email, admin: true });
         const said = (await res.json()) as { ask?: { id: string; deadline: number }; error?: string };
         return { ok: true, value: said.ask ? { asks: [stands(said.ask)] } : { asks: [], why: said.error ?? "The Companion didn't ask." } };

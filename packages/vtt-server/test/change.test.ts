@@ -245,4 +245,19 @@ describe("Twilight Sanctuary: whose sphere it is picks", () => {
     expect((await phone(ELENI, "POST", `/api/asks/${id}/answer`, { side: "target", answer: { used: [], boon: { temp: 9 } } })).data.accepted).toBe(false);
     expect((await tabletop.hazard!(ELENI, red, grant)).ok).toBe(false);
   });
+  it("the one who stood in it may roll too: not twice to one person, and not the DM's", async () => {
+    await phone(DM, "PUT", "/api/admin/campaigns/Red/active", { active: true });
+    const asks = async (bearer: string) => ((r) => (r.ok ? r.value.asks.length : -1))(await tabletop.hazard!(DM, red, { ...grant, by: "Reborn", bearer }));
+    expect(await asks("beren")).toBe(0);
+    expect(await asks("nobody")).toBe(1);
+    expect((await phone(ELENI, "GET", "/api/asks")).data.asks).toMatchObject([{ kind: "boon", body: { by: "Reborn" } }]);
+  });
+  it("a save for a creature of theirs is theirs to roll", async () => {
+    await phone(DM, "PUT", "/api/admin/campaigns/Red/active", { active: true });
+    const r = await tabletop.hazard!(DM, red, { do: "roll", area: grant.area, name: "Web", character: "beren", who: "Wolf", ability: "dex", dc: 13, bonus: 2, mode: "disadvantage", why: "restrained" });
+    const id = r.ok ? r.value.asks[0]!.id : "";
+    expect((await phone(ELENI, "GET", "/api/asks")).data.asks).toMatchObject([{ id, kind: "boon", body: { forName: "Wolf", save: { ability: "dex", dc: 13, bonus: 2, mode: "disadvantage" } } }]);
+    await phone(ELENI, "POST", `/api/asks/${id}/answer`, { side: "target", answer: { used: [], boon: { saved: true, text: "12 + 2 = 14" } } });
+    expect(await tabletop.hazard!(DM, red, { do: "look", ids: [id] })).toMatchObject({ value: { asks: [{ over: true, boon: { saved: true, text: "12 + 2 = 14" } }] } });
+  });
 });

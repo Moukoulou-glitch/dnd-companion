@@ -63,6 +63,27 @@ describe("3a: what each one at the table gets", () => {
     expect(r.last(lyra)).toEqual({ type: "asked" });
     expect(bo.got.length).toBe(before);
   });
+  it("a spell that wants a place: told to its caster's player alone, set down by them alone, through one page of the DM's", () => {
+    const r = room();
+    const [dm, lyra, bo, screen] = [r.sit({ dm: true, look: r.mill.id }), r.sit({ characters: ["lyra"] }), r.sit({ characters: ["bo"] }), r.sit({ screen: true })];
+    const offers = [{ key: "op1", name: "Fireball", reach: 150, area: { shape: "sphere" as const, size: 20, color: "#ff0000", label: "Fireball - Lyra" } }];
+    const had = [bo.got.length, screen.got.length];
+    r.say(dm, { type: "offer", to: "lyra", offers });
+    expect(r.last(lyra)).toEqual({ type: "offers", of: "lyra", offers });
+    // A player offers nothing, and sets down nothing of someone else's.
+    r.say(bo, { type: "offer", to: "lyra", offers });
+    const before = dm.got.length;
+    r.say(bo, { type: "put", of: "lyra", key: "op1", at: { x: 1, y: 2 } });
+    r.say(screen, { type: "put", of: "lyra", key: "op1", at: { x: 1, y: 2 } });
+    expect(dm.got.length).toBe(before);
+    r.say(lyra, { type: "put", of: "lyra", key: "op1", at: { x: 1, y: 2 } });
+    expect(r.last(dm)).toEqual({ type: "put", of: "lyra", key: "op1", at: { x: 1, y: 2 } });
+    expect([bo.got.length, screen.got.length]).toEqual(had);
+    // Went off: for the DM's page, and it's no word of a hit.
+    r.live.struck({ id: "a", from: "lyra", to: "m:1", kind: "save", made: true, what: "Fireball" });
+    expect(dm.got.map((g) => FromRoom.parse(JSON.parse(g))).some((m) => m.type === "went" && m.from === "lyra" && m.what === "Fireball")).toBe(true);
+    expect([...lyra.got, ...bo.got].join("")).not.toContain('"went"');
+  });
   it("a player: the scene shown, without what the DM keeps", () => {
     const r = room();
     const lyra = r.add(r.mill, { character: "lyra", x: 5 });

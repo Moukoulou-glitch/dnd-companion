@@ -330,10 +330,10 @@ export function monsterDamage(m: { hp?: number; temp?: number; form?: { was: { h
 }
 
 /** How hurt it is, as players see it (the server's own words). */
-export function healthOf(hp: number, max: number): string {
+export function healthOf(hp: number, max: number, /** Its temporary hit points took some of it. */ grazed = false): string {
   const m = Math.max(1, max);
   if (hp <= 0) return "down";
-  if (hp >= m) return "unhurt";
+  if (hp >= m) return grazed ? "grazed" : "unhurt";
   if (hp <= m / 4) return "near death";
   if (hp <= m / 2) return "bloodied";
   return "hurt";

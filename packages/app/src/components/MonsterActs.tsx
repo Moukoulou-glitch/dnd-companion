@@ -1053,7 +1053,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   // Careful Spell: it succeeds, no roll. Heightened Spell: disadvantage on the roll.
-  const rollSave = () => (b.kind !== "save" ? undefined : b.careful ? { total: 0, natural: 0, d20s: [], success: true, text: "Careful Spell: succeeds automatically" } : monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell, disadvantage: !!b.heightened }, m.conditions ?? [], Math.random, m.effects ?? []));
+  const rollSave = () => (b.kind !== "save" ? undefined : b.careful ? { total: 0, natural: 0, d20s: [], success: true, text: "Careful Spell: succeeds automatically" } : monsterSave(ms, b.ability, b.dc, { magical: !!b.magical, spell: !!b.spell, disadvantage: !!b.heightened || !!b.hindered }, m.conditions ?? [], Math.random, m.effects ?? []));
   const [save, setSave] = useRolled(`${a.id}:save`, rollSave);
   const dmgOf = (parts: { amount: number; type?: string }[]) => damageOnMonster(parts, ms, { magical: !!(b as { magical?: boolean }).magical, fromSpell: !!(b as { fromSpell?: boolean; spell?: unknown }).fromSpell || !!(b as { spell?: unknown }).spell });
   const dmg = b.kind === "damage" ? dmgOf(b.parts) : undefined;
@@ -1279,6 +1279,7 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
           DC {b.dc} {b.ability.toUpperCase()} save: {save.text}: {save.success ? "saved" : "failed"}.
         </small>
         {b.heightened && !b.careful && <small className="note">Heightened Spell: disadvantage on this save.</small>}
+        {b.hindered && !b.careful && <small className="note">{b.hindered}: disadvantage on this save.</small>}
         {b.damage?.length ? <small className="note">Damage {b.damage.map((p) => `${p.amount}${p.type ? ` ${p.type}` : ""}`).join(" + ")}{b.onSuccess === "half" ? ", half on a success" : ", none on a success"}.</small> : null}
         {fxDef?.transform && !turned && (
           <small className="note">{bfx?.form ? `${bfx.form.name} isn't in this device's creatures. ` : ""}Its form: choose it on the monster's page, under Effects, once the save fails.</small>

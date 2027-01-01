@@ -72,7 +72,7 @@ export function MetamagicStep({ spell, level, choices, points, preset = [], onDo
 }
 
 /** Careful Spell (who succeeds automatically) and Heightened Spell (who has disadvantage), among those asked to save. */
-export function MetamagicTargets({ spell, targets, careful, heightened, onDone }: { spell: string; targets: { id: string; name: string }[]; careful?: number; heightened?: boolean; onDone: (r: { careful: string[]; heightened?: string }) => void }) {
+export function MetamagicTargets({ spell, targets, others = [], careful, heightened, onDone }: { spell: string; targets: { id: string; name: string }[]; /** One's own side, not asked: in it as well, they may be kept safe. */ others?: { id: string; name: string }[]; careful?: number; heightened?: boolean; onDone: (r: { careful: string[]; heightened?: string }) => void }) {
   const [safe, setSafe] = useState<string[]>([]);
   const [hard, setHard] = useState<string | undefined>(undefined);
   return (
@@ -83,8 +83,9 @@ export function MetamagicTargets({ spell, targets, careful, heightened, onDone }
           <p className="note">
             Up to {careful} creature{careful === 1 ? "" : "s"}: they succeed on {spell}'s save automatically, no roll.
           </p>
+          {others.length > 0 && <p className="note">Your own side too, if they stand in it: those you pick are asked along with the rest.</p>}
           <div className="choice-grid">
-            {targets.map((t) => (
+            {[...targets.filter((t) => !t.id.startsWith("m:")), ...others, ...targets.filter((t) => t.id.startsWith("m:"))].map((t) => (
               <button
                 key={t.id}
                 className="tag"

@@ -2489,3 +2489,8 @@ span.to-page {
   background: #1f6f63;
   box-shadow: inset 0 -3px 0 var(--teal);
 }
+
+/* A spell of theirs waits for its place: over the Companion's windows too. */
+.notes.over {
+  z-index: 400;
+}

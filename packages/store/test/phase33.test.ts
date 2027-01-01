@@ -65,6 +65,13 @@ describe("Hound of Ill Omen", () => {
     expect(hound(c).summonedBy?.out).toBe(false);
   });
 
+  it("keeps whom it's sent after, and says so on its card", () => {
+    const l = sorcerer(7, "subclass:shadow-magic");
+    l.record("useAction", { action: "hound-of-ill-omen", choice: "m:3|Goblin 3" });
+    expect(l.character.effects.find((e) => e.companion)).toMatchObject({ choice: "m:3|Goblin 3", custom: { name: "Hound of Ill Omen", text: "It's after Goblin 3." } });
+    expect(hound(l).summonedBy?.out).toBe(true);
+  });
+
   it("half a level, rounded down, as an expression", () => {
     const ctx = { pb: 3, level: 7, mods: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 }, classLevels: { "class:sorcerer": 7 } };
     expect(evalExpr("classLevel.class:sorcerer/2", ctx as never)).toEqual([{ kind: "flat", value: 3, label: "Class level ÷ 2, rounded down" }]);

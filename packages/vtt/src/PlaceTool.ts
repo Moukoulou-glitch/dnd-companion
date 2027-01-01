@@ -1,6 +1,7 @@
 import type { Graphics } from "pixi.js";
 import { aimed, aims, lying, placeFor, tidy, type Area, type Bearer } from "./shared/areas";
 import { NO_GRID, snap, type Grid } from "./shared/table";
+import { measure, type Diagonals } from "./shared/measure";
 import type { Corner } from "./shared/walls";
 import type { How, Tool } from "./WallTool";
 
@@ -11,6 +12,8 @@ export interface Placing {
   thing?: number | undefined;
   /** It comes out of its caster: a click says which way. */
   from?: (Bearer & { id: string }) | undefined;
+  /** How far from its caster it may be put: said, never stopped. */
+  reach?: { x: number; y: number; feet: number } | undefined;
 }
 export interface Put {
   x: number;
@@ -23,6 +26,7 @@ export interface Put {
 export class PlaceTool implements Tool {
   what?: Placing | undefined;
   grid: Grid = NO_GRID;
+  how: Diagonals = "five";
   private at?: { p: Corner; how: How } | undefined;
   constructor(private readonly on: { feet(x: number, y: number): number; put(p: Put): void; cancel(): void; redraw(): void }) {}
 
@@ -66,9 +70,12 @@ export class PlaceTool implements Tool {
     const it = this.at && this.where(this.at.p, this.at.how);
     if (!it) return;
     const px = 1 / scale;
+    const r = this.what!.reach;
+    const far = !!r && measure(this.grid, this.how, [{ x: r.x, y: r.y, size: 1 }, { x: it.x, y: it.y }]).whole > r.feet;
+    if (r) g.circle(r.x, r.y, ((r.feet + 2.5) / 5) * this.grid.size).stroke({ color: far ? 0xe0505c : 0xf2d27a, width: 2 * px, alpha: 0.7 });
     if (it.area) {
       const l = lying(it.area, this.grid.size, this.what!.from);
-      const color = parseInt(it.area.color.slice(1), 16);
+      const color = far ? 0xe0505c : parseInt(it.area.color.slice(1), 16);
       (l.circle !== undefined ? g.circle(l.from.x, l.from.y, l.circle) : g.poly(l.corners!)).fill({ color, alpha: 0.28 }).stroke({ color, width: 3 * px });
     }
     if (this.what!.thing) g.circle(it.x, it.y, this.grid.size * 0.32).fill({ color: 0xffffff, alpha: 0.75 }).stroke({ color: 0x0c1018, width: 2 * px });

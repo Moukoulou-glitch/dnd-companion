@@ -300,6 +300,8 @@ export interface CombatEntry {
   ac?: number;
   hp?: number;
   maxHp?: number;
+  /** At full hit points, but its temporary ones took a blow: until it has more of them, or is healed. */
+  grazed?: boolean;
   temp?: number;
   conditions?: string[];
   /** M2: effects on it (Bless, Bane, Slow, the DM's own): what they change on its rolls and AC, and rounds left. */
@@ -483,7 +485,8 @@ export function healthState(e: CombatEntry): string {
   const hp = e.hp ?? 0;
   const max = Math.max(1, e.maxHp ?? 1);
   if (hp <= 0) return "down";
-  if (hp >= max) return "unhurt";
+  // Only its temporary hit points took it: something got through, and it isn't hurt yet.
+  if (hp >= max) return e.grazed ? "grazed" : "unhurt";
   if (hp <= max / 4) return "near death";
   if (hp <= max / 2) return "bloodied";
   return "hurt";
@@ -1487,6 +1490,9 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             if (hp !== undefined && was > 0 && e.hp === 0) lines.push(["down", `${e.name} is down: prone, unconscious, and it drops what it's holding.`]);
             if (hp !== undefined && was === 0 && (e.hp ?? 0) > 0) lines.push(["up", `${e.name} is back up.`]);
             const temp = int(p.temp, 0, 5000);
+            // Damage is told with its hit points; a number only put right isn't.
+            if (temp !== undefined && hp !== undefined && temp < (e.temp ?? 0) && hp >= was) e.grazed = true;
+            else if ((temp !== undefined && temp > (e.temp ?? 0)) || (hp !== undefined && hp > was)) delete e.grazed;
             if (temp !== undefined) e.temp = temp;
             if (Array.isArray(p.conditions)) e.conditions = (p.conditions as unknown[]).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])).slice(0, 20);
             // At 0 hit points it drops prone, unconscious (PHB p. 197; the DM may take them off). Up again it wakes, still prone.

@@ -31,6 +31,8 @@ export interface Fire {
   heard(m: { to: string; what: string }): void;
   /** By hand. */
   light(area: string, cells: Cell[], by: string): void;
+  /** A spell aimed there went off. */
+  went(area: Area): void;
   yes(id: string): void;
   undo(id: string): void;
   spread(area: string, on: boolean): void;
@@ -102,7 +104,8 @@ export function useFire(o: { campaign: string; scene: string; ready: boolean; to
     for (const f of fresh.current) {
       const fire = isFire(f);
       const wind = isWind(f);
-      if (!fire && !wind) continue;
+      // Aimed: it burns when it goes off, and not before.
+      if ((!fire && !wind) || f.aim) continue;
       for (const a of fresh.current) {
         if (a.id === f.id || !(fire ? burnsFor(a) : isGas(a))) continue;
         const cells = overlapped(a, f, o.cell, bearer(a), bearer(f)).filter((c) => !a.fire?.some((x) => x[0] === c[0] && x[1] === c[1]));
@@ -179,6 +182,10 @@ export function useFire(o: { campaign: string; scene: string; ready: boolean; to
     notes,
     heard,
     light,
+    went: (f) => {
+      if (!first.current || !isFire(f)) return;
+      for (const a of fresh.current) if (a.id !== f.id && burnsFor(a)) light(a.id, overlapped(a, f, now.current.cell, bearer(a), bearer(f)), bare(f.label ?? "") || "Fire");
+    },
     yes: (id) => {
       const n = of(id);
       drop(id);

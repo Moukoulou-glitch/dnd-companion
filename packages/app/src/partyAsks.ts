@@ -35,6 +35,8 @@ export interface AskSave {
   careful?: boolean;
   /** Heightened Spell: disadvantage on this, its first save against the spell. */
   heightened?: boolean;
+  /** Something else gives disadvantage on it: what (a Hound of Ill Omen beside its target). */
+  hindered?: string;
   /** Its damage can't take them below this many hit points (Harm: 1). */
   floor?: number;
   /** On a failure, their hit point maximum drops by the damage taken, for a time (Harm: an hour, a disease). */
@@ -149,6 +151,10 @@ export interface AskBoon {
   dice: string;
   /** What charms or frightens it, by name. */
   ends: string[];
+  /** Whose sphere it is, when it's the one who stood in it that's asked: theirs to roll as well. */
+  by?: string;
+  /** A save instead, by a creature of theirs that has no sheet of its own (a summoned wolf in a Web). */
+  save?: { ability: Ability; dc: number; bonus: number; mode?: "advantage" | "disadvantage"; why?: string };
 }
 
 export type AskBody = AskSave | AskAttack | AskDamage | AskNotice | AskHelp | AskBoon;
@@ -163,7 +169,7 @@ export interface AskUsed {
 
 export interface AskAnswer {
   /** What was granted (Twilight Sanctuary): temporary hit points, or the charm or fright that ends. */
-  boon?: { temp?: number; end?: string };
+  boon?: { temp?: number; end?: string; saved?: boolean; text?: string };
   /** Rolled by the app (the time ran out). */
   auto?: boolean;
   /** The save, as rolled. */
