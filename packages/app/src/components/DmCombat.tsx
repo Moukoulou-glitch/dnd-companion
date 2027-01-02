@@ -7,7 +7,7 @@ import { registry } from "../content";
 import type { Ability } from "@dnd/schema";
 import { rollOrThrow } from "../dice/quick";
 import { rechargeAt, TextList } from "./Shapes";
-import { concentrationSave, kindName, legendaryResistance, lrLeftOf, monsterDamage, monsterSheet, trueName } from "../monsterAsks";
+import { concentrationSave, kindName, legendaryResistance, lrLeftOf, monsterDamage, monsterSheet, saveInText, trueName } from "../monsterAsks";
 import { buildSummary, pcPart, type CombatSummary as FightSummary, type LogEntry } from "../fightSummary";
 import { CombatLogView, PartySummary } from "./PartySummary";
 import { GroupRoll, heldNoMore, MonsterEffects, MonsterRolls } from "./MonsterRolls";
@@ -15,7 +15,7 @@ import { StatBlockEditor } from "./StatBlockEditor";
 import { loadDmCreatures } from "../dmCreatures";
 import { MonsterActs, MonsterIncoming, type DmTools, type MonsterAsks } from "./MonsterActs";
 import { DmSend } from "./DmSend";
-import { answerTurnEnd, bareName, costNow, legendaryOptions, noteTurns, stillToAsk, useTurnEnds, type LegendaryOption } from "../legendaryTurns";
+import { answerTurnEnd, bareName, payLegendary, costNow, legendaryOptions, noteTurns, stillToAsk, useTurnEnds, type LegendaryOption } from "../legendaryTurns";
 import type { AdminCampaign } from "../cloud";
 
 const api = new AdminApi();
@@ -218,7 +218,7 @@ export function LegendaryAsk({ e, x, endedName, run, onMonster, done }: { e: Enc
   // began), so the one it takes now, just before, costs it nothing it would keep.
   const ownTurnNext = e.turn === x.key;
   const left = x.laLeft ?? 0;
-  const [used, setUsed] = useState<{ name: string; attack?: string } | null>(null);
+  const [used, setUsed] = useState<{ name: string; attack?: string; save?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const use = async (o?: LegendaryOption) => {
     const cost = o ? costNow(o, x.hp ?? 0) : 1;
@@ -231,21 +231,25 @@ export function LegendaryAsk({ e, x, endedName, run, onMonster, done }: { e: Enc
     // An attack of its own by that name (Claw → Claws, Bite): rolled from the creature.
     const low = name.toLowerCase();
     const atk = low ? def?.actions?.find((a) => a.attack && (a.name.toLowerCase().startsWith(low) || low.startsWith(a.name.toLowerCase().replace(/s$/, "")))) : undefined;
-    if (atk) setUsed({ name, attack: atk.name });
+    // One that asks a save: from its own page, paid already.
+    if (o && saveInText(o.text)) {
+      payLegendary(e, x.key, o.name);
+      setUsed({ name, save: true });
+    } else if (atk) setUsed({ name, attack: atk.name });
     else done();
   };
   if (used)
     return (
       <div className="lr-ask legendary-ask">
         <p>
-          <b>{trueName(x)}</b>: {used.name}. Roll the {used.attack} attack from {trueName(x)}.
+          <b>{trueName(x)}</b>: {used.name}. {used.save ? `Ask its save from ${trueName(x)}: it's paid for already.` : `Roll the ${used.attack} attack from ${trueName(x)}.`}
         </p>
         <div className="enc-actions">
           <button className="big primary" onClick={() => {
             done();
             onMonster(x.key);
           }}>
-            Open {trueName(x)}: {used.attack}
+            Open {trueName(x)}: {used.attack ?? used.name}
           </button>
           <button className="big" onClick={done}>
             Done
@@ -473,6 +477,13 @@ function EncounterCard({ e, run, look, onAdd, onMonster, onSheet, onSend, tools,
       {lairNow && (
         <p className="warn lair-now">
           Initiative 20: the lair acts (before {turnName}).{" "}
+          {e.order
+            .filter((x) => x.kind === "monster" && (x.hp ?? 0) > 0 && x.creature && registry.find(x.creature, "creature")?.lair)
+            .map((x) => (
+              <button key={x.key} className="link" onClick={() => onMonster(x.key)}>
+                {trueName(x)}
+              </button>
+            ))}{" "}
           <button className="link" onClick={() => setLairNow(false)}>
             Done
           </button>

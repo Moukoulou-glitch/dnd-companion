@@ -835,7 +835,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pa.versions]);
   // C3: what the DM's Combat page uses to act on players' characters (their sheets, and changes sent to them).
-  const dmTools = useMemo<DmTools>(() => ({ sheet: (id) => live.current.dmSheet(id) as Promise<TargetSheet | undefined>, raw: (id) => live.current.dmRaw(id), send: (ids, ops) => live.current.dmSend(ids, ops as never) }), []);
+  const dmTools = useMemo<DmTools>(() => ({ sheet: (id) => live.current.dmSheet(id) as Promise<TargetSheet | undefined>, raw: (id) => live.current.dmRaw(id), character: (id) => live.current.dmCharacter(id), send: (ids, ops) => live.current.dmSend(ids, ops as never) }), []);
   // P1: what the monsters ask and are asked, followed on every page while a combat runs (one player's time running
   // out is seen to wherever the DM is), and shown at the top.
   const ma = useMonsterAsks(isDm && encs.encounters.length > 0 ? dmTools : undefined);

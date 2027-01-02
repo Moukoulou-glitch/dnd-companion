@@ -386,6 +386,13 @@ export function StatBlockView({ c }: { c: CreatureDef }) {
           {acts("", c.legendary.actions)}
         </>
       )}
+      {c.lair && (
+        <>
+          <h4 className="stat-head">Lair Actions</h4>
+          <p>{c.lair.text || "On initiative count 20 (losing ties), it can take one lair action; not the same one two rounds in a row."}</p>
+          {acts("", c.lair.actions)}
+        </>
+      )}
     </div>
   );
 }

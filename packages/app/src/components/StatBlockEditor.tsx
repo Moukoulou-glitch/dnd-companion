@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ABILITIES, ABILITY_NAMES, DamageType, type Ability, type CreatureAction, type CreatureDef } from "@dnd/schema";
 import { deleteDmCreature, newDmCreatureId, saveDmCreature } from "../dmCreatures";
 
-type Kind = "traits" | "actions" | "bonusActions" | "reactions" | "legendary";
+type Kind = "traits" | "actions" | "bonusActions" | "reactions" | "legendary" | "lair";
 interface Line {
   name: string;
   text: string;
@@ -74,10 +74,11 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
     tags: listText(start?.tags),
     laCount: String(start?.legendary?.count ?? 3),
     laText: start?.legendary?.text ?? "",
+    lairText: start?.lair?.text ?? "",
   }));
   const [abilities, setAbilities] = useState<Record<Ability, string>>(() => Object.fromEntries(ABILITIES.map((a) => [a, String(start?.abilities[a] ?? 10)])) as Record<Ability, string>);
   const [saves, setSaves] = useState<Record<Ability, string>>(() => Object.fromEntries(ABILITIES.map((a) => [a, start?.saves?.[a] !== undefined ? String(start.saves[a]) : ""])) as Record<Ability, string>);
-  const [parts, setParts] = useState<Record<Kind, Line[]>>(() => ({ traits: linesOf(start?.traits), actions: linesOf(start?.actions), bonusActions: linesOf(start?.bonusActions), reactions: linesOf(start?.reactions), legendary: linesOf(start?.legendary?.actions) }));
+  const [parts, setParts] = useState<Record<Kind, Line[]>>(() => ({ traits: linesOf(start?.traits), actions: linesOf(start?.actions), bonusActions: linesOf(start?.bonusActions), reactions: linesOf(start?.reactions), legendary: linesOf(start?.legendary?.actions), lair: linesOf(start?.lair?.actions) }));
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const field = (k: keyof typeof f, label: string, type = "text") => (
@@ -109,6 +110,7 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
     const bonus = parts.bonusActions.flatMap((l) => (act(l) ? [act(l)!] : []));
     const reactions = parts.reactions.flatMap((l) => (act(l) ? [act(l)!] : []));
     const legendary = parts.legendary.flatMap((l) => (act(l) ? [act(l)!] : []));
+    const lair = parts.lair.flatMap((l) => (act(l) ? [act(l)!] : []));
     const tags = [...new Set(toList(f.tags).map((t) => t.slice(0, 40)))].slice(0, 20);
     return {
       id: mineAlready ? start!.id : newDmCreatureId(),
@@ -135,6 +137,7 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
       ...(bonus.length ? { bonusActions: bonus } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(legendary.length ? { legendary: { count: Math.min(10, Math.max(1, n(f.laCount) || 3)), ...(f.laText.trim() ? { text: f.laText.trim() } : {}), actions: legendary } } : {}),
+      ...(lair.length ? { lair: { ...(f.lairText.trim() ? { text: f.lairText.trim() } : {}), actions: lair } } : {}),
       ...(tags.length ? { tags } : {}),
     } as CreatureDef;
   };
@@ -254,6 +257,8 @@ export function StatBlockEditor({ start, back, saved }: { start?: CreatureDef; b
       <div className="form-grid">{field("laCount", "Legendary actions a round", "number")}</div>
       {field("laText", "How they work (left empty: the usual words)")}
       {section("legendary", "Legendary actions", true)}
+      {field("lairText", "How its lair works (left empty: the usual words)")}
+      {section("lair", "Lair actions", true)}
       {err && <p className="warn">{err}</p>}
       <div className="enc-actions">
         <button className="big" onClick={back}>

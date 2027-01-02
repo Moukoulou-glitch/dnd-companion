@@ -320,6 +320,8 @@ export interface CombatEntry {
   laMax?: number;
   laLeft?: number;
   concentration?: string;
+  /** Its spells: slots used by level ("slot:3"), and uses of those it has so many times a day ("day:darkness"). */
+  spent?: Record<string, number>;
   /** R1: in another creature's form (Polymorph): `creature` and the numbers above are the form's, `was` its own. */
   form?: MonsterForm;
 }
@@ -327,9 +329,9 @@ interface MonsterForm {
   name: string;
   /** The effect (its id in `effects`) that holds it: either gone, the other is too. */
   effect?: string;
-  was: Pick<CombatEntry, "creature" | "custom" | "ac" | "hp" | "maxHp" | "recharge" | "lrMax" | "lrUsed" | "laMax" | "laLeft">;
+  was: Pick<CombatEntry, "creature" | "custom" | "ac" | "hp" | "maxHp" | "recharge" | "lrMax" | "lrUsed" | "laMax" | "laLeft" | "spent">;
 }
-const FORM_KEPT = ["creature", "custom", "ac", "hp", "maxHp", "recharge", "lrMax", "lrUsed", "laMax", "laLeft"] as const;
+const FORM_KEPT = ["creature", "custom", "ac", "hp", "maxHp", "recharge", "lrMax", "lrUsed", "laMax", "laLeft", "spent"] as const;
 /** R1: it takes a form: its own numbers are kept (once: a form changed for another keeps the first ones), the form's stand. */
 function takeForm(e: CombatEntry, v: Record<string, unknown>): boolean {
   const name = short(v.name, 60);
@@ -950,7 +952,8 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     // C4: a character's attack, spell or damage on a monster in their campaign's combat: the DM settles it.
     let target: { id: string; owner: string; name: string; tags: string | null } | null = null;
     if (targetId.startsWith("m:")) {
-      if (from.id.startsWith("m:")) return fail(400, "A monster doesn't ask another.");
+      // One monster's breath catches another: a save, which the DM settles as any other on it.
+      if (HAZARD_ID.test(from.id) || (from.id.startsWith("m:") && body.value.kind !== "save")) return fail(400, "A monster asks another for a save, nothing else.");
       const mon = await monsterInCombat(env, targetId);
       if (!mon || mon.entry.kind !== "monster") return fail(404, "That monster isn't in a combat.");
       if ((mon.entry.hp ?? 0) <= 0) return fail(409, `${mon.entry.name} is down.`);
@@ -963,7 +966,8 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     const ask = body.value.body;
     // A monster asks for an attack's answer, a save, damage's answer, or a party member's help for the one it attacks.
     if (HAZARD_ID.test(from.id) && ((kind !== "save" && kind !== "boon") || target.id.startsWith("m:"))) return fail(400, "An area asks a character for a save, nothing else.");
-    if (kind === "boon" && !HAZARD_ID.test(from.id)) return fail(400, "Only the map asks for that.");
+    // A monster asks for a summoned creature's save too: of its player, who rolls for it.
+    if (kind === "boon" && !HAZARD_ID.test(from.id) && !(from.id.startsWith("m:") && !target.id.startsWith("m:") && ask && typeof ask === "object" && (ask as { save?: unknown }).save)) return fail(400, "Only the map asks for that.");
     if (from.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage" && kind !== "help" && kind !== "boon") return fail(400, "Only an attack, a save, damage or a helper's reaction goes from a monster.");
     if (target.id.startsWith("m:") && kind !== "attack" && kind !== "save" && kind !== "damage") return fail(400, "Only an attack, a save or damage goes between a character and a monster.");
     // Friendly fire off: an attack or forced save from one character on another is refused, the DM's own characters'
@@ -973,7 +977,8 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     const id = crypto.randomUUID();
     // A helper's moment to step in is short (12 seconds from when their prompt appears), so the attack isn't held up;
     // until it appears, only long enough for their app to fetch it.
-    const deadline = now + (kind === "help" ? HELP_REACH_SECONDS : ASK_SECONDS) * 1000;
+    // A summoned creature's save waits behind its player's own, asked at the same time: longer.
+    const deadline = now + (kind === "help" ? HELP_REACH_SECONDS : kind === "boon" && !HAZARD_ID.test(from.id) ? 60 : ASK_SECONDS) * 1000;
     // Moves made already (the attack roll, when there was nothing to ask before it), stamped here.
     const first = Array.isArray(body.value.moves) ? (body.value.moves as unknown[]).slice(0, 3).map((m) => ({ ...(m as object), side: "from", at: now })) : [];
     const moves = JSON.stringify(first);
@@ -1568,6 +1573,21 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
             }
             if (p.concentration === null) delete e.concentration;
             else if (short(p.concentration, 80)) e.concentration = short(p.concentration, 80)!;
+            // What it held on other monsters ends with it, as a character's does.
+            if (p.concentration === null || short(p.concentration, 80)) for (const x of letGo(entries, e.key, e.concentration)) lines.push(["note", `${x.name}: ${x.what.join(", ")} ends with ${e.name}'s concentration.`]);
+            // A count of one of its slots or uses; 0: all there again. `spent: null`: a long rest.
+            if (p.spent === null) delete e.spent;
+            else if (p.spent && typeof p.spent === "object" && !Array.isArray(p.spent)) {
+              const next = { ...e.spent };
+              for (const [k, v] of Object.entries(p.spent as Record<string, unknown>).slice(0, 40)) {
+                const n = int(v, 0, 20);
+                if (n === undefined || !/^(?:slot:[1-9]|day:[^"\\]{1,60})$/.test(k)) continue;
+                if (n) next[k] = n;
+                else delete next[k];
+              }
+              if (Object.keys(next).length && Object.keys(next).length <= 60) e.spent = next;
+              else if (!Object.keys(next).length) delete e.spent;
+            }
           }
         }
         // The turn of one taken out moves on first.

@@ -7,8 +7,12 @@ import { AdminApi, Cloud, MessagesApi, type EncounterEntry, type Encounter, type
 import { conditionsOf, effectOnMonster, formOf, givenBy, leftBy, spent, without } from "../monsterEffects";
 import { registry } from "../content";
 import { durationTimer, riderOf } from "@dnd/engine";
-import { ASK_GRACE_MS, beforeMoves, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
+import { ASK_GRACE_MS, beforeMoves, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskBoon, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
 import { SaveChange } from "./SaveChange";
+import { besideId, besideRef, isThing, ownerOf } from "@dnd/vtt-contract";
+import { besideFacts, besideMode, besideOps, besideRoll } from "../besideSaves";
+import { bareName, costNow, legendaryPaid } from "../legendaryTurns";
+import { casterLevel, costOf, dayKey, diceAt, levelsFor, magicOf, slotKey, slotsLeft } from "../monsterMagic";
 import { diceOf, multiattackCount, thrownRng } from "../monsterDice";
 import {
   changeSave,
@@ -35,6 +39,7 @@ import {
   autoMove,
   CONDITION_IDS,
   conditionsInText,
+  choosy,
   coversGround,
   plainName,
   statSaves,
@@ -56,6 +61,20 @@ import {
 
 const api = new Cloud();
 const table = new MessagesApi();
+/** How many are left of a level's slots, or of a spell's uses: one taken, or given back. */
+function Uses({ name, left, of, set }: { name: string; left: number; of: number; set: (left: number) => void }) {
+  return (
+    <span className="chip uses">
+      <button aria-label={`${name}: one used`} disabled={left <= 0} onClick={() => set(left - 1)}>
+        −
+      </button>
+      {name}: {left}/{of}
+      <button aria-label={`${name}: one back`} disabled={left >= of} onClick={() => set(left + 1)}>
+        +
+      </button>
+    </span>
+  );
+}
 /** What takes off a character what a monster's concentration held on them. */
 const heldOff = (h: { instanceId: string; also?: string[] }) => [h.instanceId, ...(h.also ?? [])].map((instanceId) => ({ type: "removeEffect", payload: { instanceId } }));
 
@@ -63,6 +82,8 @@ const heldOff = (h: { instanceId: string; also?: string[] }) => [h.instanceId, .
 export interface DmTools {
   /** `version`: the account's newest: one read before at that version isn't read again. */
   sheet: (id: string, version?: number) => Promise<TargetSheet | undefined>;
+  /** A character as it stands: who's beside it is read from it. */
+  character?: (id: string) => Promise<Character | undefined>;
   /** C5b: a character's snapshot and operations (the combat summary replays them). */
   raw?: (id: string) => Promise<{ snapshot: Character; ops: Operation[] } | undefined>;
   send: (ids: string[], ops: { type: never; payload: Record<string, unknown> }[]) => Promise<{ sent: string[]; failed: string[] }>;
@@ -83,6 +104,8 @@ interface Kept {
   saveText?: string;
   /** C5b: written in the combat log. */
   logged?: boolean;
+  /** A summoned creature's save, asked of its player: what comes of it is put on their sheet by this browser, once. */
+  beside?: { owner: string; ref: string; body: AskSave; immune: string[]; done?: boolean };
   /**
    * A condition the monster's save puts on a character, held by its concentration: which spell, which effect on
    * whom; `landed` once the save failed, `released` once its concentration ended it.
@@ -109,7 +132,11 @@ function writeKept(k: Record<string, Kept>) {
 /** What's kept here with what another open copy of the app has kept since. */
 function both(here: Record<string, Kept>): Record<string, Kept> {
   const all = readKept();
-  for (const [id, k] of Object.entries(here)) all[id] = { ...all[id], ...k };
+  for (const [id, k] of Object.entries(here)) {
+    // Done once is done, though this copy hasn't heard.
+    const done = all[id]?.beside?.done;
+    all[id] = { ...all[id], ...k, ...(done && k.beside ? { beside: { ...k.beside, done } } : {}) };
+  }
   return all;
 }
 
@@ -195,6 +222,8 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   );
   const step = useCallback(
     async (a: Ask, now: number) => {
+      // Another monster's save is the DM's to settle; a summoned creature's is asked of its player.
+      if (a.targetId.startsWith("m:") || a.kind === "boon") return;
       const what = dmStep(a, now, ASK_GRACE_MS);
       if (what === "none" || moving.current.has(`${a.id}:${a.seq ?? 0}`)) return;
       moving.current.add(`${a.id}:${a.seq ?? 0}`);
@@ -239,6 +268,64 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [keep, move, sheetOf, tools, spendOn],
   );
+  /** What a summoned creature's save came to, onto its player's sheet: once, whichever copy of the app gets there first. */
+  const landBeside = useCallback(
+    async (a: Ask) => {
+      const saved = (a.answer as { boon?: { saved?: boolean } } | undefined)?.boon?.saved;
+      if (saved === undefined || !tools) return;
+      const go = async () => {
+        // As it's written, not as this copy last knew it: another may have done it since.
+        const k = (readKept()[a.id] ?? keptRef.current[a.id])?.beside;
+        if (!k || k.done) return;
+        const mark = (done: boolean) => {
+          const now = both(keptRef.current);
+          now[a.id] = { ...now[a.id], beside: { ...k, done } };
+          writeKept(now);
+          keptRef.current = now;
+          keep(a.id, { beside: { ...k, done } });
+        };
+        mark(true);
+        const ops = besideOps(k.ref, k.body, saved, k.immune);
+        const r = ops.length ? await tools.send([k.owner], ops as never) : undefined;
+        if (r?.failed.length) mark(false);
+      };
+      if ("locks" in navigator) await navigator.locks.request(`beside ${a.id}`, { ifAvailable: true }, async (lock) => void (lock && (await go())));
+      else await go();
+    },
+    [tools, keep],
+  );
+  /** Rolled here for its player: their time is up, or the DM does it. */
+  const rollBeside = useCallback(async (a: Ask, side: "from" | "target") => {
+    const b = a.body;
+    if (b.kind !== "boon" || !b.save || a.answer || moving.current.has(`${a.id}:beside`)) return;
+    moving.current.add(`${a.id}:beside`);
+    const r = await api.answerAsk(a.id, side, { used: [], boon: besideRoll(b.save), ...(side === "from" ? { auto: true } : {}) });
+    moving.current.delete(`${a.id}:beside`);
+    if (!("error" in r)) merge(r.ask as Ask);
+  }, []);
+  /** A summoned creature or companion has to save: its player is asked to roll for it. What to say of it, when nobody was. */
+  const askBeside = useCallback(
+    async (from: string, id: string, body: AskSave, saveText?: string): Promise<string> => {
+      const owner = ownerOf(id);
+      const ref = besideRef(id);
+      const ch = await tools?.character?.(owner);
+      const f = ch && ref ? besideFacts(ch, registry, ref) : undefined;
+      if (!f || !ref || !tools) return "A summoned creature: it can't be read now, not asked.";
+      if (f.hp <= 0) return `${f.name} is down already.`;
+      const how = besideMode(f, body.ability, !!body.magical);
+      if (how.fails) {
+        const ops = besideOps(ref, body, false, f.immune);
+        const r = ops.length ? await tools.send([owner], ops as never) : undefined;
+        return `${f.name} is ${how.fails}: it fails${r?.failed.length ? " (not sent: the connection?)" : ""}.`;
+      }
+      const r = await api.ask(from, owner, "boon", { kind: "boon", what: body.what, forName: f.name.slice(0, 60), dice: "1d20", ends: [], save: { ability: body.ability, dc: body.dc, bonus: f.saves[body.ability] ?? 0, ...(how.mode ? { mode: how.mode, why: how.why! } : {}) } } satisfies AskBoon, undefined, undefined);
+      if ("error" in r) return `${f.name}: not asked (${r.error}).`;
+      keep(r.ask.id, { beside: { owner, ref, body, immune: f.immune }, ...(saveText ? { saveText } : {}) });
+      merge(r.ask as Ask);
+      return "";
+    },
+    [tools, keep],
+  );
   const refresh = useCallback(async (): Promise<void> => {
     if (busy.current) return void (again.current = true);
     busy.current = true;
@@ -249,7 +336,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       if (r.versions) Object.assign(versions.current, { of: r.versions, at: Date.now() });
       // C3: the monsters' own asks; C4: players' on the monsters (the DM settles those).
       // (A helper's ask, Protection for the one attacked, waits on its own: not listed.)
-      const mine = (r.asks as Ask[]).filter((a) => a.kind !== "help" && a.kind !== "boon" && (a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer)));
+      const mine = (r.asks as Ask[]).filter((a) => a.kind !== "help" && (a.kind !== "boon" || (!a.fromId.startsWith("m:hz-") && !!(a.body as AskBoon).save)) && (a.fromId.startsWith("m:") || (a.targetId.startsWith("m:") && !a.answer)));
       setAsks((was) => {
         // Kept until the DM clears it, though the server stops sending one both sides have seen.
         const ids = new Set(mine.map((a) => a.id));
@@ -260,6 +347,11 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       // A new clock only when it's really off (this runs all over the app now, not on the Combat page alone).
       setSkew((was) => (Math.abs(was - sk) > 500 ? sk : was));
       for (const a of mine) if (a.fromId.startsWith("m:")) void step(a, Date.now() + sk);
+      for (const a of mine) {
+        if (a.kind !== "boon" || !keptRef.current[a.id]?.beside) continue;
+        if (a.answer) void landBeside(a);
+        else if (Date.now() + sk > a.deadline + ASK_GRACE_MS) void rollBeside(a, "from");
+      }
       // C5b: a monster's ask that's over (answered here or on the player's phone): in the combat log, once.
       for (const a of mine) {
         if (!a.fromId.startsWith("m:") || !a.answer || keptRef.current[a.id]?.logged) continue;
@@ -285,7 +377,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         void refresh();
       }
     }
-  }, [step, keep, log, tools]);
+  }, [step, keep, log, tools, landBeside, rollBeside]);
   useEffect(() => {
     // No combat left: nothing waits.
     if (!tools) return setAsks((was) => (was.length ? [] : was));
@@ -409,7 +501,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
     },
     [sheetOf],
   );
-  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release, helpers, spendOn };
+  return { asks, skew, kept, keep, create, move, clear, forget, sheetOf, refresh, send, note, say: setNote, track, log, release, helpers, spendOn, askBeside, rollBeside };
 }
 export type MonsterAsks = ReturnType<typeof useMonsterAsks>;
 
@@ -453,6 +545,11 @@ interface SaveForm {
   more?: { dice: string; type: string }[];
   /** Its area was sent to the map. */
   aimed?: boolean;
+  /** It picks whom it takes: its own side isn't picked by itself. */
+  choosy?: boolean;
+  /** What it takes: legendary actions, or a slot or a use of the spell. `pay`: the DM's tick. */
+  legendary?: { name: string; cost: number };
+  pay?: boolean;
   /** Its condition lasts while the monster concentrates (Hold Person): ends with it. */
   concentrate: boolean;
 }
@@ -492,14 +589,24 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
   /** Who stands in what it's about to do, by the map: picked, as they come and go, till the DM picks otherwise. */
   const caught = useCaught(save?.aimed ? m.key : undefined, save?.name ?? "");
   const byHand = useRef(false);
+  /** Others that save: monsters, by their key, and those beside a character. */
+  const [creatures, setCreatures] = useState<string[]>([]);
+  const magic = useMemo(() => magicOf(registry, only ? undefined : def), [def, !only]);
   const inIt = save?.aimed ? caught?.inside : undefined;
+  /** Everyone else in the combat who may have to save: a steed of somebody's too, when it stands in it. */
+  const around = [
+    ...e.order.flatMap((x): { id: string; name: string }[] => (x.kind === "monster" && x.key !== m.key && (x.hp ?? 0) > 0 ? [{ id: x.key, name: trueName(x) }] : x.kind === "summon" && x.summoner ? (x.members ?? []).map((y) => ({ id: besideId(x.summoner!, y.ref), name: y.name })) : [])),
+  ];
+  for (const id of inIt ?? []) if (besideRef(id) && !isThing(id) && !around.some((x) => x.id === id)) around.push({ id, name: `a creature of ${pcs.find((p) => p.characterId === ownerOf(id))?.name ?? "a player"}'s` });
   useEffect(() => {
-    if (inIt && !byHand.current) setTargets(pcs.filter((p) => inIt.includes(p.characterId!)).map((p) => p.characterId!));
+    if (!inIt || byHand.current) return;
+    setTargets(pcs.filter((p) => inIt.includes(p.characterId!)).map((p) => p.characterId!));
+    setCreatures(inIt.filter((id) => around.some((x) => x.id === id) && !(save?.choosy && id.startsWith("m:"))));
   }, [inIt?.join()]);
-  const others = (inIt ?? []).flatMap((id) => (id === m.key || pcs.some((p) => p.characterId === id) ? [] : [id.startsWith("m:") ? (e.order.find((x) => x.key === id)?.name ?? "a monster") : `a creature of ${pcs.find((p) => id.startsWith(`${p.characterId}~`))?.name ?? "a player"}'s`]));
   /** Not after all: off the map. */
   const unaim = () => void (save?.aimed && table.aim(m.key, save.name, undefined, true));
-  const mine = ma.asks.filter((a) => a.fromId === m.key);
+  // One on another monster is settled at the top, as any on it.
+  const mine = ma.asks.filter((a) => a.fromId === m.key && !a.targetId.startsWith("m:"));
   const now = Date.now() + ma.skew;
   // The seconds left count down while someone has to answer.
   const [, tick] = useState(0);
@@ -691,7 +798,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
   const sendSaves = async () => {
     if (!save) return;
     // L3: no one picked: for someone not in the app (the DM tells them).
-    const picked = targets.length ? targets : [OTHER];
+    const picked = targets.length ? targets : creatures.length ? [] : [OTHER];
     const dc = Math.trunc(Number(save.dc));
     if (!Number.isFinite(dc) || dc < 1) return setSaid("The DC is a number.");
     const rolled = save.dice.trim() ? rollDice(save.dice, Math.trunc(Number(save.bonus)) || 0) : undefined;
@@ -701,15 +808,14 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     const lines: string[] = [];
     // Held by its concentration: the spell it concentrates on (started now, named as the save, when it isn't yet).
     const spell = save.concentrate && (save.condition || save.effect) ? (m.concentration ?? (save.name.trim() || "its spell")) : undefined;
-    if (spell && !m.concentration && patch) await patch({ concentration: spell });
-    for (const id of picked) {
-      if (id === OTHER) {
-        lines.push(`Someone else: a DC ${dc} ${ABILITY_NAMES[save.ability]} save, they roll it${rolled ? `; on a failure ${rolled.amount}${save.type ? ` ${save.type}` : ""} damage${save.onSuccess === "half" ? `, on a success ${Math.floor(rolled.amount / 2)}` : ", none on a success"}` : ""}${save.condition ? `; ${save.condition} on a failure` : ""}.`);
-        continue;
-      }
-      const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
+    const cost = save.pay && save.spell ? costOf(magic, m, { name: save.spell.name, level: registry.find(save.spell.id, "spell")?.level ?? save.spell.level }, save.spell.level) : undefined;
+    const taken = { ...(spell && !m.concentration ? { concentration: spell } : {}), ...(save.pay && save.legendary ? { laLeft: Math.max(0, (m.laLeft ?? 0) - save.legendary.cost) } : {}), ...(cost && cost.left > 0 ? { spent: { [cost.key]: (m.spent?.[cost.key] ?? 0) + 1 } } : {}) };
+    if (patch && Object.keys(taken).length) await patch(taken);
+    if (save.legendary) void ma.log(m.key, { kind: "legendary", text: `${m.name} takes a legendary action: ${save.name}.` });
+    /** The ask, made anew for each: every effect has an id of its own. */
+    const ask = (): AskSave => {
       const rounds = Math.trunc(Number(save.rounds));
-      const body: AskSave = {
+      return {
         kind: "save",
         what: save.name.trim() || "its ability",
         ability: save.ability,
@@ -723,6 +829,14 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
           ? { ...(save.also ? { also: [{ instanceId: crypto.randomUUID(), effect: `condition:${save.also}`, name: save.also[0]!.toUpperCase() + save.also.slice(1), from: m.name, ...(rounds > 0 ? { rounds } : {}) }] } : {}), effect: { instanceId: crypto.randomUUID(), effect: `condition:${save.condition}`, name: save.condition[0]!.toUpperCase() + save.condition.slice(1), from: m.name, ...(rounds > 0 ? { rounds } : {}) } }
           : {}),
       };
+    };
+    for (const id of picked) {
+      if (id === OTHER) {
+        lines.push(`Someone else: a DC ${dc} ${ABILITY_NAMES[save.ability]} save, they roll it${rolled ? `; on a failure ${rolled.amount}${save.type ? ` ${save.type}` : ""} damage${save.onSuccess === "half" ? `, on a success ${Math.floor(rolled.amount / 2)}` : ", none on a success"}` : ""}${save.condition ? `; ${save.condition} on a failure` : ""}.`);
+        continue;
+      }
+      const name = pcs.find((p) => p.characterId === id)?.name ?? "them";
+      const body = ask();
       const made = await ma.create(m.key, id, body);
       if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
       else
@@ -731,6 +845,24 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
           ...(spell && body.effect ? { held: { monster: m.key, spell, instanceId: body.effect.instanceId, ...(body.also ? { also: body.also.map((x) => x.instanceId) } : {}), target: id, targetName: name, effectName: body.effect.name } } : {}),
         });
     }
+    for (const id of creatures) {
+      const name = around.find((x) => x.id === id)?.name ?? "A creature";
+      const body = ask();
+      if (id.startsWith("m:")) {
+        const made = await ma.create(m.key, id, { ...body, ...(spell && body.effect ? { effect: { ...body.effect, concentration: true } } : {}) });
+        if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
+        else if (rolled) ma.keep(made.id, { saveText: rolledText! });
+      } else {
+        const why = await ma.askBeside(m.key, id, body, rolledText);
+        if (why) lines.push(why);
+      }
+    }
+    if (creatures.some((id) => id.startsWith("m:"))) lines.push("The monsters' saves are under \"To settle\".");
+    // The map hears of a save asked of a character or a monster; with none, its area is taken off here.
+    if (save.aimed && !targets.length && !creatures.some((id) => id.startsWith("m:"))) unaim();
+    setCreatures([]);
+    // Picked by the map for this one, not for the next.
+    if (save.aimed && inIt && !byHand.current) setTargets([]);
     setSaid([...lines, rolled ? `Damage on a failure: ${rolledText}${save.onSuccess === "half" ? ` (half on a success: ${Math.floor(total / 2)})` : ""}.` : ""].filter(Boolean).join(" "));
     setSave(null);
   };
@@ -739,10 +871,13 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
   const begin = (x: StatSave) => {
     unaim();
     byHand.current = false;
+    setCreatures([]);
     const aimed = coversGround(x);
+    const more = { aimed, ...(choosy(x) ? { choosy: true } : {}), ...(x.legendary ? { legendary: { name: bareName(x.legendary.name), cost: costNow(x.legendary, m.hp ?? 0) }, pay: !legendaryPaid(e, m.key, x.legendary.name) } : {}) };
     if (x.spell) {
       const s = x.spell;
-      const dice = (t: { atSlot?: Record<string, string> | undefined; atCharacterLevel?: Record<string, string> | undefined } | undefined) => t?.atSlot?.[String(s.level)] ?? Object.values(t?.atCharacterLevel ?? {})[0] ?? "";
+      const level = levelsFor(magic, m, s).now;
+      const caster = casterLevel(def);
       const fx = registry.find(s.id.replace(/^spell:/, "effect:"), "effect");
       const time = durationTimer(s.duration);
       const rounds = time && ("rounds" in time && time.rounds ? time.rounds : "minutes" in time && time.minutes ? time.minutes * 10 : undefined);
@@ -753,19 +888,28 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
         ability: s.save!.ability,
         dc: String(x.dc ?? 13),
         onSuccess: s.save!.onSuccess === "half" ? "half" : "none",
-        dice: ready(dice(s.damage)),
+        dice: ready(diceAt(s.damage, level, caster)),
         type: s.damage?.type ?? s.damage?.typeOptions?.[0] ?? "",
         magical: true,
-        spell: { id: s.id, name: s.name, level: s.level },
+        spell: { id: s.id, name: s.name, level },
+        pay: true,
         ...(fx ? { effect: { id: fx.id, name: fx.name, ...(rounds && rounds <= 1000 ? { rounds } : {}) } } : {}),
-        ...(s.damage?.also?.length ? { more: s.damage.also.flatMap((a) => (ready(dice(a)) ? [{ dice: dice(a), type: a.type }] : [])) } : {}),
+        ...(s.damage?.also?.length ? { more: s.damage.also.flatMap((a) => ((d) => (d ? [{ dice: d, type: a.type }] : []))(ready(diceAt(a, level, caster)))) } : {}),
         concentrate: s.concentration,
-        aimed,
+        ...more,
       });
-    } else fromText(plainName(x.name), x.text, aimed);
+    } else fromText(plainName(x.name), x.text, more);
     if (aimed) void table.aim(m.key, plainName(x.name), x.text || undefined);
   };
-  const fromText = (name: string, text: string, aimed: boolean) => {
+  /** The same spell with another slot: its dice go up. */
+  const atLevel = (level: number) => {
+    const s = save?.spell && registry.find(save.spell.id, "spell");
+    if (!save || !s) return;
+    const caster = casterLevel(def);
+    const ready = (d: string) => (/^[\dd+ ]+$/.test(d) ? d : "");
+    setSave({ ...save, spell: { ...save.spell!, level }, dice: ready(diceAt(s.damage, level, caster)), ...(save.more ? { more: (s.damage?.also ?? []).flatMap((a) => ((d) => (d ? [{ dice: d, type: a.type }] : []))(ready(diceAt(a, level, caster)))) } : {}) });
+  };
+  const fromText = (name: string, text: string, more: Partial<SaveForm>) => {
     const s = saveInText(text)!;
     const [one, two] = conditionsInText(text);
     const dmg = damageInText(text);
@@ -780,15 +924,27 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
       type: dmg[0]?.type ?? "",
       condition: one ?? "",
       ...(two ? { also: two } : {}),
-      aimed,
+      ...more,
     });
   };
 
+  /** Those it has so many times a day. */
+  const days = Object.entries(magic.spells).flatMap(([name, x]) => (x.day ? [[name, x.day] as const] : []));
+  const leftOf = (s: { name: string; level: number }): string => {
+    const l = levelsFor(magic, m, s);
+    const c = costOf(magic, m, s, l.now);
+    if (!c) return "";
+    if (c.key.startsWith("day:")) return ` · ${c.left} of ${c.of} today`;
+    return c.left ? "" : " · no slot left";
+  };
+  const casting = save?.spell && registry.find(save.spell.id, "spell");
+  const price = casting ? costOf(magic, m, casting, save!.spell!.level) : undefined;
+  const levels = casting ? levelsFor(magic, m, casting).all : [];
   if (only)
     return (
       <ul className="asks-under-way">
         {only.map((a) => (
-          <AskLine key={a.id} a={a} k={ma.kept[a.id]} now={now} by={trueName(m)} onDamage={() => void damage(a)} onClear={() => void ma.clear(a.id)} />
+          <AskLine key={a.id} a={a} k={ma.kept[a.id]} now={now} by={trueName(m)} onRoll={() => void ma.rollBeside(a, "target")} onDamage={() => void damage(a)} onClear={() => void ma.clear(a.id)} />
         ))}
       </ul>
     );
@@ -905,10 +1061,28 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
         </div>
       )}
       {saves.map((s) => (
-        <button key={s.name} className="big wide act-btn" onClick={() => begin(s)}>
-          ◎ {plainName(s.name)} <small>DC {s.dc ?? saveInText(s.text)!.dc} {ABILITY_SHORT(s.spell?.save?.ability ?? saveInText(s.text)!.ability)}{s.spell ? ` · spell${s.spell.level ? `, level ${s.spell.level}` : ""}` : ""}</small>
+        <button key={`${s.legendary ? "legendary " : s.lair ? "lair " : ""}${s.name}`} className="big wide act-btn" onClick={() => begin(s)}>
+          ◎ {plainName(s.name)} <small>DC {s.dc ?? saveInText(s.text)!.dc} {ABILITY_SHORT(s.spell?.save?.ability ?? saveInText(s.text)!.ability)}{s.spell ? ` · spell${s.spell.level ? `, level ${s.spell.level}` : ""}${leftOf(s.spell)}` : s.legendary ? ` · legendary, ${costNow(s.legendary, m.hp ?? 0)} of ${m.laLeft ?? 0} left` : s.lair ? " · lair action" : ""}</small>
         </button>
       ))}
+      {(Object.keys(magic.slots).length > 0 || days.length > 0) && (
+        <div className="group monster-slots" role="group" aria-label="Its spells">
+          <p className="sub-head small">Spell slots and uses a day</p>
+          <div className="chips">
+            {Object.entries(magic.slots).map(([l, of]) => (
+              <Uses key={l} name={`Level ${l}`} left={slotsLeft(magic, m, Number(l))} of={of} set={(left) => void patch?.({ spent: { [slotKey(Number(l))]: of - left } })} />
+            ))}
+            {days.map(([name, of]) => (
+              <Uses key={name} name={name[0]!.toUpperCase() + name.slice(1)} left={Math.max(0, of - (m.spent?.[dayKey(name)] ?? 0))} of={of} set={(left) => void patch?.({ spent: { [dayKey(name)]: of - left } })} />
+            ))}
+          </div>
+          {Object.keys(m.spent ?? {}).length > 0 && (
+            <button className="link" onClick={() => void patch?.({ spent: null })}>
+              All back
+            </button>
+          )}
+        </div>
+      )}
       {!save && (
         <button className="link" onClick={() => setSave(blankSave())}>
           + A save (anything else)
@@ -918,8 +1092,8 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
         <div className="save-form group">
           {save.aimed && caught && (
             <p className="note">
-              {inIt ? `On the map: ${targets.length ? "those who stand in it are picked above" : "none of the characters stands in it"}.` : "Place it on the map, and those who stand in it are picked by themselves."}
-              {others.length > 0 && ` In it too: ${others.join(", ")}. Those you settle from their tokens.`}
+              {inIt ? `On the map: ${targets.length ? "those who stand in it are picked" : "none of the characters stands in it"}.` : "Place it on the map, and those who stand in it are picked by themselves."}
+              {save.choosy ? " It takes only whom it chooses: its own side isn't picked." : ""}
             </p>
           )}
           <input className="search" placeholder="What (Fire Breath)" aria-label="What" value={save.name} onChange={(ev) => setSave({ ...save, name: ev.target.value })} />
@@ -984,12 +1158,51 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
               {m.concentration ? `Held by its concentration on ${m.concentration}: ends with it` : "Needs its concentration (it starts concentrating on this): ends with it"}
             </label>
           )}
+          {levels.length > 0 && (
+            <label>
+              Cast at level{" "}
+              <select aria-label="Cast at level" value={save.spell!.level} onChange={(ev) => atLevel(Number(ev.target.value))}>
+                {levels.map((l) => (
+                  <option key={l} value={l}>
+                    {l} ({slotsLeft(magic, m, l)} of {magic.slots[l]} left)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {price && (
+            <label className="check">
+              <input type="checkbox" checked={!!save.pay && price.left > 0} disabled={price.left <= 0} onChange={(ev) => setSave({ ...save, pay: ev.target.checked })} /> {price.left > 0 ? (price.key.startsWith("day:") ? `Counts as one of its ${price.left} left today` : `Takes a slot of level ${save.spell!.level} (${price.left} left)`) : "It has none left of these: you can still ask"}
+            </label>
+          )}
+          {save.legendary && (
+            <label className="check">
+              <input type="checkbox" checked={!!save.pay} onChange={(ev) => setSave({ ...save, pay: ev.target.checked })} /> Takes {save.legendary.cost} of its {m.laLeft ?? 0} legendary action{(m.laLeft ?? 0) === 1 ? "" : "s"} left
+              {save.pay && save.legendary.cost > (m.laLeft ?? 0) ? ": it hasn't that many" : ""}
+            </label>
+          )}
+          {around.length > 0 && (
+            <>
+              <p className="sub-head small">Other creatures that save</p>
+              <div className="chips" role="group" aria-label="Other creatures that save">
+                {around.map((x) => {
+                  const on = creatures.includes(x.id);
+                  return (
+                    <button key={x.id} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => ((byHand.current = true), setCreatures(on ? creatures.filter((y) => y !== x.id) : [...creatures, x.id]))}>
+                      {x.name}
+                      <Distance of={near[x.id]} />
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
           <div className="enc-actions">
-            <button className="big" onClick={() => (unaim(), setSave(null))}>
+            <button className="big" onClick={() => (unaim(), setCreatures([]), setSave(null))}>
               Cancel
             </button>
             <button className="big primary" onClick={() => void sendSaves()}>
-              Ask {targets.length > 1 ? `${targets.length} saves` : "the save"}
+              Ask {targets.length + creatures.length > 1 ? `${targets.length + creatures.length} saves` : "the save"}
             </button>
           </div>
         </div>
@@ -1000,7 +1213,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
           <p className="sub-head">Under way</p>
           <ul className="asks-under-way">
             {mine.map((a) => (
-              <AskLine key={a.id} a={a} k={ma.kept[a.id]} now={now} onDamage={() => void damage(a)} onClear={() => void ma.clear(a.id)} />
+              <AskLine key={a.id} a={a} k={ma.kept[a.id]} now={now} onRoll={() => void ma.rollBeside(a, "target")} onDamage={() => void damage(a)} onClear={() => void ma.clear(a.id)} />
             ))}
           </ul>
         </>
@@ -1010,7 +1223,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
 }
 
 /** One of the monster's asks: waiting on the player (and for how long), or how it came out, with the damage to roll on a hit. */
-function AskLine({ a, k, now, by: whose, onDamage, onClear }: { a: Ask; k: Kept | undefined; now: number; /** Said when it isn't on its own page. */ by?: string; onDamage: () => void; onClear: () => void }) {
+function AskLine({ a, k, now, by: whose, onDamage, onClear, onRoll }: { /** A summoned creature's save, rolled by the DM. */ onRoll?: () => void; a: Ask; k: Kept | undefined; now: number; /** Said when it isn't on its own page. */ by?: string; onDamage: () => void; onClear: () => void }) {
   const b = a.body;
   const done = !!a.answer || a.turn === "done";
   const left = Math.max(0, Math.ceil((a.deadline - now) / 1000));
@@ -1032,8 +1245,13 @@ function AskLine({ a, k, now, by: whose, onDamage, onClear }: { a: Ask; k: Kept 
             <b>{whose}</b> →{" "}
           </>
         )}
-        <b>{a.targetName}</b> · {(b as { what: string }).what}
+        <b>{b.kind === "boon" ? b.forName : a.targetName}</b> · {(b as { what: string }).what}
       </div>
+      {!done && b.kind === "boon" && onRoll && (
+        <button className="link" onClick={onRoll}>
+          Roll it here
+        </button>
+      )}
       {k?.rollText && b.kind === "attack" && <small className="note">Roll: {k.rollText}</small>}
       {k?.saveText && <small className="note">Damage on a failure: {k.saveText}</small>}
       {b.kind === "damage" && k?.damageText && <small className="note">Damage: {k.damageText}</small>}
@@ -1175,6 +1393,8 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
       }
     }
     const health = after.over !== undefined ? healthOf(Math.max(0, (m.form!.was.hp ?? 0) - after.over), m.form!.was.maxHp ?? 1) : healthOf(amount > 0 ? after.hp : hp0, m.maxHp ?? hp0);
+    // Written below: not once more as what its breath came to.
+    if (a.fromId.startsWith("m:")) ma.keep(a.id, { logged: true });
     const done = await ma.move(a, { kind: "pass" }, "done", { used: [], ...answer, health }, "target");
     setBusy(false);
     if (!done) return setErr("Not settled (the connection?). Try again.");
@@ -1189,7 +1409,8 @@ function Incoming({ a, e, m, ma, reload }: { a: Ask; e: Encounter; m: EncounterE
       dmText: [line.dmText, amount > 0 ? `HP ${hp0} → ${after.text}` : "", lost ? `concentration on ${lost} lost` : ""].filter(Boolean).join(" · "),
       data: { from: a.fromId, fromName: a.fromName, to: m.key, toName: m.name, ...(amount > 0 ? { amount } : {}), ...(amount > 0 && hp0 > 0 && after.down ? { kill: true } : {}), ...line.data },
     });
-    ma.forget(a.id);
+    if (a.fromId.startsWith("m:")) await ma.clear(a.id);
+    else ma.forget(a.id);
     await reload();
   };
 

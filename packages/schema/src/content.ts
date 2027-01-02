@@ -693,6 +693,8 @@ export const CreatureDef = z
      * option (its cost in its name: "Bite (Costs 2 Actions)").
      */
     legendary: z.object({ count: z.number().int().min(1).max(10), text: z.string().optional(), actions: z.array(CreatureAction) }).strict().optional(),
+    /** What its lair does, on initiative 20 (losing ties): a line on how it works, and each option. */
+    lair: z.object({ text: z.string().optional(), actions: z.array(CreatureAction) }).strict().optional(),
     /** The DM's own labels for it ("Homebrew", "Ero"), for finding it in the Monsters list. */
     tags: z.array(z.string().min(1).max(40)).max(20).optional(),
   })

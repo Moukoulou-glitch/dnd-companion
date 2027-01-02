@@ -599,7 +599,7 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
       ? ` ${a.targetName} used ${fmt(ans.used)}.`
       : "";
   if (a.body.kind === "notice") return a.body.text;
-  if (a.body.kind === "boon") return `${a.body.what}: ${a.body.forName}.`;
+  if (a.body.kind === "boon") return `${a.body.what}: ${a.body.forName}${ans.boon?.saved === undefined ? "" : ans.boon.saved ? " saves" : " fails its save"}.`;
   // C4: on a DM's monster: hit or miss, saved or not, and how hurt it is; never its AC, its save or its hit points.
   if (a.targetId.startsWith("m:")) {
     const now = ans.health ? ` ${a.targetName} is ${ans.health}.` : "";

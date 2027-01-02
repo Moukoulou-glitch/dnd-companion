@@ -114,6 +114,26 @@ export function costNow(o: LegendaryOption, hp: number): number {
   const m = /below (\d+) hit points,?[^.]*?\bcosts? (\d+) legendary actions?/i.exec(o.text);
   return m && hp < Number(m[1]) ? Math.max(1, Number(m[2])) : o.cost;
 }
+/**
+ * A legendary action taken at the end of a turn, and paid there: asking its save afterwards, in the same turn, doesn't
+ * take it again. Kept in the browser, since a window on the tabletop is another copy of the app.
+ */
+const PAID = "dnd-la-paid";
+const paidFor = (e: Pick<Encounter, "id" | "round" | "turn">, key: string, name: string) => `${e.id}|${e.round}|${e.turn}|${key}|${bareName(name).toLowerCase()}`;
+export function payLegendary(e: Pick<Encounter, "id" | "round" | "turn">, key: string, name: string): void {
+  try {
+    localStorage.setItem(PAID, paidFor(e, key, name));
+  } catch {
+    // Then it's asked for again: the DM sees it, and can take the tick off.
+  }
+}
+export function legendaryPaid(e: Pick<Encounter, "id" | "round" | "turn">, key: string, name: string): boolean {
+  try {
+    return localStorage.getItem(PAID) === paidFor(e, key, name);
+  } catch {
+    return false;
+  }
+}
 /** The option's name without its cost: "Bite (Costs 2 Actions)" → Bite. */
 export const bareName = (n: string) => n.replace(/\s*\(costs?[^)]*\)/i, "").trim();
 

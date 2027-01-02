@@ -401,6 +401,8 @@ export interface EncounterEntry {
   laMax?: number;
   laLeft?: number;
   concentration?: string;
+  /** The DM's view: slots and uses a day it has spent (`slotKey`, `dayKey`). */
+  spent?: Record<string, number>;
   /** R1 (the DM's view): in another creature's form: that creature is `creature` now; `was` is its own. */
   form?: { name: string; effect?: string; was: { creature?: string; ac?: number; hp?: number; maxHp?: number } };
   /** What players see it as (Polymorph). */

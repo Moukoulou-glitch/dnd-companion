@@ -1,5 +1,6 @@
 import { against, againstWhy } from "@dnd/vtt-contract";
 import { ABILITIES, type Ability, type CreatureDef, type SpellDef } from "@dnd/schema";
+import { bareName, legendaryOptions, type LegendaryOption } from "./legendaryTurns";
 import type { Reach } from "./near";
 import type { EffectMods, MonsterEffect } from "./cloud";
 import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions, effectOps, exchangeOptions, hasEvasion, passiveReturns, saveDamage, saveDamageRules, withMove, type Ask, type AskAttack, type AskBody, type AskSave, type Move, type SheetLike } from "./partyAsks";
@@ -147,6 +148,10 @@ export interface StatSave {
   /** One of its spells, at the level it's known at. */
   spell?: SpellDef;
   dc?: number;
+  /** A legendary action: what it costs. */
+  legendary?: LegendaryOption;
+  /** One of its lair's. */
+  lair?: true;
 }
 /** "Breath Weapons … Fire Breath. The dragon exhales… Sleep Breath. The dragon exhales…": each on its own. */
 function apart(name: string, text: string): StatSave[] {
@@ -167,8 +172,14 @@ export function statSaves(def: CreatureDef | undefined, spells: readonly SpellDe
     const lists = x.text.split("\n").filter((l) => l.includes(":")).flatMap((l) => l.slice(l.indexOf(":") + 1).split(",")).map((n) => n.replace(/\([^)]*\)|[*_.]/g, "").trim().toLowerCase().replace(/’/g, "'"));
     return spells.filter((s) => s.save && lists.includes(s.name.toLowerCase()) && words.includes(s.name.toLowerCase().split(" ")[0]!)).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map((s) => ({ name: s.name, text: "", spell: s, dc }));
   });
-  return [...own, ...cast];
+  const more = [
+    ...legendaryOptions(def).flatMap((o): StatSave[] => (saveInText(o.text) ? [{ name: bareName(o.name), text: o.text, legendary: o }] : [])),
+    ...(def?.lair?.actions ?? []).flatMap((x): StatSave[] => (saveInText(x.text) ? [{ name: x.name, text: x.text, lair: true }] : [])),
+  ];
+  return [...own, ...more, ...cast];
 }
+/** "Each creature of its choice": its own side isn't caught unless it wants. */
+export const choosy = (x: Pick<StatSave, "text">) => /\bof (?:its|his|her|their|the [\w' -]{1,40}?'s) choice\b|\beach enemy\b|\bhostile\b/i.test(x.text);
 /** Whether it takes in everyone in a place: worth a shape on the map. */
 export const coversGround = (x: StatSave) => (x.spell ? !!x.spell.area || /\bradius|cone|cube|line\b/i.test(x.spell.range) || /each (?:other )?creature/i.test(x.spell.text.join(" ")) : /\b(?:[5-9]|\d\d+)[- ](?:foot|feet|ft\.?)[- ](?:long )?(?:cone|line|radius|sphere|cube|cylinder)\b|\bline\b[^.]{0,40}?\d+ (?:feet|ft\.?) long/i.test(x.text) || /\beach (?:\w+ ){0,2}creature\b[^.]*? within \d+ f/i.test(x.text));
 

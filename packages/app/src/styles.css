@@ -919,6 +919,25 @@ html.sheet-open .toast {
   border: 1px solid var(--line);
 }
 
+.chip.uses {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+.chip.uses button {
+  min-width: 34px;
+  min-height: 34px;
+  border: 0;
+  background: none;
+  color: var(--teal);
+  font: inherit;
+}
+.chip.uses button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
 .chip.condition {
   border-color: color-mix(in srgb, var(--hp) 60%, transparent);
   background: var(--hp-soft);

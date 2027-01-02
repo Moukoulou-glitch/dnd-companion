@@ -224,7 +224,10 @@ export interface CreatureSpellGroup {
   /** Spell slots of this level. */
   slots?: number;
   level?: number;
-  spells: { name: string; id?: string }[];
+  /** `level`: cast at that level ("fireball (5th-level version)"). */
+  spells: { name: string; id?: string; level?: number }[];
+  /** A warlock's: all of them at the slots' level. */
+  pact?: boolean;
 }
 
 export interface CreatureSpells {
@@ -254,7 +257,7 @@ export function creatureSpells(reg: ContentRegistry, d: Pick<CreatureDef, "trait
     if (lvl) r.casterLevel = Number(lvl);
     for (const raw of t.text.split(/\n+/)) {
       const line = raw.replace(/^[-*•]\s*/, "").replace(/\*/g, "").trim();
-      const m = /^(At will|Cantrips(?: \(at will\))?|\d+\/day(?: each)?|(\d+)(?:st|nd|rd|th) level \((\d+) slots?\))\s*:\s*(.+)$/i.exec(line);
+      const m = /^(At will|Cantrips(?: \(at will\))?|\d+\/day(?: each)?|(\d+)(?:st|nd|rd|th)(?:\s*[–-]\s*\d+(?:st|nd|rd|th))? level \((\d+) (?:(\d)(?:st|nd|rd|th)-level )?slots?\))\s*:\s*(.+)$/i.exec(line);
       if (!m) continue;
       const g: CreatureSpellGroup = { label: m[1]!, spells: [] };
       const per = /^(\d+)\/day( each)?/i.exec(m[1]!);
@@ -263,14 +266,16 @@ export function creatureSpells(reg: ContentRegistry, d: Pick<CreatureDef, "trait
         if (!per[2]) g.shared = true;
       }
       if (m[2]) {
-        g.level = Number(m[2]);
+        g.level = Number(m[4] ?? m[2]);
         g.slots = Number(m[3]);
+        if (m[4]) g.pact = true;
       }
-      for (const part of m[4]!.split(/,(?![^(]*\))/)) {
+      for (const part of m[5]!.split(/,(?![^(]*\))/)) {
         const name = part.replace(/\([^)]*\)/g, "").trim();
         if (!name) continue;
         const id = byName.get(name.toLowerCase());
-        g.spells.push(id ? { name, id } : { name });
+        const at = /\((?:[^)]*\b)?(\d)(?:st|nd|rd|th)[- ]level/i.exec(part)?.[1];
+        g.spells.push({ name, ...(id ? { id } : {}), ...(at ? { level: Number(at) } : {}) });
       }
       r.groups.push(g);
     }

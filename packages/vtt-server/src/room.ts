@@ -906,7 +906,7 @@ export class RoomStore {
     if (!scene || !row) return null;
     const eyes = characters === null ? undefined : new Set(this.table(characters).tokens.map((t) => t.id));
     const all = on(scene);
-    const here = all.filter((t) => who(t) && !t.hidden && !(t.character && isThing(t.character)) && (!eyes || eyes.has(t.id)));
+    const here = all.filter((t) => who(t) && (!t.hidden || (characters === null && from.startsWith("m:"))) && !(t.character && isThing(t.character)) && (!eyes || eyes.has(t.id)));
     const areas = this.areas(scene);
     const its = (areas.ok ? areas.value.areas : []).filter((a) => a.by === by && (characters === null || !from.startsWith("m:") || seenBy(a, characters)));
     const ids = (list: Token[]) => [...new Set(list.map((t) => who(t)!))];
