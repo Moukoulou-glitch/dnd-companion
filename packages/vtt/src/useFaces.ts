@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { besideRef, type Fight, type Looks } from "@dnd/vtt-contract";
 import { api, ApiError } from "./api";
 import { cutPicture, faceOf } from "./cutPicture";
+import { webPicture } from "./webPicture";
 import { wanted } from "./shared/faces";
 import { hurt } from "./shared/numbers";
 import type { TokenChange } from "./shared/table";
@@ -12,7 +13,7 @@ const AGAIN_MS = 5000;
 
 /**
  * The pictures the DM keeps in the companion, by link, worn by the scene's tokens. This page fetches each once, from
- * the DM's own browser (imgur turns servers away), and gives the room its copy: players are told of a picture like
+ * the DM's own browser where the site lets it (imgur turns servers away), and gives the room its copy: players are told of a picture like
  * any other, never of a link or of what else there is.
  */
 export function useFaces(campaign: string, tokens: Shown[], fight: Fight | null, ready: boolean, change: (id: string, c: TokenChange) => void, failed: (e: ApiError) => void) {
@@ -50,10 +51,9 @@ export function useFaces(campaign: string, tokens: Shown[], fight: Fight | null,
     if (going.current.has(link) || lost.current.has(link)) return;
     going.current.add(link);
     try {
-      const here = await fetch(link, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer" }).then((r) => (r.ok ? r.blob() : undefined), () => undefined);
-      const picture = await createImageBitmap(here ?? (await api.webPicture(campaign, link)));
+      const picture = await createImageBitmap(await webPicture(campaign, link));
       // What imgur gives for a picture that's gone.
-      if (picture.width === 161 && picture.height === 81) throw new Error("gone");
+      if (link.startsWith("https://i.imgur.com/") && picture.width === 161 && picture.height === 81) throw new Error("gone");
       try {
         const image = await cutPicture(campaign, picture, faceOf(picture));
         await api.keepLink(campaign, { link, image });
@@ -63,7 +63,7 @@ export function useFaces(campaign: string, tokens: Shown[], fight: Fight | null,
       }
     } catch {
       lost.current.add(link);
-      say.current(new ApiError(`${name}'s picture couldn't be fetched from ${link}. Open that link: if it doesn't show, change it in the Companion.`, "bad-file"));
+      say.current(new ApiError(`${name}'s picture couldn't be fetched from ${link}. If the link opens, its site doesn't let it be fetched: copy the picture there and press Ctrl+V here with the token picked. If not, change it in the Companion.`, "bad-file"));
     } finally {
       going.current.delete(link);
       setTried((n) => n + 1);

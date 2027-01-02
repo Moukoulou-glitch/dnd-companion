@@ -584,6 +584,7 @@ export class AdminApi {
   creatures = () => this.call<{ creatures: unknown[] }>("/api/admin/creatures");
   saveCreature = (creature: { id: string }) => this.call<{ ok: true }>(`/api/admin/creatures/${creature.id}`, { method: "PUT", body: JSON.stringify({ creature }) });
   looks = () => this.call<{ looks: Record<string, Looks> }>("/api/admin/looks");
+  findPicture = (link: string) => this.call<{ link: string }>("/api/admin/looks/find", { method: "POST", body: JSON.stringify({ link }) });
   saveLooks = (id: string, looks: Looks) => this.call<{ ok: true }>(`/api/admin/looks/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ looks }) });
   deleteCreature = (id: string) => this.call<{ ok: true }>(`/api/admin/creatures/${id}`, { method: "DELETE" });
   /** L1: `exclude`: characters of the campaign left out of it. */

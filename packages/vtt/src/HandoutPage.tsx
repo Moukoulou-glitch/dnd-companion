@@ -4,6 +4,7 @@ import { api, imageUrl } from "./api";
 import { DocView, toHeading, type Follow } from "./DocView";
 import { HandoutView } from "./HandoutView";
 import { makePicture } from "./makePicture";
+import { PictureFrom } from "./PictureFrom";
 import type { Linking } from "./LinkPick";
 import { headingsOf, isEmpty, linksIn, relinked, type Doc } from "./shared/doc";
 import { HANDOUT_NAME, pathOf, type Folder, type For, type Handout, type HandoutChange } from "./shared/handouts";
@@ -110,6 +111,7 @@ export function HandoutPage({ campaign, handout: h, all, folders, at, follow, sh
               e.target.value = "";
             }}
           />
+          <PictureFrom campaign={campaign} take={(f) => void run(async () => api.changeHandout(campaign, h.id, { picture: await makePicture(campaign, f) }))} />
           <ShowTo campaign={campaign} handout={h} showing={showing} characters={characters} busy={busy} run={run} ready={desk.flush} unlinked={(to) => (words.current ? linksIn(words.current) : []).flatMap((id) => live.filter((x) => x.id === id && !hasToo(x.to, to)).map((x) => x.name))} />
         </>
       )}

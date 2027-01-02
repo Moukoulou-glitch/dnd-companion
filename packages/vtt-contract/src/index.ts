@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { PictureLink } from "./pictures";
+export * from "./pictures";
 
 /**
  * The companion's private entry point for the tabletop (VttBridge). Adding a field keeps the version; taking one
@@ -131,15 +133,6 @@ export function settled(m: { hp?: number | undefined; maxHp?: number | undefined
   }
 }
 
-/** E3: a picture on the web that a token may wear: imgur's own files, and nowhere else. */
-export const PictureLink = z.string().regex(/^https:\/\/i\.imgur\.com\/[A-Za-z0-9]{4,20}\.(png|jpe?g|webp)$/);
-/** A link as it's pasted, made the file's own: the page of one picture (imgur.com/abc) too. An album's isn't one picture's. */
-export function pictureLink(text: string): string | undefined {
-  const m = /^(?:https?:\/\/)?(?:(?:www|m|i)\.)?imgur\.com\/([A-Za-z0-9]{4,20})(?:\.(png|jpe?g|webp|gif|gifv))?(?:[?#].*)?$/i.exec(text.trim());
-  // Only small letters after the dot; a moving one gives its first picture as a .png.
-  const ending = m?.[2]?.toLowerCase();
-  return m ? `https://i.imgur.com/${m[1]}.${ending && !ending.startsWith("gif") ? ending : "png"}` : undefined;
-}
 export const LOOKS_MAX = 12;
 /** One more picture, by a name: the DM's to pick, or shown by itself while something's on (`when`: its name). */
 export const LookSlot = z.object({ id: z.string().regex(/^[a-z0-9-]{1,40}$/), name: z.string().trim().min(1).max(40), url: PictureLink, when: z.string().trim().max(60).nullable() }).strict();

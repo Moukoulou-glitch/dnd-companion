@@ -6,7 +6,7 @@
  *   the admin has no limit;
  * - /api/admin/* is for the admin only: the list of players, their limits, everyone's characters.
  */
-import { against, heldBy, BESIDE_ID, HAZARD_ID, Looks, LooksOf, ownerOf, type Bell } from "@dnd/vtt-contract";
+import { against, heldBy, BESIDE_ID, HAZARD_ID, Looks, LooksOf, pinPicture, ownerOf, type Bell } from "@dnd/vtt-contract";
 import { signedIn, type AccessContext, type AuthEnv } from "./auth";
 
 export type { AccessContext } from "./auth";
@@ -1356,13 +1356,20 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     }
     // E3: the pictures tokens wear on the tabletop, by link: the DM's, never in what a player gets of their character.
     if (path === "/api/admin/looks" && req.method === "GET") return json({ looks: await looksOf(env) });
+    // A Pinterest pin: its page says which picture it is.
+    if (path === "/api/admin/looks/find" && req.method === "POST") {
+      const body = await readBody(req);
+      if (!body.ok) return body.res;
+      const link = typeof body.value.link === "string" ? await pinPicture(body.value.link) : undefined;
+      return link ? json({ link }) : fail(502, "Pinterest didn't say which picture that is. Right-click the picture and choose \"Copy image address\".");
+    }
     const look = /^\/api\/admin\/looks\/([^/]{1,120})$/.exec(path);
     if (look && req.method === "PUT") {
       const id = LooksOf.safeParse(decodeURIComponent(look[1]!));
       const body = await readBody(req);
       if (!body.ok) return body.res;
       const l = Looks.safeParse(body.value.looks);
-      if (!id.success || !l.success) return fail(400, "Those aren't pictures the tabletop can use: only imgur links.");
+      if (!id.success || !l.success) return fail(400, "Those aren't pictures the tabletop can use: each has to be one picture's own link.");
       await looksTable(env);
       if (!l.data.main && !l.data.slots.length) await env.DB.prepare("DELETE FROM looks WHERE id = ?").bind(id.data).run();
       else await env.DB.prepare("INSERT OR REPLACE INTO looks (id, data, updated_at) VALUES (?, ?, ?)").bind(id.data, JSON.stringify(l.data), now).run();

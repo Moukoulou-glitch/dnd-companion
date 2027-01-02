@@ -12,6 +12,7 @@ import { TokenHeight } from "./TokenHeight";
 import { named } from "./RulerPanel";
 import { imageUrl } from "./api";
 import { PictureDialog } from "./PictureDialog";
+import { PictureFrom } from "./PictureFrom";
 import { GlowFields } from "./LightsPanel";
 import { KINDS, kindOf } from "./shared/lights";
 import { followsSize, LABEL_MAX, type NewToken, type TokenChange } from "./shared/table";
@@ -279,6 +280,7 @@ function Unseen({ token, campaign, change }: { token: Shown; campaign: string; c
               }}
             />
           </div>
+          <PictureFrom campaign={campaign} take={setFile} />
         </>
       )}
       {file && truly && <PictureDialog campaign={campaign} file={file} shape={token.shape} color={token.color} close={() => setFile(undefined)} done={(image) => (setFile(undefined), change({ truly: { ...truly, image } }))} />}
@@ -328,6 +330,7 @@ export function TokenPanel({ campaign, token, here, pick: other, characters, cha
           }}
         />
       </div>
+      <PictureFrom key={token.id} campaign={campaign} take={setFile} anywhere />
       {faces}
       {here.length > 0 && (
         <div className="chips" role="group" aria-label="In the same place">

@@ -3,7 +3,7 @@
  * in, and what they see, the companion says (its private entry point, env.COMPANION). It has no way to the
  * companion's database.
  */
-import { CONTRACT_VERSION, CharacterOps, FightDo, HazardAsk, PictureLink, ownerOf, type Bridge } from "@dnd/vtt-contract";
+import { CONTRACT_VERSION, CharacterOps, FightDo, HazardAsk, fetchPublic, pictureLink, pinLink, pinPicture, ownerOf, type Bridge } from "@dnd/vtt-contract";
 import { BATCH_BYTES, IMAGE_BYTES, NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import { signedIn, type AccessContext, type AuthEnv } from "../../server/src/auth";
 import { imageType, type RoomAnswer, type RoomApi, type Whose } from "./room";
@@ -30,6 +30,8 @@ export interface Env extends AuthEnv {
 
 /** A picture from the web, before it's cut to a token's size. */
 const WEB_BYTES = 20_000_000;
+/** Of those on the web also the kinds a browser opens but the room doesn't keep: it's given a copy. */
+const webType = (b: Uint8Array) => imageType(b) ?? ((t) => (t.startsWith("GIF8") ? "image/gif" : /^ftypavi[fs]/.test(t.slice(4)) ? "image/avif" : undefined))(String.fromCharCode(...b.subarray(0, 12)));
 const GUARD = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "same-origin" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...GUARD, "content-type": "application/json", "cache-control": "no-store" } });
 const fail = (status: number, error: string, code: string) => json({ error, code }, status);
@@ -256,13 +258,13 @@ async function inRoom(req: Request, env: Env, email: string, dm: boolean, campai
     if (one && req.method === "DELETE") return answer(await room.deleteToken(one));
   } else if (what === "links") {
     if (at === "GET ") return json(await room.links());
-    // Should imgur turn the DM's browser away, it's asked from here: only for a picture's own link, and nothing of ours goes along.
+    // What the DM's browser may not read itself is asked from here: a picture's own link or a pin's, and nothing of ours goes along.
     if (at === "POST /file") {
-      const link = PictureLink.safeParse(((await body()) as { link?: unknown } | undefined)?.link);
-      if (!link.success) return fail(400, "That isn't a picture's link.", "bad-request");
-      const res = await fetch(link.data, { redirect: "manual", headers: { accept: "image/*" } }).catch(() => undefined);
-      const file = res?.ok && Number(res.headers.get("content-length") ?? 0) <= WEB_BYTES ? new Uint8Array(await res.arrayBuffer()) : undefined;
-      const type = file && file.length <= WEB_BYTES ? imageType(file) : undefined;
+      const text = ((await body()) as { link?: unknown } | undefined)?.link;
+      const link = typeof text !== "string" ? undefined : pinLink(text) ? await pinPicture(text) : pictureLink(text);
+      if (!link) return fail(400, "That isn't a picture's link.", "bad-request");
+      const file = await fetchPublic(link, "image/*", WEB_BYTES);
+      const type = file && webType(file);
       return type ? new Response(file, { headers: { ...GUARD, "content-type": type, "cache-control": "no-store" } }) : fail(502, "That picture didn't come.", "bad-file");
     }
     if (at === "POST ") {

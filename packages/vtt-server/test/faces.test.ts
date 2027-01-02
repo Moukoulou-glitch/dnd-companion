@@ -4,7 +4,7 @@ import type { ContentRegistry } from "@dnd/engine";
 import { derive } from "@dnd/engine";
 import { Character } from "@dnd/schema";
 import { CharacterLog, HybridClock } from "@dnd/store";
-import { Looks, pictureLink, type Bridge } from "@dnd/vtt-contract";
+import { Looks, fetchPublic, notPicture, pictureLink, pinLink, pinPicture, type Bridge } from "@dnd/vtt-contract";
 import { tableRegistry } from "../../engine/test/helpers.js";
 import { handle as companion, type Env as CompanionEnv } from "../../server/src/index.js";
 import { bridge } from "../../server/src/vtt.js";
@@ -17,11 +17,49 @@ import { rooms, sql } from "./fakes.js";
 
 const url = (x: string) => `https://i.imgur.com/${x}.png`;
 describe("E3: a link to a picture", () => {
-  it("imgur's, however it's pasted; an album's, or another site's, isn't one", () => {
+  it("imgur's, however it's pasted; an album's isn't one", () => {
     for (const x of ["https://i.imgur.com/eUJFzVV.png", "https://imgur.com/eUJFzVV", "imgur.com/eUJFzVV", "http://m.imgur.com/eUJFzVV.gifv", " https://i.imgur.com/eUJFzVV.PNG?1 "]) expect(pictureLink(x)).toBe(url("eUJFzVV"));
     expect(pictureLink("https://i.imgur.com/eUJFzVV.jpeg")).toBe("https://i.imgur.com/eUJFzVV.jpeg");
-    for (const x of ["", "https://imgur.com/a/eUJFzVV", "https://imgur.com/gallery/abc12", "https://evil.example/eUJFzVV.png", "https://i.imgur.com.evil.example/eUJFzVV.png", "javascript:alert(1)", "https://i.imgur.com/../x.png"]) expect(pictureLink(x)).toBeUndefined();
-    expect(Looks.safeParse({ main: "https://evil.example/a.png", slots: [] }).success).toBe(false);
+    for (const x of ["", "https://imgur.com/a/eUJFzVV", "https://imgur.com/gallery/abc12"]) expect(pictureLink(x)).toBeUndefined();
+  });
+  const ID = "1p6H6BNwufh7svA2RxnHBz1bqZPaZ4BMJ";
+  it("Google Drive's, in every way it's copied; a folder isn't one", () => {
+    for (const x of [`https://drive.google.com/file/d/${ID}/view?usp=sharing`, `https://drive.google.com/file/u/1/d/${ID}/view`, `https://drive.google.com/open?id=${ID}`, `https://drive.google.com/uc?export=view&id=${ID}`, `https://drive.google.com/thumbnail?id=${ID}&sz=w1000`, `https://lh3.googleusercontent.com/d/${ID}`, `https://lh3.googleusercontent.com/d/${ID}=w1600`]) expect(pictureLink(x)).toBe(`https://lh3.googleusercontent.com/d/${ID}=w1600`);
+    expect(pictureLink(`https://drive.google.com/file/d/${ID}/view?usp=sharing&resourcekey=0-9Jw`)).toBe(`https://lh3.googleusercontent.com/d/${ID}=w1600?resourcekey=0-9Jw`);
+    expect(pictureLink(`https://drive.google.com/drive/folders/${ID}`)).toBeUndefined();
+    expect(notPicture(`https://drive.google.com/drive/folders/${ID}`)).toMatch(/Anyone with the link/);
+  });
+  it("a picture's own file on any site; its page isn't one", () => {
+    for (const x of ["https://5e.tools/img/bestiary/tokens/MM/Goblin.webp", "https://i.pinimg.com/736x/53/09/d0/5309d0123dafbbb0277a7435673c9e64.jpg", "https://static.wikia.nocookie.net/x/images/a/ab/Orc.png/revision/latest?cb=1", "https://cdn.discordapp.com/attachments/1/2/a.png?ex=1&is=2"]) expect(pictureLink(x)).toBe(x);
+    expect(pictureLink("http://5e.tools/img/Adult Red.webp")).toBeUndefined();
+    expect(pictureLink("https://www.google.com/imgres?imgurl=https%3A%2F%2Fa.example.com%2Fb.jpg&x=1")).toBe("https://a.example.com/b.jpg");
+    expect(pictureLink("https://5e.tools/bestiary.html#goblin_mm")).toBeUndefined();
+    expect(notPicture("https://5e.tools/bestiary.html#goblin_mm")).toMatch(/5etools/);
+  });
+  it("nothing of a private network, nobody's sign-in, no script; what's kept is checked again", () => {
+    for (const x of ["javascript:alert(1)//a.png", "data:image/png;base64,AA", "https://127.0.0.1/a.png", "https://[::1]/a.png", "https://2130706433/a.png", "https://localhost/a.png", "https://router.local/a.png", "https://a.com:8080/a.png", "https://me:pw@a.com/a.png", `https://a.com/${"x".repeat(700)}.png`]) expect(pictureLink(x), x).toBeUndefined();
+    expect(Looks.safeParse({ main: "https://a.com/a.png", slots: [] }).success).toBe(true);
+    for (const main of ["http://a.com/a.png", "https://a.com/a", "https://10.0.0.1/a.png"]) expect(Looks.safeParse({ main, slots: [] }).success).toBe(false);
+  });
+  it("a pin's page gives its picture, and only Pinterest's own pages are asked", async () => {
+    for (const x of ["https://gr.pinterest.com/pin/142567144444540246/", "https://www.pinterest.co.uk/pin/some-words--142567144444540246/?x=1"]) expect(pinLink(x)).toBe("https://www.pinterest.com/pin/142567144444540246/");
+    for (const x of ["https://www.pinterest.com/someone/board/", "https://pinterest.com.evil.com/pin/142567144444540246/", "https://evilpinterest.com/pin/142567144444540246/"]) expect(pinLink(x)).toBeUndefined();
+    const asked: string[] = [];
+    const web = (pages: Record<string, Response>) => (async (u: string) => (asked.push(u), pages[u] ?? new Response("", { status: 404 }))) as unknown as typeof fetch;
+    const to = (location: string) => new Response(null, { status: 302, headers: { location } });
+    const pin = "https://i.pinimg.com/736x/53/09/d0/5309d0123dafbbb0277a7435673c9e64.jpg";
+    expect(await pinPicture("https://pin.it/3abcDEF", web({ "https://pin.it/3abcDEF": to("https://api.pinterest.com/url_shortener/3abcDEF/redirect/"), "https://api.pinterest.com/url_shortener/3abcDEF/redirect/": to("https://www.pinterest.com/pin/142567144444540246/sent/"), "https://www.pinterest.com/pin/142567144444540246/sent/": new Response(`<link href="https://i.pinimg.com/736x/00/00/00/other.jpg"><meta property="og:image" name="og:image" content="${pin}"/>`) }))).toBe(pin);
+    asked.length = 0;
+    expect(await pinPicture("https://pin.it/3abcDEF", web({ "https://pin.it/3abcDEF": to("https://evil.com/") }))).toBeUndefined();
+    expect(asked).toEqual(["https://pin.it/3abcDEF"]);
+  });
+  it("what's fetched from here: followed only to public places, and not past its size", async () => {
+    const web = (r: (u: string) => Response) => (async (u: string) => r(u)) as unknown as typeof fetch;
+    expect(await fetchPublic("https://a.com/a.png", "image/*", 10, undefined, web(() => new Response(new Uint8Array(10))))).toHaveLength(10);
+    expect(await fetchPublic("https://a.com/a.png", "image/*", 9, undefined, web(() => new Response(new Uint8Array(10))))).toBeUndefined();
+    const asked: string[] = [];
+    expect(await fetchPublic("https://a.com/a.png", "image/*", 10, undefined, web((u) => (asked.push(u), new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } }))))).toBeUndefined();
+    expect(asked).toEqual(["https://a.com/a.png"]);
   });
 });
 
@@ -140,7 +178,7 @@ describe("E3: the links, in the companion", () => {
     expect((await phone(DM, "GET", "/api/admin/looks")).data.looks).toEqual({ "creature:werewolf": looks, lyra: looks });
     expect([(await phone(ELENI, "GET", "/api/admin/looks")).status, (await phone(ELENI, "PUT", "/api/admin/looks/lyra", { looks })).status]).toEqual([403, 403]);
     expect([await tabletop.looks(DM), await tabletop.looks(ELENI)]).toMatchObject([{ ok: true, value: { lyra: looks } }, { ok: false, error: "denied" }]);
-    expect((await phone(DM, "PUT", "/api/admin/looks/lyra", { looks: { main: "https://evil.example/x.png", slots: [] } })).status).toBe(400);
+    expect((await phone(DM, "PUT", "/api/admin/looks/lyra", { looks: { main: "http://evil.example/x.png", slots: [] } })).status).toBe(400);
     expect((await phone(DM, "PUT", "/api/admin/looks/lyra", { looks: { main: null, slots: [] } })).status).toBe(200);
     expect(Object.keys((await phone(DM, "GET", "/api/admin/looks")).data.looks)).toEqual(["creature:werewolf"]);
   });

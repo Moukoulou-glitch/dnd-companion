@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { api, imageUrl, type ApiError } from "./api";
 import { HandoutPage, names } from "./HandoutPage";
 import { makePicture } from "./makePicture";
+import { PictureFrom } from "./PictureFrom";
 import { HANDOUT_NAME, type Folder, type Handout, type Showing } from "./shared/handouts";
 import { nameOf } from "./upload";
 import { useSearch } from "./useSearch";
@@ -111,6 +112,7 @@ export function HandoutsPanel({ campaign, handouts, folders, showing, characters
               e.target.value = "";
             }}
           />
+          <PictureFrom campaign={campaign} take={(f) => add([f])} />
           {here.length === 0 && <p className="muted small">None yet. You can also drop pictures here.</p>}
           {here.length > 0 && <input className="field" type="search" placeholder="Search names and words" aria-label="Search the handouts" value={q} onChange={(e) => setQ(e.target.value)} />}
           {hits?.length === 0 && <p className="muted small">Nothing has all of these words.</p>}
