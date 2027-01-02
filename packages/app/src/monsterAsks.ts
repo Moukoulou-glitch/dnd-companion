@@ -150,6 +150,8 @@ export interface StatSave {
   dc?: number;
   /** A legendary action: what it costs. */
   legendary?: LegendaryOption;
+  /** The action it's of, as its stat block names it ("Breath Weapons (Recharge 5–6)"): spent together. */
+  of?: string;
   /** One of its lair's. */
   lair?: true;
 }
@@ -159,12 +161,19 @@ function apart(name: string, text: string): StatSave[] {
   if (heads.length < 2) return [{ name, text }];
   return heads.map((h, i) => ({ name: h.name, text: text.slice(h.from, heads[i + 1] ? text.lastIndexOf(heads[i + 1]!.name, heads[i + 1]!.from) : undefined).trim() }));
 }
+/** What using it takes: it recharges on a d6, or is used so many times a day (or till a rest). */
+export function useOf(name: string): { recharge: string } | { uses: number; rest?: true } | undefined {
+  const d6 = /\(recharge (\d(?:\s*[–-]\s*\d)?)\)/i.exec(name)?.[1];
+  if (d6) return { recharge: d6 };
+  const day = /\((\d+)\/day\)/i.exec(name)?.[1];
+  return day ? { uses: Number(day) } : /\(recharges? after an? [^)]*rest\)/i.test(name) ? { uses: 1, rest: true } : undefined;
+}
 /** What its name is without "(Recharge 5–6)", "(3/Day)". */
-export const plainName = (name: string) => name.replace(/\s*\((?:recharge|costs|\d+\/)[^)]*\)/gi, "").trim();
+export const plainName = (name: string) => name.replace(/\s*\((?:recharges?|costs|\d+\/)[^)]*\)/gi, "").trim();
 /** Everything in its stat block that asks a save: breaths, gazes; and its spells that do. */
 export function statSaves(def: CreatureDef | undefined, spells: readonly SpellDef[]): StatSave[] {
   const all = [...(def?.traits ?? []), ...(def?.actions ?? []), ...(def?.bonusActions ?? []), ...(def?.reactions ?? [])];
-  const own = all.flatMap((x) => apart(x.name, x.text)).filter((x) => saveInText(x.text));
+  const own = all.flatMap((x) => apart(x.name, x.text).map((y) => ({ ...y, of: x.name }))).filter((x) => saveInText(x.text));
   const cast = all.filter((x) => /spellcasting/i.test(x.name)).flatMap((x): StatSave[] => {
     const dc = Number(/spell save DC (\d+)/i.exec(x.text)?.[1]);
     if (!dc) return [];

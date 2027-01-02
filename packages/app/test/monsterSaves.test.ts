@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { Character, CreatureDef } from "@dnd/schema";
-import { derive } from "@dnd/engine";
+import { derive, newCharacter } from "@dnd/engine";
 import { CharacterLog, HybridClock } from "@dnd/store";
 import { tableRegistry } from "../../engine/test/helpers.js";
 import { besideFacts, besideMode, besideOps, besideRoll } from "../src/besideSaves";
 import { casterLevel, costOf, dayKey, diceAt, levelsFor, magicOf, slotKey, slotsLeft } from "../src/monsterMagic";
-import { choosy, statSaves } from "../src/monsterAsks";
+import { choosy, statSaves, useOf } from "../src/monsterAsks";
 
 const reg = tableRegistry();
 const of = (name: string) => reg.list("creature").find((c) => c.name === name)!;
@@ -52,18 +52,41 @@ describe("E8i: legendary and lair actions that ask a save", () => {
   });
 });
 
+describe("E8j: a breath is marked used", () => {
+  it("by what its stat block says of it, two breaths together", () => {
+    expect(useOf("Cold Breath (Recharge 5–6)")).toEqual({ recharge: "5–6" });
+    expect(useOf("Howl (Recharge 6)")).toEqual({ recharge: "6" });
+    expect(useOf("Dreadful Glare (2/Day)")).toEqual({ uses: 2 });
+    expect(useOf("Whirl (Recharges after a Short or Long Rest)")).toEqual({ uses: 1, rest: true });
+    expect(useOf("Bite")).toBeUndefined();
+    const two = statSaves(of("Adult Brass Dragon"), []).filter((s) => / Breath$/.test(s.name));
+    expect(two).toHaveLength(2);
+    expect(new Set(two.map((s) => s.of)).size).toBe(1);
+    expect(useOf(two[0]!.of!)).toEqual({ recharge: "5–6" });
+  });
+});
+
 describe("E8i: a summoned creature's save", () => {
   const beren = JSON.parse(readFileSync(new URL("../../../content/fixtures/beren.json", import.meta.url), "utf8"));
   const log = () => new CharacterLog(Character.parse({ ...beren, summons: [{ id: "w1", creature: "creature:wolf", group: "g", spell: "spell:conjure-animals", hp: 11 }] }), reg, new HybridClock("t"), "p");
   it("its own bonus, and how it's rolled", () => {
     const l = log();
     const f = besideFacts(l.character, reg, "s.w1")!;
-    expect(f).toMatchObject({ name: "Wolf", hp: 11, saves: { dex: 2, con: 1 } });
+    expect(f).toMatchObject({ name: "Wolf", hp: 11, saves: { dex: { bonus: 2 }, con: { bonus: 1 } } });
     expect(besideMode(f, "dex", false)).toEqual({});
     expect(besideMode({ ...f, conditions: ["stunned"] }, "dex", false)).toEqual({ fails: "stunned" });
-    expect(besideMode({ ...f, conditions: ["restrained"] }, "dex", false).mode).toBe("disadvantage");
+    expect(besideMode({ ...f, conditions: ["restrained"] }, "dex", false)).toMatchObject({ mode: "disadvantage" });
     expect(besideRoll({ bonus: 2, dc: 15 }, () => 13)).toEqual({ saved: true, text: "13 + 2 = 15" });
     expect(besideFacts(l.character, reg, "s.gone")).toBeUndefined();
+    // Bless on it: a d4 with its save; Bane takes one off; Haste gives its Dexterity saves advantage.
+    for (const effect of ["effect:bless", "effect:haste"]) l.record("summonEffect" as never, { id: "w1", effect, add: true } as never);
+    const g = besideFacts(l.character, reg, "s.w1")!;
+    expect(g.saves.con).toEqual({ bonus: 1, dice: [{ name: "Bless", value: "1d4" }] });
+    expect(besideMode(g, "dex", false)).toMatchObject({ mode: "advantage", why: "Haste" });
+    expect(besideRoll({ bonus: 1, dc: 15, dice: g.saves.con!.dice! }, (n) => (n === 20 ? 11 : 3))).toEqual({ saved: true, text: "11 + 1 + 3 (Bless) = 15" });
+    expect(besideRoll({ bonus: 1, dc: 15, dice: [{ name: "Bane", value: "-1d4" }] }, (n) => (n === 20 ? 16 : 3))).toEqual({ saved: false, text: "16 + 1 − 3 (Bane) = 14" });
+    l.record("summonEffect" as never, { id: "w1", effect: "effect:bane", add: true } as never);
+    expect(besideFacts(l.character, reg, "s.w1")!.saves.con!.dice).toEqual(expect.arrayContaining([{ name: "Bane", value: "-1d4" }]));
   });
   it("what it comes to goes on its player's sheet", () => {
     const l = log();
@@ -74,5 +97,25 @@ describe("E8i: a summoned creature's save", () => {
     l.record("summonEffect" as never, besideOps("s.w1", { effect: b.effect }, false)[0]!.payload as never);
     expect(besideFacts(l.character, reg, "s.w1")!.conditions).toEqual(["prone"]);
     expect(derive(l.character, reg)).toBeTruthy();
+  });
+});
+
+describe("E8j: a companion's save", () => {
+  it("a drake's, with Bless; what it takes is on its ranger's sheet", () => {
+    const c = newCharacter({ id: "d", name: "D", race: "race:human", class: "class:ranger", abilities: { str: 12, dex: 16, con: 14, int: 10, wis: 16, cha: 8 } }, reg);
+    c.classes[0] = { ...c.classes[0]!, level: 5, subclass: "subclass:drakewarden" };
+    const l = new CharacterLog(c, reg, new HybridClock("t"), "p");
+    l.record("summonCompanion", { companion: "drake", form: "fire" });
+    const f = besideFacts(l.character, reg, "c.drake")!;
+    expect(f.hp).toBeGreaterThan(10);
+    expect(typeof f.saves.dex!.bonus).toBe("number");
+    l.record("companionEffect", { companion: "drake", effect: "effect:bless", add: true });
+    expect(besideFacts(l.character, reg, "c.drake")!.saves.dex).toEqual({ ...f.saves.dex, dice: [{ name: "Bless", value: "1d4" }] });
+    const breath = { damage: [{ amount: 10, type: "cold" }], onSuccess: "half" as const, effect: { instanceId: "i", effect: "condition:prone", name: "Prone", from: "x" } };
+    for (const o of besideOps("c.drake", breath, false)) l.record(o.type as never, o.payload as never);
+    expect(besideFacts(l.character, reg, "c.drake")).toMatchObject({ hp: f.hp - 10, conditions: ["prone"] });
+    // It's immune to what it's made of.
+    for (const o of besideOps("c.drake", { ...breath, damage: [{ amount: 10, type: "fire" }] }, true)) l.record(o.type as never, o.payload as never);
+    expect(besideFacts(l.character, reg, "c.drake")!.hp).toBe(f.hp - 10);
   });
 });

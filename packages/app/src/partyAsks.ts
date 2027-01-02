@@ -1,3 +1,4 @@
+import type { SaveDie } from "@dnd/vtt-contract";
 import { awake, onNews } from "./frame";
 import type { ShapeKind } from "@dnd/engine";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -156,7 +157,7 @@ export interface AskBoon {
   /** Whose sphere it is, when it's the one who stood in it that's asked: theirs to roll as well. */
   by?: string;
   /** A save instead, by a creature of theirs that has no sheet of its own (a summoned wolf in a Web). */
-  save?: { ability: Ability; dc: number; bonus: number; mode?: "advantage" | "disadvantage"; why?: string };
+  save?: { ability: Ability; dc: number; bonus: number; mode?: "advantage" | "disadvantage"; why?: string; /** Bless's and the like. */ dice?: SaveDie[] };
 }
 
 export type AskBody = AskSave | AskAttack | AskDamage | AskNotice | AskHelp | AskBoon;

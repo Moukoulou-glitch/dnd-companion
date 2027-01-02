@@ -1,3 +1,4 @@
+import type { SaveOf } from "@dnd/vtt-contract";
 import type { SpellArea } from "./areas";
 import type { Orbit } from "./circling";
 import type { Aura } from "./auras";
@@ -42,6 +43,8 @@ export interface Numbers extends Glance {
   of?: { owner: string; name: string; creature?: string };
   /** E7: its bonus to each save; a stat block's Magic Resistance; a character's passive Perception and best spell save DC. */
   saves?: Record<string, number>;
+  /** Of one beside a character: what else goes with each save (Bless's d4, advantage). */
+  saveMore?: Record<string, SaveOf>;
   resistsMagic?: true;
   perception?: number;
   dc?: number;

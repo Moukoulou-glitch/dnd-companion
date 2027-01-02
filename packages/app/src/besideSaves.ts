@@ -1,5 +1,6 @@
-import { ABILITIES, type Ability, type Character } from "@dnd/schema";
-import { besideOf, derive, summonBlock, type ContentRegistry } from "@dnd/engine";
+import { type Ability, type Character } from "@dnd/schema";
+import { besideOf, besideSaves, derive, type BesideSave, type ContentRegistry } from "@dnd/engine";
+import { saveDice, saveMode, type SaveDie, type SaveMode } from "@dnd/vtt-contract";
 import type { AskSave } from "./partyAsks";
 
 /**
@@ -9,7 +10,7 @@ import type { AskSave } from "./partyAsks";
 export interface BesideFacts {
   name: string;
   hp: number;
-  saves: Partial<Record<Ability, number>>;
+  saves: Partial<Record<Ability, BesideSave>>;
   conditions: string[];
   resistsMagic?: boolean;
   /** Conditions it can't have. */
@@ -19,35 +20,28 @@ export function besideFacts(ch: Character, reg: ContentRegistry, ref: string): B
   const sheet = derive(ch, reg);
   const b = besideOf(ch, sheet, reg).find((x) => x.ref === ref);
   if (!b) return undefined;
-  const id = ref.slice(2);
   const def = b.creature ? reg.find(b.creature, "creature") : undefined;
-  const form = ref.startsWith("c.") ? sheet.companions.find((c) => c.id === id)?.form : undefined;
-  const block = ref.startsWith("s.") ? ((m) => m && summonBlock(reg, m))(ch.summons.find((m) => m.id === id)) : undefined;
-  const own = (a: Ability): number | undefined => {
-    if (form) return form.abilities[a]?.save.total;
-    return block ? block.saves[a].total : undefined;
-  };
+  const { resistsMagic, ...saves } = besideSaves(ch, sheet, reg, ref);
   return {
     name: b.name,
     hp: b.hp,
-    saves: Object.fromEntries(ABILITIES.flatMap((a) => ((n) => (n === undefined ? [] : [[a, n]]))(own(a)))),
+    saves,
     conditions: b.effects.filter((e) => e.id.startsWith("condition:")).map((e) => e.id.slice(10)),
-    ...(def?.traits.some((t) => /^magic resistance/i.test(t.name)) ? { resistsMagic: true } : {}),
+    ...(resistsMagic ? { resistsMagic } : {}),
     immune: (def?.conditionImmune ?? []).map((c) => c.toLowerCase()),
   };
 }
 /** How its save is rolled: fails anyway, or with what. */
-export function besideMode(f: BesideFacts, ability: Ability, magical: boolean): { fails?: string; mode?: "advantage" | "disadvantage"; why?: string } {
-  const out = (ability === "str" || ability === "dex") && ["paralyzed", "petrified", "stunned", "unconscious"].find((c) => f.conditions.includes(c));
-  if (out) return { fails: out };
-  const [up, down] = [magical && !!f.resistsMagic, ability === "dex" && f.conditions.includes("restrained")];
-  return up === down ? {} : up ? { mode: "advantage", why: "Magic Resistance" } : { mode: "disadvantage", why: "restrained" };
-}
-export function besideRoll(save: { bonus: number; dc: number; mode?: "advantage" | "disadvantage" }, d: () => number = () => 1 + Math.floor(Math.random() * 20)): { saved: boolean; text: string } {
-  const two = Array.from({ length: save.mode ? 2 : 1 }, d);
+export const besideMode = (f: BesideFacts, ability: Ability, magical: boolean): SaveMode => saveMode({ ability, magical }, { conditions: f.conditions, resistsMagic: f.resistsMagic, more: f.saves[ability] });
+export function besideRoll(save: { bonus: number; dc: number; mode?: "advantage" | "disadvantage"; dice?: SaveDie[] }, d: (sides: number) => number = (n) => 1 + Math.floor(Math.random() * n)): { saved: boolean; text: string } {
+  const two = Array.from({ length: save.mode ? 2 : 1 }, () => d(20));
   const kept = save.mode === "advantage" ? Math.max(...two) : Math.min(...two);
-  const total = kept + save.bonus;
-  return { saved: total >= save.dc, text: `${two.length > 1 ? `${two.join(" and ")}, ${kept}` : kept} ${save.bonus < 0 ? "−" : "+"} ${Math.abs(save.bonus)} = ${total}` };
+  return besideTotal(save, kept, two.length > 1 ? `${two.join(" and ")}, ${kept}` : String(kept), saveDice(save.dice, d));
+}
+/** What a d20 comes to, with its bonus and the dice beside it. */
+export function besideTotal(save: { bonus: number; dc: number }, kept: number, how: string, more: { total: number; text: string }): { saved: boolean; text: string } {
+  const total = kept + save.bonus + more.total;
+  return { saved: total >= save.dc, text: `${how} ${save.bonus < 0 ? "−" : "+"} ${Math.abs(save.bonus)}${more.text} = ${total}` };
 }
 /** What the save does to it, as changes to its player's sheet. Damage by type, so that its resistances count. */
 export function besideOps(ref: string, b: Pick<AskSave, "damage" | "onSuccess" | "magical" | "effect" | "also">, saved: boolean, immune: readonly string[] = []): { type: string; payload: Record<string, unknown> }[] {

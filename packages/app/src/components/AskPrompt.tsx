@@ -1,3 +1,4 @@
+import { besideRoll, besideTotal } from "../besideSaves";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DerivedSheet, RollBreakdown, SpellResult } from "@dnd/engine";
 import { ABILITY_NAMES, type Ability, type OperationType } from "@dnd/schema";
@@ -1114,17 +1115,16 @@ export function BoonPrompt({ ask, physical, onPick }: { ask: Ask; physical: bool
 function SaveFor({ ask, save, physical, onPick }: { ask: Ask; save: NonNullable<AskBoon["save"]>; physical: boolean; onPick: (boon: { saved: boolean; text: string }) => void }) {
   const b = ask.body as AskBoon;
   const [typed, setTyped] = useState("");
-  const settle = (kept: number, how: string) => {
-    const total = kept + save.bonus;
-    onPick({ saved: total >= save.dc, text: `${how} ${save.bonus < 0 ? "−" : "+"} ${Math.abs(save.bonus)} = ${total}` });
-  };
-  const die = Math.floor(Number(typed));
-  const ok = typed.trim() !== "" && die >= 1 && die <= 20;
-  const own = () => {
-    const d = Array.from({ length: save.mode ? 2 : 1 }, () => 1 + Math.floor(Math.random() * 20));
-    const kept = save.mode === "advantage" ? Math.max(...d) : Math.min(...d);
-    settle(kept, d.length > 1 ? `${d.join(" and ")}, ${kept}` : String(kept));
-  };
+  /** The dice beside the d20 (Bless), thrown by hand too. */
+  const [more, setMore] = useState<Record<number, string>>({});
+  const dice = save.dice ?? [];
+  const most = (v: string) => ((m) => (m ? Number(m[1]) * Number(m[2]) : 0))(/(\d+)d(\d+)$/.exec(v));
+  const whole = (t: string | undefined, top: number) => ((n) => ((t ?? "").trim() !== "" && n >= 1 && n <= top ? n : undefined))(Math.floor(Number(t)));
+  const die = whole(typed, 20);
+  const thrown = dice.map((d, i) => whole(more[i], most(d.value)));
+  const less = (v: string) => /^[−-]/.test(v);
+  const beside = { total: dice.reduce((n, d, i) => n + (less(d.value) ? -1 : 1) * (thrown[i] ?? 0), 0), text: dice.map((d, i) => ` ${less(d.value) ? "−" : "+"} ${thrown[i] ?? 0} (${d.name})`).join("") };
+  const mine = die !== undefined && thrown.every((n) => n !== undefined) ? besideTotal(save, die, String(die), beside) : undefined;
   return (
     <div className="ask-prompt" role="dialog" aria-label={b.what}>
       <div className="ask-card">
@@ -1133,7 +1133,7 @@ function SaveFor({ ask, save, physical, onPick }: { ask: Ask; save: NonNullable<
           {b.forName}: DC {save.dc} {ABILITY_NAMES[save.ability]} save against {b.what}
         </h3>
         <p className="note">
-          Its bonus: {save.bonus < 0 ? `−${-save.bonus}` : `+${save.bonus}`}.{save.mode ? ` It has ${save.mode}${save.why ? ` (${save.why})` : ""}${physical ? `: roll twice, type the ${save.mode === "advantage" ? "higher" : "lower"}` : ""}.` : ""}
+          Its bonus: {save.bonus < 0 ? `−${-save.bonus}` : `+${save.bonus}`}{dice.map((d) => `, ${less(d.value) ? "−" : "+"}${d.value.replace(/^[+−-]/, "")} (${d.name})`).join("")}.{save.mode ? ` It has ${save.mode}${save.why ? ` (${save.why})` : ""}${physical ? `: roll twice, type the ${save.mode === "advantage" ? "higher" : "lower"}` : ""}.` : ""}
         </p>
         {physical && (
           <label className="row">
@@ -1141,13 +1141,22 @@ function SaveFor({ ask, save, physical, onPick }: { ask: Ask; save: NonNullable<
             <input type="number" inputMode="numeric" min={1} max={20} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Your d20" />
           </label>
         )}
+        {physical &&
+          dice.map((d, i) => (
+            <label className="row" key={i}>
+              <span className="row-main">
+                Your {d.value.replace(/^[+−-]/, "")} ({d.name}{less(d.value) ? ": taken off" : ""})
+              </span>
+              <input type="number" inputMode="numeric" min={1} max={most(d.value)} value={more[i] ?? ""} onChange={(e) => setMore({ ...more, [i]: e.target.value })} aria-label={`Your ${d.name}`} />
+            </label>
+          ))}
         <div className="big-actions">
           {physical && (
-            <button className="big primary" disabled={!ok} onClick={() => settle(die, String(die))}>
-              {ok ? `${die + save.bonus}: ${die + save.bonus >= save.dc ? "saved" : "failed"}` : "Type your roll"}
+            <button className="big primary" disabled={!mine} onClick={() => mine && onPick(mine)}>
+              {mine ? `${mine.text.split(" = ").at(-1)}: ${mine.saved ? "saved" : "failed"}` : "Type your roll"}
             </button>
           )}
-          <button className={`big${physical ? "" : " primary"}`} onClick={own}>
+          <button className={`big${physical ? "" : " primary"}`} onClick={() => onPick(besideRoll(save))}>
             {physical ? "Let the app roll" : "Roll it"}
           </button>
         </div>

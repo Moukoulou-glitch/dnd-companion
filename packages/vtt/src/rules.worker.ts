@@ -6,7 +6,7 @@ import { orbitsOf } from "./shared/circling";
 import { statesOf } from "./shared/signs";
 import { clingSigns } from "./shared/clings";
 import packs from "virtual:content-packs";
-import { ContentRegistry, type Beside, besideOf, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
+import { ContentRegistry, type Beside, besideOf, besideSaves, combatLines, bookPack, derive, glance, missingRefs, referencesOf, standInPack } from "@dnd/engine";
 import { Opened } from "./shared/change";
 import { spellArea } from "./shared/areas";
 import { besideId } from "@dnd/vtt-contract";
@@ -63,7 +63,7 @@ function numbers(c: SavedCharacter): { numbers: Numbers; beside: Record<string, 
   const dusk = ch.toggles.includes("twilight-sanctuary") ? sheet.actions.find((a) => a.id === "twilight-sanctuary-turn")?.tempHp : undefined;
   /** Stances, and magic items at work: what somebody switched on. */
   const lit = [...new Set([...sheet.toggles.filter((t) => t.on && !t.inverted).map((t) => t.label), ...ch.effects.flatMap((e) => (e.toggles?.length ? [sheet.effects.find((x) => x.instanceId === e.id)?.name ?? []].flat() : []))])];
-  return { beside: Object.fromEntries(all.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name)])), numbers: {
+  return { beside: Object.fromEntries(all.map((b) => [besideId(c.id, b.ref), besideNumbers(b, c, ch.name, besideSaves(ch, sheet, registry, b.ref))])), numbers: {
     ...g,
     ...(all.length ? { beside: { all: all.map((b) => ({ ref: b.ref, name: b.name, group: b.group, turn: b.turn, hp: b.hp, size: (b.ref.startsWith("f.") && driftOf(b.name)?.size) || across(b.size) })), lines: combatLines(beside) } } : {}),
     active: [...sheet.effects.map((e) => e.name), ...sheet.toggles.filter((t) => t.on).map((t) => t.label), ...hurt(g.hp, g.max), ...(sheet.shape ? [sheet.shape.name] : [])],
@@ -108,7 +108,7 @@ function savesOf(c: { abilities: Record<string, number>; saves?: Record<string, 
   return { saves: Object.fromEntries(ABILITIES.map((a) => [a, c.saves?.[a] ?? Math.floor(((c.abilities[a] ?? 10) - 10) / 2)])), ...(c.traits?.some((t) => /^magic resistance/i.test(t.name)) ? { resistsMagic: true as const } : {}) };
 }
 /** S1: of one beside a character: its hit points are on that character's sheet. */
-function besideNumbers(b: Beside, c: SavedCharacter, owner: string): Numbers {
+function besideNumbers(b: Beside, c: SavedCharacter, owner: string, saves: ReturnType<typeof besideSaves>): Numbers {
   const block = b.creature ? registry.find(b.creature, "creature") : undefined;
   const conditions = b.effects.filter((e) => e.id.startsWith("condition:")).map((e) => e.name.toLowerCase());
   const names = b.effects.map((e) => e.name);
@@ -130,7 +130,8 @@ function besideNumbers(b: Beside, c: SavedCharacter, owner: string): Numbers {
     speeds: heldBy(conditions).length ? Object.fromEntries(Object.keys(b.speeds).map((k) => [k, 0])) : b.speeds,
     ...(block && sharingBy(block.traits) ? { shares: true } : {}),
     invisible: unseen({ conditions, effects: names }),
-    ...(block ? savesOf(block) : {}),
+    ...(saves.str ? { saves: Object.fromEntries(ABILITIES.map((a) => [a, saves[a]!.bonus])), saveMore: Object.fromEntries(ABILITIES.map((a) => [a, { dice: saves[a]!.dice, up: saves[a]!.up, down: saves[a]!.down, fails: saves[a]!.fails }])) } : {}),
+    ...(saves.resistsMagic ? { resistsMagic: true as const } : {}),
     version: c.version,
     classes: `Beside ${owner}`,
     missing: [],

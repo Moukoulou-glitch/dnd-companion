@@ -43,6 +43,7 @@ import {
   coversGround,
   plainName,
   statSaves,
+  useOf,
   type StatSave,
   damageAsks,
   damageInText,
@@ -313,12 +314,12 @@ export function useMonsterAsks(tools: DmTools | undefined) {
       if (!f || !ref || !tools) return "A summoned creature: it can't be read now, not asked.";
       if (f.hp <= 0) return `${f.name} is down already.`;
       const how = besideMode(f, body.ability, !!body.magical);
-      if (how.fails) {
+      if ("fails" in how) {
         const ops = besideOps(ref, body, false, f.immune);
         const r = ops.length ? await tools.send([owner], ops as never) : undefined;
         return `${f.name} is ${how.fails}: it fails${r?.failed.length ? " (not sent: the connection?)" : ""}.`;
       }
-      const r = await api.ask(from, owner, "boon", { kind: "boon", what: body.what, forName: f.name.slice(0, 60), dice: "1d20", ends: [], save: { ability: body.ability, dc: body.dc, bonus: f.saves[body.ability] ?? 0, ...(how.mode ? { mode: how.mode, why: how.why! } : {}) } } satisfies AskBoon, undefined, undefined);
+      const r = await api.ask(from, owner, "boon", { kind: "boon", what: body.what, forName: f.name.slice(0, 60), dice: "1d20", ends: [], save: { ability: body.ability, dc: body.dc, bonus: f.saves[body.ability]?.bonus ?? 0, ...(f.saves[body.ability]?.dice ? { dice: f.saves[body.ability]!.dice! } : {}), ...(how.mode ? { mode: how.mode, why: how.why! } : {}) } } satisfies AskBoon, undefined, undefined);
       if ("error" in r) return `${f.name}: not asked (${r.error}).`;
       keep(r.ask.id, { beside: { owner, ref, body, immune: f.immune }, ...(saveText ? { saveText } : {}) });
       merge(r.ask as Ask);
@@ -549,6 +550,8 @@ interface SaveForm {
   choosy?: boolean;
   /** What it takes: legendary actions, or a slot or a use of the spell. `pay`: the DM's tick. */
   legendary?: { name: string; cost: number };
+  /** The action of its stat block it's of, when that recharges or has so many uses a day. */
+  of?: string;
   pay?: boolean;
   /** Its condition lasts while the monster concentrates (Hold Person): ends with it. */
   concentrate: boolean;
@@ -809,7 +812,11 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     // Held by its concentration: the spell it concentrates on (started now, named as the save, when it isn't yet).
     const spell = save.concentrate && (save.condition || save.effect) ? (m.concentration ?? (save.name.trim() || "its spell")) : undefined;
     const cost = save.pay && save.spell ? costOf(magic, m, { name: save.spell.name, level: registry.find(save.spell.id, "spell")?.level ?? save.spell.level }, save.spell.level) : undefined;
-    const taken = { ...(spell && !m.concentration ? { concentration: spell } : {}), ...(save.pay && save.legendary ? { laLeft: Math.max(0, (m.laLeft ?? 0) - save.legendary.cost) } : {}), ...(cost && cost.left > 0 ? { spent: { [cost.key]: (m.spent?.[cost.key] ?? 0) + 1 } } : {}) };
+    const limit = save.pay && save.of ? useOf(save.of) : undefined;
+    const day = limit && "uses" in limit ? dayKey(plainName(save.of!)) : undefined;
+    const taken = {
+      ...(limit && "recharge" in limit ? { recharge: [...new Set([...(m.recharge ?? []), save.of!])] } : {}),
+      ...(day ? { spent: { [day]: Math.min(20, (m.spent?.[day] ?? 0) + 1) } } : {}), ...(spell && !m.concentration ? { concentration: spell } : {}), ...(save.pay && save.legendary ? { laLeft: Math.max(0, (m.laLeft ?? 0) - save.legendary.cost) } : {}), ...(cost && cost.left > 0 ? { spent: { [cost.key]: (m.spent?.[cost.key] ?? 0) + 1 } } : {}) };
     if (patch && Object.keys(taken).length) await patch(taken);
     if (save.legendary) void ma.log(m.key, { kind: "legendary", text: `${m.name} takes a legendary action: ${save.name}.` });
     /** The ask, made anew for each: every effect has an id of its own. */
@@ -873,7 +880,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     byHand.current = false;
     setCreatures([]);
     const aimed = coversGround(x);
-    const more = { aimed, ...(choosy(x) ? { choosy: true } : {}), ...(x.legendary ? { legendary: { name: bareName(x.legendary.name), cost: costNow(x.legendary, m.hp ?? 0) }, pay: !legendaryPaid(e, m.key, x.legendary.name) } : {}) };
+    const more = { aimed, ...(x.of && useOf(x.of) ? { of: x.of, pay: true } : {}), ...(choosy(x) ? { choosy: true } : {}), ...(x.legendary ? { legendary: { name: bareName(x.legendary.name), cost: costNow(x.legendary, m.hp ?? 0) }, pay: !legendaryPaid(e, m.key, x.legendary.name) } : {}) };
     if (x.spell) {
       const s = x.spell;
       const level = levelsFor(magic, m, s).now;
@@ -929,7 +936,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
   };
 
   /** Those it has so many times a day. */
-  const days = Object.entries(magic.spells).flatMap(([name, x]) => (x.day ? [[name, x.day] as const] : []));
+  const days = [...saves.flatMap((x) => ((u) => (u && "uses" in u ? [[plainName(x.of!).toLowerCase(), u.uses] as const] : []))(x.of ? useOf(x.of) : undefined)), ...Object.entries(magic.spells).flatMap(([name, x]) => (x.day ? [[name, x.day] as const] : []))].filter(([n], i, all) => all.findIndex(([k]) => k === n) === i);
   const leftOf = (s: { name: string; level: number }): string => {
     const l = levelsFor(magic, m, s);
     const c = costOf(magic, m, s, l.now);
@@ -937,6 +944,12 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     if (c.key.startsWith("day:")) return ` · ${c.left} of ${c.of} today`;
     return c.left ? "" : " · no slot left";
   };
+  /** Waiting for its d6, or no uses left. */
+  const spentUp = (of: string): boolean => {
+    const u = useOf(of);
+    return !u ? false : "recharge" in u ? !!m.recharge?.includes(of) : (m.spent?.[dayKey(plainName(of))] ?? 0) >= u.uses;
+  };
+  const limited = save?.of ? useOf(save.of) : undefined;
   const casting = save?.spell && registry.find(save.spell.id, "spell");
   const price = casting ? costOf(magic, m, casting, save!.spell!.level) : undefined;
   const levels = casting ? levelsFor(magic, m, casting).all : [];
@@ -1062,7 +1075,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
       )}
       {saves.map((s) => (
         <button key={`${s.legendary ? "legendary " : s.lair ? "lair " : ""}${s.name}`} className="big wide act-btn" onClick={() => begin(s)}>
-          ◎ {plainName(s.name)} <small>DC {s.dc ?? saveInText(s.text)!.dc} {ABILITY_SHORT(s.spell?.save?.ability ?? saveInText(s.text)!.ability)}{s.spell ? ` · spell${s.spell.level ? `, level ${s.spell.level}` : ""}${leftOf(s.spell)}` : s.legendary ? ` · legendary, ${costNow(s.legendary, m.hp ?? 0)} of ${m.laLeft ?? 0} left` : s.lair ? " · lair action" : ""}</small>
+          ◎ {plainName(s.name)} <small>DC {s.dc ?? saveInText(s.text)!.dc} {ABILITY_SHORT(s.spell?.save?.ability ?? saveInText(s.text)!.ability)}{s.spell ? ` · spell${s.spell.level ? `, level ${s.spell.level}` : ""}${leftOf(s.spell)}` : s.legendary ? ` · legendary, ${costNow(s.legendary, m.hp ?? 0)} of ${m.laLeft ?? 0} left` : s.lair ? " · lair action" : s.of && spentUp(s.of) ? " · used" : ""}</small>
         </button>
       ))}
       {(Object.keys(magic.slots).length > 0 || days.length > 0) && (
@@ -1173,6 +1186,12 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
           {price && (
             <label className="check">
               <input type="checkbox" checked={!!save.pay && price.left > 0} disabled={price.left <= 0} onChange={(ev) => setSave({ ...save, pay: ev.target.checked })} /> {price.left > 0 ? (price.key.startsWith("day:") ? `Counts as one of its ${price.left} left today` : `Takes a slot of level ${save.spell!.level} (${price.left} left)`) : "It has none left of these: you can still ask"}
+            </label>
+          )}
+          {limited && (
+            <label className="check">
+              <input type="checkbox" checked={!!save.pay} onChange={(ev) => setSave({ ...save, pay: ev.target.checked })} /> {"recharge" in limited ? `Used: it recharges on ${limited.recharge}` : limited.rest ? "Used, till it rests" : `Counts as one of its ${limited.uses} a day`}
+              {spentUp(save.of!) ? ": it's used up already, you can still ask" : ""}
             </label>
           )}
           {save.legendary && (

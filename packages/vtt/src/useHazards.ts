@@ -184,9 +184,9 @@ export function useHazards(o: {
     const { rule } = c.area;
     const t = at.current.tokens.find((x) => x.id === c.token);
     if (!t?.character || !besideRef(t.character) || isThing(t.character) || !rule.ability || !rule.dc || c.bonus === undefined) return;
-    const how = saveMode(rule, { conditions: t.numbers?.conditions, resistsMagic: t.numbers?.resistsMagic });
+    const how = saveMode(rule, { conditions: t.numbers?.conditions, resistsMagic: t.numbers?.resistsMagic, more: t.numbers?.saveMore?.[rule.ability] });
     if ("fails" in how) return;
-    const r = await api.hazard(at.current.campaign, { do: "roll", area: uuid(), name: c.name.slice(0, 60), character: ownerOf(t.character), who: c.who.slice(0, 60), ability: rule.ability, dc: rule.dc, bonus: c.bonus, ...how }).catch(() => undefined);
+    const r = await api.hazard(at.current.campaign, { do: "roll", area: uuid(), name: c.name.slice(0, 60), character: ownerOf(t.character), who: c.who.slice(0, 60), ability: rule.ability, dc: rule.dc, bonus: c.bonus, ...how, ...((d) => (d?.length ? { dice: d } : {}))(t.numbers?.saveMore?.[rule.ability]?.dice) }).catch(() => undefined);
     const made = r?.asks[0];
     if (made) update(c.id, { ask: { id: made.id, until: Date.now() + made.left }, said: "Its player is asked. Or roll it here:" });
   }, []);
@@ -320,7 +320,7 @@ export function useHazards(o: {
     if (!rule.ability) return settle(c, undefined);
     const t = at.current.tokens.find((x) => x.id === c.token);
     const facts = t?.fighter?.creature ? at.current.blocks[t.fighter.creature] : undefined;
-    const r = save(rule, { bonus: c.bonus ?? 0, conditions: t?.fighter?.conditions ?? t?.numbers?.conditions, resistsMagic: t?.character ? t.numbers?.resistsMagic : facts?.resistsMagic });
+    const r = save(rule, { bonus: c.bonus ?? 0, conditions: t?.fighter?.conditions ?? t?.numbers?.conditions, resistsMagic: t?.character ? t.numbers?.resistsMagic : facts?.resistsMagic, more: t?.numbers?.saveMore?.[rule.ability] });
     return settle(c, r.success, r.text);
   };
 

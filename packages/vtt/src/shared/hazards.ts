@@ -3,7 +3,10 @@
  * and what the save is; a trap besides stays out of the players' sight till one of them notices it or sets it off.
  * Nothing's done to anyone without the companion's own rules, and a trap never goes off without the DM.
  */
+import { saveDice, saveMode, type SaveOf } from "@dnd/vtt-contract";
 import { z } from "zod";
+
+export { saveMode };
 
 export const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
 export const SaveAbility = z.enum(ABILITIES);
@@ -117,27 +120,16 @@ export interface SaveRoll {
   success: boolean;
   text: string;
 }
-/** What gives one another d20 on a save, or fails it outright. */
-export function saveMode(rule: Pick<Rule, "ability" | "magical">, who: { conditions?: readonly string[] | undefined; resistsMagic?: boolean | undefined }): { fails: true } | { mode?: "advantage" | "disadvantage"; why?: string } {
-  const on = new Set((who.conditions ?? []).map((c) => c.toLowerCase()));
-  if ((rule.ability === "str" || rule.ability === "dex") && ["paralyzed", "petrified", "stunned", "unconscious"].some((c) => on.has(c))) return { fails: true };
-  const [up, down] = [!!rule.magical && !!who.resistsMagic, rule.ability === "dex" && on.has("restrained")];
-  return up === down ? {} : up ? { mode: "advantage", why: "Magic Resistance" } : { mode: "disadvantage", why: "restrained" };
-}
-/** A save rolled for one: its bonus; what makes it fail or gives it another d20. */
-export function save(rule: Pick<Rule, "ability" | "dc" | "magical">, who: { bonus: number; conditions?: readonly string[] | undefined; resistsMagic?: boolean | undefined }, r: Rng = rng): SaveRoll {
-  const on = new Set((who.conditions ?? []).map((c) => c.toLowerCase()));
-  const body = rule.ability === "str" || rule.ability === "dex";
-  const out = body && ["paralyzed", "petrified", "stunned", "unconscious"].find((c) => on.has(c));
-  if (out) return { success: false, text: `${out}: it fails` };
-  const up = !!rule.magical && !!who.resistsMagic;
-  const down = rule.ability === "dex" && on.has("restrained");
-  const two = up !== down;
-  const d = two ? [r(20), r(20)] : [r(20)];
-  const kept = up && two ? Math.max(...d) : Math.min(...d);
-  const total = kept + who.bonus;
+/** A save rolled for one: its bonus and dice; what makes it fail or gives it another d20. */
+export function save(rule: Pick<Rule, "ability" | "dc" | "magical">, who: { bonus: number; conditions?: readonly string[] | undefined; resistsMagic?: boolean | undefined; more?: SaveOf | undefined }, r: Rng = rng): SaveRoll {
+  const how = saveMode(rule, who);
+  if ("fails" in how) return { success: false, text: `${how.fails}: it fails` };
+  const d = how.mode ? [r(20), r(20)] : [r(20)];
+  const kept = how.mode === "advantage" ? Math.max(...d) : Math.min(...d);
+  const more = saveDice(who.more?.dice, r);
+  const total = kept + who.bonus + more.total;
   const bonus = who.bonus < 0 ? `− ${-who.bonus}` : `+ ${who.bonus}`;
-  return { success: total >= (rule.dc ?? 10), text: `${two ? `${d.join(" and ")} (${up ? "advantage: Magic Resistance" : "disadvantage: restrained"}), ${kept}` : kept} ${bonus} = ${total}` };
+  return { success: total >= (rule.dc ?? 10), text: `${how.mode ? `${d.join(" and ")} (${how.mode}: ${how.why}), ${kept}` : kept} ${bonus}${more.text} = ${total}` };
 }
 /** The damage that lands (0: none). */
 export const lands = (r: Pick<Rule, "ability" | "half">, rolled: number, success: boolean | undefined): number => (r.ability && success ? (r.half ? Math.floor(rolled / 2) : 0) : rolled);

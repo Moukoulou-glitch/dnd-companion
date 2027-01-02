@@ -1,4 +1,5 @@
-import type { Character } from "@dnd/schema";
+import { ABILITIES, type Ability, type Character } from "@dnd/schema";
+import type { RollBreakdown } from "./breakdown.js";
 import type { DerivedSheet } from "./derive.js";
 import type { ContentRegistry } from "./registry.js";
 import { creatureBlock, summonBlock } from "./shapes.js";
@@ -83,6 +84,33 @@ export function besideOf(ch: Character, sheet: DerivedSheet, reg: ContentRegistr
     });
   }
   return out;
+}
+
+/** A save of one beside a character, with all that's on it: what's added, dice that go with it (Bless), what gives it another d20. */
+export interface BesideSave {
+  bonus: number;
+  dice?: { name: string; value: string }[];
+  up?: string[];
+  down?: string[];
+  fails?: string;
+}
+export function besideSaves(ch: Character, sheet: DerivedSheet, reg: ContentRegistry, ref: string): Partial<Record<Ability, BesideSave>> & { resistsMagic?: boolean } {
+  const id = ref.slice(2);
+  const form = ref.startsWith("c.") ? sheet.companions.find((c) => c.id === id)?.form : undefined;
+  const m = ref.startsWith("s.") ? ch.summons.find((x) => x.id === id) : undefined;
+  const block = m && summonBlock(reg, m);
+  const of = (r: RollBreakdown): BesideSave => ({
+    bonus: r.total,
+    ...(r.dice.length ? { dice: r.dice.map((d) => ({ name: d.label, value: d.dice })) } : {}),
+    ...(r.advantage.length ? { up: [...new Set(r.advantage)] } : {}),
+    ...(r.disadvantage.length ? { down: [...new Set(r.disadvantage)] } : {}),
+    ...(r.autoFail?.length ? { fails: r.autoFail[0]! } : {}),
+  });
+  const traits = form?.traits ?? (m && reg.find(m.creature, "creature")?.traits) ?? [];
+  return {
+    ...(form || block ? Object.fromEntries(ABILITIES.map((a) => [a, of(form ? form.abilities[a].save : block!.saves[a])])) : {}),
+    ...(traits.some((t) => /^magic resistance/i.test(t.name)) ? { resistsMagic: true } : {}),
+  };
 }
 
 /** A line of the DM's turn order for those beside a character. */

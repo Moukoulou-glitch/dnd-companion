@@ -91,6 +91,6 @@ it("what a player rolls for a creature of theirs: another d20, or none at all", 
   expect(saveMode({ ability: "dex" }, { conditions: ["Restrained"] })).toEqual({ mode: "disadvantage", why: "restrained" });
   expect(saveMode({ ability: "con", magical: true }, { resistsMagic: true })).toEqual({ mode: "advantage", why: "Magic Resistance" });
   expect(saveMode({ ability: "dex", magical: true }, { conditions: ["restrained"], resistsMagic: true })).toEqual({});
-  expect(saveMode({ ability: "str" }, { conditions: ["stunned"] })).toEqual({ fails: true });
+  expect(saveMode({ ability: "str" }, { conditions: ["stunned"] })).toEqual({ fails: "stunned" });
   expect(saveMode({ ability: "wis" }, { conditions: ["stunned"] })).toEqual({});
 });

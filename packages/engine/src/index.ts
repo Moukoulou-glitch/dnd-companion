@@ -22,7 +22,7 @@ export { BG_SKILLS, NO_PICK, backgroundForBuild, backgroundPicks } from "./backg
 export { targetCountFromText } from "./books/spells.js";
 export * from "./metamagic.js";
 export { glance, type Glance } from "./glance.js";
-export { besideLines, besideOf, combatLines, type Beside, type BesideLine, type BesideTurn, type CombatLine } from "./beside.js";
+export { besideLines, besideOf, besideSaves, type BesideSave, combatLines, type Beside, type BesideLine, type BesideTurn, type CombatLine } from "./beside.js";
 export { missingRefs, referencesOf, standInPack, type ContentRef } from "./standIns.js";
 export * from "./hovering.js";
 export { riderOf, type Rider } from "./riders.js";
