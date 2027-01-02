@@ -22,7 +22,7 @@ import { DOOR_FEET, feetToPx, isProne, lampHeld, lampSet, statureOf } from "../.
 import { STOPS_MAX, Way, settledWay, type Stop, type WayDo } from "../../vtt/src/shared/movement";
 import { Diagonals, measure } from "../../vtt/src/shared/measure";
 import { unseen } from "../../vtt/src/shared/numbers";
-import { Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
+import { type Aimed, Fight, besideRef, besideId, isOf, isThing, ownerOf, WEAPON, type CaughtIn, type Landed, type Struck } from "@dnd/vtt-contract";
 import { EMPTY, docOf, findIn, headingsOf, isEmpty, linksIn, plain, readDoc, relinked, type Doc } from "../../vtt/src/shared/doc";
 import { FOLDERS_MAX, HANDOUTS_MAX, HANDOUT_TEXT, HandoutData, NOTES_MAX, PICTURE_BYTES, Showing, TRASH_DAYS, foldersIn, type Contents, type Folder, type FolderChange, type Handout, type HandoutChange, type Hit, type NewFolder, type NewHandout, type Note, type NoteChange, type NoteKept, type NoteSave, type Page, type PageSave, type Picture, type SeenHandout, type SeenPage } from "../../vtt/src/shared/handouts";
 import { clingSigns } from "../../vtt/src/shared/clings";
@@ -43,6 +43,7 @@ export interface RoomApi {
   show(scene: string | null): Promise<RoomAnswer<{ ok: true }>>;
   /** A character of this campaign was saved in the companion. */
   saved(): Promise<void>;
+  aimedOf(what: Aimed): Promise<void>;
   askedOf(landed?: Landed, struck?: Struck, to?: string[]): Promise<void>;
   caught(from: string, spell: string, characters: string[] | null): Promise<CaughtIn | null>;
   near(from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
@@ -907,7 +908,7 @@ export class RoomStore {
     const all = on(scene);
     const here = all.filter((t) => who(t) && !t.hidden && !(t.character && isThing(t.character)) && (!eyes || eyes.has(t.id)));
     const areas = this.areas(scene);
-    const its = (areas.ok ? areas.value.areas : []).filter((a) => a.by === by);
+    const its = (areas.ok ? areas.value.areas : []).filter((a) => a.by === by && (characters === null || !from.startsWith("m:") || seenBy(a, characters)));
     const ids = (list: Token[]) => [...new Set(list.map((t) => who(t)!))];
     const spot = (t: Token) => ({ id: t.id, x: t.x, y: t.y, size: t.size, ...(t.height ? { height: t.height } : {}) });
     const cell = sceneOut(row).grid.size;
@@ -1124,7 +1125,7 @@ export class RoomStore {
     if (!s.made) return { group: `${s.id} land`, act: "land", look: known.look, to: target };
     // Set down on the map already, where they may see it: that's where it goes off.
     const areas = this.areas(id);
-    const area = (areas.ok ? areas.value.areas : []).find((x) => (!x.on || x.mid) && bare(x.label ?? "").toLowerCase() === s.what.toLowerCase() && (v.dm || seenBy(x, v.screen ? undefined : v.characters)));
+    const area = (areas.ok ? areas.value.areas : []).find((x) => (!x.on || x.mid) && bare(x.label ?? "").toLowerCase() === s.what.toLowerCase() && (v.dm || x.aim || seenBy(x, v.screen ? undefined : v.characters)));
     const feet = (n: number) => (n / 5) * cell;
     return {
       group,

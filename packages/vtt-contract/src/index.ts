@@ -315,6 +315,13 @@ export interface CaughtIn {
   seen: string[];
 }
 
+/** What a monster is about to do to everyone in a place: `text`: its stat block's words (none: a spell, by its name). `off`: not after all. */
+export interface Aimed {
+  from: string;
+  name: string;
+  text?: string;
+  off?: boolean;
+}
 /** What the companion calls at the tabletop (its Bell): a character of this campaign was saved. Nothing about it. */
 export interface Bell {
   saved(campaignId: string): Promise<void>;
@@ -324,6 +331,8 @@ export interface Bell {
   asked?(campaignId: string, landed?: Landed, struck?: Struck, /** The characters it's of: their players hear of it too. */ to?: string[]): Promise<void>;
   /** Who's in the area of this one's spell (`characters` as in `near`). Null: they aren't on a map. */
   caught?(campaignId: string, from: string, spell: string, characters: string[] | null): Promise<CaughtIn | null>;
+  /** A monster's breath or spell wants its place on the DM's map. */
+  aimed?(campaignId: string, what: Aimed): Promise<void>;
   /** E6: how far everyone on the map is from someone there, by a character's id or a monster's key. `characters`: only those these see (none: the DM's, all). Null: they aren't on a map. */
   near?(campaignId: string, from: string, characters: string[] | null): Promise<Record<string, { feet: number; up?: number }> | null>;
 }

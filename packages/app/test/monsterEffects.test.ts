@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { damageOnMonster, effectRoll, monsterDamage, monsterSheet } from "../src/monsterAsks";
-import { aboutIt, effectOnMonster, spellsWithout } from "../src/monsterEffects";
+import { conditionsInText, coversGround, damageOnMonster, effectRoll, monsterDamage, monsterSheet, plainName, statSaves } from "../src/monsterAsks";
+import { aboutIt, conditionsOf, effectOnMonster, givenBy, spellsWithout, without } from "../src/monsterEffects";
 import { effectOps, type AskSave } from "../src/partyAsks";
 import { tableRegistry } from "../../engine/test/helpers.js";
 
@@ -54,5 +54,57 @@ describe("R1: any effect on a monster", () => {
   it("the caster's pick comes with the effect, on a character too", () => {
     const b: AskSave = { kind: "save", what: "Polymorph", ability: "wis", dc: 15, effect: { instanceId: "i", effect: "effect:polymorph", name: "Polymorph", from: "x", form: { creature: "creature:frog", name: "Frog", kind: "polymorph" } } };
     expect(effectOps(b).at(-1)).toEqual({ type: "transform", payload: { kind: "polymorph", creature: "creature:frog", uses: 0, effect: "i" } });
+  });
+});
+
+describe("E8h: two conditions at once", () => {
+  const def = (id: string) => reg.find(`effect:${id}`, "effect")!;
+  it("an effect gives all it has; who falls stays down", () => {
+    expect(givenBy(fx("hypnotic-pattern"))).toEqual(["charmed", "incapacitated"]);
+    expect(givenBy(fx("hideous-laughter"))).toEqual(["incapacitated"]);
+    expect(conditionsOf(def("hideous-laughter")).falls).toBe(true);
+    expect(conditionsOf(def("hypnotic-pattern")).falls).toBe(false);
+    expect(givenBy(fx("hold-person"))).toEqual(["paralyzed"]);
+    expect(fx("hold-person").also).toBeUndefined();
+    expect(givenBy(fx("bless"))).toEqual([]);
+  });
+  it("every effect's conditions are all there, but prone", () => {
+    for (const d of reg.list("effect")) {
+      const all = (d.includes ?? []).filter((c) => c.startsWith("condition:")).map((c) => c.slice(10));
+      const { lasting, falls } = conditionsOf(d);
+      for (const c of all) expect(lasting.includes(c) || (c === "prone" && falls) || lasting[0] === "petrified", `${d.id} ${c}`).toBe(true);
+    }
+  });
+  it("what it's immune to stays off; what works by a charm doesn't work at all", () => {
+    expect(without(fx("hypnotic-pattern"), ["charmed"])).toEqual({ immune: ["charmed"] });
+    const two = { id: "x", name: "x", condition: "blinded", also: ["deafened"] };
+    expect(without(two, ["blinded"])).toEqual({ effect: { id: "x", name: "x", condition: "deafened" }, immune: ["blinded"] });
+    expect(without(two, [])).toEqual({ effect: two, immune: [] });
+  });
+  it("a stat block's words may give two", () => {
+    expect(conditionsInText("On a failed save, the target is blinded and deafened for 1 minute.")).toEqual(["blinded", "deafened"]);
+    expect(conditionsInText("or become frightened for 1 minute.")).toEqual(["frightened"]);
+    const b: AskSave = { kind: "save", what: "x", ability: "con", dc: 12, effect: { instanceId: "a", effect: "condition:blinded", name: "Blinded", from: "y" }, also: [{ instanceId: "b", effect: "condition:deafened", name: "Deafened", from: "y" }] };
+    expect(effectOps(b).filter((o) => o.type === "addEffect").map((o) => o.payload.effect)).toEqual(["condition:blinded", "condition:deafened"]);
+  });
+});
+
+describe("E8h: what a monster asks of everyone in a place", () => {
+  const of = (name: string) => statSaves(reg.list("creature").find((c) => c.name === name)!, reg.list("spell"));
+  it("each breath on its own", () => {
+    const brass = of("Adult Brass Dragon");
+    expect(brass.map((x) => plainName(x.name))).toEqual(expect.arrayContaining(["Fire Breath", "Sleep Breath", "Frightful Presence"]));
+    const sleep = brass.find((x) => x.name === "Sleep Breath")!;
+    expect(sleep.text).toMatch(/^The dragon exhales sleep/);
+    expect(brass.find((x) => x.name === "Fire Breath")!.text).not.toMatch(/sleep/i);
+    expect(coversGround(sleep)).toBe(true);
+  });
+  it("its spells that ask a save, by its own DC", () => {
+    const mage = of("Archmage").filter((x) => x.spell);
+    expect(mage.map((x) => x.name)).toEqual(expect.arrayContaining(["Lightning Bolt", "Cone of Cold", "Banishment"]));
+    expect(mage.every((x) => x.dc === 17)).toBe(true);
+    expect(mage.map((x) => x.name)).not.toContain("Counterspell");
+    expect(coversGround(mage.find((x) => x.name === "Lightning Bolt")!)).toBe(true);
+    expect(coversGround(mage.find((x) => x.name === "Banishment")!)).toBe(false);
   });
 });

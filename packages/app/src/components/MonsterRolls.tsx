@@ -4,7 +4,7 @@ import { ABILITIES, ABILITY_NAMES, SKILL_ABILITY, SKILL_NAMES, type Ability, typ
 import { AdminApi, type EffectMods, type Encounter, type EncounterEntry, type MonsterEffect } from "../cloud";
 import { registry } from "../content";
 import { changeSave, concentrationSave, conditionFrom, damageOnMonster, EFFECT_PRESETS, healthOf, kindName, lrLeftOf, monsterDamage, monsterRoll, monsterSheet, rollDice, trueName, type Mode } from "../monsterAsks";
-import { effectIds, effectOnMonster, formOf } from "../monsterEffects";
+import { conditionsOf, givenBy, effectIds, effectOnMonster, formOf } from "../monsterEffects";
 import { AddEffectPanel } from "./Effects";
 import { TransformPanel } from "./Shapes";
 import type { DmPc } from "./DmCharacters";
@@ -452,8 +452,9 @@ export function MonsterEffects({ m, def, patch, level = 20, look }: { m: Encount
   const [adding, setAdding] = useState(false);
   const [own, setOwn] = useState({ name: "", rounds: "10", ac: "", attack: "", save: "", check: "", attackers: "" });
   const list = m.effects ?? [];
-  const put = (fx: MonsterEffect, form?: CreatureDef) => {
-    const conditions = fx.condition && !(m.conditions ?? []).includes(fx.condition) ? [...(m.conditions ?? []), fx.condition] : undefined;
+  const put = (fx: MonsterEffect, form?: CreatureDef, falls = false) => {
+    const more = [...givenBy(fx), ...(falls ? ["prone"] : [])].filter((c) => !(m.conditions ?? []).includes(c));
+    const conditions = more.length ? [...(m.conditions ?? []), ...more] : undefined;
     void patch({ effects: [...list.filter((x) => x.id !== fx.id), fx], ...(conditions ? { conditions } : {}), ...(form ? { form: formOf(form, fx.id) } : {}) });
     setAdding(false);
     setForming(null);
@@ -468,12 +469,12 @@ export function MonsterEffects({ m, def, patch, level = 20, look }: { m: Encount
     }
     const fx = effectOnMonster(d, { ...(choice ? { choice } : {}), ac: m.ac ?? 10, ...(def ? { creature: def } : {}) });
     if (d.transform) return setForming({ kind: shapeKindOf(d.transform), fx, isNew: true });
-    put(fx);
+    put(fx, undefined, conditionsOf(d, choice).falls);
   };
   const end = (fx: MonsterEffect) => {
     const rest = list.filter((x) => x.id !== fx.id);
-    const dropChip = fx.condition && !rest.some((x) => x.condition === fx.condition);
-    void patch({ effects: rest, ...(dropChip ? { conditions: (m.conditions ?? []).filter((c) => c !== fx.condition) } : {}) });
+    const drop = givenBy(fx).filter((c) => !rest.some((x) => givenBy(x).includes(c)));
+    void patch({ effects: rest, ...(drop.length ? { conditions: (m.conditions ?? []).filter((c) => !drop.includes(c)) } : {}) });
   };
   const term = (v: string) => (v.trim() && /^[+−-]?\s*(\d+d\d+|\d+)(\s*[+−-]\s*(\d+d\d+|\d+))*$/.test(v.trim()) ? (/^[+−-]/.test(v.trim()) ? v.trim() : `+${v.trim()}`) : undefined);
   if (forming)
@@ -525,7 +526,7 @@ export function MonsterEffects({ m, def, patch, level = 20, look }: { m: Encount
               {fx.rounds !== undefined ? <small> · {fx.rounds} {fx.rounds === 1 ? "round" : "rounds"} left</small> : null}
             </div>
             <div className={`row-sub fx-text${whole === fx.id ? " whole" : ""}`} onClick={() => setWhole(whole === fx.id ? null : fx.id)}>
-              {[fx.from ? (fx.from.includes("'s ") ? fx.from : `from ${fx.from}`) : "", fx.condition ? `${fx.condition}` : "", modsText(fx.mods), fx.mods?.note ?? ""].filter(Boolean).join(" · ")}
+              {[fx.from ? (fx.from.includes("'s ") ? fx.from : `from ${fx.from}`) : "", givenBy(fx).join(", "), modsText(fx.mods), fx.mods?.note ?? ""].filter(Boolean).join(" · ")}
             </div>
             {heldNoMore(fx, look) && <div className="row-sub warn">{look!(fx.by!)!.name} doesn't concentrate on it any more: end it?</div>}
           </div>

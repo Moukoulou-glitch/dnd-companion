@@ -183,7 +183,7 @@ export function AskPrompt({
       ? [
           b.damage?.length && evades ? `Evasion: ${saveDamage(b, false, true).reduce((n, d) => n + d.amount, 0)} damage on a failure (half), none on a success.` : "",
           b.damage?.length && !evades ? `On a failure: ${b.damage.map((d) => `${d.amount}${d.type ? ` ${d.type}` : ""}`).join(" + ")} damage${b.onSuccess === "half" ? `; on a success, half (${saveDamage(b, true).reduce((n, d) => n + d.amount, 0)})` : b.onSuccess === "none" ? "; none on a success" : ""}.` : "",
-          b.effect ? `On a failure: ${b.effect.name}.` : "",
+          b.effect ? `On a failure: ${[b.effect, ...(b.also ?? [])].map((x) => x.name).join(" and ")}.` : "",
         ].filter(Boolean).join(" ")
       : phase === "before"
         ? `Before the roll: anything you use now applies to it.${st?.disadvantage ? ` Disadvantage: ${st.disadvantage}.` : ""}`

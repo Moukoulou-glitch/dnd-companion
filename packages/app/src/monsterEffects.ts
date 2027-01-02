@@ -98,7 +98,7 @@ export function effectOnMonster(def: EffectDef, on: OnMonster = {}): MonsterEffe
     ...(on.concentration ? { concentration: true } : {}),
   };
   const words = [def.summary, ...(def.reminders ?? [])].filter((x): x is string => !!x);
-  const conditions = [...(def.includes ?? []), ...((on.choice && def.includesByChoice?.[on.choice]) || [])].flatMap((c) => (c.startsWith("condition:") ? [c.slice(10)] : []));
+  const conditions = conditionsOf(def, on.choice).lasting;
   // One the app has in its own words for monsters (Slow, Faerie Fire).
   const preset = EFFECT_PRESETS.find((p) => p.id === id);
   if (preset && !on.choice) return { ...base, mods: preset.mods, ...(preset.condition ? { condition: preset.condition } : {}), ...(base.rounds ? {} : preset.rounds ? { rounds: preset.rounds } : {}) };
@@ -151,7 +151,31 @@ export function effectOnMonster(def: EffectDef, on: OnMonster = {}): MonsterEffe
   const text = def.id.startsWith("spell:") ? aboutIt(all, "the caster") : aboutIt(all);
   const note = text.length > 300 ? `${text.slice(0, 297).replace(/\s+\S*$/, "")}…` : text;
   if (note) mods.note = note;
-  return { ...base, ...(Object.keys(mods).length ? { mods } : {}), ...(conditions[0] ? { condition: conditions[0] } : {}) };
+  return { ...base, ...(Object.keys(mods).length ? { mods } : {}), ...(conditions[0] ? { condition: conditions[0] } : {}), ...(conditions.length > 1 ? { also: conditions.slice(1, 5) } : {}) };
+}
+
+/**
+ * The conditions an effect gives: those that last with it, and whether it falls. Who's knocked prone by it, or asleep,
+ * stays down when it ends, till it stands up; an effect that is nothing but prone keeps it as its own.
+ */
+export function conditionsOf(def: Pick<EffectDef, "includes" | "includesByChoice">, choice?: string): { lasting: string[]; falls: boolean } {
+  const all = [...new Set([...(def.includes ?? []), ...((choice && def.includesByChoice?.[choice]) || [])].flatMap((c) => (c.startsWith("condition:") ? [c.slice(10)] : [])))];
+  // Stone holds faster than what came before it.
+  if (all.includes("petrified")) return { lasting: ["petrified"], falls: false };
+  const lasting = all.filter((c) => c !== "prone");
+  return { lasting: lasting.length ? lasting : all, falls: all.includes("unconscious") || (all.includes("prone") && lasting.length > 0) };
+}
+/** All of an effect's conditions. */
+export const givenBy = (e: Pick<MonsterEffect, "condition" | "also">): string[] => [...(e.condition ? [e.condition] : []), ...(e.also ?? [])];
+/** With those it's immune to left out. None of it at all, when it works through a charm and it can't be charmed. */
+export function without(e: MonsterEffect, immune: readonly string[]): { effect?: MonsterEffect; immune: string[] } {
+  const all = givenBy(e);
+  const out = all.filter((c) => immune.includes(c));
+  if (!out.length) return { effect: e, immune: [] };
+  if (out.includes("charmed") && all[0] === "charmed" && all.length > 1) return { immune: out };
+  const [first, ...more] = all.filter((c) => !out.includes(c));
+  const { condition: _c, also: _a, ...rest } = e;
+  return { effect: { ...rest, ...(first ? { condition: first } : {}), ...(more.length ? { also: more } : {}) }, immune: out };
 }
 
 /** Spells with a time of their own that the app has no effect for: offered by name, with that time (Ray of Enfeeblement by the book's words). */

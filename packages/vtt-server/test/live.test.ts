@@ -79,6 +79,11 @@ describe("3a: what each one at the table gets", () => {
     r.say(lyra, { type: "put", of: "lyra", key: "op1", at: { x: 1, y: 2 } });
     expect(r.last(dm)).toEqual({ type: "put", of: "lyra", key: "op1", at: { x: 1, y: 2 } });
     expect([bo.got.length, screen.got.length]).toEqual(had);
+    // A monster's breath wants its place: the DM's map alone hears.
+    const quiet = [lyra, bo, screen].map((x) => x.got.length);
+    r.live.aimed({ from: "m:1", name: "Fire Breath", text: "a 60-foot cone" });
+    expect(r.last(dm)).toEqual({ type: "aim", from: "m:1", name: "Fire Breath", text: "a 60-foot cone" });
+    expect([lyra, bo, screen].map((x) => x.got.length)).toEqual(quiet);
     // Went off: for the DM's page, and it's no word of a hit.
     r.live.struck({ id: "a", from: "lyra", to: "m:1", kind: "save", made: true, what: "Fireball" });
     expect(dm.got.map((g) => FromRoom.parse(JSON.parse(g))).some((m) => m.type === "went" && m.from === "lyra" && m.what === "Fireball")).toBe(true);

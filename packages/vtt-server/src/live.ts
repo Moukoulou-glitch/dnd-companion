@@ -2,7 +2,7 @@
  * Who's at a campaign's table, and what each of them is told. It decides nothing about a socket but whom it belongs
  * to: that was settled when it opened, by the companion.
  */
-import type { Landed, Struck } from "@dnd/vtt-contract";
+import type { Aimed, Landed, Struck } from "@dnd/vtt-contract";
 import { ownerOf } from "@dnd/vtt-contract";
 import { CLOSED, ToRoom, type FromRoom } from "../../vtt/src/shared/live";
 import { PING_GAP_MS } from "../../vtt/src/shared/ping";
@@ -159,6 +159,11 @@ export class Live {
       const fx = this.store.fxFor(seat.viewer, s);
       if (fx) this.tell(seat, { type: "fx", fx });
     }
+  }
+  /** To one page of the DM's with a scene open. */
+  aimed(what: Aimed) {
+    const dm = this.seats().find((o) => o.viewer.dm && !o.viewer.screen && o.viewer.look);
+    if (dm) this.tell(dm, { type: "aim", ...what });
   }
   saved() {
     for (const s of this.seats()) if (s.viewer.dm) this.tell(s, { type: "saved" });

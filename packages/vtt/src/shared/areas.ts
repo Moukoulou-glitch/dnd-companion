@@ -393,6 +393,20 @@ export function spellArea(s: { name: string; area?: string | undefined; range?: 
   const tall = shape === "cylinder" ? Number(high) : shape === "cube" && (form === "square" || new RegExp(`${size}-foot[- ]square`, "i").test(text)) ? 5 : NaN;
   return { name: s.name, shape, size, ...(tall >= 5 && tall <= AREA_FEET ? { tall } : {}), ...(/(?:\bis|\bare|becomes?|considered|into|as|considered to be) difficult terrain/i.test(text) ? { rough: true as const } : {}), ...(width !== undefined ? { width: Math.max(5, width) } : {}), self };
 }
+/** A monster's breath or presence, by its stat block's words: "in a 60-foot cone", "a 90-foot line that is 10 feet wide", "each creature within 20 feet of it". */
+export function areaInText(name: string, text: string): SpellArea | undefined {
+  const t = text.replace(/\bft\.?(?=\W)/g, "feet").replace(/\s+/g, " ");
+  const shaped = /(\d+)[- ](?:foot|feet)[- ](?:long )?(cone|line|cube)\b/i.exec(t) ?? ((m) => m && ([m[0], m[2], m[1]] as const))(/\b(line)\b[^.]{0,40}?(\d+) feet long/i.exec(t));
+  const ball = /(\d+)[- ](?:foot|feet)[- ]radius/i.exec(t) ?? /(\d+)[- ](?:foot|feet)[- ](?:sphere|cylinder)/i.exec(t);
+  const round = /\beach (?:\w+ ){0,2}creature\b[^.]*? within (\d+) feet of (?!a point|the target|that (?!point))/i.exec(t);
+  const reach = Number(/\bpoint\b[^.]*? within (\d+) feet|within (\d+) feet[^.]*? point\b/i.exec(t)?.slice(1).find(Boolean)) || undefined;
+  const far = /centered on a point|point (?:it|the \w+) (?:can see|chooses)|centered on (?:that|a) |feet of that point/i.test(t);
+  const size = Number(shaped?.[1] ?? ball?.[1] ?? round?.[1]);
+  if (!(size >= 5 && size <= AREA_FEET)) return undefined;
+  const shape: Shape = shaped ? (shaped[2]!.toLowerCase() as Shape) : ball && /cylinder/i.test(t) ? "cylinder" : "sphere";
+  const width = shape === "line" ? Math.max(5, Number(/(\d+) feet wide/i.exec(t)?.[1] ?? 5)) : undefined;
+  return { name, shape, size, ...(width ? { width } : {}), strikes: true, ...(reach && far ? { reach } : {}), self: !(far || (ball && reach)) };
+}
 /** "20-foot sphere", "100 × 5-foot line". */
 export const wordsOf = (a: Pick<AreaKind, "shape" | "size" | "width">) => a.shape === "patch" ? "drawn" : `${a.size}${a.shape === "line" ? ` × ${a.width ?? 5}` : ""} ft ${a.shape}`;
 

@@ -5,7 +5,7 @@ import type { Windows } from "./useWindows";
 /** Past this without a word from inside, it isn't coming: most likely nobody's signed in to the companion here. */
 const LATE_MS = 15_000;
 
-function One({ win: w, url, hand }: { win: Win; url: string; hand: Windows }) {
+function One({ win: w, url, hand, aside }: { win: Win; url: string; hand: Windows; aside?: boolean | undefined }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [state, setState] = useState<"opening" | "ready" | "late">("opening");
   const [turn, setTurn] = useState(0);
@@ -64,7 +64,7 @@ function One({ win: w, url, hand }: { win: Win; url: string; hand: Windows }) {
     el.addEventListener("pointercancel", end);
   };
   return (
-    <section className={`window${held ? " held" : ""}`} hidden={!!w.small || w.of === WARM} aria-label={w.title} style={{ left: w.x, top: w.y, width: w.w, height: w.h, zIndex: 10 + w.z }}>
+    <section className={`window${held ? " held" : ""}${aside ? " aside" : ""}`} hidden={!!w.small || w.of === WARM} aria-label={w.title} style={{ left: w.x, top: w.y, width: w.w, height: w.h, zIndex: 10 + w.z }}>
       <header onPointerDown={hold("move")} onDoubleClick={() => hand.change(w.of, { small: true })}>
         <strong className="grow">{w.title}</strong>
         <button type="button" aria-label="Make it small" title="Make it small" onClick={() => hand.change(w.of, { small: true })}>
@@ -99,12 +99,12 @@ function One({ win: w, url, hand }: { win: Win; url: string; hand: Windows }) {
 }
 
 /** The companion over the map: dragged by the bar, sized by the corner, made small to a name at the top, closed. */
-export function CompanionWindows({ hand, url }: { hand: Windows; url: string }) {
+export function CompanionWindows({ hand, url, aside }: { hand: Windows; url: string; /** Something's being set down on the map: seen through, and clicked through. */ aside?: boolean }) {
   const small = hand.all.filter((w) => w.small);
   return (
     <>
       {hand.all.map((w) => (
-        <One key={w.id} win={w} url={url} hand={hand} />
+        <One key={w.id} win={w} url={url} hand={hand} aside={aside} />
       ))}
       {small.length > 0 && (
         <div className="window-tray" role="group" aria-label="Windows made small">

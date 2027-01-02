@@ -773,6 +773,21 @@ describe("C5: a monster's reaction, Legendary Resistance, legendary actions, con
     expect(w3.effects).toEqual([{ id: "bless", name: "Bless", rounds: 2, mods: { attack: "+1d4", save: "+1d4" } }, { id: "bad", name: "Bad" }]);
     expect(w3.conditions).toEqual([]);
     expect((await call("GET", "/api/combat", "eleni@gmail.com")).data.encounters[0].order.find((x: { key: string }) => x.key === w.key).effects).toBeUndefined();
+    // E8h: two conditions of one effect come and go together, unless another gives one too.
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, conditions: ["charmed", "incapacitated", "prone", "poisoned"], effects: [{ id: "hp", name: "Hypnotic Pattern", rounds: 1, condition: "charmed", also: ["incapacitated", "poisoned"] }, { id: "ray", name: "Ray", rounds: 5, condition: "poisoned", also: [7, ""] }] });
+    await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" });
+    const w4 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "next" })).data.order.find((x: { key: string }) => x.key === w.key);
+    expect([w4.effects, w4.conditions]).toEqual([[{ id: "ray", name: "Ray", rounds: 4, condition: "poisoned" }], ["prone", "poisoned"]]);
+    // Its breath is given its place on the DM's map: the DM's alone to ask.
+    const told: unknown[] = [];
+    const aim = (who: string, b: object) => call("POST", "/api/combat/aim", who, b);
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)").run();
+    await env.DB.prepare("INSERT OR IGNORE INTO campaigns (id, name, created_at) VALUES (?, ?, ?)").bind("c1", "Έρω", 1).run();
+    env.VTT = { aimed: async (...a: unknown[]) => void told.push(a[1]) } as unknown as Env["VTT"];
+    expect((await aim("eleni@gmail.com", { from: w.key, name: "Fire Breath" })).status).toBe(403);
+    expect((await aim(ADMIN, { from: "e1", name: "Fire Breath" })).status).toBe(400);
+    expect((await aim(ADMIN, { from: w.key, name: "Fire Breath", text: "a 60-foot cone" })).data).toEqual({ ok: true });
+    expect(told).toEqual([{ from: w.key, name: "Fire Breath", text: "a 60-foot cone" }]);
     // Ending concentration.
     const r2 = (await call("POST", `/api/admin/combat/${id}`, ADMIN, { action: "monster", key: w.key, concentration: null })).data;
     expect(r2.order.find((x: { key: string }) => x.key === w.key).concentration).toBeUndefined();

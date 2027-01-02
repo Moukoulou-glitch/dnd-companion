@@ -1,6 +1,6 @@
 /** What Cloudflare runs: the tabletop's Worker, and a room for each campaign. */
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import type { Landed, Struck } from "@dnd/vtt-contract";
+import type { Aimed, Landed, Struck } from "@dnd/vtt-contract";
 import type { NewLink, NewMap, NewToken, SceneChange, TokenChange } from "../../vtt/src/shared/table";
 import type { AreasChange } from "../../vtt/src/shared/areas";
 import type { GroundChange } from "../../vtt/src/shared/ground";
@@ -28,6 +28,9 @@ export class Bell extends WorkerEntrypoint<Env> {
   /** How far everyone is from someone, for the companion's own pages. */
   async near(campaign: string, from: string, characters: string[] | null) {
     return this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).near(from, characters);
+  }
+  async aimed(campaign: string, what: Aimed) {
+    await this.env.ROOMS.get(this.env.ROOMS.idFromName(campaign) as never).aimedOf(what);
   }
   /** Who stands in someone's spell on the map. */
   async caught(campaign: string, from: string, spell: string, characters: string[] | null) {
@@ -145,6 +148,9 @@ export class Room extends DurableObject<Env> implements RoomApi {
   }
   async caught(from: string, spell: string, characters: string[] | null) {
     return this.store.caught(from, spell, characters);
+  }
+  async aimedOf(what: Aimed) {
+    this.live.aimed(what);
   }
   async askedOf(landed?: Landed, struck?: Struck, to?: string[]) {
     this.live.asked(landed, to);

@@ -57,6 +57,8 @@ export interface AskSave {
     /** R1: the form the caster picked (Polymorph): it comes with the effect. */
     form?: { creature: string; name: string; kind: ShapeKind };
   };
+  /** More conditions on the same failure, from a stat block ("blinded and deafened"). */
+  also?: { instanceId: string; effect: string; name: string; from: string; rounds?: number }[];
 }
 
 /** An attack on a party member: it hits as rolled unless a reaction changes that (Shield), and its damage can be halved (Uncanny Dodge). */
@@ -635,7 +637,7 @@ export function describeAnswer(a: Ask, abilityName: (ab: Ability) => string): st
   const b = a.body;
   const dmg = ans.success !== undefined ? saveDamage(b, ans.success, ans.evasion) : [];
   const dmgText = dmg.length ? `: ${dmg.map((d) => `${d.amount}${d.type ? ` ${d.type}` : ""}`).join(" + ")} damage` : b.damage && ans.success ? ": no damage" : "";
-  const eff = b.effect && ans.success === false ? `, ${b.effect.name} takes hold` : "";
+  const eff = b.effect && ans.success === false ? b.also?.length ? `, ${[b.effect, ...b.also].map((x) => x.name).join(" and ")} take hold` : `, ${b.effect.name} takes hold` : "";
   const roll = ans.roll ? ` ${ans.roll.total}` : "";
   return `${b.what}: ${a.targetName}'s ${abilityName(b.ability)} save${roll} vs DC ${b.dc}, ${ans.success ? "succeeded" : "failed"}${ans.auto ? " (rolled by the app)" : ""}${dmgText}${evaded}${eff}.${used}`;
 }
@@ -964,6 +966,7 @@ export function effectOps(b: AskSave): { type: "addEffect" | "updateEffect" | "t
   return [
     { type: "addEffect", payload: effectPayload(b.effect) },
     { type: "updateEffect", payload: { instanceId: b.effect.instanceId, dc: b.dc } },
+    ...(b.also ?? []).map((x) => ({ type: "addEffect" as const, payload: effectPayload(x) })),
     ...(b.effect.form ? [{ type: "transform" as const, payload: { kind: b.effect.form.kind, creature: b.effect.form.creature, uses: 0, effect: b.effect.instanceId } }] : []),
   ];
 }

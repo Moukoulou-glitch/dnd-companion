@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { isThing, ownerOf, type BridgeCharacter, type Fight } from "@dnd/vtt-contract";
 import type { Away } from "./useBesides";
 import { castKey, driftOf, ofWhom, stays } from "./shared/casts";
-import type { Area, AreaKind, SpellArea } from "./shared/areas";
+import { areaInText, type Area, type AreaKind, type SpellArea } from "./shared/areas";
 import { COLORS, lookOf, staysAs } from "./shared/fx";
 import type { Rule } from "./shared/hazards";
 import type { Numbers } from "./shared/numbers";
@@ -45,7 +45,7 @@ const colour = (name: string) => `#${COLORS[staysAs(name)?.look ?? lookOf({ spel
  */
 export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; characters: BridgeCharacter[]; numbers: ReadonlyMap<string, Numbers | "unread">; fight: Fight | null; spells: readonly SpellArea[]; things: Things<Area>; besides: readonly Away[]; /** Spells that ended, by what their areas were called. */ ended?: (labels: string[]) => void }) {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
-  const [cast, setCast] = useState<{ id: string; owner: string; spell: string; at: number }[]>([]);
+  const [cast, setCast] = useState<{ id: string; owner: string; spell: string; at: number; /** A monster's own, not a spell of the content's. */ area?: SpellArea }[]>([]);
   const byName = useMemo(() => new Map(o.spells.map((s) => [castKey("", s.name), s])), [o.spells]);
   const read = (id: string) => {
     const n = o.numbers.get(id);
@@ -56,9 +56,9 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
   const offers = useMemo((): Offer[] => {
     if (!o.ready) return [];
     const out: Offer[] = [];
-    const add = (who: string, token: Shown, whose: string, name: string, rule: Rule | undefined, more: { key?: string; by?: false; aim?: true } = {}) => {
+    const add = (who: string, token: Shown, whose: string, name: string, rule: Rule | undefined, more: { key?: string; by?: false; aim?: true; area?: SpellArea } = {}) => {
       const key = more.key ?? castKey(who, name);
-      const spell = byName.get(castKey("", name));
+      const spell = more.area ?? byName.get(castKey("", name));
       const drift = driftOf(name);
       const its = spell && (stays(name) || more.aim) ? spell : undefined;
       // A character's says whose it is; a monster's would tell the players who.
@@ -68,7 +68,7 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
       if (!more.aim && o.things.all.some((a) => a.by === key || (!a.by && a.label && castKey("", a.label) === castKey("", name)))) return;
       const thing = drift && o.besides.find((b) => isThing(b.id) && b.owner === who && castKey("", b.name) === castKey("", name));
       const made = its ? kindOf(its, rule ?? its.rule) : drift?.area ? kindOf({ ...drift.area, name }, rule) : undefined;
-      const area = made && { ...made, label: called.slice(0, 60), ...(token.hidden ? {} : { shown: true }), ...(more.aim ? { by: castKey(who, name), aim: true as const } : more.by === false ? {} : { by: key }) };
+      const area = made && { ...made, label: called.slice(0, 60), ...(token.hidden || (more.aim && token.fighter) ? {} : { shown: true }), ...(more.aim ? { by: castKey(who, name), aim: true as const } : more.by === false ? {} : { by: key }) };
       const reach = spell?.reach && !spell.self ? { x: token.x, y: token.y, feet: spell.reach } : undefined;
       if (thing) return void out.push({ key, who, token: token.id, name, called, whose, thing, placing: { thing: thing.size, ...(area ? { area: { ...area, ...(drift.area?.around ? {} : { mid: true as const }) } } : {}) } });
       // Its token is there already, or it's a creature of its own.
@@ -87,6 +87,15 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
       if (t && !read(b.owner)?.keeps?.name.startsWith(b.name)) out.push({ key: b.id, who: b.owner, name: b.name, called: ofWhom(b.name, b.whose), whose: b.whose, thing: b, placing: { thing: b.size } });
     }
     for (const c of cast) {
+      // A monster's: by its stat block, or the content's own spell of that name. One that stays goes as it concentrates on it.
+      if (c.owner.startsWith("m:")) {
+        const t = o.tokens.find((x) => x.fighter?.key === c.owner);
+        const s = c.area ?? byName.get(castKey("", c.spell));
+        if (!t || !s) continue;
+        if (c.area || (s.strikes && !stays(s.name) && !driftOf(s.name))) add(c.owner, t, t.name, s.name, undefined, { key: c.id, aim: true, area: s });
+        else if (!out.some((x) => x.key === castKey(c.owner, s.name))) add(c.owner, t, t.name, s.name, undefined);
+        continue;
+      }
       const t = o.tokens.find((x) => x.character === c.owner);
       const s = o.spells.find((x) => x.id === c.spell);
       if (t && s?.strikes && !stays(s.name) && !driftOf(s.name)) add(c.owner, t, t.name, s.name, undefined, { key: c.id, aim: true });
@@ -96,7 +105,7 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
   }, [o.ready, o.tokens, o.numbers, o.besides, o.things.all, byName, skipped, cast]);
 
   // Said no to: till it ends, then it may be asked again.
-  const up = new Set([...o.characters.flatMap((c) => (read(c.id)?.keeps ? [castKey(c.id, read(c.id)!.keeps!.name)] : [])), ...(o.fight?.order ?? []).flatMap((f) => (f.concentration ? [castKey(f.key, f.concentration)] : [])), ...[...o.numbers.keys()].filter(isThing), ...cast.map((c) => c.id)]);
+  const up = new Set([...o.characters.flatMap((c) => (read(c.id)?.keeps ? [castKey(c.id, read(c.id)!.keeps!.name)] : [])), ...(o.fight?.order ?? []).flatMap((f) => (f.concentration ? [castKey(f.key, f.concentration)] : [])), ...[...o.numbers.keys()].filter(isThing), ...cast.flatMap((c) => [c.id, ...(c.owner.startsWith("m:") ? [castKey(c.owner, c.spell)] : [])])]);
   const ended = [...skipped].filter((k) => !up.has(k)).join("|");
   useEffect(() => {
     if (ended) setSkipped((was) => new Set([...was].filter((k) => !ended.split("|").includes(k))));
@@ -158,8 +167,10 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
     /** It went off: seen there a moment longer, then put away. */
     went: (who: string, name: string): Area | undefined => {
       const a = o.things.all.find((x) => x.aim && x.by === castKey(who, name));
-      setCast((all) => all.filter((c) => !(c.owner === who && o.spells.some((s) => s.id === c.spell && s.strikes && castKey(who, s.name) === castKey(who, name)))));
+      setCast((all) => all.filter((c) => !(c.owner === who && who.startsWith("m:") && castKey(who, c.spell) === castKey(who, name)) && !(c.owner === who && o.spells.some((s) => s.id === c.spell && s.strikes && castKey(who, s.name) === castKey(who, name)))));
       if (!a) return undefined;
+      // A monster's wasn't shown to the players while it was aimed.
+      if (!a.shown && o.tokens.some((t) => t.fighter?.key === who && !t.hidden)) act.current({ remove: [], put: [{ ...a, shown: true }] }, true);
       const fresh = !going.current.has(a.id);
       clearTimeout(going.current.get(a.id));
       going.current.set(a.id, setTimeout(() => (going.current.delete(a.id), act.current({ remove: [a.id], put: [] }, true)), WENT_MS));
@@ -168,6 +179,17 @@ export function usePlaces(o: { scene: string; ready: boolean; tokens: Shown[]; c
     skip: (key: string) => {
       setSkipped((was) => new Set([...was, key]));
       setCast((all) => all.filter((c) => c.id !== key));
+    },
+    /** A monster is about to do something to everyone in a place. Its offer's key, when it has an area the map knows. */
+    aim: (m: { from: string; name: string; text?: string | undefined; off?: boolean | undefined }): string | undefined => {
+      const key = `aim ${castKey(m.from, m.name)}`;
+      const old = o.things.all.filter((a) => a.aim && a.by?.startsWith(`${m.from} `)).map((a) => a.id);
+      const area = m.text ? areaInText(m.name, m.text) : undefined;
+      // One thing at a time: what it was about to do before gives way.
+      setCast((all) => [...all.filter((c) => c.owner !== m.from), ...(!m.off && (area || (!m.text && byName.has(castKey("", m.name)))) ? [{ id: key, owner: m.from, spell: m.name, at: Date.now(), ...(area ? { area } : {}) }] : [])]);
+      setSkipped((was) => new Set([...was].filter((k) => k !== key && k !== castKey(m.from, m.name))));
+      if (old.length) act.current({ remove: old, put: [] }, true);
+      return m.off ? undefined : key;
     },
     /** A character cast something just now. */
     heard: (owner: string, d: { id: string; spell?: string }) => d.spell && setCast((all) => (all.some((c) => c.id === d.id) ? all : [...all, { id: d.id, owner, spell: d.spell!, at: Date.now() }])),

@@ -361,6 +361,8 @@ interface MonsterEffect {
   mods?: Record<string, unknown>;
   /** The condition it gives (Hold Person: paralyzed): the chip goes when it ends. */
   condition?: string;
+  /** More that go with it as well. */
+  also?: string[];
   /** R1: the character who cast it, and whether it lasts only while they concentrate (the DM is told when they stop). */
   by?: string;
   concentration?: boolean;
@@ -408,7 +410,13 @@ function effectIn(v: unknown): MonsterEffect | undefined {
   const key = short(u?.key, 120);
   const times = int(u?.n, 1, 10);
   const until = key && (u!.when === "start" || u!.when === "end") ? { key, when: u!.when as "start" | "end", ...(times ? { n: times } : {}) } : undefined;
-  return { ...(until ? { until } : {}), ...(o.next === "against" || o.next === "by" || o.next === "save" ? { next: o.next } : {}), id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}), ...(short(o.by, 100) ? { by: short(o.by, 100)! } : {}), ...(o.concentration === true ? { concentration: true } : {}) };
+  return { ...(until ? { until } : {}), ...(o.next === "against" || o.next === "by" || o.next === "save" ? { next: o.next } : {}), id: short(o.id, 60) ?? crypto.randomUUID(), name, ...(rounds !== undefined ? { rounds } : {}), ...(short(o.from, 60) ? { from: short(o.from, 60)! } : {}), ...(Object.keys(mods).length ? { mods } : {}), ...(short(o.condition, 40) ? { condition: short(o.condition, 40)! } : {}), ...((also) => (also.length ? { also } : {}))(Array.isArray(o.also) ? o.also.slice(0, 5).flatMap((c) => (short(c, 40) ? [short(c, 40)!] : [])) : []), ...(short(o.by, 100) ? { by: short(o.by, 100)! } : {}), ...(o.concentration === true ? { concentration: true } : {}) };
+}
+/** The conditions these ended effects leave behind: theirs, unless another still gives one. */
+function endedConditions(ended: readonly MonsterEffect[], left: readonly MonsterEffect[]): string[] {
+  const all = (x: MonsterEffect) => [...(x.condition ? [x.condition] : []), ...(x.also ?? [])].map((c) => c.toLowerCase());
+  const still = new Set(left.flatMap(all));
+  return [...new Set(ended.flatMap(all))].filter((c) => !still.has(c));
 }
 /** A character stopped keeping a spell up: its effects on monsters end, with the conditions and forms they gave. Whose, of what. */
 export function letGo(entries: CombatEntry[], character: string, keep: string | undefined): { name: string; what: string[] }[] {
@@ -416,7 +424,7 @@ export function letGo(entries: CombatEntry[], character: string, keep: string | 
     const over = e.kind === "monster" ? (e.effects ?? []).filter((x) => x.by === character && x.concentration && !heldBy(x, keep)) : [];
     if (!over.length) return [];
     e.effects = e.effects!.filter((x) => !over.includes(x));
-    const gone = over.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition.toLowerCase()] : []));
+    const gone = endedConditions(over, e.effects);
     if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c.toLowerCase()));
     if (e.form?.effect && over.some((x) => x.id === e.form!.effect)) endForm(e);
     return [{ name: e.name, what: over.map((x) => x.name) }];
@@ -455,8 +463,8 @@ function turnPassed(entriesJson: string, from: string | null, to: string | null)
       const n = (x.until.n ?? 1) - 1;
       return n > 0 ? [{ ...x, until: { ...x.until, n } }] : [];
     });
-    const gone = had.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition] : []));
-    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c));
+    const gone = endedConditions(had, e.effects);
+    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c.toLowerCase()));
   }
   return startTurnOf(JSON.stringify(entries), to);
 }
@@ -473,8 +481,8 @@ function startTurnOf(entriesJson: string, key: string | null): string {
     const ended = e.effects.filter((x) => x.rounds !== undefined && x.rounds <= 1);
     e.effects = e.effects.flatMap((x) => (x.rounds === undefined ? [x] : x.rounds > 1 ? [{ ...x, rounds: x.rounds - 1 }] : []));
     // The condition an ended one gave goes too (unless another still gives it).
-    const gone = ended.flatMap((x) => (x.condition && !e.effects!.some((y) => y.condition === x.condition) ? [x.condition] : []));
-    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c));
+    const gone = endedConditions(ended, e.effects);
+    if (gone.length) e.conditions = (e.conditions ?? []).filter((c) => !gone.includes(c.toLowerCase()));
     // The form it held ends with it.
     if (e.form?.effect && ended.some((x) => x.id === e.form!.effect)) endForm(e);
   }
@@ -1208,6 +1216,19 @@ export async function answer(req: Request, env: Env, u: Who, now = Date.now()): 
     // V1: the DM sees every combat (a player's character opened on their phone shows its fight; the combat bubble).
     const rows = ((await env.DB.prepare("SELECT * FROM encounters").all<EncounterRow>()).results ?? []).filter((r) => u.admin || camps.has(r.campaign));
     return json({ encounters: rows.map((r) => encounterOut(r, u.email)), session: mine.filter((m) => m.camp && active.has(m.camp)).map((m) => m.id) });
+  }
+  // A monster's breath or spell is about to go off: the DM's map asks where.
+  if (path === "/api/combat/aim" && req.method === "POST") {
+    if (!u.admin) return fail(403, "Only the DM can do this.");
+    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const from = short(b?.from, 110);
+    const name = short(b?.name, 80);
+    if (!from || !/^m:[A-Za-z0-9_-]{1,100}$/.test(from) || !name) return fail(400, "Whose, and what?");
+    const camp = (await monsterInCombat(env, from))?.campaign;
+    const c = camp ? await env.DB.prepare("SELECT id FROM campaigns WHERE name = ?").bind(camp).first<{ id: string }>().catch(() => null) : null;
+    const text = typeof b!.text === "string" ? b!.text.slice(0, 2000) : undefined;
+    if (c && env.VTT?.aimed) await env.VTT.aimed(c.id, { from, name, ...(text ? { text } : {}), ...(b!.off === true ? { off: true } : {}) }).catch(() => undefined);
+    return json({ ok: !!c });
   }
   // E6: how far everyone is from someone, as the tabletop's map has it. A player is told only of those they see there.
   // With `spell`: who stands in the area of that spell of theirs on the map instead.

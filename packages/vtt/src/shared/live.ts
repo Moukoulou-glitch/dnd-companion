@@ -15,7 +15,7 @@ import { Kind, Turn } from "./turns";
 import { Grid, Height, MAP_SIDE, SIZES, SceneMap, Token } from "./table";
 
 /** A page from before a change here is told to reload, instead of guessing. */
-export const LIVE_VERSION = 37;
+export const LIVE_VERSION = 38;
 /** Why the room closed the socket (WebSocket codes of our own). */
 export const CLOSED = { noAccess: 4003, reload: 4009, tooMany: 4029, checkAgain: 4001 } as const;
 
@@ -155,6 +155,8 @@ export const FromRoom = z.discriminatedUnion("type", [
   z.object({ type: z.literal("burnt"), to: z.string().max(210), what: z.string().max(200), spell: z.string().max(100).optional() }),
   /** A spell went off, from a character or a monster: for the DM's page, which puts away where it was aimed. */
   z.object({ type: z.literal("went"), from: z.string().max(210), what: z.string().max(200) }),
+  /** The DM's: a monster's breath or spell wants its place on the map, or no longer. */
+  z.object({ type: z.literal("aim"), from: z.string(), name: z.string(), text: z.string().optional(), off: z.boolean().optional() }),
   /** A player's: their spells that want a place on the map, all there are now. */
   z.object({ type: z.literal("offers"), of: z.string(), offers: z.array(ToPlace) }),
   /** One page of the DM's: a player set one of them down, or wants it gone. */

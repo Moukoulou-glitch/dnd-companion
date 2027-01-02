@@ -1,5 +1,5 @@
 import { against, againstWhy } from "@dnd/vtt-contract";
-import { ABILITIES, type Ability } from "@dnd/schema";
+import { ABILITIES, type Ability, type CreatureDef, type SpellDef } from "@dnd/schema";
 import type { Reach } from "./near";
 import type { EffectMods, MonsterEffect } from "./cloud";
 import { attackAnswer, attackHits, attackState, autoSave, coverOn, damageOptions, effectOps, exchangeOptions, hasEvasion, passiveReturns, saveDamage, saveDamageRules, withMove, type Ask, type AskAttack, type AskBody, type AskSave, type Move, type SheetLike } from "./partyAsks";
@@ -133,6 +133,44 @@ export function conditionInText(text: string): string | undefined {
   const m = /\b(?:be|is|are|becomes?|knocked|falls?)\s+(?:\w+\s+)?(blinded|charmed|deafened|frightened|grappled|incapacitated|paralyzed|petrified|poisoned|prone|restrained|stunned|unconscious)\b/i.exec(text);
   return m?.[1]?.toLowerCase();
 }
+
+/** Every condition a failed save gives: "is charmed and incapacitated", "is blinded and deafened". */
+export function conditionsInText(text: string): string[] {
+  const first = conditionInText(text);
+  if (!first) return [];
+  const second = new RegExp(`\\b${first} and (?:is |are |becomes? |knocked )?(${CONDITION_IDS.filter((c) => c !== "exhaustion").join("|")})\\b`, "i").exec(text)?.[1]?.toLowerCase();
+  return second && second !== first ? [first, second] : [first];
+}
+export interface StatSave {
+  name: string;
+  text: string;
+  /** One of its spells, at the level it's known at. */
+  spell?: SpellDef;
+  dc?: number;
+}
+/** "Breath Weapons … Fire Breath. The dragon exhales… Sleep Breath. The dragon exhales…": each on its own. */
+function apart(name: string, text: string): StatSave[] {
+  const heads = [...text.matchAll(/(?:^|[.\n]\s*)((?:[A-Z][\w'’-]+ ){1,3}(?:Breath|Ray|Gas))\. (?=[A-Z])/g)].map((m) => ({ name: m[1]!.trim(), from: m.index + m[0].length }));
+  if (heads.length < 2) return [{ name, text }];
+  return heads.map((h, i) => ({ name: h.name, text: text.slice(h.from, heads[i + 1] ? text.lastIndexOf(heads[i + 1]!.name, heads[i + 1]!.from) : undefined).trim() }));
+}
+/** What its name is without "(Recharge 5–6)", "(3/Day)". */
+export const plainName = (name: string) => name.replace(/\s*\((?:recharge|costs|\d+\/)[^)]*\)/gi, "").trim();
+/** Everything in its stat block that asks a save: breaths, gazes; and its spells that do. */
+export function statSaves(def: CreatureDef | undefined, spells: readonly SpellDef[]): StatSave[] {
+  const all = [...(def?.traits ?? []), ...(def?.actions ?? []), ...(def?.bonusActions ?? []), ...(def?.reactions ?? [])];
+  const own = all.flatMap((x) => apart(x.name, x.text)).filter((x) => saveInText(x.text));
+  const cast = all.filter((x) => /spellcasting/i.test(x.name)).flatMap((x): StatSave[] => {
+    const dc = Number(/spell save DC (\d+)/i.exec(x.text)?.[1]);
+    if (!dc) return [];
+    const words = ` ${x.text.toLowerCase().replace(/[*_]/g, "").replace(/\([^)]*\)/g, " ").replace(/[^a-z'’/-]+/g, " ").replace(/’/g, "'")} `;
+    const lists = x.text.split("\n").filter((l) => l.includes(":")).flatMap((l) => l.slice(l.indexOf(":") + 1).split(",")).map((n) => n.replace(/\([^)]*\)|[*_.]/g, "").trim().toLowerCase().replace(/’/g, "'"));
+    return spells.filter((s) => s.save && lists.includes(s.name.toLowerCase()) && words.includes(s.name.toLowerCase().split(" ")[0]!)).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map((s) => ({ name: s.name, text: "", spell: s, dc }));
+  });
+  return [...own, ...cast];
+}
+/** Whether it takes in everyone in a place: worth a shape on the map. */
+export const coversGround = (x: StatSave) => (x.spell ? !!x.spell.area || /\bradius|cone|cube|line\b/i.test(x.spell.range) || /each (?:other )?creature/i.test(x.spell.text.join(" ")) : /\b(?:[5-9]|\d\d+)[- ](?:foot|feet|ft\.?)[- ](?:long )?(?:cone|line|radius|sphere|cube|cylinder)\b|\bline\b[^.]{0,40}?\d+ (?:feet|ft\.?) long/i.test(x.text) || /\beach (?:\w+ ){0,2}creature\b[^.]*? within \d+ f/i.test(x.text));
 
 /** An ask as it will stand with these moves, to see what the target could use (no window: nothing to ask). */
 export function probe(body: AskBody, moves: Omit<Move, "at">[] = []): Ask {

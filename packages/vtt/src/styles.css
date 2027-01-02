@@ -1741,6 +1741,10 @@ button.turn-chip:hover {
   touch-action: none;
   user-select: none;
 }
+.window.aside {
+  opacity: 0.25;
+  pointer-events: none;
+}
 .window.held header {
   cursor: grabbing;
 }

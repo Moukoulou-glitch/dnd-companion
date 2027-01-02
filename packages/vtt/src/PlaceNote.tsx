@@ -34,7 +34,7 @@ export function PlaceNote<O extends Asked>({ offers, now, start, skip, cancel, m
               </>
             ) : (
               <>
-                <strong>{o.whose}</strong> cast {o.name}.
+                <strong>{o.whose}</strong>: {o.name}.
               </>
             )}
           </p>

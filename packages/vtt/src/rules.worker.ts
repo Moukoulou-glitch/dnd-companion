@@ -169,7 +169,7 @@ self.onmessage = (e: MessageEvent<ToRules>) => {
     const words = (d: { text?: string[] | undefined; summary?: string | undefined } | undefined) => (d?.text?.length ? d.text.join(" ") : (d?.summary ?? ""));
     const block = creature ? registry.find(creature, "creature") : undefined;
     const acts = block ? [...(block.actions ?? []), ...(block.traits ?? []), ...(block.reactions ?? []), ...(block.legendary?.actions ?? [])] : [];
-    const texts = l.spell ? [words(registry.find(l.spell, "spell"))] : creature ? acts.filter((a) => plain(a.name) === name).map((a) => a.text) : [...registry.list("feature"), ...registry.list("feat"), ...registry.list("spell")].filter((d) => plain(d.name) === name).map(words);
+    const texts = l.spell ? [words(registry.find(l.spell, "spell"))] : creature ? acts.filter((a) => plain(a.name) === name).map((a) => a.text).concat(acts.flatMap((a) => ((i) => (i < 0 ? [] : [a.text.slice(i)]))(a.text.toLowerCase().indexOf(`${name}. `)))) : [...registry.list("feature"), ...registry.list("feat"), ...registry.list("spell")].filter((d) => plain(d.name) === name).map(words);
     const shove = texts.map((t) => shoveIn(t, l.kind === "save" ? (l.ability ?? "none") : undefined)).find(Boolean);
     return say({ is: "shove", ...(shove ? { shove } : {}) });
   }

@@ -452,7 +452,7 @@ export default function PlayerScreen({ campaign, companion, shared = false }: { 
           )}
         </section>
       )}
-      {companion && !shared && <CompanionWindows hand={windows} url={companion} />}
+      {companion && !shared && <CompanionWindows hand={windows} url={companion} aside={!!held} />}
       {noting && <NotesPanel campaign={campaign} notes={notes} handouts={handouts.all} read={setReading} close={() => setNoting(false)} />}
       {listed && handouts.all.length > 0 && (
         <section className="panel" aria-label="Handouts">

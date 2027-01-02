@@ -82,5 +82,9 @@ describe("who stands in a spell, for the companion's list of who must save", () 
     expect(JSON.stringify(s.caught("deos", "Web", ["deos"]))).not.toContain(M(2));
     expect(s.caught("deos", "Moonbeam", null)).not.toHaveProperty("inside");
     expect(s.caught("nobody", "Web", null)).toBeNull();
+    // A monster's, still being aimed: nobody but the DM learns of it.
+    value(s.changeAreas(hall, { remove: [], put: [{ id: "22222222-2222-4222-8222-222222222222", shape: "sphere", size: 10, x: 4 * 64 + 32, y: 5 * 64, color: "#ffffff", label: "Fire Breath", aim: true, by: castKey(M(1), "Fire Breath") } as never] }));
+    expect(s.caught(M(1), "Fire Breath", null)!.inside).toContain("borin");
+    expect(s.caught(M(1), "Fire Breath", ["deos", "borin"])).not.toHaveProperty("inside");
   });
 });

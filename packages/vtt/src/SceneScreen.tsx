@@ -138,6 +138,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   const [here, setHere] = useState<string[]>([]);
   /** A spell being given its place on the map. */
   const [placing, setPlacing] = useState<Offer>();
+  /** What a monster is about to do, on its way to the DM's hand. */
+  const [aimKey, setAimKey] = useState<string>();
   const put1 = useRef<(p: Put) => void>(() => undefined);
   const [placer] = useState(() => new PlaceTool({ feet: (x, y) => view.current?.feet(x, y) ?? 0, put: (p) => put1.current(p), cancel: () => setPlacing(undefined), redraw: () => view.current?.redraw() }));
   Object.assign(placer, { what: placing?.placing });
@@ -249,6 +251,13 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
       if (m.type === "drag") return view.current?.dragged(m.token, m.x, m.y);
       if (m.type === "fx") return view.current?.happen(m.fx);
       if (m.type === "burnt") return fire.heard(m);
+      // The DM has just pressed it in the Companion: in hand at once.
+      if (m.type === "aim") {
+        const key = asked.aim(m);
+        setAimKey(key);
+        if (m.off && placing?.who === m.from) setPlacing(undefined);
+        return;
+      }
       if (m.type === "went") {
         const a = asked.went(m.from, m.what);
         return a && fire.went(a);
@@ -659,6 +668,12 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     setPlacing(o);
     back();
   };
+  const ready = aimKey ? asked.offers.find((o) => !o.placed && (o.key === aimKey || `aim ${o.key}` === aimKey)) : undefined;
+  useEffect(() => {
+    if (!ready) return;
+    setAimKey(undefined);
+    startPlacing(ready);
+  }, [ready?.key]);
   const placeBeside = async (all: Away[]) => {
     const thing = all.find((a) => isThing(a.id));
     const offer = thing && asked.offers.find((o) => o.thing?.id === thing.id);
@@ -718,7 +733,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
         fullscreen={() => void fullscreen()}
         fighting={!!fight?.turn}
       />
-      <CompanionWindows hand={windows} url={companion} />
+      <CompanionWindows hand={windows} url={companion} aside={!!placing} />
       <div className="notes">
         <PlaceNote offers={asked.offers} now={placing} start={startPlacing} skip={(o) => (o.placed ? areaTools.change({ remove: [o.placed], put: [] }, true) : asked.skip(o.key))} cancel={() => setPlacing(undefined)} />
         {said && (
