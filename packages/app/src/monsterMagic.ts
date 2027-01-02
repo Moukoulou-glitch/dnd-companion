@@ -1,6 +1,8 @@
 import { creatureSpells, type ContentRegistry } from "@dnd/engine";
 import type { CreatureDef, SpellDef } from "@dnd/schema";
 import type { EncounterEntry } from "./cloud";
+import type { MonsterAttack } from "./monsterAsks";
+import { reachIn } from "./near";
 
 /** How a monster's spell is paid for: a slot of a level, so many times a day, or nothing. */
 export interface Magic {
@@ -44,6 +46,36 @@ export function costOf(g: Magic, m: Spent, s: Pick<SpellDef, "name" | "level">, 
 export function diceAt(d: { atSlot?: Record<string, string> | undefined; atCharacterLevel?: Record<string, string> | undefined } | undefined, level: number, caster = 1): string {
   const upTo = (t: Record<string, string> | undefined, n: number) => Object.entries(t ?? {}).filter(([l]) => Number(l) <= n).sort((a, b) => Number(b[0]) - Number(a[0]))[0]?.[1];
   return upTo(d?.atSlot, level) ?? upTo(d?.atCharacterLevel, caster) ?? Object.values(d?.atCharacterLevel ?? {})[0] ?? "";
+}
+/** Its spells that need an attack roll, and with what it makes it ("+9 to hit with spell attacks"). */
+export function spellAttacks(g: Magic, def: CreatureDef | undefined, spells: readonly SpellDef[]): { spell: SpellDef; toHit: number }[] {
+  const said = /([+−-]\s*\d+)\s+to hit with spell attacks/i.exec([...(def?.traits ?? []), ...(def?.actions ?? [])].map((t) => t.text).join(" "))?.[1];
+  if (!said) return [];
+  const toHit = Number(said.replace(/\s/g, "").replace("−", "-"));
+  return spells.filter((s) => s.attack && g.spells[s.name.toLowerCase()]).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name)).map((spell) => ({ spell, toHit }));
+}
+/** How many attack rolls one casting makes: Scorching Ray's rays, Eldritch Blast's beams. */
+export function raysOf(s: Pick<SpellDef, "id" | "level">, level: number, caster: number): number {
+  if (s.id === "spell:scorching-ray") return 3 + Math.max(0, level - s.level);
+  if (s.id === "spell:eldritch-blast") return 1 + [5, 11, 17].filter((l) => caster >= l).length;
+  return 1;
+}
+/** Such an attack at a level. `mod`: its spellcasting modifier, for what adds it to its damage (Spiritual Weapon). */
+export function spellAttack(x: { spell: SpellDef; toHit: number }, level: number, caster: number, mod: number): MonsterAttack {
+  const s = x.spell;
+  const terms = diceAt(s.damage, level, caster).replace(/\s/g, "").split("+").filter(Boolean);
+  const dice = terms.filter((t) => /^\d+d\d+$/.test(t));
+  return {
+    name: s.name,
+    kind: s.attack === "melee" ? "melee" : "ranged",
+    toHit: x.toHit,
+    dice: dice.join("+"),
+    bonus: terms.reduce((n, t) => n + (t === "MOD" ? mod : /^\d+$/.test(t) ? Number(t) : 0), 0),
+    ...(s.damage?.type ?? s.damage?.typeOptions?.[0] ? { type: s.damage?.type ?? s.damage!.typeOptions![0]! } : {}),
+    // What's sent from where it floats isn't measured from its caster.
+    ...(s.attack === "melee" && !/touch|self/i.test(s.range) ? {} : ((r) => (r ? { reach: r } : {}))(reachIn(s.range, s.attack === "ranged"))),
+    spell: { id: s.id, name: s.name, level },
+  };
 }
 /** "The lich is an 18th-level spellcaster": for its cantrips. */
 export const casterLevel = (def: CreatureDef | undefined) => Number(/(\d+)(?:st|nd|rd|th)[- ]level spellcaster/i.exec([...(def?.traits ?? []), ...(def?.actions ?? [])].map((t) => t.text).join(" "))?.[1] ?? def?.cr ?? 1) || 1;

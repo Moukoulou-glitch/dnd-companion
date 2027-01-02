@@ -4,8 +4,8 @@ import { Character, CreatureDef } from "@dnd/schema";
 import { derive, newCharacter } from "@dnd/engine";
 import { CharacterLog, HybridClock } from "@dnd/store";
 import { tableRegistry } from "../../engine/test/helpers.js";
-import { besideFacts, besideMode, besideOps, besideRoll } from "../src/besideSaves";
-import { casterLevel, costOf, dayKey, diceAt, levelsFor, magicOf, slotKey, slotsLeft } from "../src/monsterMagic";
+import { guardAura, besideFacts, besideMode, besideOps, besideRoll } from "../src/besideSaves";
+import { casterLevel, costOf, dayKey, diceAt, levelsFor, magicOf, raysOf, slotKey, slotsLeft, spellAttack, spellAttacks } from "../src/monsterMagic";
 import { choosy, statSaves, useOf } from "../src/monsterAsks";
 
 const reg = tableRegistry();
@@ -117,5 +117,39 @@ describe("E8j: a companion's save", () => {
     // It's immune to what it's made of.
     for (const o of besideOps("c.drake", { ...breath, damage: [{ amount: 10, type: "fire" }] }, true)) l.record(o.type as never, o.payload as never);
     expect(besideFacts(l.character, reg, "c.drake")!.hp).toBe(f.hp - 10);
+  });
+});
+
+describe("E8k: a monster's spells with an attack roll", () => {
+  it("its to hit, by the stat block; dice by the slot, or by its level", () => {
+    const mage = of("Archmage");
+    const all = spellAttacks(magicOf(reg, mage), mage, reg.list("spell"));
+    expect(all.map((x) => [x.spell.name, x.toHit])).toEqual(expect.arrayContaining([["Fire Bolt", 9], ["Shocking Grasp", 9]]));
+    const bolt = all.find((x) => x.spell.name === "Fire Bolt")!;
+    expect(spellAttack(bolt, 0, casterLevel(mage), 5)).toMatchObject({ kind: "ranged", toHit: 9, dice: "4d10", bonus: 0, type: "fire", reach: { feet: 120, ranged: true }, spell: { level: 0 } });
+    expect(spellAttack({ spell: spell("Inflict Wounds"), toHit: 5 }, 3, 5, 3)).toMatchObject({ kind: "melee", dice: "5d10", reach: { feet: 5 } });
+    const weapon = spellAttack({ spell: spell("Spiritual Weapon"), toHit: 5 }, 4, 5, 3);
+    expect(weapon).toMatchObject({ dice: "2d8", bonus: 3 });
+    expect(weapon.reach).toBeUndefined();
+    expect(spellAttacks(magicOf(reg, of("Ogre")), of("Ogre"), reg.list("spell"))).toEqual([]);
+  });
+  it("rays and beams", () => {
+    expect([2, 3, 5].map((l) => raysOf(spell("Scorching Ray"), l, 9))).toEqual([3, 4, 6]);
+    expect([1, 5, 17].map((l) => raysOf(spell("Eldritch Blast"), 0, l))).toEqual([1, 2, 4]);
+    expect(raysOf(spell("Guiding Bolt"), 3, 9)).toBe(1);
+  });
+});
+
+describe("E8k: a paladin's aura", () => {
+  it("from 6th level, while they're up, as far as their level says", () => {
+    const pal = (level: number, cha = 16) => {
+      const c = newCharacter({ id: "p", name: "P", race: "race:half-orc", class: "class:paladin", abilities: { str: 16, dex: 10, con: 14, int: 8, wis: 10, cha } }, reg);
+      c.classes[0] = { ...c.classes[0]!, level };
+      return c;
+    };
+    expect(guardAura(pal(5), reg)).toBeUndefined();
+    expect(guardAura(pal(6), reg)).toEqual({ feet: 10, bonus: 3 });
+    expect(guardAura(pal(18, 8), reg)).toEqual({ feet: 30, bonus: 1 });
+    expect(guardAura({ ...pal(6), effects: [{ id: "u", effect: "condition:unconscious" }] } as never, reg)).toBeUndefined();
   });
 });

@@ -31,6 +31,14 @@ export function besideFacts(ch: Character, reg: ContentRegistry, ref: string): B
     immune: (def?.conditionImmune ?? []).map((c) => c.toLowerCase()),
   };
 }
+/** A paladin's Aura of Protection, while they're up: how far it goes, and what it adds. */
+export function guardAura(ch: Character, reg: ContentRegistry): { feet: number; bonus: number } | undefined {
+  const level = ch.classes.find((c) => c.class === "class:paladin")?.level ?? 0;
+  if (level < 6) return undefined;
+  const sheet = derive(ch, reg);
+  if (!sheet.featureTags.some((f) => f.id === "feature:aura-of-protection" && f.active)) return undefined;
+  return { feet: level >= 18 ? 30 : 10, bonus: Math.max(1, sheet.abilities.cha.modifier) };
+}
 /** How its save is rolled: fails anyway, or with what. */
 export const besideMode = (f: BesideFacts, ability: Ability, magical: boolean): SaveMode => saveMode({ ability, magical }, { conditions: f.conditions, resistsMagic: f.resistsMagic, more: f.saves[ability] });
 export function besideRoll(save: { bonus: number; dc: number; mode?: "advantage" | "disadvantage"; dice?: SaveDie[] }, d: (sides: number) => number = (n) => 1 + Math.floor(Math.random() * n)): { saved: boolean; text: string } {

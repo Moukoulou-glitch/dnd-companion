@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Character } from "@dnd/schema";
 import { derive } from "@dnd/engine";
 import { tableRegistry } from "../../engine/test/helpers.js";
-import { aurasOf, aurasOfSpells, auraTo, inAura, pastAura, within, type Aura, type Standing } from "../../vtt/src/shared/auras.js";
+import { aurasOf, aurasOfSpells, auraTo, guardOf, inAura, pastAura, within, type Aura, type Standing } from "../../vtt/src/shared/auras.js";
 import { NO_GRID, packTiles, type Grid } from "../../vtt/src/shared/table.js";
 import { RoomStore } from "../src/room.js";
 import { sql } from "./fakes.js";
@@ -125,5 +125,19 @@ describe("what players get of them", () => {
     value(s.changeToken(ids.priest, { aura: "all", hidden: true }));
     expect(JSON.stringify(s.table(["lyra"]))).not.toContain("Spirit Guardians");
     expect(seen()[ids.lyra]!.within).toHaveLength(1);
+  });
+});
+
+describe("E8k: what a paladin adds to the saves of those beside them", () => {
+  const both: Aura = { ...protection, name: "Aura of Protection · Aura of Courage" };
+  const all = [at("pal", 0, 0, { auras: [both] }), at("pal2", 0, 1, { auras: [protection] }), at("wolf", 2, 0), at("far", 5, 0), at("orc", 1, 0, { side: "foe" })];
+  const tokens = [{ id: "pal", name: "Δέος", numbers: { guard: 3 } }, { id: "pal2", name: "Lyra", numbers: { guard: 5 } }, { id: "wolf", name: "Wolf" }, { id: "far", name: "Far" }, { id: "orc", name: "Orc" }];
+  it("the best of them, to allies in reach", () => {
+    expect(guardOf("wolf", all, tokens, GRID, "five")).toEqual({ bonus: 5, name: "Lyra's Aura of Protection" });
+    expect(guardOf("wolf", all.filter((s) => s.id !== "pal2"), tokens, GRID, "five")).toEqual({ bonus: 3, name: "Δέος's Aura of Protection" });
+    expect(guardOf("far", all, tokens, GRID, "five")).toBeUndefined();
+    expect(guardOf("orc", all, tokens, GRID, "five")).toBeUndefined();
+    // One that's down guards nobody: its page says no number.
+    expect(guardOf("wolf", all, tokens.map((t) => ({ ...t, numbers: undefined })), GRID, "five")).toBeUndefined();
   });
 });

@@ -55,6 +55,8 @@ export interface MonsterAttack {
   extra?: { dice: string; bonus: number; type: string }[];
   /** E6: how far it goes, by its text. */
   reach?: Reach;
+  /** One of its spells, cast at this level. */
+  spell?: { id: string; name: string; level: number };
 }
 
 /** The sheet bits the DM's side needs: what the exchange reads, the AC and the saves. */
@@ -199,6 +201,8 @@ export function probe(body: AskBody, moves: Omit<Move, "at">[] = []): Ask {
 
 /** The attack's ask body against this character: their AC as their sheet has it. */
 export function attackBody(a: MonsterAttack, sheet: TargetSheet): AskAttack {
+  // A spell is no weapon: a ranged one can't be deflected like an arrow.
+  if (a.spell) return { kind: "attack", what: a.name, ac: sheet.ac.total, spell: a.spell, ...(a.kind === "melee" ? { melee: true } : {}) };
   return { kind: "attack", what: a.name, ac: sheet.ac.total, ...(a.kind === "melee" ? { melee: true } : { ranged: true }) };
 }
 

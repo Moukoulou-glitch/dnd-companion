@@ -22,7 +22,7 @@ export interface Pushes {
   back(): void;
 }
 /** What's offered to the DM to be pushed or pulled, for as long as they stand where they stood. */
-export function usePushes(tokens: readonly Shown[], about: About, shoves: (l: Landed, creature?: string) => Promise<Shove | undefined>, numbers: ReadonlyMap<string, Numbers | "unread">, move: (id: string, to: { x: number; y: number; height?: number }) => void): Pushes {
+export function usePushes(tokens: readonly Shown[], about: About, shoves: (l: Landed, creature?: string) => Promise<Shove | undefined>, numbers: ReadonlyMap<string, Numbers | "unread">, move: (id: string, to: { x: number; y: number; height?: number }) => void, /** Pushed over an edge, so many feet down. */ fell?: (id: string, feet: number) => void): Pushes {
   const [offers, setOffers] = useState<(Offer & { since: number })[]>([]);
   const [last, setLast] = useState<{ was: { id: string; name: string; x: number; y: number; height: number }[] }>();
   const latest = useRef({ tokens, about, numbers });
@@ -78,7 +78,10 @@ export function usePushes(tokens: readonly Shown[], about: About, shoves: (l: La
       const now = planned.filter((p) => !id || p.id === id).filter((p, i, all) => all.findIndex((q) => q.target === p.target) === i);
       const go = now.filter((p) => p.to.feet > 0);
       const was = go.flatMap((p) => tokens.filter((t) => t.id === p.target).map((t) => ({ id: t.id, name: p.name, x: t.x, y: t.y, height: t.height ?? 0 })));
-      for (const p of go) move(p.target, { x: p.to.x, y: p.to.y });
+      for (const p of go) {
+        move(p.target, { x: p.to.x, y: p.to.y });
+        if (p.to.falls) fell?.(p.target, p.to.falls);
+      }
       setOffers((all) => all.filter((o) => !now.some((p) => p.target === o.target)));
       setLast(was.length ? { was } : undefined);
     },

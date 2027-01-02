@@ -121,3 +121,14 @@ export function halvedBy(all: readonly Standing[], who: string, grid: Grid, how:
   const by = own ? all.flatMap((t) => (t.auras ?? []).flatMap((a) => (a.halves && concerns(a, t, own) ? [{ a, t }] : []))) : [];
   return ({ x, y, height }) => by.some(({ a, t }) => inAura(a, t, [t, { ...own!, x, y, height }], grid, how).length > 0);
 }
+
+/** Aura of Protection: what it adds to this one's saves, the best there is (several don't add up), and whose it is. */
+export function guardOf(id: string, all: readonly Standing[], tokens: readonly { id: string; name: string; numbers?: { guard?: number } | undefined }[], grid: Grid, how: Diagonals): { bonus: number; name: string } | undefined {
+  return all
+    .flatMap((s) => {
+      const t = tokens.find((x) => x.id === s.id);
+      const aura = t?.numbers?.guard && s.auras?.find((a) => a.name.split(" · ").includes("Aura of Protection"));
+      return aura && inAura(aura, s, all, grid, how).includes(id) ? [{ bonus: t!.numbers!.guard!, name: `${t!.name}'s Aura of Protection` }] : [];
+    })
+    .sort((a, b) => b.bonus - a.bonus)[0];
+}

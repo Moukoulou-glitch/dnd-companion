@@ -43,6 +43,8 @@ export interface Numbers extends Glance {
   of?: { owner: string; name: string; creature?: string };
   /** E7: its bonus to each save; a stat block's Magic Resistance; a character's passive Perception and best spell save DC. */
   saves?: Record<string, number>;
+  /** A paladin's Aura of Protection, while it's there: what it adds. */
+  guard?: number;
   /** Of one beside a character: what else goes with each save (Bless's d4, advantage). */
   saveMore?: Record<string, SaveOf>;
   resistsMagic?: true;

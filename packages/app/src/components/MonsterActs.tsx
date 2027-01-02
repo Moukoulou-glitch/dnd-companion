@@ -10,9 +10,9 @@ import { durationTimer, riderOf } from "@dnd/engine";
 import { ASK_GRACE_MS, beforeMoves, attackAnswer, attackDamage, attackHits, attackState, damageAfter, decideNext, describeAnswer, exchangeOptions, helperOptions, saveDamage, withMove, type Ask, type AskBoon, type AskDamage, type AskSave, type HelpUse, type Move } from "../partyAsks";
 import { SaveChange } from "./SaveChange";
 import { besideId, besideRef, isThing, ownerOf } from "@dnd/vtt-contract";
-import { besideFacts, besideMode, besideOps, besideRoll } from "../besideSaves";
+import { guardAura, besideFacts, besideMode, besideOps, besideRoll } from "../besideSaves";
 import { bareName, costNow, legendaryPaid } from "../legendaryTurns";
-import { casterLevel, costOf, dayKey, diceAt, levelsFor, magicOf, slotKey, slotsLeft } from "../monsterMagic";
+import { casterLevel, costOf, dayKey, diceAt, levelsFor, magicOf, raysOf, slotKey, slotsLeft, spellAttack, spellAttacks } from "../monsterMagic";
 import { diceOf, multiattackCount, thrownRng } from "../monsterDice";
 import {
   changeSave,
@@ -306,7 +306,7 @@ export function useMonsterAsks(tools: DmTools | undefined) {
   }, []);
   /** A summoned creature or companion has to save: its player is asked to roll for it. What to say of it, when nobody was. */
   const askBeside = useCallback(
-    async (from: string, id: string, body: AskSave, saveText?: string): Promise<string> => {
+    async (from: string, id: string, body: AskSave, saveText?: string, party: { id: string; name: string }[] = []): Promise<string> => {
       const owner = ownerOf(id);
       const ref = besideRef(id);
       const ch = await tools?.character?.(owner);
@@ -319,7 +319,19 @@ export function useMonsterAsks(tools: DmTools | undefined) {
         const r = ops.length ? await tools.send([owner], ops as never) : undefined;
         return `${f.name} is ${how.fails}: it fails${r?.failed.length ? " (not sent: the connection?)" : ""}.`;
       }
-      const r = await api.ask(from, owner, "boon", { kind: "boon", what: body.what, forName: f.name.slice(0, 60), dice: "1d20", ends: [], save: { ability: body.ability, dc: body.dc, bonus: f.saves[body.ability]?.bonus ?? 0, ...(f.saves[body.ability]?.dice ? { dice: f.saves[body.ability]!.dice! } : {}), ...(how.mode ? { mode: how.mode, why: how.why! } : {}) } } satisfies AskBoon, undefined, undefined);
+      // A paladin it stands near enough to, by the map: the best of them.
+      const guards = await Promise.all(
+        party.map(async (p) => {
+          const mate = p.id === owner ? ch : await tools.character?.(p.id);
+          const g = mate && guardAura(mate, registry);
+          if (!g) return undefined;
+          const r = await table.near(p.id);
+          const feet = "error" in r ? undefined : r.near?.[id]?.feet;
+          return feet !== undefined && feet <= g.feet ? { ...g, name: p.name } : undefined;
+        }),
+      );
+      const guard = guards.flatMap((g) => (g ? [g] : [])).sort((a, b) => b.bonus - a.bonus)[0];
+      const r = await api.ask(from, owner, "boon", { kind: "boon", what: body.what, forName: f.name.slice(0, 60), dice: "1d20", ends: [], save: { ability: body.ability, dc: body.dc, bonus: (f.saves[body.ability]?.bonus ?? 0) + (guard?.bonus ?? 0), ...(guard ? { note: `+${guard.bonus} of it from ${guard.name}'s Aura of Protection`.slice(0, 100) } : {}), ...(f.saves[body.ability]?.dice ? { dice: f.saves[body.ability]!.dice! } : {}), ...(how.mode ? { mode: how.mode, why: how.why! } : {}) } } satisfies AskBoon, undefined, undefined);
       if ("error" in r) return `${f.name}: not asked (${r.error}).`;
       keep(r.ask.id, { beside: { owner, ref, body, immune: f.immune }, ...(saveText ? { saveText } : {}) });
       merge(r.ask as Ask);
@@ -589,12 +601,29 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     ];
   };
   const saves = useMemo(() => (only ? [] : statSaves(def, registry.list("spell"))), [def, !only]);
+  const magic = useMemo(() => magicOf(registry, only ? undefined : def), [def, !only]);
+  /** Its spells with an attack roll, and the one in hand: at what level, and how many of its rays are made. */
+  const zaps = useMemo(() => (only ? [] : spellAttacks(magic, def, registry.list("spell"))), [magic, def, !only]);
+  const [zap, setZap] = useState<{ id: string; level: number; pay: boolean; made: number } | null>(null);
+  const zapping = zap && zaps.find((x) => x.spell.id === zap.id);
+  const caster = casterLevel(def);
+  /** Its to hit without the proficiency its challenge gives. */
+  const zapOf = (x: (typeof zaps)[number], level: number) => spellAttack(x, level, caster, x.toHit - (2 + Math.floor((Math.max(1, def?.cr ?? 1) - 1) / 4)));
+  const castZap = async () => {
+    if (!zap || !zapping) return;
+    const cost = zap.pay && zap.made === 0 ? costOf(magic, m, zapping.spell, zap.level) : undefined;
+    const taken = { ...(cost && cost.left > 0 ? { spent: { [cost.key]: (m.spent?.[cost.key] ?? 0) + 1 } } : {}), ...(zapping.spell.concentration && zap.made === 0 && !m.concentration ? { concentration: zapping.spell.name } : {}) };
+    if (patch && Object.keys(taken).length) await patch(taken);
+    const rays = raysOf(zapping.spell, zap.level, caster);
+    const n = zap.made + (targets.length || 1);
+    setZap(n < rays ? { ...zap, made: n } : null);
+    void attack(zapOf(zapping, zap.level));
+  };
   /** Who stands in what it's about to do, by the map: picked, as they come and go, till the DM picks otherwise. */
   const caught = useCaught(save?.aimed ? m.key : undefined, save?.name ?? "");
   const byHand = useRef(false);
   /** Others that save: monsters, by their key, and those beside a character. */
   const [creatures, setCreatures] = useState<string[]>([]);
-  const magic = useMemo(() => magicOf(registry, only ? undefined : def), [def, !only]);
   const inIt = save?.aimed ? caught?.inside : undefined;
   /** Everyone else in the combat who may have to save: a steed of somebody's too, when it stands in it. */
   const around = [
@@ -785,13 +814,13 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
     }
     const total2 = parts.reduce((n, p) => n + p.amount, 0);
     if (sheet && damageAsks(sheet, parts, kind)) {
-      const body: AskDamage = { kind: "damage", what: (a.body as { what: string }).what, parts, ...(kind === "melee" ? { melee: true } : { ranged: true }), ...(o.crit ? { crit: true } : {}) };
+      const body: AskDamage = { kind: "damage", what: (a.body as { what: string }).what, parts, ...(k.attack.spell ? { magical: true, fromSpell: true, spell: k.attack.spell } : {}), ...(kind === "melee" ? { melee: true } : { ranged: true }), ...(o.crit ? { crit: true } : {}) };
       const made = await ma.create(m.key, a.targetId, body);
       if (typeof made === "string") return setSaid(`Not sent: ${made}`);
       ma.keep(made.id, { damageText: text });
       setSaid(backSaid.trim());
     } else {
-      const r = await ma.send(a.targetId, damageOps(parts, false, m.key));
+      const r = await ma.send(a.targetId, damageOps(parts, !!k.attack.spell, m.key));
       setSaid(`${r}${backSaid}`.trim());
       if (!r) void ma.log(m.key, { kind: "damage", text: `${m.name}'s ${(a.body as { what: string }).what}: ${a.targetName} takes ${total2} damage.`, dmText: `Damage: ${text}`, data: { from: m.key, fromName: m.name, to: a.targetId, toName: a.targetName, amount: total2 } });
     }
@@ -860,7 +889,7 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
         if (typeof made === "string") lines.push(`${name}: not asked (${made}).`);
         else if (rolled) ma.keep(made.id, { saveText: rolledText! });
       } else {
-        const why = await ma.askBeside(m.key, id, body, rolledText);
+        const why = await ma.askBeside(m.key, id, body, rolledText, pcs.map((p) => ({ id: p.characterId!, name: p.name })));
         if (why) lines.push(why);
       }
     }
@@ -1071,6 +1100,51 @@ export function MonsterActs({ e, m, def, ma, patch, only }: { e: Encounter; m: E
           >
             ⚔ Attack
           </button>
+        </div>
+      )}
+      {zaps.map((x) => {
+        const l = levelsFor(magic, m, x.spell);
+        const at = zapOf(x, l.now);
+        return (
+          <button key={x.spell.id} className="big wide act-btn" onClick={() => setZap(zap?.id === x.spell.id ? null : { id: x.spell.id, level: l.now, pay: true, made: 0 })}>
+            ⚔ {x.spell.name} <small>{x.toHit >= 0 ? "+" : ""}{x.toHit}{at.dice ? ` · ${at.dice}${at.bonus ? `+${at.bonus}` : ""} ${at.type ?? ""}` : ""} · spell{x.spell.level ? `, level ${l.now}` : ""}{leftOf(x.spell)}</small>
+          </button>
+        );
+      })}
+      {zap && zapping && (
+        <div className="save-form group" role="group" aria-label={`Cast ${zapping.spell.name}`}>
+          <p className="sub-head small">{zapping.spell.name}{raysOf(zapping.spell, zap.level, caster) > 1 ? `: attack ${zap.made + 1} of ${raysOf(zapping.spell, zap.level, caster)}` : ""}</p>
+          {zap.made === 0 && levelsFor(magic, m, zapping.spell).all.length > 0 && (
+            <label>
+              Cast at level{" "}
+              <select aria-label="Cast at level" value={zap.level} onChange={(ev) => setZap({ ...zap, level: Number(ev.target.value) })}>
+                {levelsFor(magic, m, zapping.spell).all.map((l) => (
+                  <option key={l} value={l}>
+                    {l} ({slotsLeft(magic, m, l)} of {magic.slots[l]} left)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {zap.made === 0 &&
+            ((c) =>
+              c && (
+                <label className="check">
+                  <input type="checkbox" checked={zap.pay && c.left > 0} disabled={c.left <= 0} onChange={(ev) => setZap({ ...zap, pay: ev.target.checked })} /> {c.left <= 0 ? "It has none left of these: you can still cast it" : c.key.startsWith("day:") ? `Counts as one of its ${c.left} left today` : `Takes a slot of level ${zap.level} (${c.left} left)`}
+                </label>
+              ))(costOf(magic, m, zapping.spell, zap.level))}
+          {farOf(zapOf(zapping, zap.level)).map((t) => (
+            <small className="act-far" key={t}>⚠ {t}</small>
+          ))}
+          {!zapOf(zapping, zap.level).dice && <p className="note">No damage of its own: what a hit does is in the spell's text.</p>}
+          <div className="enc-actions">
+            <button className="big" onClick={() => setZap(null)}>
+              {zap.made ? "No more" : "Cancel"}
+            </button>
+            <button className="big primary" onClick={() => void castZap()}>
+              Attack {targets.length > 1 ? `${targets.length} of them` : targets.length ? (pcs.find((p) => p.characterId === targets[0])?.name ?? "") : "someone else"}
+            </button>
+          </div>
         </div>
       )}
       {saves.map((s) => (

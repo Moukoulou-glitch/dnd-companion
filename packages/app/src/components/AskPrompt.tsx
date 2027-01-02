@@ -1133,7 +1133,7 @@ function SaveFor({ ask, save, physical, onPick }: { ask: Ask; save: NonNullable<
           {b.forName}: DC {save.dc} {ABILITY_NAMES[save.ability]} save against {b.what}
         </h3>
         <p className="note">
-          Its bonus: {save.bonus < 0 ? `−${-save.bonus}` : `+${save.bonus}`}{dice.map((d) => `, ${less(d.value) ? "−" : "+"}${d.value.replace(/^[+−-]/, "")} (${d.name})`).join("")}.{save.mode ? ` It has ${save.mode}${save.why ? ` (${save.why})` : ""}${physical ? `: roll twice, type the ${save.mode === "advantage" ? "higher" : "lower"}` : ""}.` : ""}
+          Its bonus: {save.bonus < 0 ? `−${-save.bonus}` : `+${save.bonus}`}{dice.map((d) => `, ${less(d.value) ? "−" : "+"}${d.value.replace(/^[+−-]/, "")} (${d.name})`).join("")}.{save.note ? ` (${save.note})` : ""}{save.mode ? ` It has ${save.mode}${save.why ? ` (${save.why})` : ""}${physical ? `: roll twice, type the ${save.mode === "advantage" ? "higher" : "lower"}` : ""}.` : ""}
         </p>
         {physical && (
           <label className="row">

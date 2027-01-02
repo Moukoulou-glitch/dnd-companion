@@ -82,6 +82,8 @@ export function useHazards(o: {
   blocks: Record<string, CreatureFacts>;
   changes: Changes;
   numbers: ReadonlyMap<string, Numbers | "unread">;
+  /** What a paladin beside it adds to its saves. */
+  guard?: (token: string) => { bonus: number; name: string } | undefined;
   /** Whose turn has just ended, by their tokens. */
   ended?: (tokens: Shown[]) => void;
 }): Hazards & { heard(): void } {
@@ -186,7 +188,8 @@ export function useHazards(o: {
     if (!t?.character || !besideRef(t.character) || isThing(t.character) || !rule.ability || !rule.dc || c.bonus === undefined) return;
     const how = saveMode(rule, { conditions: t.numbers?.conditions, resistsMagic: t.numbers?.resistsMagic, more: t.numbers?.saveMore?.[rule.ability] });
     if ("fails" in how) return;
-    const r = await api.hazard(at.current.campaign, { do: "roll", area: uuid(), name: c.name.slice(0, 60), character: ownerOf(t.character), who: c.who.slice(0, 60), ability: rule.ability, dc: rule.dc, bonus: c.bonus, ...how, ...((d) => (d?.length ? { dice: d } : {}))(t.numbers?.saveMore?.[rule.ability]?.dice) }).catch(() => undefined);
+    const by = at.current.guard?.(t.id);
+    const r = await api.hazard(at.current.campaign, { do: "roll", area: uuid(), name: c.name.slice(0, 60), character: ownerOf(t.character), who: c.who.slice(0, 60), ability: rule.ability, dc: rule.dc, bonus: c.bonus + (by?.bonus ?? 0), ...(by ? { note: `+${by.bonus} of it from ${by.name}`.slice(0, 100) } : {}), ...how, ...((d) => (d?.length ? { dice: d } : {}))(t.numbers?.saveMore?.[rule.ability]?.dice) }).catch(() => undefined);
     const made = r?.asks[0];
     if (made) update(c.id, { ask: { id: made.id, until: Date.now() + made.left }, said: "Its player is asked. Or roll it here:" });
   }, []);
@@ -320,8 +323,10 @@ export function useHazards(o: {
     if (!rule.ability) return settle(c, undefined);
     const t = at.current.tokens.find((x) => x.id === c.token);
     const facts = t?.fighter?.creature ? at.current.blocks[t.fighter.creature] : undefined;
-    const r = save(rule, { bonus: c.bonus ?? 0, conditions: t?.fighter?.conditions ?? t?.numbers?.conditions, resistsMagic: t?.character ? t.numbers?.resistsMagic : facts?.resistsMagic, more: t?.numbers?.saveMore?.[rule.ability] });
-    return settle(c, r.success, r.text);
+    // A character's own is asked on their phone, where the auras round them are offered.
+    const by = t?.character && besideRef(t.character) ? at.current.guard?.(t.id) : undefined;
+    const r = save(rule, { bonus: (c.bonus ?? 0) + (by?.bonus ?? 0), conditions: t?.fighter?.conditions ?? t?.numbers?.conditions, resistsMagic: t?.character ? t.numbers?.resistsMagic : facts?.resistsMagic, more: t?.numbers?.saveMore?.[rule.ability] });
+    return settle(c, r.success, by ? `${r.text}, with ${by.name}` : r.text);
   };
 
   // Those asked: how they stand, when the companion says something moved, and by the clock in case that's lost.

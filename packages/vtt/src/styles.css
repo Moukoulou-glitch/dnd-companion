@@ -1524,6 +1524,9 @@ button.turn-chip:hover {
   max-height: 45vh;
   overflow-y: auto;
 }
+.pushes .fall-damage {
+  width: 72px;
+}
 .pushes .btn {
   flex: none;
   min-height: 36px;

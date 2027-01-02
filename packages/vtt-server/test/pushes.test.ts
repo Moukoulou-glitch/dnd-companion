@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { landOf, type Zone } from "../../vtt/src/shared/ground.js";
 import type { Body } from "../../vtt/src/shared/movement.js";
-import { inWords, plan, pushed, shoveIn, type About, type Offer } from "../../vtt/src/shared/pushes.js";
+import { fallDice, inWords, plan, pushed, shoveIn, type About, type Offer } from "../../vtt/src/shared/pushes.js";
 import type { Grid } from "../../vtt/src/shared/table.js";
 import type { Wall } from "../../vtt/src/shared/walls.js";
 
@@ -108,5 +108,11 @@ describe("several at once", () => {
     expect(words({ feet: 5, by: "a wall" }, { prone: true })).toBe("pushed 5 ft away from Lyra (Thunderwave); stopped by a wall; and prone");
     expect(words({ feet: 0, by: "a wall" })).toBe("can't be pushed away from Lyra (Thunderwave): a wall is in the way");
     expect(words({ falls: 25 })).toBe("pushed 10 ft away from Lyra (Thunderwave); falls 25 ft: 2d6 bludgeoning, and prone");
+  });
+});
+
+describe("E8k: a fall", () => {
+  it("a d6 for every ten feet, twenty at most", () => {
+    expect([0, 9, 10, 29, 200, 900].map(fallDice)).toEqual([0, 0, 1, 2, 20, 20]);
   });
 });

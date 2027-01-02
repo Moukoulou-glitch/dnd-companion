@@ -125,6 +125,8 @@ export function pushed(who: Body, from: Body | Place, shove: Pick<Shove, "feet" 
   return { ...at, ...(fell ? { falls: fell } : {}) };
 }
 
+/** A d6 for every ten feet fallen, twenty at most (PHB p. 183). */
+export const fallDice = (feet: number) => Math.min(20, Math.floor(feet / 10));
 /** A push offered to the DM. */
 export interface Offer {
   id: string;
@@ -166,7 +168,7 @@ export function plan(offers: readonly Offer[], about: About): Planned[] {
 /** "10 ft away from Lyra (Thunderwave)", and what comes of it. */
 export function inWords(p: Planned): string {
   const { to } = p;
-  const dice = to.falls ? Math.min(20, Math.floor(to.falls / 10)) : 0;
+  const dice = fallDice(to.falls ?? 0);
   if (!to.feet) return `can't be ${p.shove.toward ? "pulled toward" : "pushed away from"} ${p.by}${p.what ? ` (${p.what})` : ""}: ${to.by ? `${to.by} is in the way` : "no room"}${p.shove.prone ? "; still prone" : ""}`;
   return [
     `${p.shove.toward ? "pulled" : "pushed"} ${to.feet} ft ${p.shove.toward ? "toward" : "away from"} ${p.by}${p.what ? ` (${p.what})` : ""}`,

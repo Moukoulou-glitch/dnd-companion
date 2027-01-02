@@ -157,7 +157,7 @@ export interface AskBoon {
   /** Whose sphere it is, when it's the one who stood in it that's asked: theirs to roll as well. */
   by?: string;
   /** A save instead, by a creature of theirs that has no sheet of its own (a summoned wolf in a Web). */
-  save?: { ability: Ability; dc: number; bonus: number; mode?: "advantage" | "disadvantage"; why?: string; /** Bless's and the like. */ dice?: SaveDie[] };
+  save?: { ability: Ability; dc: number; bonus: number; mode?: "advantage" | "disadvantage"; why?: string; /** Bless's and the like. */ dice?: SaveDie[]; /** What's in the bonus from someone else (Aura of Protection). */ note?: string };
 }
 
 export type AskBody = AskSave | AskAttack | AskDamage | AskNotice | AskHelp | AskBoon;

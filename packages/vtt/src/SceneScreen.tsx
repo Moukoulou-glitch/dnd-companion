@@ -22,7 +22,7 @@ import { useNumbers } from "./useNumbers";
 import { WallTool } from "./WallTool";
 import { WallsPanel } from "./WallsPanel";
 import { LightTool } from "./LightTool";
-import { aurasOfSpells, auraTo, within, type Aura, type Standing } from "./shared/auras";
+import { aurasOfSpells, auraTo, guardOf, within, type Aura, type Standing } from "./shared/auras";
 import { LightsPanel } from "./LightsPanel";
 import { useThings } from "./useThings";
 import type { Light } from "./shared/lights";
@@ -50,6 +50,8 @@ import { castKey, driftFor } from "./shared/casts";
 import { DriftBar } from "./DriftBar";
 import { useDrifts } from "./useDrifts";
 import { PushNote } from "./PushNote";
+import { FallNote } from "./FallNote";
+import { useFalls } from "./useFalls";
 import { usePushes } from "./usePushes";
 import { MoveBar } from "./MoveBar";
 import { TokenMenu, type MenuAt } from "./TokenMenu";
@@ -340,7 +342,8 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
     return (p: { x: number; y: number }) => inside(open, p);
   } : undefined), [walls, sides, scene.map, grid.size]);
   const around = useMemo(() => ({ grid, how: ruler.diagonals, map: scene.map, walls, land, bodies }), [grid, ruler.diagonals, scene.map, walls, land, bodies]);
-  const pushes = usePushes(tokens, around, shoves, numbers, (id, to) => change(id, { ...to, pushed: true }));
+  const falls = useFalls(tokens, changes);
+  const pushes = usePushes(tokens, around, shoves, numbers, (id, to) => change(id, { ...to, pushed: true }), falls.fell);
   useEffect(() => view.current?.setPushes(pushes.planned), [pushes.planned, scene]);
   // The windows show how far everyone is.
   const places = tokens.map((t) => `${t.id} ${t.x} ${t.y} ${t.height ?? 0} ${t.size}`).join();
@@ -368,7 +371,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
   squares.of = worked && work ? { area: worked, work, cell: grid.size, bearer: worked.on ? tokens.find((t) => t.id === worked.on) : undefined } : undefined;
   useEffect(() => setWork(undefined), [area]);
   useEffect(() => view.current?.redraw(), [work, worked]);
-  const hazards = useHazards({ ended: sanctuary.ended, campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers });
+  const hazards = useHazards({ ended: sanctuary.ended, campaign, scene: scene.id, ready: tokensRead, tokens, things: areaTools, carried, fight, cell: grid.size, land: feet, sees, blocks, changes, numbers, guard: (id) => guardOf(id, carried, tokens, grid, ruler.diagonals) });
   const drawnAuras = useMemo(() => {
     const on = carried.map((s, i) => (auraTo(tokens[i]!) === "off" ? { ...s, auras: undefined } : s));
     return { of: new Map(on.map((s) => [s.id, s.auras])), in: within(on.filter((_, i) => !isThing(tokens[i]!.character)), grid, ruler.diagonals) };
@@ -742,6 +745,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           </p>
         )}
         <PushNote pushes={pushes} />
+        <FallNote falls={falls} changes={changes} />
         <FireNote fire={fire} areas={areaTools.all} changes={changes} />
         <HazardNote hazards={hazards} changes={changes} />
         <SanctuaryNote sanctuary={sanctuary} changes={changes} />
@@ -756,6 +760,7 @@ function Table({ campaign, companion, scene, characters }: { campaign: string; c
           marks={menuOf.fighter ? monsterMarks(menuOf.fighter.used, true) : menuOf.numbers?.turn && { action: menuOf.numbers.turn.action > 0, bonus: menuOf.numbers.turn.bonus, reaction: menuOf.numbers.turn.reaction }}
           changes={changes}
           change={change}
+          fall={falls.fell}
           faces={<><FacePick campaign={campaign} token={menuOf} faces={faces} change={(c) => change(menuOf.id, c)} />{aurasOn(menuOf)}</>}
           sheet={(() => {
             const s = sheetOf(menuOf, fight);
